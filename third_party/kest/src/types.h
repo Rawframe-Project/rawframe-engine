@@ -260,6 +260,17 @@ struct KestType {
 // whose arena checks itself at every allocation.
 #define KEST_MOST_COPIES 16384u
 
+// How many copies of itself a generic function may ask for from within its own
+// copies, however many functions are between (`K0378`). The count of copies
+// alone ends one that asks for two bigger copies of itself, but each of the
+// 16384 is checked before that, up to most of a second at every key in an
+// editor. No program there is asks for one.
+#define KEST_MOST_AGAIN 256u
+
+// How many copies up the search for one of the same function goes, so that a
+// long chain of functions costs each copy no more than that.
+#define KEST_MOST_ASKERS 256u
+
 // What a value was found to be when it was asked without a word said: which
 // one, among which names, and with what wanted of it, which is NULL for
 // nothing.
@@ -276,6 +287,7 @@ typedef struct {
 // quiet was said to nobody, so whoever asks quietly puts back what stood here.
 typedef struct {
     bool copies;
+    bool again;
     bool depth;
     bool size;
     // And on what the types of the program are together: the ones after the
@@ -498,6 +510,9 @@ typedef struct {
     uint32_t answer_room;
     // Set when a copy was refused for being one too many.
     bool copies_full;
+    // Set where the last copy asked for was refused for being one too many of
+    // its own function from within that function's copies.
+    bool again_full;
     KestCeilings said;
     // Where every name was written and what it named. Filled by the checker,
     // read by whatever asks about a place in a file.
@@ -592,6 +607,13 @@ struct KestInstance {
     // call that asked for it.
     KestSpan site;
     const KestSource *site_source;
+    // The copy whose body asked for this one, counted from one, and nought for
+    // one that no copy asked for.
+    uint32_t asker;
+    // The first copy of this function that this one comes from, counted from
+    // one: itself where none did. And of that first one, how many come from it.
+    uint32_t first;
+    uint32_t again;
 };
 
 // Resolves declarations, their field types and their signatures, reporting
@@ -786,11 +808,12 @@ void kest_bind_types(KestProgram *program, const char **names, KestType **types,
 void kest_unbind_types(KestProgram *program);
 
 // The copy of a generic function for one set of types, made if it is the
-// first time that set was asked for.
+// first time that set was asked for. `asker` is the copy whose body asks,
+// counted from one, or nought.
 KEST_MUST_READ KestInstance *
 kest_instance_of(KestProgram *program, const KestDecl *decl,
                  const KestUnitInfo *unit, const char **names,
-                 KestType **bindings, uint32_t count);
+                 KestType **bindings, uint32_t count, uint32_t asker);
 
 KEST_MUST_READ KestType *kest_resolve_type_ref(KestProgram *program,
                                                const KestTypeRef *ref);

@@ -72,8 +72,10 @@ int kest_write_whole(char *buffer, uint64_t bits, bool is_signed) {
 
 static void *grow_from(KestArena *arena, void *items, uint32_t count,
                        uint32_t *capacity, size_t size, uint32_t floor) {
-    uint32_t grown = *capacity == 0 ? (floor == 0 ? 1 : floor) : *capacity * 2;
-    void *moved = kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
+    uint32_t grown = kest_more(*capacity, floor == 0 ? 1 : floor, UINT32_MAX);
+    void *moved = grown == 0
+                      ? NULL
+                      : kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
     if (moved == NULL) {
         return NULL;
     }
@@ -1662,10 +1664,9 @@ bool kest_chunk_names(KestModule *module, KestChunk *chunk, const char *name,
         return false;
     }
     if (chunk->named_count == chunk->named_capacity) {
-        uint16_t grown = chunk->named_capacity == 0
-                             ? 8
-                             : (uint16_t)(chunk->named_capacity * 2);
-        if (grown <= chunk->named_capacity) {
+        uint16_t grown =
+            (uint16_t)kest_more(chunk->named_capacity, 8, UINT16_MAX);
+        if (grown == 0) {
             return false;
         }
         KestNamed *moved = KEST_ARENA_ARRAY(module->arena, KestNamed, grown);
@@ -2240,7 +2241,15 @@ typedef struct {
 
 // What the walk over the calls writes down, each a place for every function.
 // `state` says of one whether nothing has been asked of it, whether the walk is
-// inside it, or whether its answer is known: nought, one and two.
+// inside it, whether its answer is known or whether it is known to have none:
+// nought to three. One that has none is not walked again, or a long ring of
+// calls would be gone round once for each function on it.
+//
+// A call through a value may enter every function that ever becomes one, so the
+// lists of what is walked have one place more than there are functions: all of
+// those together, at `module->count`, which every such call goes to and which
+// goes to each of them. Asked at each call, the functions of a program would be
+// gone over once for each that calls through a value.
 typedef struct {
     const KestModule *module;
     uint8_t *state;
@@ -2251,6 +2260,12 @@ typedef struct {
     uint32_t *host_from;
     KestNoLeast *reasons;
     KestReason *why;
+    // What a call through a value adds, once that is known, and why it is not
+    // where it is not.
+    Sums *through;
+    KestNoLeast *no_value;
+    // Whether any function ever becomes a value.
+    bool valued;
     // The functions the walk is inside, outermost first, and how far it has
     // read each. A list of its own rather than a call for each: how deep the
     // calls of a program go is the program's to choose, and the stack of the
@@ -2261,9 +2276,7 @@ typedef struct {
 typedef struct Within {
     uint32_t which;
     uint32_t at;
-    // How many of the functions that ever become a value have been looked at,
-    // for a call through one, and how many of the bodies carried here.
-    uint32_t maybe;
+    // How many of the bodies carried here have been looked at.
     uint32_t carried;
 } Within;
 
@@ -2282,7 +2295,8 @@ static void count_the_call(const Measuring *m, uint32_t callee, Sums *sums,
     // its arguments twice at every step -- which is room a host is told to
     // find and no program reaches.
     uint32_t handed = m->module->functions[callee]->param_slots;
-    uint32_t callee_adds = m->slots[callee] - handed;
+    uint32_t callee_adds =
+        m->slots[callee] == UINT32_MAX ? UINT32_MAX : m->slots[callee] - handed;
     if (callee_adds > sums->widest) {
         sums->widest = callee_adds;
     }
@@ -2292,7 +2306,9 @@ static void count_the_call(const Measuring *m, uint32_t callee, Sums *sums,
     if (m->host_depth[callee] > sums->host_deepest) {
         sums->host_deepest = m->host_depth[callee];
     }
-    uint32_t host_adds = m->host_slots[callee] - handed;
+    uint32_t host_adds = m->host_slots[callee] == UINT32_MAX
+                             ? UINT32_MAX
+                             : m->host_slots[callee] - handed;
     if (!sums->reaches_host || host_adds > sums->host_widest) {
         sums->host_widest = host_adds;
         sums->host_started = m->host_from[callee];
@@ -2303,6 +2319,17 @@ static void count_the_call(const Measuring *m, uint32_t callee, Sums *sums,
 static bool ever_a_value(const KestModule *module, uint32_t which) {
     return module->functions[which] != NULL &&
            module->functions[which]->as_value;
+}
+
+// What a call through a value adds: the worst of every function that ever
+// becomes one, once what each of those needs is known.
+static void measure_values(const Measuring *m) {
+    *m->through = (Sums){0};
+    for (uint32_t i = 0; i < m->module->count; i++) {
+        if (ever_a_value(m->module, i)) {
+            count_the_call(m, i, m->through, true);
+        }
+    }
 }
 
 // What one function needs, once what each it calls needs is known.
@@ -2316,23 +2343,15 @@ static void measure_one(const Measuring *m, uint32_t which) {
     // until a callee turns out to reach one from further in: a host reads the
     // number to size a machine and the name to know what to shorten.
     Sums sums = {0, 0, false, 0, 0, which};
-    // Any call through a value costs the worst of every function that ever
-    // becomes one, so the second in a body adds nothing to the first.
+    // Any call through a value costs the same, so the second in a body adds
+    // nothing to the first.
     Sums through = sums;
     bool valued = false;
+    bool calls_host = false;
     for (uint32_t at = 0; at < chunk->code_count;) {
         uint8_t op = chunk->code[at];
-        for (uint32_t maybe = 0;
-             op == KEST_OP_CALL_VALUE && !valued && maybe < module->count;
-             maybe++) {
-            if (ever_a_value(module, maybe)) {
-                count_the_call(m, maybe, &through, true);
-            }
-        }
         valued = valued || op == KEST_OP_CALL_VALUE;
-        if (op == KEST_OP_CALL_HOST) {
-            through.reaches_host = true;
-        }
+        calls_host = calls_host || op == KEST_OP_CALL_HOST;
         if (op == KEST_OP_CALL) {
             count_the_call(m, read_u16(chunk, at + 1), &sums, true);
         }
@@ -2341,10 +2360,17 @@ static void measure_one(const Measuring *m, uint32_t which) {
     // And the bodies carried here rather than called: the other backend
     // still calls them, above this body's own slots, and neither engine gives
     // one a frame.
-    for (uint16_t i = 0; i < chunk->carried_count; i++) {
+    for (uint32_t i = 0; i < chunk->carried_count; i++) {
         count_the_call(m, chunk->carried[i], &sums, false);
     }
 
+    if (valued) {
+        through = *m->through;
+    }
+    if (!through.reaches_host) {
+        through.host_started = which;
+    }
+    through.reaches_host = through.reaches_host || calls_host;
     if (through.deepest > sums.deepest) {
         sums.deepest = through.deepest;
     }
@@ -2363,12 +2389,13 @@ static void measure_one(const Measuring *m, uint32_t which) {
 
     uint32_t own = chunk->slot_count + chunk->stack_needed;
     m->depth[which] = sums.deepest + 1;
-    m->slots[which] = sums.widest + own;
+    m->slots[which] = kest_needs_both(sums.widest, own);
     // A chunk that reaches no host function is nought rather than its own
     // width: what this measures is where a call into the host happens, and one
     // that never happens is not a place.
     m->host_depth[which] = sums.reaches_host ? sums.host_deepest + 1 : 0;
-    m->host_slots[which] = sums.reaches_host ? sums.host_widest + own : 0;
+    m->host_slots[which] =
+        sums.reaches_host ? kest_needs_both(sums.host_widest, own) : 0;
     m->host_from[which] = sums.host_started;
 }
 
@@ -2378,52 +2405,51 @@ typedef enum {
     CALLS_NO_MORE,
 } Calls;
 
-// The next function this one calls whose answer is not known, in the order it
-// is written. `CALLS_NOBODY` for a call through a value in a program that never
+// The next this one calls whose answer is not known, in the order it is
+// written. `CALLS_NOBODY` for a call through a value in a program that never
 // makes a function one.
 static Calls calls_next(const Measuring *m, Within *in, uint32_t *callee) {
     const KestModule *module = m->module;
+    if (in->which == module->count) {
+        while (in->at < module->count) {
+            uint32_t maybe = in->at++;
+            if (ever_a_value(module, maybe) && m->state[maybe] != 2) {
+                *callee = maybe;
+                return CALLS_ONE;
+            }
+        }
+        return CALLS_NO_MORE;
+    }
     const KestChunk *chunk = module->functions[in->which];
     while (in->at < chunk->code_count) {
         uint8_t op = chunk->code[in->at];
-        if (op == KEST_OP_CALL_VALUE) {
-            // Which function this enters is not known here, but which
-            // functions it could enter is: a function becomes a value in one
-            // place, and every one that ever does is written down. So the
-            // call costs the worst of those, the same way an ordinary call
-            // costs the one it names -- and a program that turns none of its
-            // functions into a value has no candidates at all, which leaves a
-            // host that handed one in and no answer to give. A host that
-            // hands in something wider than these meets the machine asking
-            // for room at the call and being told no, which is what every
-            // other under-asking meets.
-            bool any = in->maybe > 0;
-            while (in->maybe < module->count) {
-                uint32_t maybe = in->maybe++;
-                if (!ever_a_value(module, maybe)) {
-                    continue;
-                }
-                any = true;
-                if (m->state[maybe] != 2) {
-                    *callee = maybe;
-                    return CALLS_ONE;
-                }
-            }
-            if (!any) {
-                return CALLS_NOBODY;
-            }
+        // Which function a call through a value enters is not known here, but
+        // which functions it could enter is: a function becomes a value in one
+        // place, and every one that ever does is written down. So the call
+        // costs the worst of those, the same way an ordinary call costs the
+        // one it names -- and a program that turns none of its functions into
+        // a value has no candidates at all, which leaves a host that handed
+        // one in and no answer to give. A host that hands in something wider
+        // than these meets the machine asking for room at the call and being
+        // told no, which is what every other under-asking meets.
+        if (op == KEST_OP_CALL_VALUE && !m->valued) {
+            return CALLS_NOBODY;
         }
-        uint32_t called = op == KEST_OP_CALL ? read_u16(chunk, in->at + 1) : 0;
+        uint32_t called =
+            op == KEST_OP_CALL ? read_u16(chunk, in->at + 1) : module->count;
+        if (op == KEST_OP_CALL && called >= module->count) {
+            return CALLS_NOBODY;
+        }
         in->at += kest_op_wide(op);
-        if (op == KEST_OP_CALL &&
-            (called >= module->count || m->state[called] != 2)) {
+        if ((op == KEST_OP_CALL || op == KEST_OP_CALL_VALUE) &&
+            m->state[called] != 2) {
             *callee = called;
             return CALLS_ONE;
         }
     }
     while (in->carried < chunk->carried_count) {
         uint32_t called = chunk->carried[in->carried++];
-        if (called >= module->count || m->state[called] != 2) {
+        if (m->state[called] != 2) {
             *callee = called;
             return CALLS_ONE;
         }
@@ -2431,13 +2457,21 @@ static Calls calls_next(const Measuring *m, Within *in, uint32_t *callee) {
     return CALLS_NO_MORE;
 }
 
+// Where why this one has no answer is written, or NULL where nobody asked.
+static KestNoLeast *why_none(const Measuring *m, uint32_t which) {
+    if (m->reasons == NULL) {
+        return NULL;
+    }
+    return which == m->module->count ? m->no_value : &m->reasons[which];
+}
+
 // The deepest run of frames a call can make, and the slots those frames take
 // together, written into `depth` and `slots` at this function's own place. A
 // program that can reach itself has no answer and neither has one that calls
 // through a value, because what a value points at is not known until it runs.
 static bool measure_chunk(const Measuring *m, uint32_t which) {
-    if (m->state[which] == 2) {
-        return true;
+    if (m->state[which] >= 2) {
+        return m->state[which] == 2;
     }
     const KestModule *module = m->module;
     uint32_t inside = 0;
@@ -2448,13 +2482,16 @@ static bool measure_chunk(const Measuring *m, uint32_t which) {
         uint32_t callee = in->which;
         Calls calls = calls_next(m, in, &callee);
         if (calls == CALLS_NO_MORE) {
-            measure_one(m, in->which);
+            if (in->which == module->count) {
+                measure_values(m);
+            } else {
+                measure_one(m, in->which);
+            }
             m->state[in->which] = 2;
             inside--;
             continue;
         }
-        if (calls == CALLS_ONE && callee < module->count &&
-            m->state[callee] == 0) {
+        if (calls == CALLS_ONE && m->state[callee] == 0) {
             m->state[callee] = 1;
             m->within[inside++] = (Within){.which = callee};
             continue;
@@ -2462,12 +2499,16 @@ static bool measure_chunk(const Measuring *m, uint32_t which) {
 
         // There is no answer: the one that is called is one the walk is
         // inside, which is where the run of calls closes and so the one to
-        // name, or nobody knows which it is.
-        if (calls == CALLS_NOBODY) {
-            m->state[callee] = 0;
-            inside--;
-        }
-        if (callee < module->count) {
+        // name, or nobody knows which it is. Or it is one known to have none,
+        // whose reason was written down then.
+        if (calls == CALLS_NOBODY || m->state[callee] == 1) {
+            // Where it closes through a value, the function that was entered
+            // as one.
+            for (uint32_t i = 0; callee == module->count && i < inside; i++) {
+                if (m->within[i].which == module->count) {
+                    callee = m->within[i + 1].which;
+                }
+            }
             m->why->reach =
                 calls == CALLS_NOBODY ? KEST_REACH_VALUE : KEST_REACH_ITSELF;
             m->why->where = module->functions[callee]->name;
@@ -2482,78 +2523,127 @@ static bool measure_chunk(const Measuring *m, uint32_t which) {
         // has no bottom. And where it came from, which is what a reader opens:
         // a function three calls above a `call.value` is told it calls through
         // a value, and the one that does is the one to look at.
+        const KestNoLeast *because = why_none(m, callee);
         while (inside > 0) {
             uint32_t caller = m->within[--inside].which;
-            m->state[caller] = 0;
-            if (m->reasons != NULL && callee < module->count) {
-                m->reasons[caller].reach = m->reasons[callee].reach;
-                m->reasons[caller].from = m->reasons[callee].from;
+            m->state[caller] = 3;
+            KestNoLeast *said = why_none(m, caller);
+            if (said != NULL && said != because) {
+                said->reach = because->reach;
+                said->from = because->from;
             }
-            callee = caller;
         }
         return false;
     }
     return true;
 }
 
-// Which functions lie on a run of calls that comes back round. A back edge is
-// a call to a function the walk is already inside, and everything from that
-// one up to where the walk is now goes round with it. A call through a value
-// is an edge to every function this program ever names as one, the same set
-// its cost is measured against, so a loop that closes through a function value
-// is one of these too.
+// Which functions lie on a run of calls that comes back round, and which reach
+// a host function, both from one walk that reads each body once.
 //
-// `chain` is what the walk is inside, outermost first, `where` the place of
-// each in it, and `within` how far each has been read: lists rather than a call
-// for each, as above.
-static void cycle_walk(const KestModule *module, uint32_t from, uint8_t *state,
-                       uint8_t *on_cycle, uint32_t *chain, uint32_t *where,
-                       Within *within) {
-    uint32_t inside = 0;
-    chain[inside++] = from;
-    where[from] = 0;
-    within[0] = (Within){.which = from};
-    state[from] = 1;
-    while (inside > 0) {
-        Within *in = &within[inside - 1];
-        const KestChunk *chunk = module->functions[in->which];
-        uint32_t callee = module->count;
-        while (chunk != NULL && callee == module->count &&
-               in->at < chunk->code_count) {
-            uint8_t op = chunk->code[in->at];
-            // Every call through a value goes to the same functions, so the
-            // second in a body says what the first did.
-            while (op == KEST_OP_CALL_VALUE && in->maybe < module->count) {
-                uint32_t maybe = in->maybe++;
-                if (ever_a_value(module, maybe) && state[maybe] != 2) {
-                    callee = maybe;
-                    break;
-                }
-            }
-            if (callee != module->count) {
-                break;
-            }
-            if (op == KEST_OP_CALL) {
-                uint32_t called = read_u16(chunk, in->at + 1);
-                if (called < module->count &&
-                    module->functions[called] != NULL && state[called] != 2) {
-                    callee = called;
-                }
-            }
-            in->at += kest_op_wide(op);
+// Functions that can all reach each other are one turn: whichever of them the
+// walk met first stays open until everything it calls has been read, and then
+// it and all that are still open after it are the turn, and closed together.
+// Whatever a turn calls outside itself was closed before it, so what a turn
+// reaches is known when it closes. A call through a value goes to every
+// function this program ever names as one, by way of the one place more that
+// `Measuring` has, so a turn that closes through a value is one of these too.
+typedef struct {
+    const KestModule *module;
+    // The order each was met in, from one, and nought for one the walk never
+    // got to.
+    uint32_t *met;
+    // The first met of those still open that each leads back to, and nought
+    // once it is closed.
+    uint32_t *back_to;
+    uint8_t *round;
+    uint8_t *to_host;
+    uint32_t *open;
+    uint32_t open_count;
+    uint32_t count;
+    Within *within;
+} Turning;
+
+// The next this one calls, or one past the last there is. That it calls the
+// host is written down on the way.
+static uint32_t turns_next(Turning *t, Within *in) {
+    const KestModule *module = t->module;
+    while (in->which == module->count && in->at < module->count) {
+        uint32_t maybe = in->at++;
+        if (ever_a_value(module, maybe)) {
+            return maybe;
         }
-        if (callee == module->count) {
-            state[in->which] = 2;
-            inside--;
-        } else if (state[callee] == 1) {
-            for (uint32_t back = where[callee]; back < inside; back++) {
-                on_cycle[chain[back]] = 1;
+    }
+    const KestChunk *chunk =
+        in->which == module->count ? NULL : module->functions[in->which];
+    while (chunk != NULL && in->at < chunk->code_count) {
+        uint8_t op = chunk->code[in->at];
+        uint32_t called = op == KEST_OP_CALL ? read_u16(chunk, in->at + 1) : 0;
+        in->at += kest_op_wide(op);
+        if (op == KEST_OP_CALL_HOST) {
+            t->to_host[in->which] = 1;
+        } else if (op == KEST_OP_CALL_VALUE) {
+            return module->count;
+        } else if (op == KEST_OP_CALL && called < module->count) {
+            return called;
+        }
+    }
+    return module->count + 1;
+}
+
+static void turn_enter(Turning *t, uint32_t which, uint32_t inside) {
+    t->met[which] = ++t->count;
+    t->back_to[which] = t->count;
+    t->open[t->open_count++] = which;
+    t->within[inside] = (Within){.which = which};
+}
+
+// Closes `which` and all that are open after it, which are one turn.
+static void turn_close(Turning *t, uint32_t which) {
+    uint32_t first = t->open_count;
+    uint8_t reaches = 0;
+    do {
+        first--;
+        reaches = reaches | t->to_host[t->open[first]];
+    } while (t->open[first] != which);
+    for (uint32_t i = first; i < t->open_count; i++) {
+        uint32_t one = t->open[i];
+        t->back_to[one] = 0;
+        t->to_host[one] = reaches;
+        t->round[one] = t->round[one] || t->open_count - first > 1;
+    }
+    t->open_count = first;
+}
+
+static void turn_walk(Turning *t, uint32_t from) {
+    uint32_t inside = 0;
+    turn_enter(t, from, inside++);
+    while (inside > 0) {
+        Within *in = &t->within[inside - 1];
+        uint32_t which = in->which;
+        uint32_t callee = turns_next(t, in);
+        if (callee <= t->module->count && t->met[callee] == 0) {
+            turn_enter(t, callee, inside++);
+            continue;
+        }
+        if (callee > t->module->count) {
+            if (t->back_to[which] == t->met[which]) {
+                turn_close(t, which);
             }
-        } else {
-            state[callee] = 1;
-            where[callee] = inside;
-            chain[inside] = callee;
-            within[inside++] = (Within){.which = callee};
+            if (--inside == 0) {
+                return;
+            }
+            callee = which;
+            which = t->within[inside - 1].which;
+        } else if (callee == which) {
+            t->round[which] = 1;
+        }
+        // What was called is closed, and what it reaches is known, or open,
+        // and then the two are one turn.
+        if (t->back_to[callee] == 0) {
+            t->to_host[which] = t->to_host[which] | t->to_host[callee];
+        } else if (t->back_to[callee] < t->back_to[which]) {
+            t->back_to[which] = t->back_to[callee];
         }
     }
 }
@@ -2571,7 +2661,31 @@ typedef struct {
     // of that type has been followed under: the second such call enters what
     // the first did.
     uint8_t *followed;
+    // The functions that ever become a value, in lists by what they are called
+    // as but for their promises: one more than the first of each list, and one
+    // more than the next after each function, nought at an end.
+    uint32_t *first_value;
+    uint32_t *next_value;
 } Reaching;
+
+// Which list a function called as `called` is in, whatever it promises.
+static uint32_t values_list(const Reaching *r, uint32_t called) {
+    return (called & ~(uint32_t)KEST_KEEPS_ALL) * 2654435761u %
+           r->module->count;
+}
+
+static void list_values(Reaching *r) {
+    const KestModule *module = r->module;
+    memset(r->first_value, 0, sizeof *r->first_value * module->count);
+    // From the last to the first, so that each list is in their order.
+    for (uint32_t i = module->count; i-- > 0;) {
+        if (ever_a_value(module, i)) {
+            uint32_t list = values_list(r, module->functions[i]->called);
+            r->next_value[i] = r->first_value[list];
+            r->first_value[list] = i + 1;
+        }
+    }
+}
 
 static void reach_one(Reaching *r, uint32_t which, uint32_t from) {
     if (which >= r->module->count || r->module->functions[which] == NULL ||
@@ -2594,13 +2708,11 @@ static void reach_values(Reaching *r, uint32_t caller, uint32_t type) {
     }
     r->followed[type] = (uint8_t)(r->followed[type] | 1u << kept);
     uint32_t owed = module->called_as[type] | kept;
-    for (uint32_t i = 0; i < module->count; i++) {
-        if (!ever_a_value(module, i)) {
-            continue;
-        }
-        uint32_t has = module->functions[i]->called;
+    for (uint32_t i = r->first_value[values_list(r, owed)]; i != 0;
+         i = r->next_value[i - 1]) {
+        uint32_t has = module->functions[i - 1]->called;
         if ((((has ^ owed) & ~KEST_KEEPS_ALL) | (owed & ~has)) == 0) {
-            reach_one(r, i, caller + 1);
+            reach_one(r, i - 1, caller + 1);
         }
     }
 }
@@ -2734,15 +2846,18 @@ bool kest_module_reaches(const KestModule *module, KestArena *arena,
         .queue = KEST_ARENA_ARRAY(scratch, uint32_t, module->count),
         .followed =
             KEST_ARENA_ARRAY(scratch, uint8_t, module->layout_count + 1),
+        .first_value = KEST_ARENA_ARRAY(scratch, uint32_t, module->count),
+        .next_value = KEST_ARENA_ARRAY(scratch, uint32_t, module->count),
     };
     if (r.seen == NULL || r.from == NULL || r.queue == NULL ||
-        r.followed == NULL) {
+        r.followed == NULL || r.first_value == NULL || r.next_value == NULL) {
         kest_arena_free(scratch);
         return false;
     }
     memset(found, 0, sizeof *found * module->extern_count);
     memset(r.seen, 0, module->count);
     memset(r.followed, 0, module->layout_count);
+    list_values(&r);
     if (only >= 0) {
         reach_one(&r, (uint32_t)only, 0);
     }
@@ -2800,16 +2915,21 @@ bool kest_module_reaches(const KestModule *module, KestArena *arena,
     return true;
 }
 
-// Whether this body reaches a host function without going through a call:
-// the first step of the closure below.
-static bool calls_a_host(const KestChunk *chunk) {
-    for (uint32_t at = 0; chunk != NULL && at < chunk->code_count;) {
-        if (chunk->code[at] == KEST_OP_CALL_HOST) {
-            return true;
-        }
-        at += kest_op_wide(chunk->code[at]);
+uint64_t kest_turns_slots(const KestTurns *turns, uint32_t frames) {
+    uint64_t a_frame_each = (uint64_t)turns->widest * frames;
+    // And the same chain read the other way round: the frames that go round
+    // cost the widest body that does, and the ones that do not can each stand
+    // in the chain once, because twice would be a run of calls coming back
+    // round through them. Neither is the other's: a program whose loop is its
+    // widest body is smaller by the first, and one whose loop is narrow and
+    // whose bodies are many is smaller by the second. Both are true, so the
+    // smaller is.
+    uint64_t a_turn_each =
+        (uint64_t)turns->off_the_turns + (uint64_t)turns->in_a_turn * frames;
+    if (turns->in_a_turn > 0 && a_turn_each < a_frame_each) {
+        a_frame_each = a_turn_each;
     }
-    return false;
+    return a_frame_each + turns->carried_in;
 }
 
 bool kest_module_cycles(const KestModule *module, KestArena *arena,
@@ -2820,99 +2940,56 @@ bool kest_module_cycles(const KestModule *module, KestArena *arena,
         return true;
     }
     KestMark before = kest_arena_mark(arena);
-    uint8_t *state = KEST_ARENA_ARRAY(arena, uint8_t, module->count);
-    uint8_t *on_cycle = KEST_ARENA_ARRAY(arena, uint8_t, module->count);
-    uint32_t *chain = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
-    uint32_t *where = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
-    Within *within = KEST_ARENA_ARRAY(arena, Within, module->count);
-    if (state == NULL || on_cycle == NULL || chain == NULL || where == NULL ||
-        within == NULL) {
+    size_t places = (size_t)module->count + 1;
+    Turning t = {
+        .module = module,
+        .met = KEST_ARENA_ARRAY(arena, uint32_t, places),
+        .back_to = KEST_ARENA_ARRAY(arena, uint32_t, places),
+        .round = KEST_ARENA_ARRAY(arena, uint8_t, places),
+        .to_host = KEST_ARENA_ARRAY(arena, uint8_t, places),
+        .open = KEST_ARENA_ARRAY(arena, uint32_t, places),
+        .within = KEST_ARENA_ARRAY(arena, Within, places),
+    };
+    if (t.met == NULL || t.back_to == NULL || t.round == NULL ||
+        t.to_host == NULL || t.open == NULL || t.within == NULL) {
         kest_arena_rewind(arena, before);
         return false;
     }
-    for (uint32_t i = 0; i < module->count; i++) {
-        state[i] = 0;
-        on_cycle[i] = 0;
-    }
+    memset(t.met, 0, sizeof *t.met * places);
+    memset(t.round, 0, places);
+    memset(t.to_host, 0, places);
     if (only >= 0) {
-        cycle_walk(module, (uint32_t)only, state, on_cycle, chain, where,
-                   within);
-    } else {
-        for (uint32_t i = 0; i < module->count; i++) {
-            if (state[i] == 0) {
-                cycle_walk(module, i, state, on_cycle, chain, where, within);
-            }
-        }
+        turn_walk(&t, (uint32_t)only);
     }
-    // And which of them reach a host function, when that is what was asked.
-    // A body that never reaches one cannot be on a chain of frames that ends
-    // at a host call, above it or below it, so it is not part of where the
-    // machine can be when one happens. Walked to a standstill rather than in
-    // order, because the graph has loops in it by the time this is asked and
-    // an order is what a loop has not got.
-    uint8_t *to_a_host = on_cycle;
-    if (to_host) {
-        to_a_host = KEST_ARENA_ARRAY(arena, uint8_t, module->count);
-        if (to_a_host == NULL) {
-            kest_arena_rewind(arena, before);
-            return false;
-        }
-        for (uint32_t i = 0; i < module->count; i++) {
-            to_a_host[i] =
-                (uint8_t)(state[i] != 0 && calls_a_host(module->functions[i]));
-        }
-        for (bool moved = true; moved;) {
-            moved = false;
-            for (uint32_t i = 0; i < module->count; i++) {
-                const KestChunk *one = module->functions[i];
-                if (state[i] == 0 || to_a_host[i] || one == NULL) {
-                    continue;
-                }
-                for (uint32_t at = 0; at < one->code_count;
-                     at += kest_op_wide(one->code[at])) {
-                    uint8_t op = one->code[at];
-                    uint32_t first = module->count;
-                    uint32_t last = module->count;
-                    if (op == KEST_OP_CALL) {
-                        first = read_u16(one, at + 1);
-                        last = first + 1;
-                    } else if (op == KEST_OP_CALL_VALUE) {
-                        first = 0;
-                        last = module->count;
-                    }
-                    for (uint32_t callee = first;
-                         callee < last && !to_a_host[i]; callee++) {
-                        if (callee >= module->count ||
-                            module->functions[callee] == NULL ||
-                            (op == KEST_OP_CALL_VALUE &&
-                             !module->functions[callee]->as_value)) {
-                            continue;
-                        }
-                        if (to_a_host[callee]) {
-                            to_a_host[i] = 1;
-                            moved = true;
-                        }
-                    }
-                }
-            }
+    for (uint32_t i = 0; only < 0 && i < module->count; i++) {
+        if (t.met[i] == 0) {
+            turn_walk(&t, i);
         }
     }
     // Only what the walk got to. A function nothing here reaches cannot stand
     // in a chain of frames under the one asked about, so it is not part of
-    // what that one can want.
+    // what that one can want. And only what reaches a host function, when that
+    // is what was asked: a body that never does cannot be on a chain of frames
+    // that ends at a host call, above it or below it, so it is not part of
+    // where the machine can be when one happens.
     for (uint32_t i = 0; i < module->count; i++) {
         const KestChunk *one = module->functions[i];
         uint32_t own =
             one == NULL ? 0 : (uint32_t)one->slot_count + one->stack_needed;
-        if (state[i] == 0 || (to_host && !to_a_host[i])) {
+        if (t.met[i] == 0 || (to_host && !t.to_host[i])) {
             continue;
         }
         turns->bodies++;
+        // Not where a call of the host is what the chain ends at, which one
+        // that is carried does not make.
+        if (!to_host && one != NULL && one->past_its_own > turns->carried_in) {
+            turns->carried_in = one->past_its_own;
+        }
         if (own > turns->widest) {
             turns->widest = own;
         }
-        if (!on_cycle[i]) {
-            turns->off_the_turns += own;
+        if (!t.round[i]) {
+            turns->off_the_turns = kest_needs_both(turns->off_the_turns, own);
         } else if (own > turns->in_a_turn) {
             turns->in_a_turn = own;
         }
@@ -3639,13 +3716,14 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
         *call_depth = 0;
         return true;
     }
-    uint8_t *state = kest_arena_alloc(arena, module->count, 1);
+    size_t places = (size_t)module->count + 1;
+    uint8_t *state = kest_arena_alloc(arena, places, 1);
     uint32_t *depth = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *slots = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *host_depth = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *host_slots = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *host_from = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
-    Within *within = KEST_ARENA_ARRAY(arena, Within, module->count);
+    Within *within = KEST_ARENA_ARRAY(arena, Within, places);
     if (state == NULL || depth == NULL || slots == NULL || host_depth == NULL ||
         host_slots == NULL || host_from == NULL || within == NULL) {
         // Not that there is no answer: a host that frees something and asks
@@ -3654,7 +3732,13 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
         why->reach = KEST_REACH_NO_ROOM;
         return false;
     }
-    memset(state, 0, module->count);
+    memset(state, 0, places);
+    bool valued = false;
+    for (uint32_t i = 0; i < module->count && !valued; i++) {
+        valued = ever_a_value(module, i);
+    }
+    Sums through = {0};
+    KestNoLeast no_value = {0};
     const Measuring measuring = {
         .module = module,
         .state = state,
@@ -3665,6 +3749,9 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
         .host_from = host_from,
         .reasons = reasons,
         .why = why,
+        .through = &through,
+        .no_value = &no_value,
+        .valued = valued,
         .within = within,
     };
 

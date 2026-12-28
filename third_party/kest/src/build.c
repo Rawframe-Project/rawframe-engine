@@ -516,7 +516,7 @@ KestBuild *kest_build_from(const KestFile *files, uint32_t count,
 // is finished: machines start on any thread, and what the first of them worked
 // out in the build was two threads writing it where two were first at once. A
 // build made a stage at a time, as the command line makes one, has it the first
-// time it is asked. What it takes is scratch, seven arrays, 37 bytes a
+// time it is asked. What it takes is scratch, seven arrays, 33 bytes a
 // function, which goes back.
 //
 // Where there is no room for it the build says that it ran out and nothing
@@ -1022,14 +1022,9 @@ bool kest_needs_of(KestBuild *build, const char *name, KestLimits *least,
 // What the three bound doors have in common: two readings of a chain of frames,
 // the smaller of them, and never more than the usual number.
 static uint32_t a_chain_of(const KestTurns *turns, uint32_t allowed) {
-    uint64_t a_frame_each = (uint64_t)turns->widest * allowed;
-    uint64_t a_turn_each =
-        (uint64_t)turns->off_the_turns + (uint64_t)turns->in_a_turn * allowed;
-    if (turns->in_a_turn > 0 && a_turn_each < a_frame_each) {
-        a_frame_each = a_turn_each;
-    }
-    return a_frame_each < (uint64_t)KEST_STACK_SLOTS ? (uint32_t)a_frame_each
-                                                     : KEST_STACK_SLOTS;
+    uint64_t slots = kest_turns_slots(turns, allowed);
+    return slots < (uint64_t)KEST_STACK_SLOTS ? (uint32_t)slots
+                                              : KEST_STACK_SLOTS;
 }
 
 bool kest_bound(KestBuild *build, uint32_t frames, KestLimits *most,

@@ -139,8 +139,10 @@ static uint16_t kest_ir_effects(KestIrKind kind) {
 
 static void *grow(KestArena *arena, void *items, uint32_t count,
                   uint32_t *capacity, size_t size, uint32_t floor) {
-    uint32_t grown = *capacity == 0 ? floor : *capacity * 2;
-    void *moved = kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
+    uint32_t grown = kest_more(*capacity, floor, UINT32_MAX);
+    void *moved = grown == 0
+                      ? NULL
+                      : kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
     if (moved == NULL) {
         return NULL;
     }

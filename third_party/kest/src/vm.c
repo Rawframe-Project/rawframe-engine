@@ -3093,7 +3093,7 @@ static const KestCarriedRange *carried_at(const Vm *vm, const Frame *frame,
         chunk == NULL) {
         return NULL;
     }
-    for (uint16_t i = 0; i < chunk->stopping_count; i++) {
+    for (uint32_t i = 0; i < chunk->stopping_count; i++) {
         const KestCarriedRange *range = &chunk->stopping[i];
         if (offset >= range->from && offset < range->to &&
             range->callee < vm->module->count &&
@@ -3273,7 +3273,8 @@ static void what_it_needed(Vm *vm, const KestRuntime *rt, int32_t called) {
                             (uint64_t)turns.in_a_turn * rt->ledger.most <
                         (uint64_t)turns.widest * rt->ledger.most;
     uint32_t a_frame = by_turns ? turns.in_a_turn : turns.widest;
-    uint32_t besides = by_turns ? turns.off_the_turns : 0;
+    uint32_t besides =
+        kest_needs_both(by_turns ? turns.off_the_turns : 0, turns.carried_in);
     if (!bounded || turns.widest == 0) {
         kest_diags_suggest(vm->diags, "there is no number to ask for: `%s` %s",
                            why.where == NULL ? "something here" : why.where,
@@ -8453,7 +8454,7 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
 
     uint32_t wants_slots = STACK_SLOTS;
 #if KEST_CHECKED
-    rt->had_least = rt->host_measured && reached + rt->host_slots > 0;
+    rt->had_least = rt->host_measured && (reached > 0 || rt->host_slots > 0);
     // Room for the counts, taken only where somebody has asked to read them:
     // no room, no counting, and a machine nobody asked stays the size it was.
     // Nothing is said about a machine that could not have it -- what fails is
@@ -8466,8 +8467,8 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
                                                  ((size_t)KEST_OP_RETURN + 1));
     }
 #endif
-    if (rt->host_measured && reached + rt->host_slots > 0) {
-        wants_slots = reached + rt->host_slots;
+    if (rt->host_measured && (reached > 0 || rt->host_slots > 0)) {
+        wants_slots = kest_needs_both(reached, rt->host_slots);
     } else if (walked->turns.widest > 0) {
         // A program with no least still has a ceiling on frames, and a frame
         // is at most the widest body this program has. So the slots are that
@@ -8477,35 +8478,27 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
         // slots for. The usual number when even this is more, because that is
         // what it was before and no worse. The frames are settled first,
         // because the slots are worked out from them.
-        uint64_t a_frame_each =
-            (uint64_t)walked->turns.widest * rt->ledger.most;
-        // And the same chain read the other way round: the frames that go
-        // round cost the widest body that does, and the ones that do not can
-        // each stand in the chain once, because twice would be a run of calls
-        // coming back round through them. So the whole of those, once, plus a
-        // turn's width for every frame. Neither bound is the other's: a
-        // program whose loop is its widest body is smaller by the first, and
-        // one whose loop is narrow and whose bodies are many is smaller by
-        // the second. Both are true, so the smaller is.
-        uint64_t a_turn_each =
-            (uint64_t)walked->turns.off_the_turns +
-            (uint64_t)walked->turns.in_a_turn * rt->ledger.most;
-        if (walked->turns.in_a_turn > 0 && a_turn_each < a_frame_each) {
-            a_frame_each = a_turn_each;
-        }
-        wants_slots = a_frame_each < (uint64_t)STACK_SLOTS
-                          ? (uint32_t)a_frame_each
-                          : STACK_SLOTS;
+        uint64_t slots = kest_turns_slots(&walked->turns, rt->ledger.most);
+        wants_slots =
+            slots < (uint64_t)STACK_SLOTS ? (uint32_t)slots : STACK_SLOTS;
     }
     rt->stack_slots = limits == NULL || limits->stack_slots == 0
                           ? wants_slots
                           : limits->stack_slots;
-    rt->stack = KEST_ARENA_ARRAY(own, KestValue, rt->stack_slots);
+    // The top of either is not a number a machine is made by: it stands for a
+    // need that is more than fits, and one frame more than it is none at all
+    // where a size has 32 bits. Neither is asked for, and what is said below is
+    // what is said of any other that could not be had.
+    if (rt->stack_slots < UINT32_MAX) {
+        rt->stack = KEST_ARENA_ARRAY(own, KestValue, rt->stack_slots);
+    }
     // One frame more than calls may nest: a body compiled to C that the
     // machine carries, and that can stop the program, stands in a frame of its
     // own on top so that a stop says the call, and the machine gives it none,
     // so it is not counted. It calls nothing, so it is only ever one.
-    rt->frames = KEST_ARENA_ARRAY(own, Frame, (size_t)rt->ledger.most + 1u);
+    if (rt->ledger.most < UINT32_MAX) {
+        rt->frames = KEST_ARENA_ARRAY(own, Frame, (size_t)rt->ledger.most + 1u);
+    }
     rt->doors = KEST_ARENA_ARRAY(own, Door, module->extern_count + 1);
     rt->said_extern = KEST_ARENA_ARRAY(own, uint8_t, module->extern_count + 1);
     rt->said_copy = KEST_ARENA_ARRAY(own, uint8_t, module->count + 1);

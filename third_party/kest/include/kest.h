@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 26
+#define KEST_VERSION_MINOR 27
 // x-release-please-end
 // x-release-please-start-patch
 #define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.26.0"
+#define KEST_VERSION_STRING "0.27.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -476,6 +476,10 @@ typedef struct {
 // It answers for one call in. A host whose bound function calls back in adds
 // room for what that starts, because how many times it will is the host's to
 // know and not the program's.
+//
+// `UINT32_MAX` slots is a need that is more than fits, here and in the doors
+// below that give one: `kest_start` refuses it, as it does a `call_depth` of as
+// many. A host that adds two needs looks for it first.
 //
 // The heap it answers is nought, and so do the two below: what a program
 // allocates is what it is given to work on, and a loop over four events and a

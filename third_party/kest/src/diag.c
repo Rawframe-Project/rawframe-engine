@@ -58,6 +58,20 @@ uint64_t kest_mark_number(uint64_t mark, uint64_t value, unsigned bytes) {
     return mark;
 }
 
+// How long a block of a text is that the characters before it are kept for.
+#define BLOCK 512u
+
+// How many characters start in the text from `from` up to `to`. Continuation
+// bytes belong to the character their lead byte started, so skipping them
+// counts glyphs rather than bytes.
+static uint32_t characters_in(const char *text, size_t from, size_t to) {
+    uint32_t characters = 0;
+    for (size_t i = from; i < to; i++) {
+        characters += (text[i] & 0xc0) != 0x80;
+    }
+    return characters;
+}
+
 bool kest_source_init(KestSource *source, KestArena *arena, const char *path,
                       const char *text, size_t length) {
     source->path = path;
@@ -100,6 +114,18 @@ bool kest_source_init(KestSource *source, KestArena *arena, const char *path,
         if (ends_a_line(text, length, i) && line < lines) {
             source->line_offsets[line++] = (uint32_t)i + 1;
         }
+    }
+
+    size_t blocks = length / BLOCK;
+    source->characters = KEST_ARENA_ARRAY(arena, uint32_t, blocks + 1);
+    if (source->characters == NULL) {
+        return false;
+    }
+    source->characters[0] = 0;
+    for (size_t b = 0; b < blocks; b++) {
+        source->characters[b + 1] =
+            source->characters[b] +
+            characters_in(text, b * BLOCK, (b + 1) * BLOCK);
     }
     return true;
 }
@@ -188,14 +214,17 @@ void kest_source_locate(const KestSource *source, uint32_t offset,
         }
     }
 
-    // Continuation bytes belong to the character their lead byte started, so
-    // skipping them counts glyphs rather than bytes.
-    uint32_t characters = 0;
-    for (uint32_t i = source->line_offsets[low]; i < offset; i++) {
-        if ((source->text[i] & 0xc0) != 0x80) {
-            characters++;
-        }
-    }
+    // The blocks that are whole between the start of the line and the place are
+    // not read again.
+    uint32_t start = source->line_offsets[low];
+    uint32_t first = start / BLOCK + 1;
+    uint32_t last = offset / BLOCK;
+    uint32_t characters =
+        last <= first
+            ? characters_in(source->text, start, offset)
+            : characters_in(source->text, start, (size_t)first * BLOCK) +
+                  (source->characters[last] - source->characters[first]) +
+                  characters_in(source->text, (size_t)last * BLOCK, offset);
 
     *line = low + 1;
     *column = characters + 1;

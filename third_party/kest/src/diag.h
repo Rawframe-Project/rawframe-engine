@@ -84,6 +84,9 @@ struct KestSource {
     uint64_t mark;
     uint32_t *line_offsets;
     uint32_t line_count;
+    // How many characters start before each block of the text, so that a column
+    // far into a long line is found without reading the line up to it.
+    uint32_t *characters;
 };
 
 // A collected run of diagnostics. Compilation never stops at the first error,

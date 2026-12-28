@@ -667,16 +667,20 @@ typedef struct {
     //. The machine never enters them from here, and the other backend
     // does: a machine is sized for both engines, so a walk of what a body
     // needs counts each of these as the call it would have been.
+    // How many slots the C goes past this body's own for them, all of a chain
+    // of them together: a body is carried with what was carried into it. This
+    // one has room for each but for the arguments that are read where they are.
+    uint32_t past_its_own;
     uint16_t *carried;
-    uint16_t carried_count;
-    uint16_t carried_room;
+    uint32_t carried_count;
+    uint32_t carried_room;
     // And where in this body's code each one that can stop the program was
     // written, so that a stop inside it is said the way the call would have
     // said it: from the body it was written in, with the call it stands for
     // as one more place on the way in.
     KestCarriedRange *stopping;
-    uint16_t stopping_count;
-    uint16_t stopping_room;
+    uint32_t stopping_count;
+    uint32_t stopping_room;
     // Where values of an enum are made, in the order the code is.
     KestMadeCase *made;
     uint32_t made_count;
@@ -1010,6 +1014,11 @@ typedef struct {
 // round, and the widths of all the others together, because a body off a cycle
 // that stood in the chain twice would be a cycle through it.
 //
+// `carried_in` is once more whatever the frames: how far past its own slots and
+// stack the widest body goes in the C, by its `past_its_own`. A body that is
+// carried calls nothing but others that are, so only the last frame of a chain
+// goes past what it has.
+//
 // A body may need no slot, so a nought in any of these is a width like another.
 // Whether there was a body to be wide at all is `bodies`.
 typedef struct {
@@ -1017,7 +1026,19 @@ typedef struct {
     uint32_t widest;
     uint32_t in_a_turn;
     uint32_t off_the_turns;
+    uint32_t carried_in;
 } KestTurns;
+
+// The most slots a chain of that many frames holds, by the smaller of the two
+// readings above.
+uint64_t kest_turns_slots(const KestTurns *turns, uint32_t frames);
+
+// Two needs together, or the top where they are more than fits: a sum that went
+// round would be a small number nobody could tell from a right one, and no
+// machine is given as much as the top.
+static inline uint32_t kest_needs_both(uint32_t one, uint32_t other) {
+    return one > UINT32_MAX - other ? UINT32_MAX : one + other;
+}
 
 // One walk of the whole program, kept. A module does not change after it is
 // compiled, so the answer does not either: what it needs, where it calls into

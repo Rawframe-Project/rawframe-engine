@@ -39,6 +39,7 @@ struct KestLower {
     uint32_t *waiting;
     uint32_t *leads_to;
     uint32_t wait_count;
+    uint32_t wait_room;
 
     // The last instruction written and where it starts, so that what comes
     // next can take it into itself.
@@ -830,6 +831,28 @@ static void waits_for(Lower *lower, uint32_t target, KestSpan origin) {
     if (lower->out_of_memory) {
         return;
     }
+    // More of them than the body has operations, where bodies are carried into
+    // it: each answer a carried one gives leads to where it ends.
+    if (lower->wait_count == lower->wait_room) {
+        uint32_t room = kest_more(lower->wait_room, 16, UINT32_MAX);
+        uint32_t *waiting =
+            room == 0 ? NULL : KEST_ARENA_ARRAY(lower->arena, uint32_t, room);
+        uint32_t *leads_to =
+            room == 0 ? NULL : KEST_ARENA_ARRAY(lower->arena, uint32_t, room);
+        if (waiting == NULL || leads_to == NULL) {
+            lower->out_of_memory = true;
+            return;
+        }
+        if (lower->wait_count > 0) {
+            memcpy(waiting, lower->waiting,
+                   sizeof(uint32_t) * lower->wait_count);
+            memcpy(leads_to, lower->leads_to,
+                   sizeof(uint32_t) * lower->wait_count);
+        }
+        lower->waiting = waiting;
+        lower->leads_to = leads_to;
+        lower->wait_room = room;
+    }
     lower->waiting[lower->wait_count] = lower->chunk->code_count - 2;
     lower->leads_to[lower->wait_count] = target;
     lower->wait_count++;
@@ -1573,20 +1596,16 @@ static void keep_stopping(Lower *lower, uint32_t from, uint16_t index,
                           KestSpan call) {
     KestChunk *into = lower->chunk;
     if (into->stopping_count == into->stopping_room) {
-        if (into->stopping_room == UINT16_MAX) {
-            lower->out_of_memory = true;
-            return;
-        }
-        uint32_t wanted =
-            into->stopping_room == 0 ? 4u : into->stopping_room * 2u;
-        uint16_t room = wanted > UINT16_MAX ? UINT16_MAX : (uint16_t)wanted;
+        uint32_t room = kest_more(into->stopping_room, 4, UINT32_MAX);
         KestCarriedRange *grown =
-            KEST_ARENA_ARRAY(lower->module->arena, KestCarriedRange, room);
+            room == 0 ? NULL
+                      : KEST_ARENA_ARRAY(lower->module->arena, KestCarriedRange,
+                                         room);
         if (grown == NULL) {
             lower->out_of_memory = true;
             return;
         }
-        for (uint16_t i = 0; i < into->stopping_count; i++) {
+        for (uint32_t i = 0; i < into->stopping_count; i++) {
             grown[i] = into->stopping[i];
         }
         into->stopping = grown;
@@ -1660,14 +1679,15 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     // said to need still counts the call the other backend makes.
     KestChunk *into = lower->chunk;
     if (into->carried_count == into->carried_room) {
-        uint16_t room = into->carried_room == 0 ? 4 : into->carried_room * 2;
+        uint32_t room = kest_more(into->carried_room, 4, UINT32_MAX);
         uint16_t *grown =
-            KEST_ARENA_ARRAY(lower->module->arena, uint16_t, room);
+            room == 0 ? NULL
+                      : KEST_ARENA_ARRAY(lower->module->arena, uint16_t, room);
         if (grown == NULL) {
             lower->out_of_memory = true;
             return;
         }
-        for (uint16_t i = 0; i < into->carried_count; i++) {
+        for (uint32_t i = 0; i < into->carried_count; i++) {
             grown[i] = into->carried[i];
         }
         into->carried = grown;
@@ -1839,6 +1859,12 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     uint16_t taken = (uint16_t)(callee->slot_count - aliased);
     if (taken > lower->carried_slots) {
         lower->carried_slots = taken;
+    }
+    // The C calls it above this body's operands, where the arguments read in
+    // place are held once more, and it calls there what it carries itself.
+    uint32_t past = kest_needs_both(callee->past_its_own, aliased);
+    if (past > lower->chunk->past_its_own) {
+        lower->chunk->past_its_own = past;
     }
     // Where the body's stack starts is where the arguments were, and the
     // compiler's reckoning of this body already counted them there: what the
@@ -3005,6 +3031,9 @@ static bool remember_takes(Lower *lower, const KestType *signature) {
 static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     lower->body = body;
     lower->chunk = chunk;
+    lower->waiting = NULL;
+    lower->leads_to = NULL;
+    lower->wait_room = 0;
     lower->wait_count = 0;
     lower->earlier = 0;
     lower->last_op = 0;
@@ -3023,10 +3052,7 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     uint32_t count = body->op_count == 0 ? 1 : body->op_count;
     lower->at = KEST_ARENA_ARRAY(arena, uint32_t, count);
     lower->landed_on = KEST_ARENA_ARRAY(arena, bool, count);
-    lower->waiting = KEST_ARENA_ARRAY(arena, uint32_t, count);
-    lower->leads_to = KEST_ARENA_ARRAY(arena, uint32_t, count);
-    if (lower->at == NULL || lower->landed_on == NULL ||
-        lower->waiting == NULL || lower->leads_to == NULL) {
+    if (lower->at == NULL || lower->landed_on == NULL) {
         lower->out_of_memory = true;
         return false;
     }

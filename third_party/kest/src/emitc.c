@@ -303,35 +303,40 @@ static uint8_t *slot_modes(KestArena *scratch, const KestIrBody *body) {
     return modes;
 }
 
-// Whether the slot at `at` of a value of this type holds an `f32`. Not one an
-// enum carries: what those slots hold is what the tag says.
-static bool f32_at(const KestType *type, uint32_t at) {
-    while (type != NULL) {
-        const KestType *inside = NULL;
-        if (type->tag == KEST_T_STRUCT) {
-            for (uint32_t i = 0; inside == NULL && i < type->member_count;
-                 i++) {
-                const KestType *member = type->members[i].type;
-                uint32_t wide = member == NULL ? 1 : member->slots;
-                if (at < wide) {
-                    inside = member;
-                } else {
-                    at -= wide;
-                }
-            }
-        } else if (type->tag == KEST_T_FIXED && type->element != NULL &&
-                   type->element->slots > 0) {
-            inside = type->element;
-            at %= inside->slots;
-        } else if (type->tag == KEST_T_OPTIONAL && type->element != NULL &&
-                   at < type->element->slots) {
-            inside = type->element;
-        } else {
-            return type->tag == KEST_T_FLOAT && kest_is_narrow(type);
-        }
-        type = inside;
+// Marks which of the first `room` slots of a value of this type hold an `f32`,
+// in one walk of the type. Not one an enum carries: what those slots hold is
+// what the tag says.
+static void mark_f32(const KestType *type, bool *narrow, uint32_t room) {
+    if (type == NULL || room == 0) {
+        return;
     }
-    return false;
+    if (type->tag == KEST_T_STRUCT) {
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < type->member_count && at < room; i++) {
+            const KestType *member = type->members[i].type;
+            uint32_t wide = member == NULL ? 1 : member->slots;
+            mark_f32(member, narrow + at, wide < room - at ? wide : room - at);
+            at += wide;
+        }
+    } else if (type->tag == KEST_T_FIXED && type->element != NULL &&
+               type->element->slots > 0) {
+        uint32_t wide = type->element->slots;
+        mark_f32(type->element, narrow, wide < room ? wide : room);
+        for (uint32_t k = wide; k < room; k++) {
+            narrow[k] = narrow[k - wide];
+        }
+    } else if (type->tag == KEST_T_OPTIONAL && type->element != NULL) {
+        uint32_t wide = type->element->slots;
+        mark_f32(type->element, narrow, wide < room ? wide : room);
+    } else {
+        narrow[0] = type->tag == KEST_T_FLOAT && kest_is_narrow(type);
+    }
+}
+
+// How many of `count` slots from `from` on are among the `slots` of a body.
+static uint32_t held_from(uint32_t from, uint32_t count, uint32_t slots) {
+    uint32_t left = from < slots ? slots - from : 0;
+    return count < left ? count : left;
 }
 
 // Which slots hold an `f32` and nothing else for the whole of the body. A slot
@@ -347,7 +352,8 @@ static bool *slot_floats(KestArena *scratch, const KestIrBody *body,
     uint32_t slots = body->slot_count;
     bool *floats = KEST_ARENA_ARRAY(scratch, bool, slots);
     bool *other = KEST_ARENA_ARRAY(scratch, bool, slots);
-    if (floats == NULL || other == NULL) {
+    bool *narrow = KEST_ARENA_ARRAY(scratch, bool, slots);
+    if (floats == NULL || other == NULL || narrow == NULL) {
         return NULL;
     }
     for (uint32_t i = 0; i < slots; i++) {
@@ -356,17 +362,22 @@ static bool *slot_floats(KestArena *scratch, const KestIrBody *body,
     }
     for (uint32_t n = 0; n < body->name_count; n++) {
         const KestIrName *name = &body->names[n];
-        for (uint32_t k = 0; k < name->slots && name->slot + k < slots; k++) {
-            other[name->slot + k] = other[name->slot + k] || name->by_address ||
-                                    !f32_at(name->type, k);
+        uint32_t many = held_from(name->slot, name->slots, slots);
+        memset(narrow, 0, sizeof(bool) * many);
+        mark_f32(name->type, narrow, many);
+        for (uint32_t k = 0; k < many; k++) {
+            other[name->slot + k] =
+                other[name->slot + k] || name->by_address || !narrow[k];
         }
     }
     for (uint32_t p = 0; p < body->place_count; p++) {
         const KestIrPlace *place = &body->places[p];
         if (place->kind == KEST_IR_PLACE_SLOT) {
-            for (uint32_t k = 0; k < place->slots && place->slot + k < slots;
-                 k++) {
-                if (f32_at(place->type, k)) {
+            uint32_t many = held_from(place->slot, place->slots, slots);
+            memset(narrow, 0, sizeof(bool) * many);
+            mark_f32(place->type, narrow, many);
+            for (uint32_t k = 0; k < many; k++) {
+                if (narrow[k]) {
                     floats[place->slot + k] = true;
                 } else {
                     other[place->slot + k] = true;
@@ -422,7 +433,7 @@ static bool carried_here(const Walk *walk, uint32_t which) {
         return false;
     }
     const KestChunk *chunk = module->functions[caller];
-    for (uint16_t i = 0; chunk != NULL && i < chunk->carried_count; i++) {
+    for (uint32_t i = 0; chunk != NULL && i < chunk->carried_count; i++) {
         if (chunk->carried[i] == which) {
             return true;
         }
@@ -439,7 +450,7 @@ static bool carried_stops(const Walk *walk, uint32_t which) {
     const KestChunk *chunk = module == NULL || caller >= module->count
                                  ? NULL
                                  : module->functions[caller];
-    for (uint16_t i = 0; chunk != NULL && i < chunk->stopping_count; i++) {
+    for (uint32_t i = 0; chunk != NULL && i < chunk->stopping_count; i++) {
         if (chunk->stopping[i].callee == which) {
             return true;
         }
