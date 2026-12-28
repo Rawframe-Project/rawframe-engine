@@ -150,7 +150,9 @@ def reaching_down(names, uses):
 
 
 def tests_in(tree, directory):
-    listed = run("ctest", "--test-dir", str(tree / directory), "-N")
+    # A list that failed is not an empty one, which would pass with no test run.
+    listed = subprocess.run(["ctest", "--test-dir", str(tree / directory), "-N"], cwd=ROOT, capture_output=True,
+                            text=True, check=True).stdout
     return re.findall(r"^\s*Test\s+#\d+: (\S+)", listed, re.MULTILINE)
 
 

@@ -219,26 +219,32 @@ build_and_test() {
     filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
     if [ "$select" = reached ]; then
         local reached
-        mapfile -t reached < <(python3 tools/affected.py "out/$preset")
-        if [ "${#reached[@]}" -eq 0 ]; then
+        if ! reached=$(python3 tools/affected.py "out/$preset"); then
+            fail "$preset: tools/affected.py could not tell the tests the change reaches"
+            return
+        fi
+        if [ -z "$reached" ]; then
             printf '   %s: built in %ss, no test reached\n' "$preset" "$((built - began))"
             return
         fi
-        filter+=(-R "^($(IFS='|'; echo "${reached[*]}"))\$")
+        filter+=(-R "^(${reached//$'\n'/|})\$")
     fi
     # A shard takes every so many of the tests chosen, so what stands side by
     # side, as a module's fuzz targets do, is spread over them.
     if [ "${shard#*/}" -gt 1 ]; then
-        local mine
-        mapfile -t mine < <(ctest --test-dir "out/$preset" -N "${filter[@]}" |
-            sed -n 's/^ *Test *#[0-9]*: \([^ ]*\).*/\1/p' |
+        local listed mine
+        if ! listed=$(ctest --test-dir "out/$preset" -N "${filter[@]}"); then
+            fail "$preset: ctest could not list the tests"
+            return
+        fi
+        mine=$(sed -n 's/^ *Test *#[0-9]*: \([^ ]*\).*/\1/p' <<<"$listed" |
             awk -v at="${shard%/*}" -v of="${shard#*/}" 'NR % of == at % of')
-        if [ "${#mine[@]}" -eq 0 ]; then
+        if [ -z "$mine" ]; then
             [ "$select" = reached ] || fail "$preset: no test in shard $shard"
             printf '   %s: built in %ss, no test in shard %s\n' "$preset" "$((built - began))" "$shard"
             return
         fi
-        filter=(-R "^($(IFS='|'; echo "${mine[*]}"))\$")
+        filter=(-R "^(${mine//$'\n'/|})\$")
     fi
     # Integration tests play a server, a client and a GPU each: a few at once.
     local test_jobs=$run_jobs
@@ -251,6 +257,8 @@ build_and_test() {
         -j "$test_jobs" >"out/$preset.$labels.log" 2>&1; then
         printf '   %s: built in %ss, %s tests in %ss: %s\n' "$preset" "$((built - began))" "$labels" \
             "$(($(date +%s) - built))" "$(grep -E '^[0-9]+% tests passed' "out/$preset.$labels.log" || echo none)"
+        printf '   the longest: %s\n' "$(sed -nE 's/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: ([^ ]+) .* ([0-9]+)\.[0-9]+ sec$/\2 s \1/p' \
+            "out/$preset.$labels.log" | sort -rn | head -5 | paste -sd, | sed 's/,/, /g')"
         # A case that skips itself passes, so each reason is said: what a
         # machine lacks shows here, not as a check that ran.
         grep -hoE '^ *skip(ped)?: .*' "out/$preset/Testing/Temporary/LastTest.log" | sed 's/^ *//' | sort | uniq -c |
