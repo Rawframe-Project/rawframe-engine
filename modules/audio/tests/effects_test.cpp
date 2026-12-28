@@ -10,9 +10,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <limits>
 #include <numbers>
+#include <optional>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -114,6 +118,83 @@ Effect reverb(Reverb parameters) {
     return Effect{.type = EffectType::Reverb, .reverb = parameters};
 }
 
+/// An effect of `type` at the strongest it may be, a pitch shift aside, which makes a
+/// noise of its own of a level; none for a number that is no type.
+std::optional<Effect> anEffect(EffectType type) {
+    const auto kMost = [type](EffectParameter parameter) {
+        return rangeOf(type, parameter)->highest;
+    };
+    using enum EffectParameter;
+    switch (type) {
+    case EffectType::Gain:
+        return Effect{.type = type, .level = kMost(Level)};
+    case EffectType::Filter:
+        return Effect{.type = type, .cutoff = 200, .resonance = kMost(Resonance), .slope = 24};
+    case EffectType::Delay:
+        return Effect{.type = type, .time = 0.01F, .feedback = kMost(Feedback), .mix = 1};
+    case EffectType::ParametricEq:
+        return eq({{.shape = BandShape::LowShelf, .frequency = 300, .gain = kMost(BandGain), .q = 1}});
+    case EffectType::Dynamics:
+        return dynamics({.processor = Processor::Limiter, .threshold = -60, .makeup = kMost(Makeup)});
+    case EffectType::Reverb:
+        return reverb({.decay = kMost(Decay), .early = kMost(Early), .late = kMost(Late), .mix = 1});
+    case EffectType::Chorus:
+        // At its fastest and deepest it reads seven times as fast as the sound goes, and
+        // feeds that back: a noise of its own.
+        return Effect{.type = type, .time = 0.05F, .feedback = kMost(Feedback), .mix = 0.5F, .rate = 1, .depth = 1};
+    case EffectType::Flanger:
+        return Effect{
+            .type = type, .time = 0.01F, .feedback = kMost(Feedback), .mix = 0.5F, .rate = kMost(Rate), .depth = 1};
+    case EffectType::Phaser:
+        return Effect{
+            .type = type, .feedback = kMost(Feedback), .mix = 0.5F, .rate = kMost(Rate), .depth = 1, .stages = 12};
+    case EffectType::Tremolo:
+        return Effect{.type = type, .rate = kMost(Rate), .depth = 1};
+    case EffectType::Distortion:
+        return Effect{.type = type, .level = kMost(Level), .mix = 1, .drive = kMost(Drive)};
+    case EffectType::Waveshaper:
+        return Effect{
+            .type = type, .level = kMost(Level), .mix = 1, .drive = kMost(Drive), .curve = {-1, 1, -1, 1, -1, 1}};
+    case EffectType::Bitcrusher:
+        return Effect{.type = type, .mix = 1, .bits = 1};
+    case EffectType::PitchShift:
+        return Effect{.type = type, .mix = 0.5F, .window = 256};
+    }
+    return std::nullopt;
+}
+
+/// One of every type there is: the switch above does not build without a new one.
+std::vector<Effect> oneOfEach() {
+    std::vector<Effect> all;
+    while (auto next = anEffect(static_cast<EffectType>(all.size()))) {
+        all.push_back(std::move(*next));
+    }
+    return all;
+}
+
+/// The left channel of what `effect` makes of a sine of `hertz`, a second
+/// of it.
+std::vector<float> through(const Effect& effect, float hertz, float seconds = 1.0F) {
+    auto mixer = *Mixer::create(master({effect}), {});
+    static_cast<void>(mixer->play(sine(hertz, 0.25F, seconds), {.bus = 0}));
+    const std::vector<float> kOut = render(*mixer, seconds);
+    std::vector<float> left;
+    for (std::size_t index = 0; index < kOut.size(); index += 2) {
+        left.push_back(kOut[index]);
+    }
+    return left;
+}
+
+/// How often `left` changes sign from `from` to `to` seconds.
+std::size_t crossings(const std::vector<float>& left, float from, float to) {
+    std::size_t count = 0;
+    for (auto frame = static_cast<std::size_t>(from * kRate) + 1; frame < static_cast<std::size_t>(to * kRate);
+         ++frame) {
+        count += (left[frame - 1] < 0) != (left[frame] < 0) ? 1 : 0;
+    }
+    return count;
+}
+
 } // namespace
 
 RAWFRAME_TEST(EqualizerBandsActAtTheirFrequencies) {
@@ -146,21 +227,15 @@ RAWFRAME_TEST(WhatIsNoNumberLeavesNoEffectSpoiled) {
         return std::shared_ptr<const Clip>{std::move(clip)};
     };
     // A tone after one such sample is what it is in a mixer that heard none.
-    const std::vector<Effect> kEffects = {
-        Effect{.type = EffectType::Filter, .cutoff = 2000},
-        eq({{.shape = BandShape::Peak, .frequency = 1000, .gain = 12, .q = 1}}),
-        Effect{.type = EffectType::Delay, .time = 0.01F, .feedback = 0.5F},
-        dynamics({.processor = Processor::Limiter, .threshold = -12}),
-        dynamics({.processor = Processor::Gate, .threshold = -40}),
-        reverb({}),
-    };
-    for (const Effect& effect : kEffects) {
+    std::vector<Effect> effects = oneOfEach();
+    effects.push_back(dynamics({.processor = Processor::Gate, .threshold = -40}));
+    for (const Effect& effect : effects) {
         const auto kAfter = [&effect](const std::shared_ptr<const Clip>& first) {
             auto mixer = *Mixer::create(master({effect}), {});
             if (first != nullptr) {
                 RAWFRAME_EXPECT(mixer->play(first, {.bus = 0}).has_value());
             }
-            const std::vector<float> kBefore = render(*mixer, 0.0053F);
+            const std::vector<float> kBefore = render(*mixer, 0.0107F);
             RAWFRAME_EXPECT(std::ranges::all_of(kBefore, [](float each) {
                 return std::isfinite(each);
             }));
@@ -399,6 +474,14 @@ RAWFRAME_TEST(NoWrittenParameterIsHeardAsAStep) {
         {dynamics({.processor = Processor::Compressor, .threshold = 0, .ratio = 4}), EffectParameter::Makeup, 12},
         {dynamics({.processor = Processor::Compressor, .threshold = 0, .ratio = 4}), EffectParameter::Threshold, -40},
         {{.type = EffectType::Gain, .level = -20}, EffectParameter::Bypass, 1},
+        {{.type = EffectType::Chorus, .time = 0.02F, .feedback = 0, .mix = 0.5F}, EffectParameter::Feedback, 0.9F},
+        {{.type = EffectType::Flanger, .time = 0.002F, .feedback = 0.9F, .mix = 0}, EffectParameter::Mix, 1},
+        {{.type = EffectType::Phaser, .feedback = 0, .mix = 0.5F}, EffectParameter::Feedback, 0.9F},
+        {{.type = EffectType::Tremolo, .rate = 0.01F, .depth = 0}, EffectParameter::Depth, 1},
+        {{.type = EffectType::Distortion, .mix = 1}, EffectParameter::Drive, 40},
+        {{.type = EffectType::Waveshaper, .mix = 1, .curve = {0, 0, 1}}, EffectParameter::Level, 6},
+        {{.type = EffectType::Bitcrusher, .mix = 0, .bits = 1}, EffectParameter::Mix, 1},
+        {{.type = EffectType::PitchShift, .mix = 1}, EffectParameter::Mix, 0},
         {{.type = EffectType::Gain, .bypass = true, .level = -20}, EffectParameter::Bypass, 0},
         {{.type = EffectType::Dynamics, .bypass = true, .dynamics = {.processor = Processor::Limiter}},
          EffectParameter::Bypass,
@@ -426,7 +509,8 @@ RAWFRAME_TEST(NoWrittenParameterIsHeardAsAStep) {
 
 RAWFRAME_TEST(ABypassedEffectForgetsWhatItHeard) {
     for (const Effect& kEffect : {Effect{.type = EffectType::Delay, .time = 0.1F, .feedback = 0.9F, .mix = 0.5F},
-                                  reverb({.decay = 3, .preDelay = 0.05F, .mix = 1})}) {
+                                  reverb({.decay = 3, .preDelay = 0.05F, .mix = 1}),
+                                  Effect{.type = EffectType::Flanger, .time = 0.01F, .feedback = 0.95F, .mix = 0.5F}}) {
         auto mixer = *Mixer::create(master({kEffect}), {});
         static_cast<void>(mixer->play(impulse(), {.bus = 0}));
         const float kRings = peakAtEnd(render(*mixer, 0.25F), 0.2F);
@@ -436,6 +520,54 @@ RAWFRAME_TEST(ABypassedEffectForgetsWhatItHeard) {
         const float kAfter = peakAtEnd(render(*mixer, 0.3F), 0.3F);
         std::printf("it rings at %.1f dB, and once back at %.1f\n", kRings, kAfter);
         RAWFRAME_EXPECT(kRings > -60 && kAfter < -120);
+    }
+}
+
+RAWFRAME_TEST(NoEffectComesBackFromABypassWithAStep) {
+    std::vector<Effect> effects = oneOfEach();
+    // Late by 43 ms, and half of it the dry sound.
+    effects.push_back(Effect{.type = EffectType::PitchShift, .mix = 0.5F});
+    effects.push_back(dynamics({.processor = Processor::Compressor, .threshold = -40, .ratio = 20, .makeup = 24}));
+    // A level that begins without a step of its own.
+    auto level = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 96'000; ++frame) {
+        level->samples.push_back(0.9F * std::min(1.0F, static_cast<float>(frame) / 9'600));
+    }
+    for (const Effect& kEffect : effects) {
+        auto mixer = *Mixer::create(master({kEffect}), {});
+        static_cast<void>(mixer->play(level, {.bus = 0}));
+        std::vector<float> out = render(*mixer, 0.6F);
+        for (const float kBypassed : {1.0F, 0.0F}) {
+            const std::size_t kFrom = out.size();
+            RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Bypass, kBypassed).has_value());
+            // Long enough for what each holds to come round.
+            const std::vector<float> kMore = render(*mixer, 0.5F);
+            out.insert(out.end(), kMore.begin(), kMore.end());
+            // Each block of 256 frames by the loudest in it and in those beside it: all of
+            // that may come or go over one, which an effect that sweeps reads faster, and
+            // a feedback adds up.
+            constexpr std::size_t kBlock = 256 * 2;
+            const auto kLoudest = [&out](std::size_t from) {
+                float loudest = 0;
+                for (std::size_t index = from - kBlock; index < std::min(from + (2 * kBlock), out.size()); index += 2) {
+                    loudest = std::max(loudest, std::abs(out[index]));
+                }
+                return loudest;
+            };
+            float worst = 0;
+            for (std::size_t from = kFrom; from + kBlock <= out.size(); from += kBlock) {
+                float largestStep = 0;
+                for (std::size_t index = from; index < from + kBlock; index += 2) {
+                    largestStep = std::max(largestStep, std::abs(out[index] - out[index - 2]));
+                }
+                worst = std::max(worst, largestStep / std::max(kLoudest(from), 1e-3F));
+            }
+            std::printf("effect %d, bypass %.0f: at most %.4f of its loudest a frame\n",
+                        static_cast<int>(kEffect.type),
+                        kBypassed,
+                        worst);
+            RAWFRAME_EXPECT(worst < 8.0F / 256);
+        }
     }
 }
 
@@ -498,4 +630,141 @@ RAWFRAME_TEST(ParameterWritesAreRefusedOutsideWhatAnEffectHas) {
     // The ranges are the documents': a delay's feedback stops short of one.
     RAWFRAME_EXPECT(rangeOf(EffectType::Delay, EffectParameter::Feedback)->highest < 1);
     RAWFRAME_EXPECT(!rangeOf(EffectType::Reverb, EffectParameter::Cutoff).has_value());
+}
+
+RAWFRAME_TEST(AChorusAndAFlangerDelayByTheirTime) {
+    // Unmoved, each is a delay of its time: the impulse comes back 96
+    // frames on for a flanger's 2 ms and 960 for a chorus's 20 ms.
+    for (const auto& [kType, kTime, kFrames] : {std::tuple{EffectType::Flanger, 0.002F, std::size_t{96}},
+                                                std::tuple{EffectType::Chorus, 0.02F, std::size_t{960}}}) {
+        auto mixer =
+            *Mixer::create(master({Effect{.type = kType, .time = kTime, .feedback = 0, .mix = 1, .depth = 0}}), {});
+        static_cast<void>(mixer->play(impulse(), {.bus = 0}));
+        const std::vector<float> kOut = render(*mixer, 0.05F);
+        float elsewhere = 0;
+        for (std::size_t frame = 0; frame < kOut.size() / 2; ++frame) {
+            elsewhere += frame == kFrames ? 0.0F : std::abs(kOut[frame * 2]);
+        }
+        RAWFRAME_EXPECT(near(kOut[kFrames * 2], 1.0F, 1e-4F) && elsewhere < 1e-4F);
+    }
+    // Moved, it reads between frames: the echo spreads over its sweep and
+    // comes no earlier than its shortest delay.
+    auto mixer = *Mixer::create(
+        master({Effect{.type = EffectType::Chorus, .time = 0.02F, .feedback = 0, .mix = 1, .rate = 3, .depth = 0.5F}}),
+        {});
+    static_cast<void>(mixer->play(sine(440, 0.25F, 1.0F), {.bus = 0}));
+    const std::vector<float> kOut = render(*mixer, 1.0F);
+    RAWFRAME_EXPECT(std::all_of(kOut.begin(), kOut.begin() + (480 * 2), [](float sample) {
+        return sample == 0;
+    }));
+    RAWFRAME_EXPECT(rmsBetween(kOut, 0.2F, 0.9F) > decibels(0.25F / std::numbers::sqrt2_v<float>) - 1.0F);
+}
+
+RAWFRAME_TEST(APhaserNotchesItsCenter) {
+    // Two stages turn half a cycle at the center: half wet, the center
+    // cancels, and a tenth of it passes.
+    const Effect kPhaser{
+        .type = EffectType::Phaser, .feedback = 0, .mix = 0.5F, .depth = 0, .center = 1000, .stages = 2};
+    RAWFRAME_EXPECT(change({kPhaser}, 1000) < -30);
+    RAWFRAME_EXPECT(near(change({kPhaser}, 100), 0, 0.5F));
+}
+
+RAWFRAME_TEST(ATremoloDipsByItsDepth) {
+    for (const float kDepth : {1.0F, 0.5F}) {
+        const std::vector<float> kLeft = through(Effect{.type = EffectType::Tremolo, .rate = 2, .depth = kDepth}, 1000);
+        // Each 10 ms's peak across a whole cycle.
+        float highest = 0;
+        float lowest = 1;
+        for (std::size_t from = 0; from + 480 <= kRate / 2; from += 480) {
+            const float kPeak = std::abs(*std::max_element(kLeft.begin() + static_cast<std::ptrdiff_t>(from),
+                                                           kLeft.begin() + static_cast<std::ptrdiff_t>(from + 480),
+                                                           [](float left, float right) {
+                                                               return std::abs(left) < std::abs(right);
+                                                           }));
+            highest = std::max(highest, kPeak);
+            lowest = std::min(lowest, kPeak);
+        }
+        RAWFRAME_EXPECT(near(highest, 0.25F, 0.005F) && near(lowest, 0.25F * (1 - kDepth), 0.005F));
+    }
+}
+
+RAWFRAME_TEST(DistortionAndAWaveshaperBendTheSignal) {
+    // Driven 24 dB into a hard clip, a quarter-scale sine peaks at full
+    // scale; undriven, tanh's knee takes a little off it.
+    auto clipped = *Mixer::create(
+        master({Effect{.type = EffectType::Distortion, .mix = 1, .drive = 24, .saturation = Saturation::Hard}}), {});
+    static_cast<void>(clipped->play(sine(1000, 0.25F, 1.0F), {.bus = 0}));
+    RAWFRAME_EXPECT(near(peakAtEnd(render(*clipped, 0.6F), 0.2F), 0, 0.01F));
+    RAWFRAME_EXPECT(near(
+        change({Effect{.type = EffectType::Distortion, .mix = 1}}, 1000), decibels(std::tanh(0.25F) / 0.25F), 0.05F));
+    // A straight curve leaves it, but for the level after it; a flat one
+    // silences it.
+    const Effect kStraight{.type = EffectType::Waveshaper, .level = -6, .mix = 1, .curve = {-1, 1}};
+    RAWFRAME_EXPECT(near(change({kStraight}, 1000), -6, 0.01F));
+    RAWFRAME_EXPECT(change({Effect{.type = EffectType::Waveshaper, .mix = 1, .curve = {0, 0}}}, 1000) < -100);
+}
+
+RAWFRAME_TEST(ABitcrusherKeepsItsBitsAndHoldsItsFrames) {
+    // Three bits are steps of a quarter; 12000 samples a second hold each for four
+    // frames.
+    const std::vector<float> kLeft =
+        through(Effect{.type = EffectType::Bitcrusher, .mix = 1, .bits = 3, .sampleRate = 12000}, 1000, 0.25F);
+    bool stepped = true;
+    bool held = true;
+    for (std::size_t frame = 0; frame < kLeft.size(); ++frame) {
+        stepped = stepped && std::abs((kLeft[frame] * 4) - std::round(kLeft[frame] * 4)) < 1e-6F;
+        held = held && (frame % 4 == 0 || kLeft[frame] == kLeft[frame - 1]);
+    }
+    RAWFRAME_EXPECT(stepped && held && *std::max_element(kLeft.begin(), kLeft.end()) == 0.25F);
+}
+
+RAWFRAME_TEST(APitchShiftMovesAToneAndKeepsItsLength) {
+    // A 500 Hz tone, after the shifter's latency: an octave up crosses nought
+    // twice as often, five semitones down 2^(-5/12) as often, and nought
+    // semitones as often as it went in.
+    for (const auto& [kSemitones, kRatio] :
+         {std::pair{12.0F, 2.0F}, std::pair{-5.0F, 0.7491535F}, std::pair{0.0F, 1.0F}}) {
+        const std::vector<float> kLeft =
+            through(Effect{.type = EffectType::PitchShift, .mix = 1, .semitones = kSemitones}, 500);
+        RAWFRAME_EXPECT(kLeft.size() == kRate);
+        RAWFRAME_EXPECT(near(static_cast<float>(crossings(kLeft, 0.5F, 0.9F)), 400 * kRatio, 400 * kRatio * 0.02F));
+    }
+}
+
+RAWFRAME_TEST(ACrusherAndAPitchShiftLastAsLongAtEveryRate) {
+    // An impulse, taken 12000 times a second, is held for a twelfth of a millisecond, and
+    // one through a window of 2048 frames at 48 kHz comes 43 ms late.
+    for (const auto& [kAt, kHeld, kLate] : {std::tuple{48'000U, std::size_t{4}, std::size_t{2048}},
+                                            std::tuple{96'000U, std::size_t{8}, std::size_t{4096}},
+                                            std::tuple{44'100U, std::size_t{4}, std::size_t{2048}}}) {
+        const auto kThrough = [kAt](const Effect& effect) {
+            auto mixer = *Mixer::create(master({effect}), {.rate = kAt});
+            static_cast<void>(mixer->play(impulse(kAt), {.bus = 0}));
+            std::vector<std::size_t> heard;
+            const std::vector<float> kOut = render(*mixer, 0.1F, kAt);
+            for (std::size_t frame = 0; frame < kOut.size() / 2; ++frame) {
+                if (std::abs(kOut[frame * 2]) > 0.01F) {
+                    heard.push_back(frame);
+                }
+            }
+            return heard;
+        };
+        RAWFRAME_EXPECT(kThrough({.type = EffectType::Bitcrusher, .mix = 1, .sampleRate = 12000}).size() == kHeld);
+        RAWFRAME_EXPECT(kThrough({.type = EffectType::PitchShift, .mix = 1}) == std::vector{kLate});
+    }
+}
+
+RAWFRAME_TEST(ColoringParametersAreWrittenWithinTheirRanges) {
+    auto mixer = *Mixer::create(
+        master({Effect{.type = EffectType::Tremolo}, Effect{.type = EffectType::PitchShift, .mix = 1}}), {});
+    RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Rate, 5).has_value());
+    RAWFRAME_EXPECT(mixer->setEffectParameter(0, 1, EffectParameter::Semitones, -12).has_value());
+    for (const auto& [kEffect, kParameter, kValue] : {std::tuple{std::size_t{0}, EffectParameter::Center, 500.0F},
+                                                      std::tuple{std::size_t{0}, EffectParameter::Mix, 0.5F},
+                                                      std::tuple{std::size_t{0}, EffectParameter::Rate, 25.0F},
+                                                      std::tuple{std::size_t{1}, EffectParameter::Semitones, 30.0F},
+                                                      std::tuple{std::size_t{1}, EffectParameter::Drive, 6.0F}}) {
+        const result::Status kWritten = mixer->setEffectParameter(0, kEffect, kParameter, kValue);
+        RAWFRAME_EXPECT(!kWritten.has_value() && kWritten.error().code() == code(AudioError::BadParameter));
+    }
 }

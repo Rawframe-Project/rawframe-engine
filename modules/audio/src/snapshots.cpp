@@ -50,6 +50,20 @@ float documentValue(const Effect& effect, EffectParameter parameter, std::size_t
         return effect.reverb.late;
     case Damping:
         return effect.reverb.damping;
+    case Rate:
+        return effect.rate;
+    case Depth:
+        return effect.depth;
+    case Center:
+        return effect.center;
+    case Drive:
+        return effect.drive;
+    case Bits:
+        return effect.bits;
+    case SampleRate:
+        return effect.sampleRate;
+    case Semitones:
+        return effect.semitones;
     }
     return 0;
 }

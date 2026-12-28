@@ -40,7 +40,24 @@ enum class EffectType : std::uint8_t {
     Delay,
     ParametricEq,
     Dynamics,
-    Reverb
+    Reverb,
+    Chorus,
+    Flanger,
+    Phaser,
+    Tremolo,
+    Distortion,
+    Waveshaper,
+    Bitcrusher,
+    PitchShift
+};
+
+/// The closed set of curves a distortion bends its signal by: tanh's, a
+/// clip at full scale, and a sine's, which folds what passes full scale
+/// back.
+enum class Saturation : std::uint8_t {
+    Soft,
+    Hard,
+    Fold
 };
 
 enum class BandShape : std::uint8_t {
@@ -120,6 +137,32 @@ struct Effect {
     std::vector<EqBand> bands;
     Dynamics dynamics;
     Reverb reverb;
+    /// chorus, flanger, phaser, and tremolo: the oscillator's rate in hertz
+    /// and how far it moves, nought to one. A chorus and a flanger move
+    /// their delay round `time`, by `depth` of it either way; a phaser moves
+    /// its notches round `center` hertz, by `depth` of two octaves either
+    /// way, through `stages` all-pass stages; a tremolo's level dips by
+    /// `depth` at the bottom of each cycle. All but the tremolo also take
+    /// `feedback` and `mix`.
+    float rate = 1;
+    float depth = 0.5F;
+    float center = 800;
+    std::uint8_t stages = 4;
+    /// distortion and waveshaper: how far the signal is driven into the
+    /// curve, in decibels; the curve, `saturation`'s or the waveshaper's
+    /// own points evenly from -1 to 1; then `level` and `mix`.
+    float drive = 0;
+    Saturation saturation = Saturation::Soft;
+    std::vector<float> curve;
+    /// bitcrusher: the bits each sample keeps, and how many are taken a second,
+    /// each held until the next, whatever the device's own rate; then `mix`.
+    float bits = 8;
+    float sampleRate = 48000;
+    /// pitch_shift: the shift in semitones, and its transform's size in
+    /// frames at 48 kHz, which is its latency and lasts as long at every
+    /// other rate; then `mix`.
+    float semitones = 0;
+    std::uint32_t window = 2048;
 };
 
 /// The parameters of an effect that may be written while it plays.
@@ -154,6 +197,18 @@ enum class EffectParameter : std::uint8_t {
     Early,
     Late,
     Damping,
+    /// chorus, flanger, phaser, and tremolo.
+    Rate,
+    Depth,
+    /// phaser.
+    Center,
+    /// distortion and waveshaper; Level and Mix are also theirs.
+    Drive,
+    /// bitcrusher.
+    Bits,
+    SampleRate,
+    /// pitch_shift.
+    Semitones,
 };
 
 struct ParameterRange {

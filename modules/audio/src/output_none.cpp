@@ -92,4 +92,8 @@ result::Status Output::occupy(std::string_view, bool) {
     return noDevice();
 }
 
+result::Status Output::retune(std::string_view, std::uint32_t) {
+    return noDevice();
+}
+
 } // namespace rawframe::audio

@@ -1,0 +1,81 @@
+{
+  "kind": "audio.mixer",
+  "formatVersion": 1,
+  "master": {
+    "busId": "0000000000000001",
+    "name": "master",
+    "role": "master",
+    "effects": [
+      {
+        "type": "rawframe/chorus@1",
+        "rate": 0.8,
+        "depth": 0.3,
+        "delay": 0.025,
+        "feedback": 0.2,
+        "mix": 0.4
+      },
+      {
+        "type": "rawframe/flanger@1",
+        "feedback": -0.7
+      },
+      {
+        "type": "rawframe/phaser@1",
+        "rate": 0.25,
+        "center": 1200,
+        "stages": 6,
+        "feedback": 0.5
+      },
+      {
+        "type": "rawframe/tremolo@1",
+        "rate": 6,
+        "depth": 0.75
+      },
+      {
+        "type": "rawframe/distortion@1",
+        "shape": "fold",
+        "drive": 18,
+        "level": -6,
+        "mix": 0.75
+      },
+      {
+        "type": "rawframe/waveshaper@1",
+        "curve": [
+          -1,
+          -0.25,
+          0.25,
+          1
+        ]
+      },
+      {
+        "type": "rawframe/bitcrusher@1",
+        "bits": 4,
+        "sampleRate": 12000
+      },
+      {
+        "type": "rawframe/pitch_shift@1",
+        "semitones": -5,
+        "window": 4096,
+        "mix": 0.5
+      }
+    ]
+  },
+  "snapshots": [
+    {
+      "name": "warped",
+      "effects": [
+        {
+          "bus": "0000000000000001",
+          "effect": 7,
+          "parameter": "semitones",
+          "value": 7
+        },
+        {
+          "bus": "0000000000000001",
+          "effect": 4,
+          "parameter": "drive",
+          "value": 30
+        }
+      ]
+    }
+  ]
+}
