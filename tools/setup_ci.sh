@@ -84,7 +84,7 @@ slang=$cache/slang-$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shader
 sdk=$cache/vulkan-sdk-$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
 [ -x "$sdk/bin/dxc" ] || fetched timeout -k 10 300 python3 -B tools/gen_shaders.py --fetch-sdk "$sdk"
 
-if [ "$part" = shaders ] && [ -n "${GITHUB_PATH:-}" ]; then
+if [ -n "${GITHUB_PATH:-}" ]; then
     echo "$sdk/bin" >>"$GITHUB_PATH"
     echo "RAWFRAME_SLANGC=$slang/bin/slangc" >>"$GITHUB_ENV"
 fi

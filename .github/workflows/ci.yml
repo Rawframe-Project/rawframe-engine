@@ -40,60 +40,12 @@ defaults:
     shell: bash
 
 jobs:
-  # Whether anything beyond documentation changed; the check skips when not.
-  changes:
-    uses: Rawframe-Project/.github/.github/workflows/changes.yml@6058c63f86ee3d2c1435c0d2133e76b65cc3fad7 # v0.0.78
-    permissions:
-      pull-requests: read
-
-  # Whether a pull request is a release's alone: release-please's branch
-  # of this repository, never a fork's, changing the changelog, the manifest
-  # and the version line and nothing else. Main's full check has already
-  # run every line of code it holds, and no golden value holds the version,
-  # so the check skips it.
-  release:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      only: ${{ steps.diff.outputs.only }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: >-
-          github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') &&
-          github.event.pull_request.head.repo.full_name == github.repository
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - id: diff
-        if: >-
-          github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') &&
-          github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          only=true
-          while IFS= read -r path; do
-            case "$path" in
-            CHANGELOG.md | .release-please-manifest.json) ;;
-            CMakeLists.txt)
-              # Every line it changes is the version's.
-              if git diff --unified=0 "$BASE" "$HEAD" -- CMakeLists.txt | grep -E '^[-+][^-+]' |
-                grep -qv 'x-release-please-version'; then
-                only=false
-              fi
-              ;;
-            *) only=false ;;
-            esac
-          done < <(git diff --name-only "$BASE" "$HEAD")
-          echo "only=$only" >>"$GITHUB_OUTPUT"
-
-  # The organization's documentation check, from the pinned commit of
-  # .github. The paths in tools/docs-check-exclude.txt are left out: vendored
-  # code, and the areas whose comments still cite old records.
-  docs:
+  # The checks that take seconds, on one machine, each going on after another's
+  # failure: the organization's documentation check, from the pinned commit of
+  # .github, without the paths in tools/docs-check-exclude.txt (vendored code,
+  # and the areas whose comments still cite old records), and the audit of the
+  # workflows.
+  lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -104,34 +56,36 @@ jobs:
           persist-credentials: false
       - id: exclude
         run: echo "paths=$(grep -v '^#' tools/docs-check-exclude.txt | tr '\n' ' ')" >>"$GITHUB_OUTPUT"
-      - uses: Rawframe-Project/.github/.github/actions/docs-check@6058c63f86ee3d2c1435c0d2133e76b65cc3fad7 # v0.0.78
+      - name: Documentation
+        uses: Rawframe-Project/.github/.github/actions/docs-check@ba1aebb307e18d2950f4072c434f5def84f96c2d # v0.0.79
         with:
           exclude: ${{ steps.exclude.outputs.paths }}
+      - name: Workflows
+        if: ${{ !cancelled() }}
+        uses: Rawframe-Project/.github/.github/actions/zizmor@ba1aebb307e18d2950f4072c434f5def84f96c2d # v0.0.79
 
-  zizmor:
-    uses: Rawframe-Project/.github/.github/workflows/zizmor.yml@6058c63f86ee3d2c1435c0d2133e76b65cc3fad7 # v0.0.78
-    permissions:
-      contents: read
-
-  # The tier of the event and its parts: pr on a pull request, full on main,
-  # and nightly at night or by hand. A run of a push main has already moved
-  # past ends here, cancelled: the parts wait for one another in the order
-  # they ask, so an older push that asked last would take the newer's place.
+  # What the event asks for. `code` says whether there is any to check: not
+  # where a pull request changes documentation alone, nor where it is a
+  # release's, release-please's branch of this repository changing the
+  # changelog, the manifest and the version line and nothing else. Main's full
+  # check has already run every line such a branch holds, and no golden value
+  # holds the version. Then the tier and its parts: pr on a pull request, full
+  # on main, and nightly at night or by hand; none for a fork's code, which is
+  # not run. A run of a push main has already moved past ends here, cancelled:
+  # the parts wait for one another in the order they ask, so an older push that
+  # asked last would take the newer's place.
   plan:
-    needs: [changes, release]
-    if: >-
-      needs.changes.outputs.code == 'true' && needs.release.outputs.only != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       actions: write
       contents: read
       pull-requests: read
     outputs:
+      code: ${{ steps.plan.outputs.code }}
       tier: ${{ steps.plan.outputs.tier }}
       parts: ${{ steps.plan.outputs.parts }}
-      metal: ${{ steps.metal.outputs.changed }}
+      metal: ${{ steps.plan.outputs.metal }}
     steps:
       - name: End a run main has moved past
         if: github.event_name == 'push'
@@ -151,7 +105,33 @@ jobs:
           ASKED: ${{ inputs.tier }}
           GH_TOKEN: ${{ github.token }}
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          BRANCH: ${{ github.head_ref }}
+          OURS: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
+          code=true files=hosts/
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(gh api --paginate "$FILES" --jq '.[] | {filename, previous_filename, patch}' | jq -s .)
+            # Both names of a renamed file. GitHub lists 3000 files at the
+            # most, so a list as long may be cut, and one with none is wrong:
+            # both are code.
+            files=$(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$changed")
+            count=$(jq length <<<"$changed")
+            if [ "$count" -gt 0 ] && [ "$count" -lt 3000 ]; then
+              if ! grep -qvE '^(docs/|\.github/ISSUE_TEMPLATE/)|\.md$' <<<"$files"; then
+                code=false
+              elif [[ $BRANCH == release-please--* ]] && [ "$OURS" = true ] &&
+                ! grep -qvxE 'CHANGELOG\.md|\.release-please-manifest\.json|CMakeLists\.txt' <<<"$files" &&
+                jq -e 'all(.[] | select(.filename == "CMakeLists.txt"); .patch != null and
+                  all(.patch | split("\n")[] | select(test("^[-+]")); contains("x-release-please-version")))' \
+                  <<<"$changed" >/dev/null; then
+                code=false
+              fi
+            fi
+          fi
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+          if [ "$code" = false ] || { [ "$EVENT" = pull_request ] && [ "$OURS" != true ]; }; then
+            exit 0
+          fi
           case "$EVENT" in
           pull_request) tier=pr ;;
           push) tier=full ;;
@@ -164,8 +144,6 @@ jobs:
           # The integration tests stand beside the programs they start. A pull
           # request that changes none of those leaves them to main, which
           # found alone what one in two weeks broke.
-          files=hosts/
-          [ "$EVENT" != pull_request ] || files=$(gh api --paginate "$FILES" --jq '.[].filename')
           if grep -qE '^(hosts|launcher)/' <<<"$files"; then
             parts+=',{"part":"integration"}'
           fi
@@ -178,15 +156,8 @@ jobs:
           [ "$tier" != nightly ] || parts+=',{"part":"web-budget"},{"part":"drawn-thread"}'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
           echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
-      - id: metal
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
-        run: |
-          files=$(gh api --paginate "$FILES" --jq '.[].filename')
           if grep -qE '\.metal\.mrsc$|^tools/metal_texts\.swift$|^third_party/maul-rhi/src/metal_pipeline\.m$' <<<"$files"; then
-            echo "changed=true" >>"$GITHUB_OUTPUT"
+            echo "metal=true" >>"$GITHUB_OUTPUT"
           fi
 
   # Metal's compiler over the text of every container, where a pull request
@@ -212,6 +183,7 @@ jobs:
   check:
     name: check (${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     needs: plan
+    if: needs.plan.outputs.parts
     strategy:
       fail-fast: false
       matrix:
@@ -391,7 +363,7 @@ jobs:
   prune-caches:
     needs: check
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@6058c63f86ee3d2c1435c0d2133e76b65cc3fad7 # v0.0.78
+    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@ba1aebb307e18d2950f4072c434f5def84f96c2d # v0.0.79
     permissions:
       actions: write
 
@@ -401,7 +373,7 @@ jobs:
   # engine takes no outside code.
   required:
     if: always()
-    needs: [changes, release, docs, zizmor, plan, metal, check, tick-budget]
+    needs: [plan, lint, metal, check, tick-budget]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -409,15 +381,14 @@ jobs:
       - name: Every job passed or was skipped
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          CODE: ${{ needs.changes.outputs.code }}
+          CODE: ${{ needs.plan.outputs.code }}
           CHECKED: ${{ needs.check.result }}
-          RELEASE: ${{ needs.release.outputs.only }}
         run: |
           echo "$RESULTS"
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
-          if [ "$CODE" = true ] && [ "$CHECKED" != success ] && [ "$RELEASE" != true ]; then
+          if [ "$CODE" = true ] && [ "$CHECKED" != success ]; then
             echo "::error::the code was not checked: the engine takes no code from a fork"
             exit 1
           fi
