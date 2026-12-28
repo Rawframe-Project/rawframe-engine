@@ -370,7 +370,7 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     std::ofstream{kBase / "views.kest", std::ios::binary}
         << "module views\n\nimport rawframe.canvas\nimport rawframe.model\n\n"
            "fn dress(looks: [canvas.Sprite], shapes: [model.Model], glasses: [model.Mirror], "
-           "rooms: [model.ReflectionProbe]) {\n}\n";
+           "rooms: [model.ReflectionProbe], screens: [model.View]) {\n}\n";
     std::ofstream{kBase / "views.game", std::ios::binary}
         << "program views.kest\n"
            "physics3d\n"
@@ -378,6 +378,8 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
            "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b02 views.shape rawframe.model.Model\n"
            "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b03 views.glass rawframe.model.Mirror\n"
            "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b04 views.room rawframe.model.ReflectionProbe\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b05 views.screen rawframe.model.View\n"
+           "rendertexture 00000000000005c7 64 64\n"
            "layout 2 0 0 0.5 1 0.5 0 0.5 1\n";
     view::PlayerViews views;
     views.window({.width = 1280, .height = 720});
@@ -449,6 +451,7 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     constexpr auto kShape = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b02");
     constexpr auto kGlass = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b03");
     constexpr auto kRoom = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b04");
+    constexpr auto kScreen = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b05");
     const auto kPlace = [&world](world::EntityHandle entity, double y, double z) {
         RAWFRAME_EXPECT(
             world.insert(entity, *world.registry().key<physics3d::Pose3D>(), {.y = y, .z = z, .qw = 1}).has_value());
@@ -457,15 +460,22 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     const auto kGive = [&world](world::EntityHandle entity, schema::ComponentTypeId id, auto value) {
         RAWFRAME_EXPECT(world.insertErased(entity, *world.registry().find(id), &value).has_value());
     };
+    render_scene::ReflectionProbe room{.halfX = 1, .halfY = 1, .halfZ = 1, .intensity = 1, .environment = 0x600F};
     kPlace(playing->owned[0], 0, 0);
-    kGive(kPlace(*world.create(), 10, -10),
-          kRoom,
-          render_scene::ReflectionProbe{.halfX = 1, .halfY = 1, .halfZ = 1, .intensity = 1, .environment = 0x600F});
+    kGive(kPlace(*world.create(), 10, -10), kRoom, room);
     RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}) && unknown.told.empty());
     const world::EntityHandle kPool = kPlace(*world.create(), 0, 0);
     kGive(kPool, kShape, render_scene::Model{.mesh = render_scene::kGrid, .scaleX = 40, .scaleZ = 40});
     kGive(kPool, kGlass, render_scene::Mirror{.resolution = 0.5F});
     RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}) && unknown.told == "000000000000600f ");
+    // Nor is that of one behind it, until a camera looks there and draws into a
+    // texture.
+    room.environment = 0xBAC;
+    kGive(kPlace(*world.create(), 10, 30), kRoom, room);
+    RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}) && unknown.told == "000000000000600f ");
+    kGive(kPlace(*world.create(), 10, 40), kScreen, render_scene::View{.target = 0x5C7});
+    RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}) &&
+                    unknown.told == "000000000000600f 0000000000000bac ");
     // Nor does one outlive the game that showed it.
     composition.stop();
     playing = nullptr;
