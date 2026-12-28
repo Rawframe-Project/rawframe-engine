@@ -80,7 +80,7 @@ std::optional<std::vector<std::byte>> drawn(render::Device& device,
         (**boxes).prepare(&list, images, deviceImages);
         RAWFRAME_EXPECT(
             (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).value_or(false));
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->statistics().mostUnnamedBytes == 0);
         if ((**boxes).statistics().frames != 0) {
             if (statistics != nullptr) {
@@ -649,7 +649,7 @@ RAWFRAME_TEST(AnImageOnTheDeviceIsDrawnWhereItIs) {
         (**boxes).prepare(&redList);
         RAWFRAME_EXPECT(
             (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .images = {*kMade}}).value_or(false));
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     }
     RAWFRAME_EXPECT((*framer)->statistics().imagesPlaced == 1 && kDevice->sharedReady(*kOpened));
     // Here, a 24 pixel node showing it, the rest of the picture cleared.

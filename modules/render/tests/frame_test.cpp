@@ -335,11 +335,11 @@ RAWFRAME_TEST(FramesAreMadeOfTheirRecordersInOrder) {
     }
     std::vector<std::string> log;
     const auto kMade = [&](std::span<render::FrameRecorder* const> recorders) {
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         auto made = (*framer)->make(recorders, {.width = kSide, .height = kSide, .readBack = true}, [&log] {
             log.push_back("handing");
         });
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         return made;
     };
     // Nothing drew: black.
@@ -410,7 +410,7 @@ RAWFRAME_TEST(TwoFramesRunAtATimeAndEachGivesItsOwnPicture) {
                                        round % 2 == 0 ? kTaken : std::function<void()>{})
                                 .value_or(false));
         }
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         const auto kFirst = (*framer)->picture();
         const auto kSecond = (*framer)->picture();
         RAWFRAME_EXPECT(kFirst.has_value() && kFirst->width == kSide &&
@@ -494,7 +494,7 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     const render::FramerStatistics& kStatistics = (*framer)->statistics();
     RAWFRAME_EXPECT(kStatistics.mostUsed.passes == 3 && kStatistics.mostUsed.resources >= 1 &&
                     kStatistics.mostUsed.commandBytes > 0 && kStatistics.mostUsed.accesses > 0);
-    RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
 
     const auto kRefused = (*framer)->make(recorders, kTarget);
     RAWFRAME_EXPECT(!kRefused.has_value());
@@ -511,7 +511,7 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     // The next frame within the limit is whole, and names nothing. So is the
     // one after a frame refused as late as at its submission.
     RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(3), kTarget).value_or(false));
-    RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     fillings[0]->floods = true;
     log.clear();
     const auto kLate = (*framer)->make(std::span{recorders}.first(1), {.width = kSide, .height = kSide});
@@ -991,7 +991,7 @@ RAWFRAME_TEST(AFrameTellsAWordThoughItsRecorderIsGone) {
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide}).value_or(false) &&
                         !kInto->has_value());
         telling.reset();
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value() && *kInto == at);
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value() && *kInto == at);
     }
     // A picture that takes nearly all that readbacks have, behind a smaller one: it
     // is read back all the same, once the words before it are taken, and its own
@@ -1005,11 +1005,11 @@ RAWFRAME_TEST(AFrameTellsAWordThoughItsRecorderIsGone) {
     // device's.
     auto made = (*framer)->make(kLarger, {.width = 2560, .height = 1440, .readBack = true});
     if (made.has_value() && !*made) {
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         made = (*framer)->make(kLarger, {.width = 2560, .height = 1440, .readBack = true});
     }
     RAWFRAME_EXPECT(made.value_or(false) && small.into->has_value() && **small.into == 7);
-    RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value() && !large.into->has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value() && !large.into->has_value());
     const auto kFirst = (*framer)->picture();
     const auto kSecond = (*framer)->picture();
     RAWFRAME_EXPECT(kFirst.has_value() && kFirst->width == 1280 && kSecond.has_value() && kSecond->width == 2560);
@@ -1034,7 +1034,7 @@ RAWFRAME_TEST(AFrameTimesItsPassesWhereAsked) {
     const std::array<render::FrameRecorder*, 2> kBoth = {&red, &green};
     const auto kMade = [&](bool timed) {
         RAWFRAME_EXPECT((*framer)->make(kBoth, {.width = kSide, .height = kSide, .timed = timed}).value_or(false));
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value() && (*framer)->done().value_or(false));
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value() && (*framer)->done().value_or(false));
     };
     kMade(false);
     RAWFRAME_EXPECT((*framer)->passTimes().empty());
@@ -1122,18 +1122,18 @@ RAWFRAME_TEST(ASharedTextureCarriesAFrameToAnotherDeviceInTurns) {
     // Frames until one places the picture, its pipeline made.
     for (int frame = 0; frame < 200 && (*maker)->statistics().imagesPlaced == 0; ++frame) {
         RAWFRAME_EXPECT((*maker)->make(kRed, kInto).value_or(false));
-        RAWFRAME_EXPECT((*maker)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*maker)->finish(test::kFrameWait).has_value());
     }
     RAWFRAME_EXPECT((*maker)->statistics().imagesPlaced == 1);
     // Handed over: the taker's turn, and a maker's frame leaves it.
     RAWFRAME_EXPECT(!kMaker->sharedReady(*kMade) && kTaker->sharedReady(*kTaken));
     RAWFRAME_EXPECT((*maker)->make(kRed, kInto).value_or(false));
-    RAWFRAME_EXPECT((*maker)->finish(5'000'000'000).has_value() && (*maker)->statistics().imagesPlaced == 1);
+    RAWFRAME_EXPECT((*maker)->finish(test::kFrameWait).has_value() && (*maker)->statistics().imagesPlaced == 1);
 
     Taking taking{*kTaken};
     const std::array<render::FrameRecorder*, 1> kTaking{&taking};
     RAWFRAME_EXPECT((*taker)->make(kTaking, {.width = kSide, .height = kSide, .readBack = true}).value_or(false));
-    RAWFRAME_EXPECT((*taker)->finish(5'000'000'000).has_value());
+    RAWFRAME_EXPECT((*taker)->finish(test::kFrameWait).has_value());
     const std::optional<std::vector<std::byte>> kPixels = (*taker)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value() && first(*kPixels) == (std::array<int, 4>{255, 0, 0, 255}));
     // Handed back: the maker's again.
@@ -1289,7 +1289,7 @@ RAWFRAME_TEST(AnEditorShowsTheNewestSharedPictureAndGivesTheOtherBack) {
             const std::uint64_t kInto = kClient->sharedReady(ring[0]) ? ring[0] : ring[1];
             RAWFRAME_EXPECT(
                 (*client)->make(kOne, {.width = kSide, .height = kSide, .images = {kInto}}).value_or(false));
-            RAWFRAME_EXPECT((*client)->finish(5'000'000'000).has_value());
+            RAWFRAME_EXPECT((*client)->finish(test::kFrameWait).has_value());
         }
     };
     // What the editor's frame shows, copied from the texture shown.
@@ -1303,7 +1303,7 @@ RAWFRAME_TEST(AnEditorShowsTheNewestSharedPictureAndGivesTheOtherBack) {
         Taking taking{kNow->texture, false};
         const std::array<render::FrameRecorder*, 1> kOne{&taking};
         RAWFRAME_EXPECT((*editor)->make(kOne, {.width = kSide, .height = kSide, .readBack = true}).value_or(false));
-        RAWFRAME_EXPECT((*editor)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*editor)->finish(test::kFrameWait).has_value());
         const std::optional<std::vector<std::byte>> kPixels = (*editor)->pixels();
         return kPixels.has_value() ? first(*kPixels) : std::array<int, 4>{};
     };

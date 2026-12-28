@@ -122,14 +122,14 @@ RAWFRAME_TEST(TheCanvasDrawsItsFrameInOrder) {
         const std::uint64_t kBefore = renderer.statistics().frames;
         for (int attempt = 0; attempt < 1000 && renderer.statistics().frames == kBefore; ++attempt) {
             renderer.prepare(&frame, kTextures);
-            RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+            RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
             const auto kMade = (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true});
             RAWFRAME_EXPECT(kMade.has_value());
             if (!kMade.has_value()) {
                 break;
             }
         }
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->statistics().mostUnnamedBytes == 0);
         auto pixels = (*framer)->pixels();
         RAWFRAME_EXPECT(pixels.has_value() && pixels->size() == std::size_t{kSide} * kSide * 4);
@@ -200,7 +200,7 @@ RAWFRAME_TEST(AFrameOutOfCommandSpaceIsRefusedWithMaulRhisOwnOutcome) {
     std::optional<result::Error> refused;
     for (int attempt = 0; attempt < 1000 && !refused.has_value(); ++attempt) {
         (**made).prepare(&frame, kTextures);
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         if (auto kMade = (*framer)->make(kRecorders, {.width = kSide, .height = kSide}); !kMade.has_value()) {
             refused = std::move(kMade).error();
         }
@@ -247,10 +247,10 @@ RAWFRAME_TEST(ACanvasTimesItsDrawWhereAsked) {
     const std::uint64_t kBefore = (*made)->statistics().frames;
     for (int attempt = 0; attempt < 1000 && (*made)->statistics().frames == kBefore; ++attempt) {
         (*made)->prepare(&frame, kTextures);
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .timed = true}).has_value());
     }
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value() && (*framer)->done().value_or(false));
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value() && (*framer)->done().value_or(false));
     if (!kDevice->adapter().has_value() || !kDevice->adapter()->timestamps) {
         return;
     }
@@ -272,7 +272,7 @@ RAWFRAME_TEST(ACanvasWithNothingQueuedDrawsNothing) {
     (*made)->prepare(nullptr, {});
     const std::array<render::FrameRecorder*, 1> kRecorders = {made->get()};
     RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = 8, .height = 8, .readBack = true}).value_or(false));
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const auto kPixels = (*framer)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value() && (*made)->statistics().frames == 0);
 }
@@ -314,10 +314,10 @@ RAWFRAME_TEST(TheCanvasDrawsByItsMaterials) {
         given = (*made)->statistics().frames > 0;
         RAWFRAME_EXPECT(!given || (*made)->lacking().things > 0);
         (*made)->prepare(&frame, kTextures);
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
     }
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const auto kPixels = (*framer)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value() && (*made)->statistics().draws == 6 && (*made)->statistics().frames == 2);
     if (kPixels.has_value()) {
@@ -357,10 +357,10 @@ RAWFRAME_TEST(TheCanvasDrawsParticlesAndRibbons) {
     // The particles' pipelines are asked for by the first frame with any.
     for (int attempt = 0; attempt < 1000 && (*made)->statistics().ribbonsDrawn == 0; ++attempt) {
         (*made)->prepare(&frame, {});
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
     }
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const auto kPixels = (*framer)->pixels();
     const render_canvas_gpu::RendererStatistics& kCounted = (*made)->statistics();
     RAWFRAME_EXPECT(kPixels.has_value() && kCounted.emittersDrawn >= 1 && kCounted.ribbonsDrawn >= 1 &&
@@ -408,10 +408,10 @@ RAWFRAME_TEST(AParticleShowsItsFlipbooksCell) {
     const std::array<render::FrameRecorder*, 1> kRecorders = {&**made};
     for (int attempt = 0; attempt < 1000 && (*made)->statistics().emittersDrawn == 0; ++attempt) {
         (*made)->prepare(&frame, kTextures);
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
     }
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const auto kPixels = (*framer)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value() && (*made)->statistics().emittersDrawn >= 1);
     if (kPixels.has_value()) {
@@ -441,14 +441,14 @@ RAWFRAME_TEST(AStreakedParticleTrailsWhereItWas) {
     frame.particles.emitters = {particles::EmitterDraw{.count = 1, .streak = 0.5F, .lifetime = 10}};
     const std::array<render::FrameRecorder*, 1> kRecorders = {&**made};
     const auto kDraw = [&] {
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
     };
     for (int attempt = 0; attempt < 1000 && (*made)->statistics().emittersDrawn == 0; ++attempt) {
         (*made)->prepare(&frame, {});
         kDraw();
     }
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const auto kPixels = (*framer)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value());
     if (kPixels.has_value()) {
@@ -489,10 +489,10 @@ RAWFRAME_TEST(SplitScreenCanvasesDrawInTheirRegions) {
          ++attempt) {
         (**left).prepare(&red, kTextures, std::array<std::uint32_t, 4>{0, 0, kSide / 2, kSide});
         (**right).prepare(&green, kTextures, std::array<std::uint32_t, 4>{kSide / 2, 0, kSide / 2, kSide});
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
     }
-    RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const auto kPixels = (*framer)->pixels();
     RAWFRAME_EXPECT(kPixels.has_value());
     if (kPixels.has_value()) {
@@ -555,14 +555,14 @@ RAWFRAME_TEST(APhoneBlockOfOneColorIsSampledWhereTheDeviceTakesIt) {
         const std::uint64_t kBefore = renderer.statistics().frames;
         for (int attempt = 0; attempt < 1000 && renderer.statistics().frames == kBefore; ++attempt) {
             renderer.prepare(&frame, kTextures);
-            RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+            RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
             const auto kMade = (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true});
             RAWFRAME_EXPECT(kMade.has_value());
             if (!kMade.has_value()) {
                 break;
             }
         }
-        RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         const auto kPixels = (*framer)->pixels();
         RAWFRAME_EXPECT(kPixels.has_value());
         if (!kPixels.has_value()) {
