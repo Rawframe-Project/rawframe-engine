@@ -281,6 +281,9 @@ typedef struct mvfxCompiledEmitter
     float boundsMin[3];
     float boundsMax[3];
     mvfxCollision collision;
+    // The drag a second along a surface of a particle lying on it
+    // (mvfxSlideDrag of its friction).
+    float slideDrag;
     mvfxCollider colliders[MVFX_MAX_COLLIDERS];
     int32_t colliderCount;
     // The grids of its heightfields and distance grids (NULL for the

@@ -633,49 +633,48 @@ static mvfxResult AddFace(const Build* b, Gather* g, int32_t first, bool* taken)
     return mvfx_success;
 }
 
-// Eberly's subexpressions of one coordinate's integrals over a triangle.
-static void Subexpressions(double w0, double w1, double w2, double f[3], double g[3])
-{
-    double temp0 = w0 + w1;
-    double temp1 = w0 * w0;
-    double temp2 = temp1 + w1 * temp0;
-    f[0] = temp0 + w2;
-    f[1] = temp2 + w2 * f[0];
-    f[2] = w0 * temp1 + w1 * temp2 + w2 * f[1];
-    g[0] = f[1] + w0 * (f[0] + w0);
-    g[1] = f[1] + w1 * (f[0] + w1);
-    g[2] = f[1] + w2 * (f[0] + w2);
-}
+// The entries of a symmetric matrix as kept: xx, yy, zz, xy, xz, yz.
+static const int32_t s_rows[6] = {0, 1, 2, 0, 0, 1};
+static const int32_t s_columns[6] = {0, 1, 2, 1, 2, 2};
 
-// Adds a triangle's share (counterclockwise from outside) to the
-// integrals of 1, x, y, z, xx, yy, zz, xy, yz and zx over the volume.
-static void Integrate(const double p0[3], const double p1[3], const double p2[3],
-                      double integral[10])
+// The integrals over a volume of 1, of a place's parts and of their
+// products, each before its division: by 6, by 24 and by 120.
+typedef struct Integrals
 {
-    double e1[3];
-    double e2[3];
-    double d[3];
-    Sub(p1, p0, e1);
-    Sub(p2, p0, e2);
-    Cross(e1, e2, d);
-    double f[3][3];
-    double g[3][3];
+    double one;
+    double first[3];
+    double second[6];
+} Integrals;
+
+// Adds the tetrahedron from the origin to a triangle (counterclockwise from
+// outside), below 0 where the origin is outside of it, so that a closed
+// surface's sum to its inside. With d six times its volume and w its
+// corners' weights at a place, the mean over it of w_a is 1/4, and of
+// w_a w_b 1/20, or 1/10 where a is b; the origin's corner adds nothing. So
+// the place's integral is d / 24 times the corners' sum, and that of its
+// products d / 120 times the sum's products and each corner's own.
+static void AddCone(const double p[3][3], Integrals* sums)
+{
+    double across[3];
+    Cross(p[1], p[2], across);
+    double d = Dot(p[0], across);
+    double sum[3];
+    sums->one += d;
     for (int32_t k = 0; k < 3; ++k)
     {
-        Subexpressions(p0[k], p1[k], p2[k], f[k], g[k]);
+        sum[k] = p[0][k] + p[1][k] + p[2][k];
+        sums->first[k] += d * sum[k];
     }
-    integral[0] += d[0] * f[0][0];
-    for (int32_t k = 0; k < 3; ++k)
+    for (int32_t e = 0; e < 6; ++e)
     {
-        integral[1 + k] += d[k] * f[k][1];
-        integral[4 + k] += d[k] * f[k][2];
-        int32_t m = (k + 1) % 3;
-        integral[7 + k] += d[k] * (p0[m] * g[k][0] + p1[m] * g[k][1] + p2[m] * g[k][2]);
+        int32_t r = s_rows[e];
+        int32_t c = s_columns[e];
+        sums->second[e] +=
+            d * (sum[r] * sum[c] + p[0][r] * p[0][c] + p[1][r] * p[1][c] + p[2][r] * p[2][c]);
     }
 }
 
-// The hull's volume, centroid and second moments about it (Eberly,
-// "Polyhedral Mass Properties (Revisited)", 2009), over the built
+// The hull's volume, centroid and second moments about it, over the built
 // triangles, the points taken from ref for precision; false when the
 // volume or a second moment is below binary32's least normal number, which
 // a body's inertia cannot be made of (a cube 1e-9 across had moments of 0).
@@ -683,7 +682,7 @@ static void Integrate(const double p0[3], const double p1[3], const double p2[3]
 // plane, and a fan over them missed a needle's volume by half.
 MVFX_NODISCARD static bool MassOf(const Build* b, const double ref[3], mvfxHull* out)
 {
-    double integral[10] = {0.0};
+    Integrals sums = {0};
     for (int32_t f = 0; f < b->faceCount; ++f)
     {
         double p[3][3];
@@ -694,31 +693,25 @@ MVFX_NODISCARD static bool MassOf(const Build* b, const double ref[3], mvfxHull*
         }
         if (b->faces[f].alive)
         {
-            Integrate(p[0], p[1], p[2], integral);
+            AddCone(p, &sums);
         }
     }
-    static const double scale[10] = {1.0 / 6.0,  1.0 / 24.0, 1.0 / 24.0,  1.0 / 24.0,  1.0 / 60.0,
-                                     1.0 / 60.0, 1.0 / 60.0, 1.0 / 120.0, 1.0 / 120.0, 1.0 / 120.0};
-    for (int32_t k = 0; k < 10; ++k)
-    {
-        integral[k] *= scale[k];
-    }
-    double volume = integral[0];
+    double volume = sums.one / 6.0;
     if (!(volume > 0.0))
     {
         return false;
     }
-    double c[3] = {integral[1] / volume, integral[2] / volume, integral[3] / volume};
+    double c[3];
     out->volume = (float)volume;
     for (int32_t k = 0; k < 3; ++k)
     {
-        out->moments[k] = (float)(integral[4 + k] - volume * c[k] * c[k]);
+        c[k] = sums.first[k] / 24.0 / volume;
         out->centroid[k] = (float)(ref[k] + c[k]);
     }
-    // xy, xz, yz from the integrals of xy, yz and zx.
-    out->moments[3] = (float)(integral[7] - volume * c[0] * c[1]);
-    out->moments[4] = (float)(integral[9] - volume * c[0] * c[2]);
-    out->moments[5] = (float)(integral[8] - volume * c[1] * c[2]);
+    for (int32_t e = 0; e < 6; ++e)
+    {
+        out->moments[e] = (float)(sums.second[e] / 120.0 - volume * c[s_rows[e]] * c[s_columns[e]]);
+    }
     return out->volume >= FLT_MIN && out->moments[0] >= FLT_MIN && out->moments[1] >= FLT_MIN &&
            out->moments[2] >= FLT_MIN;
 }

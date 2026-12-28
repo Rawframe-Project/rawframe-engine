@@ -139,8 +139,9 @@ extern "C"
         mvfx_gasSemiLagrangian = 0,
         // MacCormack's correction (Selle et al. 2008): the trace forward
         // from the result estimates its error, half of which is taken back,
-        // falling back to the plain sample where that leaves the values it
-        // was sampled from. Sharper, for three traces instead of one.
+        // the result held to the range of the values it was sampled from:
+        // past an end it falls back toward the plain sample. Sharper, for
+        // three traces instead of one.
         mvfx_gasMacCormack = 1,
     };
 

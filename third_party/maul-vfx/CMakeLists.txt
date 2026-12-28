@@ -63,6 +63,7 @@ add_library(maul-vfx ${MAUL_LIBRARY_KIND}
     src/attach.c
     src/beam.c
     src/bounds.c
+    src/bounce.c
     src/collide.c
     src/base.c
     src/birth.c
@@ -73,6 +74,7 @@ add_library(maul-vfx ${MAUL_LIBRARY_KIND}
     src/death_heap.c
     src/depth.c
     src/direction.c
+    src/drag.c
     src/effect.c
     src/effect_check.c
     src/effect_gas.c
@@ -209,6 +211,7 @@ if(MAUL_VFX_BUILD_TESTS)
     maul_add_test(sheet)
     maul_add_test(bounds)
     maul_add_test(collide)
+    maul_add_test(bounce)
     maul_add_test(collide_grid)
     maul_add_test(contact)
     maul_add_test(context)

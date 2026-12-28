@@ -3,9 +3,9 @@
 //
 // One emitter's step to a new time on its instance's clock: particles
 // whose life has ended are removed, keeping the rest in order, and what
-// the emitter owes by the new time is born at its exact ticks. The result
-// is the state stepping one tick at a time would reach (each tick's deaths
-// before its births), so it does not depend on how time was split.
+// the emitter owes by the new time is born at its exact ticks. The births
+// and the deaths by age are those stepping one tick at a time would bring
+// (each tick's deaths before its births), however time was split.
 
 #ifndef MAUL_VFX_SRC_EMITTER_STEP_H
 #define MAUL_VFX_SRC_EMITTER_STEP_H

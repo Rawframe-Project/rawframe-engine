@@ -216,15 +216,6 @@ static float Dot(const float a[3], const float b[3])
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-// A contact: how far along the segment (0 for a start on the wrong side),
-// where, and the surface's normal toward the allowed side.
-typedef struct Hit
-{
-    float t;
-    float point[3];
-    float normal[3];
-} Hit;
-
 static void PointAt(const float s[3], const float e[3], float t, float out[3])
 {
     for (int32_t k = 0; k < 3; ++k)
@@ -234,7 +225,7 @@ static void PointAt(const float s[3], const float e[3], float t, float out[3])
 }
 
 MVFX_NODISCARD static bool HitPlane(const mvfxResolvedCollider* c, const float s[3],
-                                    const float e[3], Hit* hit)
+                                    const float e[3], mvfxContact* hit)
 {
     float a[3] = {s[0] - c->center[0], s[1] - c->center[1], s[2] - c->center[2]};
     float b[3] = {e[0] - c->center[0], e[1] - c->center[1], e[2] - c->center[2]};
@@ -264,7 +255,7 @@ MVFX_NODISCARD static bool HitPlane(const mvfxResolvedCollider* c, const float s
 
 // A sphere's surface point along a direction from its center (up when
 // the direction is 0), the normal outward or inward.
-static void SpherePoint(const mvfxResolvedCollider* c, const float from[3], Hit* hit)
+static void SpherePoint(const mvfxResolvedCollider* c, const float from[3], mvfxContact* hit)
 {
     float dir[3] = {from[0] - c->center[0], from[1] - c->center[1], from[2] - c->center[2]};
     if (!mvfxNormalize(dir))
@@ -282,7 +273,7 @@ static void SpherePoint(const mvfxResolvedCollider* c, const float from[3], Hit*
 }
 
 MVFX_NODISCARD static bool HitSphere(const mvfxResolvedCollider* c, const float s[3],
-                                     const float e[3], Hit* hit)
+                                     const float e[3], mvfxContact* hit)
 {
     float f[3] = {s[0] - c->center[0], s[1] - c->center[1], s[2] - c->center[2]};
     float g[3] = {e[0] - c->center[0], e[1] - c->center[1], e[2] - c->center[2]};
@@ -323,10 +314,10 @@ MVFX_NODISCARD static bool HitSphere(const mvfxResolvedCollider* c, const float 
 
 // A box's contact in its own frame, from local start a to local end b.
 MVFX_NODISCARD static bool HitBoxLocal(const float h[3], bool inside, const float a[3],
-                                       const float b[3], Hit* hit);
+                                       const float b[3], mvfxContact* hit);
 
 MVFX_NODISCARD static bool HitBox(const mvfxResolvedCollider* c, const float s[3], const float e[3],
-                                  Hit* hit)
+                                  mvfxContact* hit)
 {
     const float* q = c->rotation;
     const float inverse[4] = {-q[0], -q[1], -q[2], q[3]};
@@ -336,7 +327,7 @@ MVFX_NODISCARD static bool HitBox(const mvfxResolvedCollider* c, const float s[3
     float b[3];
     mvfxRotate(inverse, ds, a);
     mvfxRotate(inverse, de, b);
-    Hit local;
+    mvfxContact local;
     if (!HitBoxLocal(c->halfExtents, c->inside, a, b, &local))
     {
         return false;
@@ -376,7 +367,7 @@ MVFX_NODISCARD static bool IsInside(const float h[3], const float a[3])
 }
 
 // A start on the wrong side: put on the surface.
-static void PushOut(const float h[3], bool inside, const float a[3], Hit* hit)
+static void PushOut(const float h[3], bool inside, const float a[3], mvfxContact* hit)
 {
     hit->t = 0.0f;
     hit->normal[0] = 0.0f;
@@ -393,7 +384,7 @@ static void PushOut(const float h[3], bool inside, const float a[3], Hit* hit)
 }
 
 MVFX_NODISCARD static bool HitBoxLocal(const float h[3], bool inside, const float a[3],
-                                       const float b[3], Hit* hit)
+                                       const float b[3], mvfxContact* hit)
 {
     if (IsInside(h, a) != inside)
     {
@@ -638,7 +629,7 @@ MVFX_NODISCARD static bool CrossField(const mvfxResolvedCollider* c, const float
 }
 
 MVFX_NODISCARD static bool HitField(const mvfxResolvedCollider* c, const float s[3],
-                                    const float e[3], Hit* hit)
+                                    const float e[3], mvfxContact* hit)
 {
     const float* q = c->rotation;
     const float inverse[4] = {-q[0], -q[1], -q[2], q[3]};
@@ -678,12 +669,12 @@ MVFX_NODISCARD static bool HitField(const mvfxResolvedCollider* c, const float s
 }
 
 // The segment's earliest contact with any collider, or the particle's own.
-MVFX_NODISCARD static bool FirstHit(const mvfxResolvedCollider* colliders, int32_t count,
-                                    const mvfxOwnColliders* own, const float s[3], const float e[3],
-                                    Hit* best)
+bool mvfxFirstContact(const mvfxResolvedCollider* colliders, int32_t count,
+                      const mvfxOwnColliders* own, const float s[3], const float e[3],
+                      mvfxContact* best)
 {
     bool found = own->plane != nullptr && HitPlane(own->plane, s, e, best);
-    Hit seen;
+    mvfxContact seen;
     if (own->depth != nullptr && mvfxDepthHit(own->depth, s, e, &seen.t, seen.point, seen.normal) &&
         (!found || seen.t < best->t))
     {
@@ -692,7 +683,7 @@ MVFX_NODISCARD static bool FirstHit(const mvfxResolvedCollider* colliders, int32
     }
     for (int32_t i = 0; i < count; ++i)
     {
-        Hit hit;
+        mvfxContact hit;
         const mvfxResolvedCollider* c = &colliders[i];
         bool met = c->kind == mvfx_colliderPlane    ? HitPlane(c, s, e, &hit)
                    : c->kind == mvfx_colliderSphere ? HitSphere(c, s, e, &hit)
@@ -705,20 +696,6 @@ MVFX_NODISCARD static bool FirstHit(const mvfxResolvedCollider* colliders, int32
         }
     }
     return found;
-}
-
-// A vector bounced off a surface: its part into it reversed by
-// restitution, its part along it cut by friction.
-static void Bounce(const mvfxCollision* response, const float n[3], float v[3])
-{
-    float into = Dot(v, n);
-    float normal = into < 0.0f ? -response->restitution * into : into;
-    float keep = 1.0f - response->friction;
-    for (int32_t k = 0; k < 3; ++k)
-    {
-        float along = v[k] - into * n[k];
-        v[k] = normal * n[k] + keep * along;
-    }
 }
 
 // Whether a segment in the box from lo to hi cannot meet a collider: in
@@ -834,55 +811,6 @@ void mvfxMayMeet(const mvfxResolvedCollider* colliders, int32_t count, const flo
             }
         }
     }
-}
-
-int32_t mvfxCollide(const mvfxResolvedCollider* colliders, int32_t count,
-                    const mvfxOwnColliders* own, const mvfxCollision* response, float restSpeed,
-                    const float start[3], float place[3], float velocity[3], mvfxContact* first)
-{
-    float s[3] = {start[0], start[1], start[2]};
-    int32_t contacts = 0;
-    Hit hit;
-    while (contacts < MVFX_MAX_CONTACTS && FirstHit(colliders, count, own, s, place, &hit))
-    {
-        contacts += 1;
-        if (contacts == 1)
-        {
-            *first = (mvfxContact){.t = hit.t,
-                                   .point = {hit.point[0], hit.point[1], hit.point[2]},
-                                   .normal = {hit.normal[0], hit.normal[1], hit.normal[2]}};
-        }
-        float rest[3];
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            rest[k] = (place[k] - s[k]) * (1.0f - hit.t);
-        }
-        Bounce(response, hit.normal, velocity);
-        Bounce(response, hit.normal, rest);
-        // Off the surface by a hair, so the next test does not meet it again.
-        float hair =
-            1e-6f * (1.0f + fabsf(hit.point[0]) + fabsf(hit.point[1]) + fabsf(hit.point[2]));
-        bool stops = Dot(velocity, velocity) < restSpeed * restSpeed;
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            s[k] = hit.point[k] + hair * hit.normal[k];
-            velocity[k] = stops ? 0.0f : velocity[k];
-            place[k] = stops ? s[k] : s[k] + rest[k];
-        }
-        if (stops)
-        {
-            return contacts;
-        }
-    }
-    if (contacts == MVFX_MAX_CONTACTS && FirstHit(colliders, count, own, s, place, &hit))
-    {
-        // Out of contacts with a path still into a surface: stop at it.
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            place[k] = hit.point[k];
-        }
-    }
-    return contacts;
 }
 
 // Whether n floats are the same, value by value.

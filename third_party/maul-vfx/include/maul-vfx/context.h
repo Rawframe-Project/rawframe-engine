@@ -15,7 +15,7 @@ extern "C"
 #endif
 
 // The longest step a context takes in one call, in seconds: a host
-// catching up a longer span steps it in parts, which reach the same state.
+// catching up a longer span steps it in parts.
 #define MVFX_MAX_STEP_SECONDS 1.0
 
     // A context. Create it with mvfxCreateContext.
@@ -188,7 +188,9 @@ extern "C"
     /// emitter spawns what it owes by the new time, each particle ages from
     /// its birth, and particles whose life has ended are removed. The span is
     /// rounded once to ticks (MVFX_TICKS_PER_SECOND), so spans whose ticks
-    /// sum to the same clock reach the same state.
+    /// sum to the same clock bring the same births and lifetimes. Where
+    /// particles go may differ: whatever is asked once a step (a force that
+    /// varies, a contact) depends on its length.
     ///
     /// @param context  The context.
     /// @param seconds  The span, from 0 to MVFX_MAX_STEP_SECONDS.

@@ -155,6 +155,7 @@ void mvfxPlanResolved(const mvfxInstance* instance, int32_t emitter, const mvfxT
     }
     plan->restitution = collision->restitution;
     plan->friction = collision->friction;
+    plan->slideDrag = compiled->slideDrag;
     plan->lifeLoss = collision->lifeLoss;
     plan->restSpeed = collision->restSpeed * state->velocityModules.sigma;
     plan->killOnCollision = collision->killOnCollision;

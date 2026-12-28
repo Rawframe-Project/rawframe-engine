@@ -775,26 +775,37 @@ static float NearestShare(const float p0[3], const float p1[3], const float q[3]
     return square > 0.0f ? fminf(fmaxf(Dot(r, d) / square, 0.0f), 1.0f) : 0.0f;
 }
 
-// The shares of two segments' nearest points (Ericson, "Real-Time
-// Collision Detection", 2005, 5.1.9).
-static void NearestShares(const float a[2][3], const float b[2][3], float* s, float* t)
+// Where two segments pass each other nearest within both, not at an end of
+// either: the shares s and t at which the way between them is square to
+// both; false when there is none, one passing the other's end or the two in
+// line.
+MVFX_NODISCARD static bool Passing(const float a[2][3], const float b[2][3], float* s, float* t)
 {
-    const float d1[3] = {a[1][0] - a[0][0], a[1][1] - a[0][1], a[1][2] - a[0][2]};
-    const float d2[3] = {b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]};
-    const float r[3] = {a[0][0] - b[0][0], a[0][1] - b[0][1], a[0][2] - b[0][2]};
-    float e1 = Dot(d1, d1);
-    float e2 = Dot(d2, d2);
-    float f = Dot(d2, r);
-    float c = Dot(d1, r);
-    float m = Dot(d1, d2);
-    float denominator = e1 * e2 - m * m;
-    *s = denominator > 0.0f ? fminf(fmaxf((m * f - c * e2) / denominator, 0.0f), 1.0f) : 0.0f;
-    *t = e2 > 0.0f ? (m * *s + f) / e2 : 0.0f;
-    if (*t < 0.0f || *t > 1.0f)
+    float alongA[3];
+    float alongB[3];
+    float between[3];
+    for (int32_t k = 0; k < 3; ++k)
     {
-        *t = fminf(fmaxf(*t, 0.0f), 1.0f);
-        *s = e1 > 0.0f ? fminf(fmaxf((m * *t - c) / e1, 0.0f), 1.0f) : 0.0f;
+        alongA[k] = a[1][k] - a[0][k];
+        alongB[k] = b[1][k] - b[0][k];
+        between[k] = b[0][k] - a[0][k];
     }
+    // b's direction and the way to it with their parts along a taken out:
+    // seen down a, a is a point and b a line, passing it nearest at t.
+    float square = Dot(alongA, alongA);
+    float turn = square > 0.0f ? Dot(alongB, alongA) / square : 0.0f;
+    float offset = square > 0.0f ? Dot(between, alongA) / square : 0.0f;
+    float across[3];
+    float apart[3];
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        across[k] = alongB[k] - turn * alongA[k];
+        apart[k] = between[k] - offset * alongA[k];
+    }
+    float wide = Dot(across, across);
+    *t = wide > 0.0f ? -Dot(apart, across) / wide : 0.0f;
+    *s = offset + *t * turn;
+    return *s > 0.0f && *s < 1.0f && *t > 0.0f && *t < 1.0f;
 }
 
 // The contact of capsule a's core at share s with capsule b's at t.
@@ -820,8 +831,9 @@ static void CoreToCore(const mvfxBodyPose* a, const mvfxBodyShape* sa, const mvf
     mvfxAddContact(list, &contact);
 }
 
-// Two capsules: their cores' nearest points, and each core's ends with
-// the other's nearest, so capsules lying side by side rest on a line.
+// Two capsules: where their cores pass each other, and each core's ends
+// with the other's nearest, so capsules lying side by side rest on a line.
+// The cores' nearest points are among these.
 static void CapsulePair(const mvfxBodyPose* a, const mvfxBodyShape* sa, const mvfxBodyPose* b,
                         const mvfxBodyShape* sb, mvfxBodyContacts* list)
 {
@@ -829,23 +841,19 @@ static void CapsulePair(const mvfxBodyPose* a, const mvfxBodyShape* sa, const mv
     float eb[2][3];
     CoreEnds(a, sa, ea);
     CoreEnds(b, sb, eb);
-    float s = 0.0f;
-    float t = 0.0f;
-    NearestShares(ea, eb, &s, &t);
-    float shares[5][2] = {{s, t}};
-    shares[1][0] = 0.0f;
-    shares[1][1] = NearestShare(eb[0], eb[1], ea[0]);
-    shares[2][0] = 1.0f;
-    shares[2][1] = NearestShare(eb[0], eb[1], ea[1]);
-    shares[3][0] = NearestShare(ea[0], ea[1], eb[0]);
-    shares[3][1] = 0.0f;
-    shares[4][0] = NearestShare(ea[0], ea[1], eb[1]);
-    shares[4][1] = 1.0f;
-    for (int32_t i = 0; i < 5; ++i)
+    float shares[5][2] = {
+        {0.0f, 0.0f},
+        {0.0f, NearestShare(eb[0], eb[1], ea[0])},
+        {1.0f, NearestShare(eb[0], eb[1], ea[1])},
+        {NearestShare(ea[0], ea[1], eb[0]), 0.0f},
+        {NearestShare(ea[0], ea[1], eb[1]), 1.0f},
+    };
+    int32_t first = Passing(ea, eb, &shares[0][0], &shares[0][1]) ? 0 : 1;
+    for (int32_t i = first; i < 5; ++i)
     {
         // Each pair of shares once.
         bool fresh = true;
-        for (int32_t j = 0; fresh && j < i; ++j)
+        for (int32_t j = first; fresh && j < i; ++j)
         {
             fresh = fabsf(shares[i][0] - shares[j][0]) > 1e-4f ||
                     fabsf(shares[i][1] - shares[j][1]) > 1e-4f;

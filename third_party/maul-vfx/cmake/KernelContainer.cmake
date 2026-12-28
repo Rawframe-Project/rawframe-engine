@@ -4,11 +4,17 @@
 # build time, so a cross build (Android, Emscripten) takes it as well.
 #
 # usage: cmake -DNAME=sim -DFOLDER=rhi/kernels -DIN=<container> -DOUT=<header>
-#              -P KernelContainer.cmake
+#              [-DMOST=<bytes>] -P KernelContainer.cmake
+#
+# MOST writes no more than its first bytes, for a tool that reads the code
+# and runs nothing (MAUL_VFX_KERNEL_BYTES in cmake/Rhi.cmake).
 
 file(SIZE "${IN}" bytes)
 if(bytes EQUAL 0)
     message(FATAL_ERROR "${IN} is empty")
+endif()
+if(MOST AND MOST LESS bytes)
+    set(bytes ${MOST})
 endif()
 
 set(symbol "")
@@ -44,6 +50,10 @@ string(REPEAT "0x${byte}, " 16 row)
 set(chunk 65536)
 set(at 0)
 while(at LESS bytes)
+    math(EXPR left "${bytes} - ${at}")
+    if(left LESS chunk)
+        set(chunk ${left})
+    endif()
     file(READ "${IN}" hex OFFSET ${at} LIMIT ${chunk} HEX)
     string(REGEX REPLACE "(${byte})" "0x\\1, " hex "${hex}")
     string(REGEX REPLACE "(${row})" "\\1\n" hex "${hex}")
