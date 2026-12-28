@@ -60,7 +60,8 @@ struct TakenLight
 
 // The view: its projection of the World relative to the eye;
 // the eye's right and up in the World's axes; and the near plane, and one
-// where the view is flat (a canvas's), facing straight down its forward.
+// where the view is flat (a canvas's), facing straight down its forward, and how
+// many pixels it is wide and high.
 struct View
 {
     float4x4 viewProjection;
@@ -193,8 +194,10 @@ struct Exposure
 [[vk::binding(22, 0)]] Texture2D<float4> landHeights;
 // For "put" alone, in the places of two others: a body's particles added up, and
 // how thick they are together.
-[[vk::binding(15, 0)]] Texture2D weighedLight;
-[[vk::binding(16, 0)]] Texture2D weighedThick;
+[[vk::binding(16, 0)]] Texture2D weighedLight;
+[[vk::binding(17, 0)]] Texture2D weighedThick;
+[[vk::binding(20, 0)]] Texture2D halfLight;
+[[vk::binding(11, 0)]] Texture2D halfThick;
 // The lit bodies as the sun sees them, two by two: how high along the way to
 // the sun each ends, and how low, both told from its middle and the second
 // turned over; and how thick it is from its end nearest the sun down to a
@@ -237,9 +240,10 @@ struct Corner
     // The light the air before it adds, and how much of its own arrives
     // through it. Taken at the corners: smoke lies in many layers.
     [[vk::location(9)]] float4 air;
-    // Of a lit particle: the two rooms that hold most of its middle, each the
-    // room's place and how much of the particle it holds.
-    [[vk::location(10)]] nointerpolation float4 rooms;
+    // Of a lit particle: the light from around it, of the open, of the two rooms
+    // that hold most of its middle and of the lamps, as `packed` has it, by its
+    // triangle's first corner alone.
+    [[vk::location(10)]] nointerpolation uint4 around;
     // Where it is in the billows' noise, and how much of the particle the air
     // has eaten; less than nought where it eats none.
     [[vk::location(11)]] float4 worn;
@@ -253,10 +257,10 @@ struct Corner
     [[vk::location(13)]] nointerpolation float4 sunken;
     // And where it is itself, relative to the eye, by that body's three ways.
     [[vk::location(14)]] float3 sunward;
-    // And the lamps' light on it, as `lampsAt` packs it, by its triangle's first
-    // corner alone. This is the last place there is: WebGPU promises sixteen, so
-    // what comes next is packed into one of these.
-    [[vk::location(15)]] nointerpolation uint3 lamps;
+    // And the rest of `around`; and in halves how much of it is drawn into the
+    // picture of half the side (`inHalf`) and the power of its mean. This is the last place there is: WebGPU promises sixteen,
+    // so what comes next is packed into one of these.
+    [[vk::location(15)]] nointerpolation uint3 aroundMore;
 }
 
 // The quads a streak is cut into.
@@ -555,20 +559,20 @@ float3 inView(float3 here)
     return here + (view.right.xyz * (off.x * b.y - off.y * a.y) + view.up.xyz * (off.y * a.x - off.x * b.x)) / whole;
 }
 
-// The lamps' light at a particle `size` wide in the middle of `here`, along whose
-// body light spreads by `reach`: its mean from all sides, in color, and how it
-// leans to one side over that mean, of all colors as one. Taken once for all of
+// Adds the lamps' light at a particle `size` wide in the middle of `here`, along
+// whose body light spreads by `reach`: its mean from all sides, in color, and how it
+// leans to one side, of all colors as one. Taken once for all of
 // a particle: a lamp is seldom so near that one side has much more of it than the
 // middle. They are the lamps a surface at `here` takes, all of them, so it has to
 // be in the view: the clusters name no lamp that reaches nothing of it. Of the `points` each may ask its shadow
 // at, all together ask twice as many and one each at the most, shared by what they
 // give: so many shadowed lamps cost little more than two, and one that comes into
 // reach changes nothing at once.
-uint3 lampsAt(float3 here, float size, float reach, float points)
+void addLamps(inout float3 around[4], float3 here, float size, float reach, float points)
 {
     if (view.light.clusterGrid.w < 0.5)
     {
-        return uint3(0u);
+        return;
     }
     const uint4 range = ranges[cellOf(mul(view.viewProjection, float4(here, 1.0)), dot(here, view.light.forward.xyz),
                                       view.light.clusterGrid.xyz, view.light.clusterDepth.xy)];
@@ -613,8 +617,71 @@ uint3 lampsAt(float3 here, float size, float reach, float points)
     // A quarter of what a face toward a lamp gives back, which is over pi; and
     // twice that toward it.
     lean *= 2.0 / max(dot(mean, bright), 1e-9);
-    mean = min(mean / (4.0 * 3.14159265), float3(60000.0));
-    return uint3(packHalf2x16(mean.rg), packHalf2x16(float2(mean.b, lean.x)), packHalf2x16(lean.yz));
+    mean /= 4.0 * 3.14159265;
+    around[0] += mean;
+    around[1] += mean * lean.x;
+    around[2] += mean * lean.y;
+    around[3] += mean * lean.z;
+}
+
+// How high a particle is, in pixels, from which on some of it is drawn into the
+// picture of half the side, and from which on all of it is.
+static const float2 kInHalf = float2(128.0, 256.0);
+
+// How much of a lit body's particle that is `tall` of the view's height is drawn at
+// half the side. One that covers many pixels has nothing in it that is as fine as
+// two of them, and those are what smoke that fills the picture costs; a small one
+// keeps every pixel. Between them it is part in the one and part in the other: a
+// body's particles are summed, in any order, and so are the two pictures. So none
+// changes at once as it comes nearer. The emitter says how much of its large ones may
+// be, for a second picture is worth it only where they cover much of the view. The
+// processor asks the same (`inHalf`).
+float inHalf(Emitter emitter, float tall)
+{
+    return max(emitter.lit.x - 1.0, 0.0) * smoothstep(kInHalf.x, kInHalf.y, tall * view.lens.w);
+}
+
+// The light from around as it goes to the pixels: its mean over a power of two, and
+// how much each color leans to +X, +Y and +Z over its own mean, twelve numbers in
+// halves; and that power, for beside a fire light is brighter than a half can say.
+struct Around
+{
+    uint4 first;
+    uint2 more;
+    float power;
+}
+
+// The light from around a particle, of the open and of the rooms it is in as one,
+// and its lamps': all that is the same at each of its pixels, which are many where
+// smoke fills the picture. They only turn it by where they face.
+Around aroundAt(float3 here, float size, float reach, float points)
+{
+    const float4 rooms = roomsAt(here);
+    float3 around[4];
+    for (int term = 0; term < 4; ++term)
+    {
+        around[term] = view.light.around[term].rgb * (1.0 - rooms.y - rooms.w);
+        if (rooms.y > 0.0)
+        {
+            around[term] += view.light.rooms[uint(rooms.x)].around[term].rgb * rooms.y;
+        }
+        if (rooms.w > 0.0)
+        {
+            around[term] += view.light.rooms[uint(rooms.z)].around[term].rgb * rooms.w;
+        }
+    }
+    addLamps(around, inView(here), size, reach, points);
+    const float3 over = 1.0 / max(around[0], float3(1e-9));
+    const float3 x = around[1] * over;
+    const float3 y = around[2] * over;
+    const float3 z = around[3] * over;
+    const float most = max(max(around[0].r, around[0].g), max(around[0].b, 1e-9));
+    Around made;
+    made.power = clamp(ceil(log2(most)), -30.0, 60.0);
+    const float3 mean = around[0] * exp2(-made.power);
+    made.first = uint4(packHalf2x16(mean.rg), packHalf2x16(float2(mean.b, x.r)), packHalf2x16(x.gb), packHalf2x16(y.rg));
+    made.more = uint2(packHalf2x16(float2(y.b, z.r)), packHalf2x16(z.gb));
+    return made;
 }
 
 // What the air does to what is seen at `placed`, as `Corner` holds it.
@@ -700,8 +767,8 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
-    corner.rooms = float4(0.0);
-    corner.lamps = uint3(0u);
+    corner.around = uint4(0u);
+    corner.aroundMore = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
     corner.gone = float4(0.0, 1.0, 0.0, emitter.wear.w);
     corner.sunken = float4(0.0);
@@ -761,7 +828,6 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         corner.across = 2.0 * (view.right.xyz * turned.x + view.up.xyz * turned.y);
         corner.body =
             float4(1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u)), share);
-        corner.rooms = roomsAt(here);
         corner.gone.z = emitter.lit.z;
         // The body's shade counts its puffs as opaque particles are thick.
         const float thicker = emitter.wear.w > 0.0 ? emitter.wear.w / kColored : 1.0;
@@ -781,7 +847,9 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         // A triangle's pixels read its first corner's.
         if (vertex % 3u == 0u)
         {
-            corner.lamps = lampsAt(inView(here), size, reach, clamp(tall * kPointsATall, 1.0, kLampPoints));
+            const Around around = aroundAt(here, size, reach, clamp(tall * kPointsATall, 1.0, kLampPoints));
+            corner.around = around.first;
+            corner.aroundMore = uint3(around.more, packHalf2x16(float2(inHalf(emitter, tall), around.power)));
         }
         corner.sunken = float4(mul(sunAcross(), emitter.sunken.xyz), emitter.sunken.w);
         corner.sunward = mul(sunAcross(), placed);
@@ -822,8 +890,8 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
-    corner.rooms = float4(0.0);
-    corner.lamps = uint3(0u);
+    corner.around = uint4(0u);
+    corner.aroundMore = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
     corner.gone = float4(0.0);
     corner.sunken = float4(0.0);
@@ -949,14 +1017,24 @@ float thickAt(float3 placed, uint channel)
 static const float kUnseen = 8.0;
 
 // How much the thickness down to each of a body's four places counts before a place
-// `ahead` of the eye, seen at `within` the view: by a line between each of them and
-// the next.
-float4 countsBefore(float2 within, uint channel, float ahead)
+// `ahead` of the eye, where it begins and ends at `ends`: by a line between each of
+// them and the next.
+float4 countsTo(float2 ends, float ahead)
 {
-    const float2 ends = wayEnds.SampleLevel(billowsSampler, squareAt(within, channel, kEndsCells), 0.0).xy;
     const float down = clamp((ahead + ends.x) / max(ends.x + ends.y, 1e-3), 0.0, 1.0) * 4.0;
     const float4 taken = clamp(float4(down, down - 1.0, down - 2.0, down - 3.0), 0.0, 1.0);
     return taken - float4(taken.yzw, 0.0);
+}
+
+// Where a body begins and ends, seen at `within` the view.
+float2 endsAt(float2 within, uint channel)
+{
+    return wayEnds.SampleLevel(billowsSampler, squareAt(within, channel, kEndsCells), 0.0).xy;
+}
+
+float4 countsBefore(float2 within, uint channel, float ahead)
+{
+    return countsTo(endsAt(within, channel), ahead);
 }
 
 // How much is seen of a place `ahead` of the eye, where `placed` is seen, past what
@@ -1013,8 +1091,8 @@ float seenPast(Corner corner)
     return seen;
 }
 
-// What `around` gives a place in a body: the share `open` of it straight, from
-// about `way`, which is as long as that share at most; and of the share `shut`
+// What the light from around a particle gives a place in its body: the share `open`
+// of it straight, from about `way`, which is as long as that share at most; and of the share `shut`
 // what comes through the body, from all sides.
 //
 // The four terms are the light's mean and how it leans to one side. Added up
@@ -1030,19 +1108,26 @@ float seenPast(Corner corner)
 // Its power is read off x, x^2 and x^3, where h is 0, 1/2 and 1: this runs at
 // each pixel of each layer of smoke, and a power costs what all the rest does.
 // It is within 0.03 of the mean of the true one, and still never below nought.
-float3 facing(float4 around[4], float3 way, float open, float shut)
+float3 facing(Corner corner, float3 way, float open, float shut)
 {
-    const float3 mean = max(around[0].rgb, float3(1e-9)) * open;
-    const float3 toward = around[1].rgb * way.x + around[2].rgb * way.y + around[3].rgb * way.z;
-    const float3 square = (around[1].rgb * around[1].rgb + around[2].rgb * around[2].rgb +
-                           around[3].rgb * around[3].rgb) *
-                          dot(way, way);
+    const float2 second = unpackHalf2x16ToFloat(corner.around.y);
+    const float2 third = unpackHalf2x16ToFloat(corner.around.z);
+    const float2 fourth = unpackHalf2x16ToFloat(corner.around.w);
+    const float2 fifth = unpackHalf2x16ToFloat(corner.aroundMore.x);
+    const float2 sixth = unpackHalf2x16ToFloat(corner.aroundMore.y);
+    const float3 mean =
+        float3(unpackHalf2x16ToFloat(corner.around.x), second.x) * exp2(unpackHalf2x16ToFloat(corner.aroundMore.z).y);
+    const float3 alongX = float3(second.y, third);
+    const float3 alongY = float3(fourth, fifth.x);
+    const float3 alongZ = float3(fifth.y, sixth);
+    const float3 toward = alongX * way.x + alongY * way.y + alongZ * way.z;
+    const float3 square = (alongX * alongX + alongY * alongY + alongZ * alongZ) * dot(way, way);
     const float3 over = rsqrt(max(square, float3(1e-18)));
-    const float3 h = min(0.5 * square * over / max(mean, float3(1e-9)), float3(1.0));
+    const float3 h = min(0.5 * square * over / max(open, 1e-6), float3(1.0));
     const float3 x = clamp(0.5 + 0.5 * toward * over, 0.0, 1.0);
     const float3 power = x * ((1.0 - h) * (1.0 - 2.0 * h) + x * (4.0 * h * (1.0 - h) + x * h * (2.0 * h - 1.0)));
-    const float3 straight = mean * max((1.0 - h) / (1.0 + h) + 4.0 * h * power, float3(0.0));
-    return straight + around[0].rgb * (kFromAll * shut);
+    const float3 straight = open * max((1.0 - h) / (1.0 + h) + 4.0 * h * power, float3(0.0));
+    return mean * (straight + kFromAll * shut);
 }
 
 // The light a white particle gives back toward the eye, in physical units: the
@@ -1090,34 +1175,7 @@ float3 lightOn(Corner corner, float3 bent, float thick, bool surface, float beyo
     const float open = corner.lit.y * (1.0 - through);
     const float3 way = normal * (open * (1.0 - 2.0 * beyond)) - toEye * through;
     const float shut = 1.0 - through - open;
-    // The light of the open and of the rooms it is in, as one.
-    float4 around[4];
-    for (int term = 0; term < 4; ++term)
-    {
-        around[term] = view.light.around[term] * (1.0 - corner.rooms.y - corner.rooms.w);
-    }
-    if (corner.rooms.y > 0.0)
-    {
-        for (int term = 0; term < 4; ++term)
-        {
-            around[term] += view.light.rooms[uint(corner.rooms.x)].around[term] * corner.rooms.y;
-        }
-    }
-    if (corner.rooms.w > 0.0)
-    {
-        for (int term = 0; term < 4; ++term)
-        {
-            around[term] += view.light.rooms[uint(corner.rooms.z)].around[term] * corner.rooms.w;
-        }
-    }
-    const float2 blueLean = unpackHalf2x16ToFloat(corner.lamps.y);
-    const float3 lamps = float3(unpackHalf2x16ToFloat(corner.lamps.x), blueLean.x);
-    const float3 lean = float3(blueLean.y, unpackHalf2x16ToFloat(corner.lamps.z));
-    around[0].rgb += lamps;
-    around[1].rgb += lamps * lean.x;
-    around[2].rgb += lamps * lean.y;
-    around[3].rgb += lamps * lean.z;
-    return sun + facing(around, way, open + through, shut);
+    return sun + facing(corner, way, open + through, shut);
 }
 
 // How much of a noise is left where a pixel is `wide` of its texels and its
@@ -1191,6 +1249,15 @@ float leftOf(Corner corner, float alpha, float wide)
     return kSkinned * past * sqrt(past) / (past + skin);
 }
 
+// The depth at a pixel, held to the depth's sides: a canvas's is one texel.
+float depthAt(int2 pixel)
+{
+    uint width;
+    uint height;
+    depth.GetDimensions(width, height);
+    return depth.Load(int3(min(pixel, int2(int(width), int(height)) - 1), 0));
+}
+
 // A particle's or a ribbon's color times its material's color, a
 // constant plus a constant times its texture's, standing as it is whatever
 // the exposure, as an unlit model's does; soft at its edges (a particle a
@@ -1203,7 +1270,7 @@ float leftOf(Corner corner, float alpha, float wide)
 // farthest, and nothing is hidden or faded. Written premultiplied, so its
 // emission adds even where it covers nothing; or, for a material that
 // multiplies, what multiplies what is behind.
-float4 shownOf(Corner corner)
+float4 shownOf(Corner corner, float there)
 {
     const float4 sampled = baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw);
     const float3 glowing =
@@ -1214,19 +1281,14 @@ float4 shownOf(Corner corner)
     // How many of the noise's texels a pixel is.
     const float wide = 64.0 * length(fwidth(corner.worn.xyz));
     // How much of its radius a pixel is.
-    const float pixel = length(fwidth(corner.shape));
+    const float across = length(fwidth(corner.shape));
     // Behind the depth it is given (reversed-Z: nearer is greater), hidden,
     // once its textures are sampled; nearer, faded in over half its size.
-    // The sky is never in front. Its texel, held to the depth's sides: a
-    // canvas's is one texel. A material drawn over everything (flag four,
+    // The sky is never in front. A material drawn over everything (flag four,
     // a line's) is neither hidden nor faded: the depth is taken as
     // the farthest.
     const bool over = (material.flags.x & 4u) != 0u;
-    uint width;
-    uint height;
-    depth.GetDimensions(width, height);
-    const int2 texel = min(int2(corner.position.xy), int2(int(width), int(height)) - 1);
-    const float behind = over ? 0.0 : depth.Load(int3(texel, 0));
+    const float behind = over ? 0.0 : there;
     if (corner.position.z < behind)
     {
         discard;
@@ -1263,7 +1325,7 @@ float4 shownOf(Corner corner)
     float shines = corner.color.a * disc;
     if (matter)
     {
-        const float finest = 1.6 / sqrt(max(pixel, 1e-4));
+        const float finest = 1.6 / sqrt(max(across, 1e-4));
         const float dense = min(full, finest);
         opacity = (1.0 - exp(-dense * shape)) * fades * fade;
         // Smoke stands in its own light as in that from behind it. What hides
@@ -1309,7 +1371,7 @@ float4 shownOf(Corner corner)
 [shader("fragment")]
 float4 fs(Corner corner) : SV_Target0
 {
-    const float4 shown = shownOf(corner);
+    const float4 shown = shownOf(corner, depthAt(int2(corner.position.xy)));
     // What is drawn over everything is dimmed by nothing, and ribbons lie behind
     // all smoke.
     if (!any(view.bodyFar > 0.0) || (material.flags.x & 4u) != 0u || corner.gone.y == 0.0)
@@ -1339,10 +1401,9 @@ struct Weighed
 // A lit body's particle, by how much of it is seen past what of the body lies
 // before it: before the middle of its nearer half, for it lies in the others. In
 // any order: two that pass each other change nothing at once.
-[shader("fragment")]
-Weighed weigh(Corner corner)
+Weighed weighed(Corner corner, float there, float share)
 {
-    const float4 shown = shownOf(corner);
+    const float4 shown = shownOf(corner, there);
     const float inside = sqrt(max(1.0 - dot(corner.shape, corner.shape), 0.0));
     const float ahead = view.lens.x / corner.position.z - 0.5 * corner.soft * inside;
     Weighed made;
@@ -1352,27 +1413,162 @@ Weighed weigh(Corner corner)
     const float seen = min(seenAmong(corner.placed, uint(corner.gone.z), ahead) * exp(0.25 * made.thick), 1.0);
     const float3 light = shown.rgb * seen;
     const float brightest = max(max(light.r, light.g), max(light.b, kMostSeen));
-    made.light = float4(light * (kMostSeen / brightest), shown.a * seen) * kWeighed;
+    made.light = float4(light * (kMostSeen / brightest), shown.a * seen) * (kWeighed * share);
+    made.thick *= share;
     return made;
 }
 
-// The whole picture, by one triangle.
+[shader("fragment")]
+Weighed weigh(Corner corner)
+{
+    return weighed(corner, depthAt(int2(corner.position.xy)), 1.0 - unpackHalf2x16ToFloat(corner.aroundMore.z).x);
+}
+
+// The depth a pixel of the half picture goes by: that of the odd one out of its
+// four, for what the others see its neighbors have too. So a hole of a pixel is met,
+// and a wire. Of two near and two far ones it is the farthest here and the nearest
+// there, so that no line goes by one kind alone for more than three.
+float depthOfCell(int2 cell)
+{
+    const int2 at = cell * 2;
+    const float4 four =
+        float4(depthAt(at), depthAt(at + int2(1, 0)), depthAt(at + int2(0, 1)), depthAt(at + int2(1, 1)));
+    const float nearest = max(max(four.x, four.y), max(four.z, four.w));
+    const float farthest = min(min(four.x, four.y), min(four.z, four.w));
+    // The sky a thousand times as far as the nearest is no farther than any land.
+    const float4 away = nearest / max(four, 1e-3 * nearest + 1e-9);
+    const float past = dot(float4(away > 0.5 * (1.0 + nearest / max(farthest, 1e-3 * nearest + 1e-9))), float4(1.0));
+    const bool far = past == 2.0 ? ((cell.x ^ (cell.y >> 1)) & 1) != 0 : past < 2.0;
+    return far ? farthest : nearest;
+}
+
+[shader("fragment")]
+Weighed weighHalf(Corner corner)
+{
+    return weighed(corner, depthOfCell(int2(corner.position.xy)), unpackHalf2x16ToFloat(corner.aroundMore.z).x);
+}
+
+// The whole view, by one triangle.
 [shader("vertex")]
 float4 putVs(uint vertex : SV_VulkanVertexID) : SV_Position
 {
     return float4(float(vertex & 1u) * 4.0 - 1.0, float(vertex >> 1u) * 4.0 - 1.0, 0.5, 1.0);
 }
 
+// The same with where in the view a pixel is, from its upper left; and the body's
+// channel, which the draw's first instance is.
+struct PutCorner
+{
+    float4 position : SV_Position;
+    [[vk::location(0)]] float2 within;
+    [[vk::location(1)]] nointerpolation uint channel;
+}
+
+[shader("vertex")]
+PutCorner putHalfVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
+{
+    const float2 at = float2(float(vertex & 1u), float(vertex >> 1u)) * 2.0;
+    return PutCorner(float4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5, 1.0), at, instance);
+}
+
 // A body over what is behind it: the mean of its particles' light by what is seen
 // of each, and as much hidden as they are thick together.
+float4 laid(float4 light, float thick)
+{
+    const float hidden = 1.0 - exp(-min(thick, kThickest));
+    // What many bright ones add up to is not finite there.
+    return light.a > 0.0 ? float4(bounded(light.rgb / light.a) * hidden, hidden) : float4(0.0);
+}
+
 [shader("fragment")]
 float4 put(float4 position : SV_Position) : SV_Target0
 {
     const int3 texel = int3(int2(position.xy), 0);
-    const float4 light = weighedLight.Load(texel);
-    const float hidden = 1.0 - exp(-min(weighedThick.Load(texel).x, kThickest));
-    // What many bright ones add up to is not finite there.
-    return light.a > 0.0 ? float4(bounded(light.rgb / light.a) * hidden, hidden) : float4(0.0);
+    return laid(weighedLight.Load(texel), weighedThick.Load(texel).x);
+}
+
+// How much of a body lies before what is behind it, at that depth, its places'
+// `steps` and `ends` being those there.
+float beforeAll(float there, float4 steps, float2 ends)
+{
+    return dot(steps, countsTo(ends, view.lens.x / max(there, 1e-9)));
+}
+
+// How much of a body two pixels differ by in what lies before them, for the farther
+// to count half of the nearer; and the least that is told from none.
+static const float kAlike = 0.02;
+// What a pixel of the half picture may be taken for at most, in times itself.
+static const float kMostOver = 8.0;
+// What those a step farther out count against the four about a pixel, and how much
+// of the four must be alike for them not to be asked.
+static const float kFartherOut = 0.1;
+static const float kEnoughAlike = 0.05;
+
+// The half picture about a pixel, as it is gathered.
+struct Halves
+{
+    float4 light;
+    float thick;
+    float whole;
+}
+
+// Adds a pixel of the half picture to it, one that `counts` so much by where it is,
+// by how much of the body lies before what it went by, against `before` here.
+void addHalf(inout Halves halves, int2 cell, float counts, float before, float4 steps, float2 ends)
+{
+    const float its = beforeAll(depthOfCell(cell), steps, ends);
+    const float alike = counts / (kAlike + abs(before - its));
+    const float taken = alike * min((before + kAlike) / (its + kAlike), kMostOver);
+    halves.light += halfLight.Load(int3(cell, 0)) * taken;
+    halves.thick += halfThick.Load(int3(cell, 0)).x * taken;
+    halves.whole += alike;
+}
+
+// The same where some of the body is in the picture of half the side. Of the four
+// pixels of that about this one each went by the depth of one of its own four, so by
+// a rod before the smoke one has next to none of it, and the next all. They count by
+// how much of the body lies before what each went by, against how much does here:
+// where no smoke is between the two they are alike however far apart, and the
+// picture is smooth. Where none is alike, as in a hole between leaves or on a wire
+// that none of the four met, those about them are asked too, for smoke this large is
+// the same a few pixels on; and what differs still is taken by as much as there is
+// more or less of the body before this pixel.
+[shader("fragment")]
+float4 putHalf(PutCorner corner) : SV_Target0
+{
+    const int2 here = int2(corner.position.xy);
+    const float4 steps =
+        min(thicknessMap.SampleLevel(billowsSampler, squareAt(corner.within, corner.channel, kThickCells), 0.0),
+            float4(kThickest));
+    const float2 ends = endsAt(corner.within, corner.channel);
+    const float before = beforeAll(depthAt(here), steps, ends);
+    const float2 at = corner.position.xy * 0.5 - 0.5;
+    const int2 from = int2(floor(at));
+    const float2 between = at - float2(from);
+    // The view's own pixels alone: beside them may lie another's.
+    // And of an odd side none is over the last one, whose middle would lie on the
+    // view's edge (`within` in particles.cpp).
+    const int2 corners = int2(round(corner.position.xy - corner.within * view.lens.zw));
+    const int2 first = corners / 2;
+    const int2 last = max((corners + int2(view.lens.zw)) / 2 - 1, first);
+    Halves halves = Halves(float4(0.0), 0.0, 0.0);
+    for (int each = 0; each < 4; ++each)
+    {
+        const int2 next = int2(each & 1, each >> 1);
+        const float2 nears = lerp(1.0 - between, between, float2(next));
+        addHalf(halves, clamp(from + next, first, last), nears.x * nears.y + 1e-3, before, steps, ends);
+    }
+    if (halves.whole * kAlike < kEnoughAlike)
+    {
+        for (int each = 0; each < 16; ++each)
+        {
+            const int2 next = int2(each & 3, each >> 2) - 1;
+            addHalf(halves, clamp(from + next, first, last), kFartherOut, before, steps, ends);
+        }
+    }
+    const int3 texel = int3(here, 0);
+    return laid(weighedLight.Load(texel) + halves.light / halves.whole,
+                weighedThick.Load(texel).x + halves.thick / halves.whole);
 }
 
 // How many cells past its rim a particle is drawn to tell its middle, as `sunEnds`

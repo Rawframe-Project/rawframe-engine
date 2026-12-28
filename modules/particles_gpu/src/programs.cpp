@@ -30,7 +30,7 @@ Programs::~Programs() {
             static_cast<void>(mrhiDestroyGraphicsPipeline(native, kPipeline));
         }
     }
-    for (const mrhiGraphicsPipelineId kEach : {ends, thickness, weighing, putting}) {
+    for (const mrhiGraphicsPipelineId kEach : {ends, thickness, weighing, putting, weighingHalf, puttingHalf}) {
         static_cast<void>(mrhiDestroyGraphicsPipeline(native, kEach));
     }
     for (const mrhiGraphicsPipelineId kEach : sun) {
@@ -181,13 +181,13 @@ result::Status Programs::askInto(std::string_view label,
     def.colorTargets[0].blend = true;
     def.colorTargets[0].color = {.srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = blend};
     def.colorTargets[0].alpha = def.colorTargets[0].color;
-    if (&into == &weighing || &into == &thickness) {
+    if (&into == &weighing || &into == &weighingHalf || &into == &thickness) {
         // And how thick they are together; or how thick with their puffs whole.
         def.colorTargetCount = 2;
         def.colorTargets[1] = def.colorTargets[0];
         def.colorTargets[1].format = mrhi_formatR16Float;
     }
-    if (&into == &putting) {
+    if (&into == &putting || &into == &puttingHalf) {
         def.colorTargets[0].color.dstFactor = mrhi_blendOneMinusSrcAlpha;
         def.colorTargets[0].alpha.dstFactor = mrhi_blendOneMinusSrcAlpha;
     }
@@ -203,6 +203,10 @@ result::Status Programs::askLight() {
     RAWFRAME_TRY(askInto("rawframe.particles.ends", "endsVs", "ends", mrhi_blendMax, ends, endsAsked));
     RAWFRAME_TRY(askInto("rawframe.particles.weighed", "vs", "weigh", mrhi_blendAdd, weighing, weighingAsked));
     RAWFRAME_TRY(askInto("rawframe.particles.put", "putVs", "put", mrhi_blendAdd, putting, puttingAsked));
+    RAWFRAME_TRY(
+        askInto("rawframe.particles.weighed.half", "vs", "weighHalf", mrhi_blendAdd, weighingHalf, weighingHalfAsked));
+    RAWFRAME_TRY(
+        askInto("rawframe.particles.put.half", "putHalfVs", "putHalf", mrhi_blendAdd, puttingHalf, puttingHalfAsked));
     RAWFRAME_TRY(askInto("rawframe.particles.thickness", "thickVs", "thick", mrhi_blendAdd, thickness, thicknessAsked));
     RAWFRAME_TRY(askInto("rawframe.particles.sun.ends", "sunVs", "sunEnds", mrhi_blendMax, sun[0], sunAsked[0]));
     return askInto("rawframe.particles.sun.quarters", "sunVs", "sunQuarters", mrhi_blendAdd, sun[1], sunAsked[1]);
@@ -230,7 +234,13 @@ result::Result<Programs::Made> Programs::ready(const std::array<bool, kBlends>& 
         RAWFRAME_TRY(askLight());
     }
     RAWFRAME_TRY_ASSIGN(now.light, answered(thicknessAsked));
-    for (Asked* const kAsked : {&sunAsked[0], &sunAsked[1], &endsAsked, &weighingAsked, &puttingAsked}) {
+    for (Asked* const kAsked : {&sunAsked[0],
+                                &sunAsked[1],
+                                &endsAsked,
+                                &weighingAsked,
+                                &puttingAsked,
+                                &weighingHalfAsked,
+                                &puttingHalfAsked}) {
         RAWFRAME_TRY_ASSIGN(const bool kMade, answered(*kAsked));
         now.light = now.light && kMade;
     }

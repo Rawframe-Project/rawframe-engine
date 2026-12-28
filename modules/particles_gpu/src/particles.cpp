@@ -1,5 +1,6 @@
 #include "rawframe/particles_gpu/particles.h"
 
+#include "emitter_block.h"
 #include "programs.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/render/uploads.h"
@@ -86,28 +87,6 @@ mrhiBinding samplerAt(std::uint32_t slot) noexcept {
 /// bound).
 constexpr std::uint64_t kBlockStride = 256;
 
-/// An emitter as the shader reads it (std140): the acceleration its
-/// particles have, and their drag; and the seconds of a particle's past its
-/// streak shows, the fewest seconds one lives, and its flipbook's columns
-/// and rows; one where light falls on it, and the share of its life after
-/// which the air eats more of it, and its body's channel, and nought for a
-/// haze, or one and the share of its light that a surface lets through; and
-/// what the air eats: at birth, by how much more at death, cubes of the
-/// billows' noise a meter (nought where it eats none), and how thick a
-/// whole puff is (nought for a picture, which hides as its opacity says); and
-/// where the eye is in those cubes, and how far the smaller billows have gone
-/// on; and its body's
-/// square toward the sun.
-struct EmitterBlock {
-    std::array<float, 4> acceleration{};
-    std::array<float, 4> shown{};
-    std::array<float, 4> lit{};
-    std::array<float, 4> wear{};
-    std::array<float, 4> billows{};
-    std::array<float, 4> sunken{};
-};
-static_assert(sizeof(EmitterBlock) == 96, "the particles' shader reads an emitter as 96 bytes");
-
 /// A ribbon's point as the ribbons' shader reads it (std430): where
 /// it is relative to the eye and its width; its color; and its texture's
 /// coordinate along the ribbon.
@@ -115,28 +94,6 @@ constexpr std::uint64_t kPointBytes = 48;
 /// The least there is of each buffer of the lamps: a square of their shadows, a
 /// lamp, a cluster and an index.
 constexpr std::array<std::uint64_t, 4> kLampBytes = {80, 80, 16, 4};
-
-EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
-    const particles::WearDraw kWear = emitter.wear.value_or(particles::WearDraw{});
-    // Light falls on no streak, nor does the air eat one: it is a picture.
-    const bool kSmoke = emitter.streak <= 0 && ((emitter.lit && !emitter.surface) || emitter.wear.has_value());
-    return EmitterBlock{
-        .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.drag},
-        .shown = {emitter.streak,
-                  emitter.lifetime,
-                  static_cast<float>(emitter.columns),
-                  static_cast<float>(emitter.rows)},
-        .lit = {emitter.lit ? 1.0F : 0.0F,
-                kWear.wear.after,
-                static_cast<float>(emitter.channel),
-                emitter.surface ? 1.0F + emitter.subsurfaceWeight : 0.0F},
-        .wear = {kWear.wear.from,
-                 kWear.wear.to - kWear.wear.from,
-                 emitter.wear.has_value() ? 1 / kWear.across : 0.0F,
-                 kSmoke ? emitter.thickness : 0.0F},
-        .billows = {kWear.eye[0], kWear.eye[1], kWear.eye[2], kWear.gone},
-        .sunken = {emitter.sun.middle[0], emitter.sun.middle[1], emitter.sun.middle[2], emitter.sun.width}};
-}
 
 /// The land's maps that `with` names, or, for none, a texture that is held anyway,
 /// which the shader then does not read.
@@ -172,11 +129,15 @@ struct Drawn {
     /// body's channel.
     bool weighed = false;
     std::uint32_t channel = 0;
+    /// How much of its large ones is drawn at half the side.
+    float halves = 0;
 };
 
 /// Particles the open frame draws together, one after another in its records:
 /// of one material, with as many corners each, and those that are hazy of one body
-/// (`channel`); and whether any of them is hazy or sunned.
+/// (`channel`); and whether any of them is hazy or sunned. Of a lit body's, how many
+/// of the first are drawn into the whole picture, and of the last into the half one:
+/// some between are in both.
 struct Together {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
@@ -185,6 +146,8 @@ struct Together {
     bool hazy = false;
     bool sunned = false;
     std::uint32_t channel = 0;
+    std::uint32_t inWhole = 0;
+    std::uint32_t inHalf = 0;
 };
 
 /// What one pass over the host's picture draws, farthest first: a lit body, put
@@ -197,9 +160,28 @@ struct Layer {
     std::uint32_t plain = 0;
     /// The part of the picture the body is seen in: left, top, width, height.
     std::array<std::uint32_t, 4> seen{};
+    /// Its channel, and whether any of it is drawn at half the side.
+    std::uint32_t channel = 0;
+    bool halves = false;
     std::optional<mrhiPassId> weighing;
+    std::optional<mrhiPassId> weighingHalf;
     std::optional<mrhiPassId> drawing;
 };
+
+/// How high a lit body's particle is, in pixels, from which on some of it is drawn at
+/// half the side, and from which on all of it is, as the shader has it.
+constexpr std::array<float, 2> kInHalf = {128, 256};
+/// How many times a body's large particles cover the picture, from which on some of
+/// each is drawn so, and from which on all: for less the second picture costs what it
+/// saves.
+constexpr std::array<float, 2> kWorthHalf = {1, 2.5F};
+
+/// Nought up to the first of `between`, one from the second on, and evenly bent
+/// from the one to the other.
+float smoothly(const std::array<float, 2>& between, float value) noexcept {
+    const float kInto = std::clamp((value - between[0]) / (between[1] - between[0]), 0.0F, 1.0F);
+    return kInto * kInto * (3 - (2 * kInto));
+}
 
 /// The most emitters of a frame, and cells of a flipbook: a record's word has
 /// both.
@@ -303,8 +285,10 @@ struct Particles::State {
     std::vector<Layer> layers;
     std::array<std::vector<particles::Turn>, (2 * particles::kBodyChannels) + 1> turns;
     std::size_t apart = 0;
-    /// The body put together, and how thick it is there.
+    /// The body put together, and how thick it is there; and its large particles at
+    /// half the side.
     std::array<mrhiResourceId, 2> weighedInto{};
+    std::array<mrhiResourceId, 2> halfInto{};
     std::vector<particles::ParticleRecord> records;
     std::uint64_t leftOut = 0;
     std::vector<std::array<float, 12>> points;
@@ -361,6 +345,7 @@ struct Particles::State {
     Drawn take(const particles::EmitterDraw& emitter, std::uint32_t count) {
         const std::size_t kAt = blocks.size();
         blocks.resize(kAt + kBlockStride);
+        const std::uint32_t kMaterial = placeOf(emitter.material);
         const EmitterBlock kBlock = blockOf(emitter);
         std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
         // A streak is lit by nothing, and a surface adds to no haze.
@@ -368,7 +353,7 @@ struct Particles::State {
         // Its last are its nearest.
         return {.first = emitter.first + (emitter.count - count),
                 .count = count,
-                .material = placeOf(emitter.material),
+                .material = kMaterial,
                 .corners = emitter.streak > 0 ? kStreakCorners : 6,
                 .hazy = kHazy,
                 .sunned = kHazy && emitter.sun.width > 0,
@@ -401,12 +386,28 @@ struct Particles::State {
         float far = 0;
         std::array<float, 2> least{1, 1};
         std::array<float, 2> most{-1, -1};
+        /// How many times its large particles cover the view.
+        float covered = 0;
     };
 
     /// How far ahead of the eye a place is.
     [[nodiscard]] float aheadOf(const std::array<float, 3>& place) const noexcept {
         const std::array<float, 16>& kBy = view.viewProjection;
         return (kBy[3] * place[0]) + (kBy[7] * place[1]) + (kBy[11] * place[2]) + kBy[15];
+    }
+
+    /// How large a particle is by how many pixels it is high, from nought to one, as
+    /// the shader has it (`inHalf`).
+    [[nodiscard]] float largeness(const particles::ParticleRecord& record) const noexcept {
+        const std::array<float, 16>& kBy = view.viewProjection;
+        const float kUp = (kBy[1] * view.up[0]) + (kBy[5] * view.up[1]) + (kBy[9] * view.up[2]);
+        const float kTall = std::abs(kUp) * record.size / std::max(2 * aheadOf(record.place), 1e-3F) * view.lens[3];
+        return smoothly(kInHalf, kTall);
+    }
+
+    /// How much of it is drawn at half the side.
+    [[nodiscard]] float inHalf(const Drawn& drawn, const particles::ParticleRecord& record) const noexcept {
+        return drawn.halves > 0 ? drawn.halves * largeness(record) : 0.0F;
     }
 
     void widen(Seen& body, const particles::ParticleRecord& record) const noexcept {
@@ -416,6 +417,7 @@ struct Particles::State {
         if (kAhead <= 0) {
             return;
         }
+        float covered = largeness(record);
         // A square that faces the eye, turned any way.
         const std::array<float, 16>& kBy = view.viewProjection;
         for (std::size_t axis = 0; axis < 2; ++axis) {
@@ -426,10 +428,16 @@ struct Particles::State {
                 middle += kBy.at((4 * each) + axis) * record.place.at(each);
                 wide += kBy.at((4 * each) + axis) * kAlong.at(each);
             }
-            wide = std::abs(wide) * 1.4143F * kRadius;
+            // Of its square, as if it were not turned, what is in the view.
+            const float kSide = std::abs(wide) * kRadius;
+            covered *=
+                std::max(std::min((middle + kSide) / kAhead, 1.0F) - std::max((middle - kSide) / kAhead, -1.0F), 0.0F) /
+                2;
+            wide = 1.4143F * kSide;
             body.least.at(axis) = std::min(body.least.at(axis), (middle - wide) / kAhead);
             body.most.at(axis) = std::max(body.most.at(axis), (middle + wide) / kAhead);
         }
+        body.covered += covered;
     }
 
     /// The host's region of the picture: left, top, width and height.
@@ -465,6 +473,16 @@ struct Particles::State {
                 widen(bodies.at(kDrawn.channel), frame.records[kTurn.record]);
             }
         }
+        // What is drawn over everything goes by no depth, which the half picture is
+        // brought back by.
+        for (std::size_t at = 0; at < drawing.size(); ++at) {
+            Drawn& drawn = drawing[at];
+            if (drawn.weighed && (materials[drawn.material].block.flags[0] & kOverEverything) == 0) {
+                drawn.halves = smoothly(kWorthHalf, bodies.at(drawn.channel).covered);
+                const float kLit = 1 + drawn.halves;
+                std::memcpy(blocks.data() + (at * kBlockStride) + offsetof(EmitterBlock, lit), &kLit, sizeof(kLit));
+            }
+        }
         // The bodies there are, the one that ends farthest first, and each one's
         // place among them.
         std::array<std::uint32_t, particles::kBodyChannels> order{};
@@ -497,7 +515,11 @@ struct Particles::State {
         const auto kLay = [&](const std::vector<particles::Turn>& these, std::uint32_t& first, std::uint32_t& many) {
             apart = together.size();
             for (const particles::Turn& kTurn : these) {
-                append(frame.records[kTurn.record], kTurn.emitter, drawing[kTurn.emitter], together);
+                const particles::ParticleRecord& kRecord = frame.records[kTurn.record];
+                append(kRecord, kTurn.emitter, drawing[kTurn.emitter], together);
+                const float kHalf = inHalf(drawing[kTurn.emitter], kRecord);
+                together.back().inWhole += kHalf < 1 ? 1U : 0U;
+                together.back().inHalf += kHalf > 0 ? 1U : 0U;
             }
             first = static_cast<std::uint32_t>(apart);
             many = static_cast<std::uint32_t>(together.size() - apart);
@@ -510,11 +532,27 @@ struct Particles::State {
                     return drawing[turn.emitter].material;
                 };
                 std::vector<particles::Turn>& body = turns.at((2 * at) - 1);
+                // Those in the whole picture alone, those in both, and those in the
+                // half one alone, so that each picture's follow one another.
+                const auto kPicture = [&](const particles::Turn& turn) {
+                    const float kHalf = inHalf(drawing[turn.emitter], frame.records[turn.record]);
+                    return kHalf <= 0 ? 0 : kHalf < 1 ? 1 : 2;
+                };
+                std::ranges::stable_partition(body, [&](const particles::Turn& turn) {
+                    return kPicture(turn) == 0;
+                });
+                std::ranges::stable_partition(body, [&](const particles::Turn& turn) {
+                    return kPicture(turn) < 2;
+                });
                 if (!std::ranges::is_sorted(body, {}, kMaterial)) {
                     std::ranges::stable_sort(body, {}, kMaterial);
                 }
                 kLay(body, layer.firstWeighed, layer.weighed);
-                layer.seen = pixelsOf(bodies.at(order.at(at - 1)));
+                layer.channel = order.at(at - 1);
+                layer.seen = pixelsOf(bodies.at(layer.channel));
+                for (std::uint32_t each = 0; each < layer.weighed; ++each) {
+                    layer.halves = layer.halves || together[layer.firstWeighed + each].inHalf > 0;
+                }
             }
             kLay(turns.at(2 * at), layer.firstPlain, layer.plain);
             layers.push_back(layer);
@@ -726,6 +764,9 @@ struct Particles::State {
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
         view = seen;
         with = drawingWith;
+        const std::array<std::uint32_t, 4> kRegion = regionOf();
+        view.lens[2] = static_cast<float>(kRegion[2]);
+        view.lens[3] = static_cast<float>(kRegion[3]);
         declareEmitters(frame, kFits);
         declareRibbons(frame, kFits);
         if (!emitting && !ribboned) {
@@ -845,40 +886,62 @@ struct Particles::State {
         return declareLayers(reads);
     }
 
+    /// The two pictures a lit body is put together in: its light, and how thick it is.
+    result::Status declareWeighed(const std::array<std::uint32_t, 2>& size, std::array<mrhiResourceId, 2>& into) {
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.width = size[0];
+        def.height = size[1];
+        for (std::size_t at = 0; at < into.size(); ++at) {
+            def.format = at == 0 ? mrhi_formatRgba16Float : mrhi_formatR16Float;
+            if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &into.at(at));
+                kDeclared != mrhi_success) {
+                return failed("the picture of a lit body could not be declared", kDeclared);
+            }
+        }
+        return {};
+    }
+
+    /// The pass that puts a lit body together in `into`, and may read `reads`.
+    result::Status declareWeighing(const std::array<mrhiResourceId, 2>& into,
+                                   const std::vector<mrhiAccess>& reads,
+                                   std::optional<mrhiPassId>& weighing) {
+        mrhiPassDef def = mrhiDefaultPassDef();
+        for (std::size_t each = 0; each < into.size(); ++each) {
+            def.colorTargets[each].resource = into.at(each);
+            def.colorTargets[each].load = mrhi_loadClear;
+            def.colorTargets[each].store = mrhi_storeKeep;
+        }
+        def.colorTargetCount = into.size();
+        def.accesses = reads.data();
+        def.accessCount = static_cast<std::uint32_t>(reads.size());
+        if (with.timed != nullptr) {
+            render::timePass(*with.timed, def, "particle-bodies");
+        }
+        return addPass(def, weighing);
+    }
+
     /// The passes that put each lit body together and draw over the host's picture,
     /// all of which may read `reads`. The bodies share the pictures they are put
     /// together in, one after another.
     result::Status declareLayers(std::vector<mrhiAccess>& reads) {
         if (layers.size() > 1) {
-            mrhiTextureDef def = mrhiDefaultTextureDef();
-            def.width = with.size[0];
-            def.height = with.size[1];
-            for (std::size_t at = 0; at < weighedInto.size(); ++at) {
-                def.format = at == 0 ? mrhi_formatRgba16Float : mrhi_formatR16Float;
-                if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &weighedInto.at(at));
-                    kDeclared != mrhi_success) {
-                    return failed("the picture of a lit body could not be declared", kDeclared);
-                }
-            }
+            RAWFRAME_TRY(declareWeighed(with.size, weighedInto));
+        }
+        if (std::ranges::any_of(layers, &Layer::halves)) {
+            RAWFRAME_TRY(declareWeighed({(with.size[0] + 1) / 2, (with.size[1] + 1) / 2}, halfInto));
         }
         const std::size_t kReads = reads.size();
         for (std::size_t at = 0; at < layers.size(); ++at) {
             Layer& layer = layers[at];
             reads.resize(kReads);
             if (layer.weighed > 0) {
-                mrhiPassDef def = mrhiDefaultPassDef();
-                for (std::size_t each = 0; each < weighedInto.size(); ++each) {
-                    def.colorTargets[each].resource = weighedInto.at(each);
-                    def.colorTargets[each].load = mrhi_loadClear;
-                    def.colorTargets[each].store = mrhi_storeKeep;
+                RAWFRAME_TRY(declareWeighing(weighedInto, reads, layer.weighing));
+                if (layer.halves) {
+                    RAWFRAME_TRY(declareWeighing(halfInto, reads, layer.weighingHalf));
+                    for (const mrhiResourceId kEach : halfInto) {
+                        reads.push_back(wholeOf(kEach, mrhi_accessSampled));
+                    }
                 }
-                def.colorTargetCount = weighedInto.size();
-                def.accesses = reads.data();
-                def.accessCount = static_cast<std::uint32_t>(reads.size());
-                if (with.timed != nullptr) {
-                    render::timePass(*with.timed, def, "particle-bodies");
-                }
-                RAWFRAME_TRY(addPass(def, layer.weighing));
                 for (const mrhiResourceId kEach : weighedInto) {
                     reads.push_back(wholeOf(kEach, mrhi_accessSampled));
                 }
@@ -975,14 +1038,22 @@ struct Particles::State {
     }
 
     /// Has `pass` draw in a part of its picture alone: left, top, width, height.
-    result::Status within(mrhiPassId pass, const std::array<std::uint32_t, 4>& part) const {
-        const mrhiViewport kViewport{.x = static_cast<float>(part[0]),
-                                     .y = static_cast<float>(part[1]),
-                                     .width = static_cast<float>(part[2]),
-                                     .height = static_cast<float>(part[3]),
+    result::Status within(mrhiPassId pass, const std::array<std::uint32_t, 4>& part, bool half = false) const {
+        // Halves of a pixel too, so that every pixel of the half picture is over four
+        // of the whole one wherever the part begins. One whose middle would lie on the
+        // part's edge is none of it: which cards draw it is up to them.
+        const float kBy = half ? 0.5F : 1.0F;
+        const std::uint32_t kOver = half ? 2 : 1;
+        const mrhiViewport kViewport{.x = static_cast<float>(part[0]) * kBy,
+                                     .y = static_cast<float>(part[1]) * kBy,
+                                     .width = static_cast<float>(part[2]) * kBy,
+                                     .height = static_cast<float>(part[3]) * kBy,
                                      .minDepth = 0,
                                      .maxDepth = 1};
-        const mrhiScissorRect kScissor{.x = part[0], .y = part[1], .width = part[2], .height = part[3]};
+        const mrhiScissorRect kScissor{.x = part[0] / kOver,
+                                       .y = part[1] / kOver,
+                                       .width = std::max(((part[0] + part[2]) / kOver) - (part[0] / kOver), 1U),
+                                       .height = std::max(((part[1] + part[3]) / kOver) - (part[1] / kOver), 1U)};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_SetViewport(native, pass, &kViewport)) != mrhi_success ||
             (outcome = mrhiPass_SetScissor(native, pass, &kScissor)) != mrhi_success) {
@@ -1153,11 +1224,13 @@ struct Particles::State {
 
     /// A lit body put together, or what is plain of a layer drawn over the host's
     /// picture, `these` of `together`, with `pipeline` for all of them or each its
-    /// own blend's.
+    /// own blend's; of a lit body those that are in the whole picture, or in the
+    /// `half` one.
     result::Status drawTogether(mrhiPassId pass,
                                 std::array<mrhiBinding, 23>& table,
                                 std::span<const Together> these,
-                                std::optional<mrhiGraphicsPipelineId> pipeline) {
+                                std::optional<mrhiGraphicsPipelineId> pipeline,
+                                bool half = false) {
         // A ribbon's alone; any uniform block stands there.
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
@@ -1165,6 +1238,11 @@ struct Particles::State {
         std::optional<Blend> blending;
         // Those that are drawn together, an instance each.
         for (const Together& kThese : these) {
+            const std::uint32_t kCount = half ? kThese.inHalf : kThese.inWhole;
+            if (kCount == 0) {
+                continue;
+            }
+            const std::uint32_t kFrom = kThese.first + (half ? kThese.count - kCount : 0);
             const Material& kMaterial = materials[kThese.material];
             if (blending != kMaterial.blend) {
                 const bool kFirst = !blending.has_value();
@@ -1178,8 +1256,7 @@ struct Particles::State {
             bindMaterial(table, kMaterial, kThese.material);
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_SetBindings(native, pass, 0, table.data(), table.size())) != mrhi_success ||
-                (outcome = mrhiPass_Draw(native, pass, kThese.corners, kThese.count, 0, kThese.first)) !=
-                    mrhi_success) {
+                (outcome = mrhiPass_Draw(native, pass, kThese.corners, kCount, 0, kFrom)) != mrhi_success) {
                 return failed("the particles could not be drawn", outcome);
             }
         }
@@ -1214,20 +1291,24 @@ struct Particles::State {
     }
 
     /// The body put together, laid over the host's picture where it is seen.
-    result::Status
-    putDown(mrhiPassId pass, std::array<mrhiBinding, 23> table, const std::array<std::uint32_t, 4>& seen) {
-        const mrhiScissorRect kScissor{.x = seen[0], .y = seen[1], .width = seen[2], .height = seen[3]};
+    result::Status putDown(mrhiPassId pass, std::array<mrhiBinding, 23> table, const Layer& layer) {
+        const std::array<std::uint32_t, 4>& kSeen = layer.seen;
+        const mrhiScissorRect kScissor{.x = kSeen[0], .y = kSeen[1], .width = kSeen[2], .height = kSeen[3]};
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
         table[18] = bufferAt(18, blocksResource, blocks.size());
         bindMaterial(table, materials.front(), 0);
-        table[15].resource = weighedInto[0];
-        table[16].resource = weighedInto[1];
+        table[16].resource = weighedInto[0];
+        table[17].resource = weighedInto[1];
+        if (layer.halves) {
+            table[20].resource = halfInto[0];
+            table[11].resource = halfInto[1];
+        }
         if (mrhiResult outcome = mrhi_success;
-            (outcome = goOn(pass, programs->putting, true)) != mrhi_success ||
+            (outcome = goOn(pass, layer.halves ? programs->puttingHalf : programs->putting, true)) != mrhi_success ||
             (outcome = mrhiPass_SetScissor(native, pass, &kScissor)) != mrhi_success ||
             (outcome = mrhiPass_SetBindings(native, pass, 0, table.data(), table.size())) != mrhi_success ||
-            (outcome = mrhiPass_Draw(native, pass, 3, 1, 0, 0)) != mrhi_success) {
+            (outcome = mrhiPass_Draw(native, pass, 3, 1, 0, layer.channel)) != mrhi_success) {
             return failed("a lit body could not be laid down", outcome);
         }
         return {};
@@ -1238,16 +1319,21 @@ struct Particles::State {
         table[15].resource = thickness;
         table[16].resource = sunBodies[0];
         table[17].resource = sunBodies[1];
-        if (layer.weighing.has_value()) {
-            if (const mrhiResult kOutcome = mrhiPass_Begin(native, *layer.weighing); kOutcome != mrhi_success) {
+        for (const bool kHalf : {false, true}) {
+            const std::optional<mrhiPassId>& weighing = kHalf ? layer.weighingHalf : layer.weighing;
+            if (!weighing.has_value()) {
+                continue;
+            }
+            if (const mrhiResult kOutcome = mrhiPass_Begin(native, *weighing); kOutcome != mrhi_success) {
                 return failed("a lit body could not begin", kOutcome);
             }
-            RAWFRAME_TRY(within(*layer.weighing, regionOf()));
-            RAWFRAME_TRY(drawTogether(*layer.weighing,
+            RAWFRAME_TRY(within(*weighing, regionOf(), kHalf));
+            RAWFRAME_TRY(drawTogether(*weighing,
                                       table,
                                       std::span{together}.subspan(layer.firstWeighed, layer.weighed),
-                                      programs->weighing));
-            if (const mrhiResult kOutcome = mrhiPass_End(native, *layer.weighing); kOutcome != mrhi_success) {
+                                      kHalf ? programs->weighingHalf : programs->weighing,
+                                      kHalf));
+            if (const mrhiResult kOutcome = mrhiPass_End(native, *weighing); kOutcome != mrhi_success) {
                 return failed("a lit body could not end", kOutcome);
             }
         }
@@ -1265,7 +1351,7 @@ struct Particles::State {
             RAWFRAME_TRY(drawRibbons(kPass, table));
         }
         if (layer.weighed > 0 && layer.seen[2] > 0 && layer.seen[3] > 0) {
-            RAWFRAME_TRY(putDown(kPass, table, layer.seen));
+            RAWFRAME_TRY(putDown(kPass, table, layer));
             RAWFRAME_TRY(within(kPass, regionOf()));
         }
         RAWFRAME_TRY(

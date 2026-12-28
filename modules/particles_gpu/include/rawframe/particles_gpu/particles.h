@@ -72,7 +72,8 @@ static_assert(sizeof(LightBlock) == 4032, "the particles' shaders read the light
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
 /// World's axes; and the near plane, and one where the view is flat, facing
-/// straight down its forward (a canvas's).
+/// straight down its forward (a canvas's), and how many pixels it is wide and
+/// high, which `Particles` fills in.
 struct ViewBlock {
     std::array<float, 16> viewProjection{};
     std::array<float, 4> right{};

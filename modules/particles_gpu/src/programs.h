@@ -70,6 +70,11 @@ struct Programs {
     Asked weighingAsked{};
     mrhiGraphicsPipelineId putting{};
     Asked puttingAsked{};
+    /// The same where those that are large are in a picture of half the side.
+    mrhiGraphicsPipelineId weighingHalf{};
+    Asked weighingHalfAsked{};
+    mrhiGraphicsPipelineId puttingHalf{};
+    Asked puttingHalfAsked{};
     /// What draws the lit bodies as the sun sees them.
     std::array<mrhiGraphicsPipelineId, kSunPasses> sun{};
     std::array<Asked, kSunPasses> sunAsked{};
