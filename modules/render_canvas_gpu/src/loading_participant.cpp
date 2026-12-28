@@ -202,7 +202,7 @@ private:
 
     void tell(bool covers) noexcept {
         if (covering_ != nullptr) {
-            covering_->tell(covers);
+            covering_->tell(covers, screen_.has_value() ? screen_->share() : 1);
         }
     }
 

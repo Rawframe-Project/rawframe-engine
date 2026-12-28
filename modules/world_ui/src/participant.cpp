@@ -645,12 +645,16 @@ public:
     /// Whether assistive technology reads the UI, said as it is known.
     void sayAccess() {
         const auto kOutcome = seat_->takeOutcome();
-        if (kOutcome.has_value() && !kOutcome->read) {
+        if (!kOutcome.has_value() || (kOutcome->read && readSaid_ == true)) {
+            return;
+        }
+        readSaid_ = kOutcome->read;
+        if (!kOutcome->read) {
             emitter_.log(diagnostics::Severity::Info,
                          kInaccessible,
                          "assistive technology cannot read the UI",
                          {diagnostics::field("reason", kOutcome->reason)});
-        } else if (kOutcome.has_value() && !std::exchange(readSaid_, true)) {
+        } else {
             emitter_.log(diagnostics::Severity::Info, kAccessible, "assistive technology reads the UI", {});
         }
     }
@@ -902,8 +906,8 @@ private:
     ui::AccessSeat* seat_ = nullptr;
     /// The UI's zoom as the seat was last told it.
     float zoom_ = 1;
-    /// That assistive technology reads the UI has been said.
-    bool readSaid_ = false;
+    /// Whether assistive technology reads the UI, as last said.
+    std::optional<bool> readSaid_;
     std::optional<std::int64_t> spoken_;
     std::unique_ptr<WorldUi> ui_;
     std::vector<world_kest::GameRegion> regions_;

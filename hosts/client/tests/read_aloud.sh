@@ -86,7 +86,14 @@ walk() {
     done
 }
 if [ -n "$name" ]; then
-    walk /org/a11y/atspi/accessible/root 0
+    # Until the game has loaded, how far that is is all there is to read.
+    for _ in $(seq 60); do
+        button="" entry="" slider="" toggle=""
+        walk /org/a11y/atspi/accessible/root 0 >"$work/tree"
+        grep -q '^a11y: [0-9]* progress bar' "$work/tree" || break
+        sleep 1
+    done
+    cat "$work/tree"
 else
     echo "a11y: no client on the bus"
 fi
