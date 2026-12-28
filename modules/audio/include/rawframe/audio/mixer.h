@@ -142,11 +142,17 @@ struct MixerSettings {
     /// in steps.
     std::uint32_t blockFrames = 256;
     std::uint32_t voices = 72;
+    /// How many voices are heard through the HRTF set at once, the loudest that have a
+    /// place, by their own volume and not their bus's: some five times the work of a
+    /// panned one. The others are panned. One more is for a block, as a voice at least
+    /// three decibels louder than the quietest of them takes over from it.
+    std::uint32_t headphoneVoices = 32;
     std::uint32_t commandQueue = 1024;
     /// A stop without a fade still fades over this long, so it never clicks.
     float shortestFade = 0.005F;
     /// The set its placed mono voices are heard through while it is
-    /// binaural, loaded at its rate; none for a mixer that only pans.
+    /// binaural, loaded at its rate; none for a mixer that only pans, until it is
+    /// given one (`Mixer::giveHrtf`).
     std::shared_ptr<const Hrtf> hrtf;
 };
 
@@ -207,9 +213,13 @@ public:
     /// finite changes nothing. The two ears' responses move there over
     /// 2.67 ms.
     void setPlace(Playback playback, Place place);
+    /// Gives a mixer without an HRTF set one, loaded at its rate, and makes it
+    /// binaural; those that play already are heard through it too. Refuses a set of
+    /// another rate, and a second one.
+    [[nodiscard]] result::Status giveHrtf(std::shared_ptr<const Hrtf> hrtf);
     /// Whether placed mono voices are heard through the HRTF set, from the
-    /// next block on; a mixer without a set is never binaural. One with a
-    /// set starts binaural. Each voice turned to it starts at its place.
+    /// next block on, over which each voice fades from the one to the other; a mixer
+    /// without a set is never binaural. One with a set starts binaural.
     void setBinaural(bool binaural);
     /// Whether it is binaural, as last set.
     [[nodiscard]] bool binaural() const noexcept;

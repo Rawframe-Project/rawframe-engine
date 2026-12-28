@@ -60,7 +60,7 @@ What the game brings itself is yours to list. Write each font, sound, model and 
 notices notices.txt
 ```
 
-The export puts that text first, before the libraries.
+The export puts that text first, before the libraries. The set of measured ears a game offers on [headphones](audio.md#headphones) needs no line there: the export takes its license from the set itself.
 
 ## The picture
 

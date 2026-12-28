@@ -6,7 +6,8 @@
 // bus's own, the roles in `audio::Role`'s order, nought for none; and the
 // mixer's snapshots as `sound.snapshot` and `sound.release` last sent each;
 // and the music as `sound.music` and `sound.silence` last asked for it,
-// with each stem's level as `sound.stem` last set it.
+// with each stem's level as `sound.stem` last set it; and whether the player
+// hears through headphones.
 // The presentation provides it; what plays the client's sound reads it each
 // frame. A dedicated server has none.
 
@@ -16,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -67,6 +69,9 @@ struct PresentedVolumes {
     PresentedMusic music;
     /// In the order first set.
     std::vector<PresentedStem> stems;
+    /// Whether the player hears through headphones, as `sound.headphones` last said;
+    /// none before it did.
+    std::optional<bool> headphones;
     /// Moved on by each change, so a reader applies only what changed.
     std::uint64_t revision = 0;
 };

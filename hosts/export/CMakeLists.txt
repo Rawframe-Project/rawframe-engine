@@ -3,7 +3,7 @@
 # no runtime closure contains it.
 rawframe_host(NAME export_tool OUTPUT rawframe-export
     SOURCES src/main.cpp src/folders.cpp src/licenses.cpp
-    DEPS process release content document input network_quic texture_import texture world_kest composition result base
+    DEPS process release audio content document input network_quic texture_import texture world_kest composition result base
 )
 
 target_compile_definitions(rawframe_host_export_tool PRIVATE RAWFRAME_ENGINE_VERSION="${PROJECT_VERSION}")

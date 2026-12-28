@@ -30,14 +30,16 @@ result::Error failure(authoring::AuthoringError error, result::ErrorClass kind, 
 }
 
 /// Each extension an importer takes from outside, its keyword in a game's
-/// description, and its importer.
+/// description, and its importer. An HRTF set has no line there: a mixer document
+/// names it by its resource.
 struct Taken {
     std::string_view extension;
     std::string_view kind;
     std::string_view importer;
 };
 
-constexpr std::array<Taken, 18> kTaken = {Taken{".png", "texture", "rawframe.texture"},
+constexpr std::string_view kHrtf = "hrtf";
+constexpr std::array<Taken, 19> kTaken = {Taken{".png", "texture", "rawframe.texture"},
                                           Taken{".jpg", "texture", "rawframe.texture"},
                                           Taken{".jpeg", "texture", "rawframe.texture"},
                                           Taken{".bmp", "texture", "rawframe.texture"},
@@ -53,6 +55,7 @@ constexpr std::array<Taken, 18> kTaken = {Taken{".png", "texture", "rawframe.tex
                                           Taken{".opus", "sound", "rawframe.audio"},
                                           Taken{".flac", "sound", "rawframe.audio"},
                                           Taken{".mp3", "sound", "rawframe.audio"},
+                                          Taken{".maudhrtf", kHrtf, "rawframe.hrtf"},
                                           Taken{".ttf", "font", "rawframe.font"},
                                           Taken{".otf", "font", "rawframe.font"}};
 
@@ -163,7 +166,8 @@ result::Result<Imported> importAsset(const std::filesystem::path& game,
                     result::ErrorClass::InvalidArgument,
                     "an import goes to a path under the game's directory, named as its kind is: "
                     "png, jpg, bmp, tga, or hdr for a texture, gltf, glb, blockout, or terrain for a mesh, "
-                    "tilemap for a tilemap, wav, ogg, opus, flac, or mp3 for a sound, ttf or otf for a font")
+                    "tilemap for a tilemap, wav, ogg, opus, flac, or mp3 for a sound, maudhrtf for an HRTF set, "
+                    "ttf or otf for a font")
                 .withContext("as", std::string{as})};
     }
     std::string sourceKind;
@@ -236,6 +240,9 @@ result::Result<Imported> importAsset(const std::filesystem::path& game,
     }
     madeFiles.push_back(kSidecar);
     made.path = std::filesystem::path{std::string{as}}.generic_string();
+    if (made.kind == kHrtf) {
+        return made;
+    }
     // The game declares it last, so a line never names what is not there.
     const std::string kLine = std::string{kDescription.empty() || kDescription.ends_with('\n') ? "" : "\n"} +
                               made.kind + " " + hexOf(made.id) + " " + made.path + "\n";

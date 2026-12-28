@@ -31,6 +31,8 @@ namespace rawframe::world_audio {
 ///                          unset follows the system's default. While
 ///                          that device is away the default plays, and
 ///                          output returns to it when it comes back
+///   audio.headphones       whether the player wears headphones, until the
+///                          game's own setting says (false)
 ///   audio.client           which of the process's clients to hear (0)
 ///
 /// The game is the Runtime's game files (`rawframe.world_kest.game_files`),

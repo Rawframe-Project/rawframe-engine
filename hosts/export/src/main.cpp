@@ -1020,9 +1020,16 @@ int main(int argc, char** argv) {
                      static_cast<int>(kAwaited.size()),
                      kAwaited.data());
     }
+    const auto kSets = hrtfLicenses(kWork / "cooked");
+    if (!kSets.has_value()) {
+        std::fprintf(
+            stderr, "rawframe-export: cannot read the license of an HRTF set from %s\n", kSets.error().c_str());
+        return 1;
+    }
     const auto kLicenses =
         licensesFor(title,
                     kNoticesFile.has_value() ? readText(kGame / *kNoticesFile).value_or(std::string{}) : std::string{},
+                    *kSets,
                     kAwaited,
                     licenses);
     if (!kLicenses.has_value()) {

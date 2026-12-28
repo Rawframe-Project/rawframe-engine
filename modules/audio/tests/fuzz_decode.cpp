@@ -3,8 +3,8 @@
 // each packet, and WAVE as import reads it. The limits are the ones the
 // engine ships, so a file's later packets decode as a player's would; what
 // one input may ask for is what any sound may. The same bytes are read as
-// an HRTF set, which a player's configuration may name; its seed is the
-// format's header alone.
+// an HRTF set, which a game's or a mod's content may hold; its seeds are the
+// format's header alone and a small set whole.
 
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/hrtf.h"

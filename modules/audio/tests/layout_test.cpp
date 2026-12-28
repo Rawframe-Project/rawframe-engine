@@ -207,7 +207,8 @@ constexpr std::string_view kEffects = R"({
         }
       ]
     }
-  ]
+  ],
+  "headphones": "000000000000000000000000000000f4"
 }
 )";
 
@@ -384,6 +385,10 @@ RAWFRAME_TEST(EqualizersDynamicsAndReverbsAreRead) {
     RAWFRAME_EXPECT(layout.snapshots.size() == 2 && layout.snapshots[0].name == "paused" &&
                     layout.snapshots[0].id == 0 && layout.snapshots[1].name == "muffled" &&
                     layout.snapshots[1].id == 0xb1);
+    // The HRTF set it offers, and one that names nothing.
+    RAWFRAME_EXPECT((layout.headphones == base::Bits128{.high = 0, .low = 0xf4}));
+    RAWFRAME_EXPECT(refusalOf(with("0000f4", "000000", kEffects)) ==
+                    std::pair(document::DocumentError::Invalid, std::string{"$.headphones"}));
     if (layout.snapshots.size() == 2) {
         const Snapshot& paused = layout.snapshots[0];
         RAWFRAME_EXPECT(paused.buses.size() == 1 && paused.buses[0].bus == 1 && paused.buses[0].volume == -20);

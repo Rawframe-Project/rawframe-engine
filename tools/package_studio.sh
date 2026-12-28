@@ -178,6 +178,9 @@ fi
 } >"$into/LICENSES.txt"
 # The templates a new game is made from.
 cp -R templates "$into/templates"
+# What a game may offer its players on headphones, with its license.
+mkdir "$into/headphones"
+cp -R third_party/maul-audio/data/hrtf/. "$into/headphones/"
 for game in "$@"; do
     cp -R "games/$game" "$into/games/$game"
     cat >"$into/$game.mcp.json" <<MCP

@@ -77,7 +77,8 @@ struct Command {
         Air,
         Occlusion,
         Place,
-        Binaural
+        Binaural,
+        Ears
     };
     Kind kind = Kind::Play;
     std::uint32_t voice = 0;
@@ -110,6 +111,8 @@ struct Command {
     std::uint32_t effect = 0;
     std::uint32_t band = 0;
     audio::EffectParameter parameter = audio::EffectParameter::Bypass;
+    /// Ears: the pairs the mixer has from now on, which its owner keeps.
+    std::span<maudBinaural* const> ears;
 };
 
 struct Finished {
@@ -194,6 +197,12 @@ struct Voice {
     /// Where it is heard from, for one that has a place.
     audio::Place place;
     bool placed = false;
+    /// The pair of ears that is its own, or none; and whether its last block was
+    /// heard through them.
+    std::int32_t ears = -1;
+    bool throughEars = false;
+    /// Whether this block is the last it has them for.
+    bool leavesEars = false;
     /// The mixer frame it begins on, and the one its stop begins on with
     /// the fade's fall a frame; nought for none.
     std::uint64_t startAt = 0;
@@ -278,10 +287,14 @@ struct Mixer::State {
     std::vector<Voice> voices;
     /// One a voice, made with the mixer.
     std::vector<PathFilter> filters;
-    /// One a voice, or none without an HRTF set; made with the mixer. The
-    /// owner's and the mix thread's word for whether it is binaural.
-    std::vector<maudBinaural*> binaurals;
+    /// The owner's: the pairs of ears made through an HRTF set, none without one,
+    /// and whether the mixer is binaural.
+    std::vector<maudBinaural*> ownPairs;
     bool binauralOwner = false;
+    /// The mix thread's: those pairs, which of them no voice has, and whether they
+    /// are heard through.
+    std::span<maudBinaural* const> pairs;
+    std::vector<std::int32_t> freePairs;
     bool binaural = false;
     /// What a binaural voice gives each ear.
     std::array<std::vector<float>, 2> ears;
@@ -309,6 +322,7 @@ struct Mixer::State {
         for (std::vector<float>& ear : ears) {
             ear.assign(settings.blockFrames, 0.0F);
         }
+        freePairs.reserve(std::size_t{earsWorn()} + 1);
         for (const Bus& bus : layout.buses) {
             BusRuntime runtime;
             runtime.buffer.assign(kSamples, 0.0F);
@@ -336,25 +350,32 @@ struct Mixer::State {
                 maudDestroyDirectEffect(effect);
             }
         }
-        for (maudBinaural* effect : binaurals) {
+        for (maudBinaural* effect : ownPairs) {
             maudDestroyBinaural(effect);
         }
     }
 
-    /// Makes each voice's binaural effect through `set`; false when Maul
-    /// Audio refuses one.
-    [[nodiscard]] bool makeBinaurals(const maudHrtf* set) {
+    /// How many voices are heard through ears at once.
+    [[nodiscard]] std::uint32_t earsWorn() const noexcept {
+        return std::min(settings.headphoneVoices, settings.voices);
+    }
+
+    /// Makes the pairs of ears through `set`, and one more for the voice that comes in
+    /// as another fades out of its own; none when Maul Audio refuses one.
+    [[nodiscard]] bool makeEars(const maudHrtf* set) {
         maudBinauralDef def = maudDefaultBinauralDef();
         def.hrtf = set;
         def.maxFrames = settings.blockFrames;
-        binaurals.assign(voices.size(), nullptr);
-        for (maudBinaural*& effect : binaurals) {
+        ownPairs.assign(earsWorn() + (earsWorn() < settings.voices ? 1 : 0), nullptr);
+        for (maudBinaural*& effect : ownPairs) {
             if (maudCreateBinaural(&def, &effect) != maud_success) {
+                for (maudBinaural* const kEach : ownPairs) {
+                    maudDestroyBinaural(kEach);
+                }
+                ownPairs.clear();
                 return false;
             }
         }
-        binauralOwner = true;
-        binaural = true;
         return true;
     }
 
@@ -433,6 +454,55 @@ struct Mixer::State {
         }
     }
 
+    /// How loud a voice is before its bus, as it was last told to be.
+    [[nodiscard]] static float loudnessOf(const Voice& voice) noexcept {
+        return voice.gain * voice.fade;
+    }
+
+    /// Gives the loudest placed voices of one channel that sound in this block a pair
+    /// of ears each. With all in wear, a voice clearly louder than the quietest that
+    /// has some takes the spare pair, one a block, and the other fades out of its own.
+    void giveEars(std::size_t blockFrames) noexcept {
+        // Three decibels: two alike do not take them from one another in turns.
+        constexpr float kLouder = 1.4125F;
+        if (!binaural || pairs.empty()) {
+            return;
+        }
+        std::uint32_t worn = 0;
+        Voice* quietest = nullptr;
+        for (Voice& voice : voices) {
+            if (voice.active && voice.ears >= 0) {
+                ++worn;
+                quietest = quietest == nullptr || loudnessOf(voice) < loudnessOf(*quietest) ? &voice : quietest;
+            }
+        }
+        while (true) {
+            Voice* loudest = nullptr;
+            for (Voice& voice : voices) {
+                const bool kSounds = voice.active && !voice.stopping && voice.startAt < rendered + blockFrames;
+                if (kSounds && voice.placed && voice.channels == 1 && voice.ears < 0 &&
+                    (loudest == nullptr || loudnessOf(voice) > loudnessOf(*loudest))) {
+                    loudest = &voice;
+                }
+            }
+            if (loudest == nullptr || freePairs.empty()) {
+                return;
+            }
+            const bool kFull = worn >= earsWorn();
+            if (kFull && (quietest == nullptr || loudnessOf(*loudest) <= loudnessOf(*quietest) * kLouder)) {
+                return;
+            }
+            loudest->ears = freePairs.back();
+            freePairs.pop_back();
+            static_cast<void>(maudBinaural_Reset(pairs[static_cast<std::size_t>(loudest->ears)]));
+            if (kFull) {
+                quietest->leavesEars = true;
+                return;
+            }
+            ++worn;
+        }
+    }
+
     void apply(const Command& command) noexcept {
         switch (command.kind) {
         case Command::Kind::Play: {
@@ -468,9 +538,6 @@ struct Mixer::State {
                           .keepsTime = command.keepsTime};
             for (maudDirectEffect* effect : filters[command.voice].channels) {
                 static_cast<void>(maudDirectEffect_Reset(effect));
-            }
-            if (!binaurals.empty()) {
-                static_cast<void>(maudBinaural_Reset(binaurals[command.voice]));
             }
             if (command.keepsTime && command.at != 0 && command.at < rendered) {
                 // Late, it comes in where it would be, from within its wave.
@@ -559,18 +626,26 @@ struct Mixer::State {
             // Each voice turned to it starts at its place rather than
             // fading from where it was last heard so.
             if (command.placed && !binaural) {
-                for (maudBinaural* effect : binaurals) {
+                for (maudBinaural* effect : pairs) {
                     static_cast<void>(maudBinaural_Reset(effect));
                 }
             }
-            binaural = command.placed && !binaurals.empty();
+            binaural = command.placed;
+            break;
+        case Command::Kind::Ears:
+            pairs = command.ears;
+            // The first is the first taken.
+            for (std::size_t at = pairs.size(); at > 0; --at) {
+                freePairs.push_back(static_cast<std::int32_t>(at - 1));
+            }
             break;
         }
     }
 
     /// One voice into its bus for `frames` frames, through its filter once
-    /// it has been given air or occlusion, and for a placed mono voice of a
-    /// binaural mixer, through its binaural effect in place of its pan.
+    /// it has been given air or occlusion, and for a voice with a pair of ears in a
+    /// binaural mixer, through those in place of its pan. Where that changes while
+    /// it plays, one fades into the other across the block.
     /// A voice waiting for its frame begins there, the block's frames
     /// before it left as they are; one stopped before it began never sounds.
     void mixVoice(Voice& voice, std::size_t blockFrames) noexcept {
@@ -586,17 +661,25 @@ struct Mixer::State {
             offset = static_cast<std::size_t>(voice.startAt - rendered);
             voice.startAt = 0;
         }
-        voice.heard = true;
         const std::size_t frames = blockFrames - offset;
         float* const bus = buses[voice.bus].buffer.data() + (offset * 2);
-        const bool kBinaural = binaural && voice.placed && voice.channels == 1;
+        const bool kThroughEars = binaural && voice.ears >= 0 && !voice.leavesEars;
+        const bool kTurns = std::exchange(voice.heard, true) && voice.throughEars != kThroughEars;
+        const bool kBinaural = kThroughEars || kTurns;
+        voice.throughEars = kThroughEars;
         const bool kFiltered = voice.filtered;
+        // One channel goes through one filter, whether its pan or a pair of ears
+        // comes after it.
+        const bool kOneChannel = kBinaural || voice.channels == 1;
+        // Its own until the end of this block, though it may finish within it.
+        const std::int32_t kPair = voice.ears;
+        const std::array<float, 2> kSides = voice.currentSides;
         if (!kBinaural && !kFiltered) {
             mixSource(voice, frames, bus, rendered + offset, false);
             return;
         }
         std::fill_n(unfiltered.begin(), frames * 2, 0.0F);
-        mixSource(voice, frames, unfiltered.data(), rendered + offset, kBinaural);
+        mixSource(voice, frames, unfiltered.data(), rendered + offset, kOneChannel);
         // Its filters remember what they heard, as a bus's effects do.
         static_cast<void>(silenceBroken({unfiltered.data(), frames * 2}));
         maudDirectParams params = maudDefaultDirectParams();
@@ -607,9 +690,7 @@ struct Mixer::State {
         }
         const auto kIndex = static_cast<std::size_t>(&voice - voices.data());
         const auto kFrames = static_cast<std::uint32_t>(frames);
-        if (kBinaural) {
-            // One channel, unpanned, through the filter on its left, then
-            // to both ears from where it is.
+        if (kOneChannel) {
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 oneSide[frame] = unfiltered[frame * 2];
             }
@@ -617,14 +698,22 @@ struct Mixer::State {
                 static_cast<void>(maudDirectEffect_Process(
                     filters[kIndex].channels[0], &params, oneSide.data(), oneSide.data(), kFrames));
             }
-            const maudBinauralParams kHeard{
-                .position = maudVector3{.x = voice.place.x, .y = voice.place.y, .z = voice.place.z}, .gain = 1.0F};
-            float* const kEars[2] = {ears[0].data(), ears[1].data()};
-            // Refused only for parameters not finite, which no voice has.
-            static_cast<void>(maudBinaural_Process(binaurals[kIndex], &kHeard, oneSide.data(), kEars, kFrames));
-            for (std::size_t frame = 0; frame < frames; ++frame) {
-                bus[frame * 2] += ears[0][frame];
-                bus[(frame * 2) + 1] += ears[1][frame];
+            if (kBinaural) {
+                const maudBinauralParams kHeard{
+                    .position = maudVector3{.x = voice.place.x, .y = voice.place.y, .z = voice.place.z}, .gain = 1.0F};
+                float* const kEars[2] = {ears[0].data(), ears[1].data()};
+                // Refused only for parameters not finite, which no voice has.
+                static_cast<void>(maudBinaural_Process(
+                    pairs[static_cast<std::size_t>(kPair)], &kHeard, oneSide.data(), kEars, kFrames));
+            }
+            for (std::size_t side = 0; side < 2; ++side) {
+                const float kTurn = (voice.sides[side] - kSides[side]) / static_cast<float>(frames);
+                for (std::size_t frame = 0; frame < frames; ++frame) {
+                    const float kPassed = static_cast<float>(frame) / static_cast<float>(frames);
+                    const float kShare = kTurns ? (kThroughEars ? kPassed : 1 - kPassed) : (kBinaural ? 1.0F : 0.0F);
+                    const float kPanned = oneSide[frame] * (kSides[side] + (kTurn * static_cast<float>(frame)));
+                    bus[(frame * 2) + side] += kBinaural ? kPanned + ((ears[side][frame] - kPanned) * kShare) : kPanned;
+                }
             }
             return;
         }
@@ -800,6 +889,9 @@ struct Mixer::State {
 
     void finish(Voice& voice) noexcept {
         voice.active = false;
+        if (voice.ears >= 0) {
+            freePairs.push_back(std::exchange(voice.ears, -1));
+        }
         // Never full: a voice finishes once a use, and is not reused before
         // the owner collects it.
         static_cast<void>(finished.push(
@@ -859,9 +951,13 @@ struct Mixer::State {
         for (BusRuntime& bus : buses) {
             std::fill_n(bus.buffer.begin(), frames * 2, 0.0F);
         }
+        giveEars(frames);
         for (Voice& voice : voices) {
             if (voice.active) {
                 mixVoice(voice, frames);
+            }
+            if (std::exchange(voice.leavesEars, false) && voice.ears >= 0) {
+                freePairs.push_back(std::exchange(voice.ears, -1));
             }
         }
         for (const std::size_t kIndex : order) {
@@ -932,7 +1028,23 @@ result::Result<std::unique_ptr<Mixer>> Mixer::create(const Layout& layout, const
             code(AudioError::BadSettings),
             "a mixer needs a layout, a rate of 8 to 192 kHz, and room for blocks, voices, and commands");
     }
-    if (settings.hrtf != nullptr && settings.hrtf->rate() != settings.rate) {
+    auto state = std::make_unique<State>(layout, settings);
+    if (!state->makeFilters()) {
+        return result::fail(result::ErrorClass::ResourceExhausted,
+                            kAudioDomain,
+                            code(AudioError::NoVoice),
+                            "the voices' filters could not be made");
+    }
+    auto mixer = std::unique_ptr<Mixer>{new Mixer{std::move(state)}};
+    if (settings.hrtf != nullptr) {
+        RAWFRAME_TRY(mixer->giveHrtf(settings.hrtf));
+    }
+    return mixer;
+}
+
+result::Status Mixer::giveHrtf(std::shared_ptr<const Hrtf> hrtf) {
+    State& state = *state_;
+    if (hrtf == nullptr || hrtf->rate() != state.settings.rate) {
         // Its responses are for one rate; at another every direction would
         // be heard wrong.
         return result::fail(result::ErrorClass::InvalidArgument,
@@ -940,14 +1052,22 @@ result::Result<std::unique_ptr<Mixer>> Mixer::create(const Layout& layout, const
                             code(AudioError::BadHrtf),
                             "an HRTF set is loaded at its mixer's rate");
     }
-    auto state = std::make_unique<State>(layout, settings);
-    if (!state->makeFilters() || (settings.hrtf != nullptr && !state->makeBinaurals(settings.hrtf->state_->set))) {
+    if (!state.ownPairs.empty()) {
+        return result::fail(result::ErrorClass::FailedPrecondition,
+                            kAudioDomain,
+                            code(AudioError::BadHrtf),
+                            "a mixer has one HRTF set");
+    }
+    if (!state.makeEars(hrtf->state_->set)) {
         return result::fail(result::ErrorClass::ResourceExhausted,
                             kAudioDomain,
                             code(AudioError::NoVoice),
-                            "the voices' filters could not be made");
+                            "the ears of the voices could not be made");
     }
-    return std::unique_ptr<Mixer>{new Mixer{std::move(state)}};
+    state.settings.hrtf = std::move(hrtf);
+    state.send(Command{.kind = Command::Kind::Ears, .ears = state.ownPairs});
+    setBinaural(true);
+    return {};
 }
 
 result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const PlayParameters& parameters) {
@@ -1142,7 +1262,7 @@ void Mixer::setPlace(Playback playback, Place place) {
 
 void Mixer::setBinaural(bool binaural) {
     State& state = *state_;
-    const bool kBinaural = binaural && !state.binaurals.empty();
+    const bool kBinaural = binaural && !state.ownPairs.empty();
     if (kBinaural != state.binauralOwner) {
         state.send(Command{.kind = Command::Kind::Binaural, .placed = kBinaural});
         state.binauralOwner = kBinaural;
