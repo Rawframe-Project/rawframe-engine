@@ -96,6 +96,18 @@ struct AccessRequest {
     friend bool operator==(const AccessRequest&, const AccessRequest&) = default;
 };
 
+/// What the user waits for before a window's UI is of any use to them, as a
+/// game that loads: read as one indicator over the whole window.
+struct AccessWaiting {
+    std::string name;
+    /// How far it is, from nought to one.
+    float share = 0;
+    /// The window, in its logical pixels.
+    float width = 0;
+    float height = 0;
+    friend bool operator==(const AccessWaiting&, const AccessWaiting&) = default;
+};
+
 /// Whether this build has `platform`'s adapter.
 [[nodiscard]] bool accessBuilt(AccessPlatform platform) noexcept;
 
@@ -106,11 +118,21 @@ public:
     /// machine with no accessibility bus.
     [[nodiscard]] static result::Result<std::unique_ptr<Access>>
     create(Tree& tree, Node root, const AccessSettings& settings);
+    /// One that reads no tree yet.
+    [[nodiscard]] static result::Result<std::unique_ptr<Access>> create(const AccessSettings& settings);
 
     Access(const Access&) = delete;
     Access& operator=(const Access&) = delete;
     /// No longer read: the root stops building updates.
     ~Access();
+
+    /// `root`'s subtree of `tree` from now on, in place of what was read.
+    [[nodiscard]] result::Status read(Tree& tree, Node root);
+    /// No tree from now on, before the one read goes.
+    void leave() noexcept;
+    /// `waiting` is read alone, focused so that it is told as it begins, and
+    /// nothing of the tree, until it is none.
+    [[nodiscard]] result::Status wait(std::optional<AccessWaiting> waiting);
 
     /// What changed in the subtree since the last update handed on, and
     /// the platform's messages answered; once a frame, after the tree's
@@ -153,7 +175,8 @@ private:
 /// participant whose tree is the window's UI seats its tree there, and the
 /// program opens it when the platform is to be told and updates it each
 /// frame, after its Host's iterations, on the same thread. The access it
-/// makes goes with the tree when the tree leaves, so it never outlives it.
+/// makes goes with the tree when the tree leaves, so it never outlives it,
+/// but where something is waited for.
 class AccessSeat {
 public:
     AccessSeat() = default;
@@ -175,6 +198,11 @@ public:
     /// a tree is seated, or now when one is; what the seated tree's access
     /// answered, as `seat` does.
     [[nodiscard]] result::Status open(const AccessSettings& settings);
+    /// The program's side: while there is a `waiting` it is read alone, with
+    /// or without a tree seated, and nothing is asked of the UI's owner. The
+    /// same access goes on to the tree after it, so what a screen reader holds
+    /// of the window stays good.
+    [[nodiscard]] result::Status wait(std::optional<AccessWaiting> waiting);
     /// The program's side, once a frame: what changed, handed on.
     [[nodiscard]] result::Status update();
     [[nodiscard]] result::Status setScale(float scale);
@@ -202,6 +230,8 @@ public:
 
 private:
     [[nodiscard]] result::Status make();
+    /// `waiting_` in the tree's pixels.
+    [[nodiscard]] std::optional<AccessWaiting> shownWaiting() const;
 
     Tree* tree_ = nullptr;
     Node root_;
@@ -209,6 +239,7 @@ private:
     std::optional<AccessSettings> settings_;
     float treeScale_ = 1;
     std::unique_ptr<Access> access_;
+    std::optional<AccessWaiting> waiting_;
     std::optional<Outcome> outcome_;
 };
 

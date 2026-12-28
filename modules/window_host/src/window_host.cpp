@@ -644,10 +644,10 @@ result::Status WindowHost::start(window::Windows& windows) {
     if (const composition::Configuration* kConfiguration = request_.configuration) {
         RAWFRAME_TRY_ASSIGN(accessible_, kConfiguration->truth("ui.accessibility", true));
     }
+    accessName_ = made.title.empty() ? std::string{"Rawframe"} : made.title;
     if (accessible_ && ui::accessBuilt(ui::AccessPlatform::Atspi)) {
         accessPlatform_ = ui::AccessPlatform::Atspi;
-        accessAtStart_ = ui::AccessSettings{.platform = ui::AccessPlatform::Atspi,
-                                            .application = made.title.empty() ? std::string{"Rawframe"} : made.title};
+        RAWFRAME_TRY(access_.open({.platform = ui::AccessPlatform::Atspi, .application = accessName_}));
     }
     // A page's elements over the canvas, made now: they wait behind
     // the adapter's hidden button until a screen reader's user presses it.
@@ -657,8 +657,7 @@ result::Status WindowHost::start(window::Windows& windows) {
         const auto* kCanvas = kHandles.has_value() ? std::get_if<window::CanvasHandles>(&kHandles->handles) : nullptr;
         if (kCanvas != nullptr && !kCanvas->accessibility.empty()) {
             accessPlatform_ = ui::AccessPlatform::Aria;
-            accessAtStart_ =
-                ui::AccessSettings{.platform = ui::AccessPlatform::Aria, .selector = kCanvas->accessibility};
+            RAWFRAME_TRY(access_.open({.platform = ui::AccessPlatform::Aria, .selector = kCanvas->accessibility}));
         }
     }
     bridge_.emplace(feed_);
@@ -1016,15 +1015,6 @@ void WindowHost::followGamepads(window::Windows& windows) {
 }
 
 void WindowHost::followAccess(window::Windows& windows) {
-    // Not read before what covers the game is gone: a screen reader would name
-    // what nobody sees yet, and a press on it reaches nobody.
-    if (access_.access() == nullptr && covering_.covers()) {
-        return;
-    }
-    // Its answer is the seat's, which the UI's owner takes and says.
-    if (accessAtStart_.has_value()) {
-        static_cast<void>(access_.open(*std::exchange(accessAtStart_, std::nullopt)));
-    }
     // A platform whose clients ask for the window's tree (Android, Windows,
     // macOS) is read once one first asks, so nothing is built where no
     // screen reader runs, and again for each view the window shows in,
@@ -1058,6 +1048,16 @@ void WindowHost::followAccess(window::Windows& windows) {
             static_cast<void>(access_.open(*settings));
         }
     }
+    // Until the player sees the game, how far its loading is is all there is
+    // to read, from the first picture on: its UI starts long after that.
+    std::optional<ui::AccessWaiting> waiting;
+    if (const auto kState = windows.state(window_); covering_.covers() && kState.has_value()) {
+        waiting = ui::AccessWaiting{.name = accessName_,
+                                    .share = covering_.share(),
+                                    .width = kState->size.width,
+                                    .height = kState->size.height};
+    }
+    static_cast<void>(access_.wait(std::move(waiting)));
     // The root the window hands its clients follows the access, made or
     // gone; only a platform that takes one has one.
     void* const kRoot = access_.access() != nullptr ? access_.access()->root() : nullptr;

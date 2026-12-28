@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <maul-ui/access.h>
 #include <maul-ui/access_tree.h>
 #include <maul-ui/focus.h>
@@ -148,6 +149,9 @@ struct Access::State {
     muiAccessTree* copy = nullptr;
     /// What screen readers asked since last taken.
     std::vector<AccessRequest> requests;
+    /// Read in the tree's place, and whether the platform has it as it is.
+    std::optional<AccessWaiting> waiting;
+    bool waitingTold = false;
 #if RAWFRAME_UI_ATSPI
     muiAtspiApp* app = nullptr;
     muiAtspiAdapter* adapter = nullptr;
@@ -171,6 +175,11 @@ struct Access::State {
     [[nodiscard]] muiContext* context() const noexcept {
         return tree->state_->context;
     }
+
+    /// Hands an update on, none where nothing changed, and answers what the
+    /// platform's clients asked.
+    [[nodiscard]] result::Status hand(const muiAccessUpdate* update);
+    [[nodiscard]] result::Status handWaiting();
 
     [[nodiscard]] const muiAccessTree* read() const noexcept {
 #if RAWFRAME_UI_ATSPI
@@ -240,6 +249,10 @@ namespace {
 /// scroll, and a range stepped or set, done by the tree, as a drag
 /// of the range is.
 bool act(Access::State& state, const muiAccessRequest& request) {
+    // What is waited for takes nothing.
+    if (state.tree == nullptr || state.waiting.has_value()) {
+        return false;
+    }
     const muiNodeId kId = muiGetNodeOfAccessId(request.target);
     const Node kNode{.index1 = kId.index1, .generation = kId.generation};
     const auto kKind = [&]() -> std::optional<AccessRequest::Kind> {
@@ -293,6 +306,50 @@ Access::Access(std::unique_ptr<State> state) noexcept : state_(std::move(state))
 Access::~Access() = default;
 
 result::Result<std::unique_ptr<Access>> Access::create(Tree& tree, Node root, const AccessSettings& settings) {
+    RAWFRAME_TRY_ASSIGN(std::unique_ptr<Access> made, create(settings));
+    RAWFRAME_TRY(made->read(tree, root));
+    return made;
+}
+
+result::Status Access::read(Tree& tree, Node root) {
+    leave();
+    RAWFRAME_TRY(checked(muiContext_SetAccessTextFunction(tree.state_->context, &readText, tree.state_.get()),
+                         "a tree's texts could not be read"));
+    RAWFRAME_TRY(
+        checked(muiNode_EnableAccess(tree.state_->context, idOf(root), true), "a root's accessibility was refused"));
+    state_->tree = &tree;
+    state_->root = idOf(root);
+    return {};
+}
+
+void Access::leave() noexcept {
+    if (state_->tree != nullptr) {
+        static_cast<void>(muiNode_EnableAccess(state_->context(), state_->root, false));
+    }
+    state_->tree = nullptr;
+    state_->requests.clear();
+}
+
+result::Status Access::wait(std::optional<AccessWaiting> waiting) {
+    // By tenths, so that a reader that says each step has time for it.
+    if (waiting.has_value()) {
+        waiting->share = std::floor(std::clamp(waiting->share, 0.0F, 1.0F) * 10) / 10;
+    }
+    if (waiting == state_->waiting) {
+        return {};
+    }
+    state_->waiting = std::move(waiting);
+    state_->waitingTold = false;
+    if (state_->waiting.has_value() || state_->tree == nullptr) {
+        return {};
+    }
+    // The platform holds nothing of the tree, so all of it is built anew.
+    RAWFRAME_TRY(checked(muiNode_EnableAccess(state_->context(), state_->root, false),
+                         "a root's accessibility could not be ended"));
+    return checked(muiNode_EnableAccess(state_->context(), state_->root, true), "a root's accessibility was refused");
+}
+
+result::Result<std::unique_ptr<Access>> Access::create(const AccessSettings& settings) {
     if (!accessBuilt(settings.platform)) {
         return refuse(UiError::Unavailable, "this build has no adapter for the accessibility platform");
     }
@@ -300,12 +357,6 @@ result::Result<std::unique_ptr<Access>> Access::create(Tree& tree, Node root, co
         return refuse(UiError::Invalid, "an accessibility needs a scale above nought and room for a node");
     }
     auto state = std::make_unique<State>();
-    RAWFRAME_TRY(checked(muiContext_SetAccessTextFunction(tree.state_->context, &readText, tree.state_.get()),
-                         "a tree's texts could not be read"));
-    RAWFRAME_TRY(
-        checked(muiNode_EnableAccess(tree.state_->context, idOf(root), true), "a root's accessibility was refused"));
-    state->tree = &tree;
-    state->root = idOf(root);
 #if RAWFRAME_UI_ATSPI
     if (settings.platform == AccessPlatform::Atspi) {
         // Without a session bus there is no screen reader to read the UI,
@@ -421,61 +472,108 @@ result::Result<std::unique_ptr<Access>> Access::create(Tree& tree, Node root, co
     return std::unique_ptr<Access>{new Access{std::move(state)}};
 }
 
+/// `waiting` as an update that is whole: a window and the indicator in it.
+result::Status Access::State::handWaiting() {
+    // No node of a tree reaches this generation, so a platform never takes one
+    // for the other.
+    constexpr std::uint32_t kApart = std::numeric_limits<std::uint32_t>::max();
+    const std::uint64_t kIndicator = muiNode_GetAccessId({.index1 = 2, .generation = kApart});
+    const muiRect kWhole{.x = 0, .y = 0, .width = waiting->width, .height = waiting->height};
+    const muiDrawTransform kInPlace{.a = 1, .b = 0, .c = 0, .d = 1, .e = 0, .f = 0};
+    muiAccessNode window{};
+    window.id = muiNode_GetAccessId({.index1 = 1, .generation = kApart});
+    window.role = mui_roleGeneric;
+    window.bounds = kWhole;
+    window.transform = kInPlace;
+    window.values = muiDefaultAccessValues();
+    window.childCount = 1;
+    muiAccessNode indicator{};
+    indicator.id = kIndicator;
+    indicator.role = mui_roleProgressIndicator;
+    indicator.flags = mui_accessNumeric | mui_accessReadOnly | mui_accessFocusable;
+    indicator.bounds = kWhole;
+    indicator.transform = kInPlace;
+    indicator.value = std::round(waiting->share * 100);
+    indicator.maximum = 100;
+    indicator.values = muiDefaultAccessValues();
+    indicator.text[mui_accessLabel] = waiting->name.c_str();
+    indicator.textLength[mui_accessLabel] = waiting->name.size();
+    const std::array<const muiAccessNode*, 2> kNodes = {&window, &indicator};
+    const muiAccessUpdate kUpdate{.nodes = kNodes.data(),
+                                  .nodeCount = 2,
+                                  .children = &kIndicator,
+                                  .root = window.id,
+                                  .focus = kIndicator,
+                                  .childCount = 1};
+    return hand(&kUpdate);
+}
+
 result::Status Access::update() {
+    if (state_->waiting.has_value()) {
+        if (state_->waitingTold) {
+            return state_->hand(nullptr);
+        }
+        RAWFRAME_TRY(state_->handWaiting());
+        state_->waitingTold = true;
+        return {};
+    }
+    if (state_->tree == nullptr) {
+        return state_->hand(nullptr);
+    }
     muiAccessUpdate update{};
     const muiResult kBuilt = muiNode_BuildAccessUpdate(state_->context(), state_->root, &update);
-    if (kBuilt != mui_empty) {
-        RAWFRAME_TRY(checked(kBuilt, "the tree's accessibility could not be read"));
+    if (kBuilt == mui_empty) {
+        return state_->hand(nullptr);
     }
+    RAWFRAME_TRY(checked(kBuilt, "the tree's accessibility could not be read"));
+    return state_->hand(&update);
+}
+
+result::Status Access::State::hand(const muiAccessUpdate* update) {
 #if RAWFRAME_UI_ATSPI
-    if (state_->adapter != nullptr) {
-        if (kBuilt != mui_empty) {
-            RAWFRAME_TRY(checked(muiAtspiAdapter_Apply(state_->adapter, &update), "the platform refused the tree"));
+    if (adapter != nullptr) {
+        if (update != nullptr) {
+            RAWFRAME_TRY(checked(muiAtspiAdapter_Apply(adapter, update), "the platform refused the tree"));
         }
         // Clients' calls are answered, and what waits is written, each
         // frame whether or not the tree changed.
-        muiAtspiApp_Pump(state_->app);
+        muiAtspiApp_Pump(app);
         return {};
     }
 #endif
 #if RAWFRAME_UI_ANDROID
-    if (state_->android != nullptr) {
-        return kBuilt == mui_empty
-                   ? result::Status{}
-                   : checked(muiAndroidAdapter_Apply(state_->android, &update), "the platform refused the tree");
+    if (android != nullptr) {
+        return update == nullptr ? result::Status{}
+                                 : checked(muiAndroidAdapter_Apply(android, update), "the platform refused the tree");
     }
 #endif
 #if RAWFRAME_UI_UIA
-    if (state_->uia != nullptr) {
-        return kBuilt == mui_empty
-                   ? result::Status{}
-                   : checked(muiUiaAdapter_Apply(state_->uia, &update), "the platform refused the tree");
+    if (uia != nullptr) {
+        return update == nullptr ? result::Status{}
+                                 : checked(muiUiaAdapter_Apply(uia, update), "the platform refused the tree");
     }
 #endif
 #if RAWFRAME_UI_APPKIT
-    if (state_->appKit != nullptr) {
-        return kBuilt == mui_empty
-                   ? result::Status{}
-                   : checked(muiNsAdapter_Apply(state_->appKit, &update), "the platform refused the tree");
+    if (appKit != nullptr) {
+        return update == nullptr ? result::Status{}
+                                 : checked(muiNsAdapter_Apply(appKit, update), "the platform refused the tree");
     }
 #endif
 #if RAWFRAME_UI_UIKIT
-    if (state_->uiKit != nullptr) {
-        return kBuilt == mui_empty
-                   ? result::Status{}
-                   : checked(muiUikitAdapter_Apply(state_->uiKit, &update), "the platform refused the tree");
+    if (uiKit != nullptr) {
+        return update == nullptr ? result::Status{}
+                                 : checked(muiUikitAdapter_Apply(uiKit, update), "the platform refused the tree");
     }
 #endif
 #if RAWFRAME_UI_ARIA
-    if (state_->aria != nullptr) {
-        return kBuilt == mui_empty
-                   ? result::Status{}
-                   : checked(muiAriaAdapter_Apply(state_->aria, &update), "the platform refused the tree");
+    if (aria != nullptr) {
+        return update == nullptr ? result::Status{}
+                                 : checked(muiAriaAdapter_Apply(aria, update), "the platform refused the tree");
     }
 #endif
-    return kBuilt == mui_empty ? result::Status{}
-                               : checked(muiAccessTree_Apply(state_->copy, &update, nullptr),
-                                         "the accessibility tree refused an update");
+    return update == nullptr
+               ? result::Status{}
+               : checked(muiAccessTree_Apply(copy, update, nullptr), "the accessibility tree refused an update");
 }
 
 result::Status Access::setScale(float scale) {
@@ -550,14 +648,21 @@ void Access::setPlace(std::array<std::int32_t, 2> place) noexcept {
 }
 
 result::Status AccessSeat::seat(Tree& tree, Node root) {
-    access_.reset();
+    // One tree's nodes are numbered as another's are.
+    if (tree_ != nullptr && !waiting_.has_value()) {
+        access_.reset();
+    }
     tree_ = &tree;
     root_ = root;
     return make();
 }
 
 void AccessSeat::leave() noexcept {
-    access_.reset();
+    if (waiting_.has_value() && access_ != nullptr) {
+        access_->leave();
+    } else {
+        access_.reset();
+    }
     outcome_.reset();
     tree_ = nullptr;
 }
@@ -568,18 +673,46 @@ result::Status AccessSeat::open(const AccessSettings& settings) {
     return make();
 }
 
-result::Status AccessSeat::make() {
-    if (tree_ == nullptr || !settings_.has_value()) {
+result::Status AccessSeat::wait(std::optional<AccessWaiting> waiting) {
+    const bool kBegins = waiting.has_value() && !waiting_.has_value();
+    waiting_ = std::move(waiting);
+    if (access_ == nullptr) {
+        return kBegins ? make() : result::Status{};
+    }
+    if (!waiting_.has_value() && tree_ == nullptr) {
+        access_.reset();
         return {};
     }
-    AccessSettings settings = *settings_;
-    settings.scale *= treeScale_;
-    auto made = Access::create(*tree_, root_, settings);
-    if (!made.has_value()) {
-        outcome_ = Outcome{.reason = std::string{made.error().description()}};
-        return std::unexpected<result::Error>{std::move(made).error()};
+    return access_->wait(shownWaiting());
+}
+
+std::optional<AccessWaiting> AccessSeat::shownWaiting() const {
+    std::optional<AccessWaiting> shown = waiting_;
+    if (shown.has_value()) {
+        shown->width /= treeScale_;
+        shown->height /= treeScale_;
     }
-    access_ = std::move(*made);
+    return shown;
+}
+
+result::Status AccessSeat::make() {
+    if ((tree_ == nullptr && !waiting_.has_value()) || !settings_.has_value()) {
+        return {};
+    }
+    result::Status made = [this]() -> result::Status {
+        if (access_ == nullptr) {
+            AccessSettings settings = *settings_;
+            settings.scale *= treeScale_;
+            RAWFRAME_TRY_ASSIGN(access_, Access::create(settings));
+            RAWFRAME_TRY(access_->wait(shownWaiting()));
+        }
+        return tree_ != nullptr ? access_->read(*tree_, root_) : result::Status{};
+    }();
+    if (!made.has_value()) {
+        access_.reset();
+        outcome_ = Outcome{.reason = std::string{made.error().description()}};
+        return made;
+    }
     outcome_ = Outcome{.read = true};
     return {};
 }

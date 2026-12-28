@@ -141,6 +141,40 @@ RAWFRAME_TEST(ASeatReadsItsTreeOnceOpenAndForgetsItOnLeaving) {
     RAWFRAME_EXPECT(seat.update().has_value() && holds(seat.access()->written(), "button"));
 }
 
+RAWFRAME_TEST(WhatIsWaitedForIsReadAloneAndTheTreeAfterIt) {
+    auto made = Tree::create(8);
+    RAWFRAME_EXPECT(made.has_value());
+    if (!made.has_value()) {
+        return;
+    }
+    Tree& ui = **made;
+    const Node kRoot = *ui.add(1);
+    const Node kPlay = *ui.add(2);
+    RAWFRAME_EXPECT(ui.attach(kRoot, kPlay).has_value());
+    RAWFRAME_EXPECT(ui.setRole(kPlay, Role::Button).has_value() && ui.setName(kPlay, "Play").has_value());
+    // Read before there is a tree, focused so that it is told as it begins.
+    AccessSeat seat;
+    const AccessWaiting kWaiting{.name = "Stalls", .share = 0.47F, .width = 800, .height = 600};
+    RAWFRAME_EXPECT(seat.open({}).has_value() && seat.wait(kWaiting).has_value() && seat.update().has_value());
+    Access* const kAccess = seat.access();
+    RAWFRAME_EXPECT(kAccess != nullptr);
+    if (kAccess == nullptr) {
+        return;
+    }
+    RAWFRAME_EXPECT(holds(kAccess->written(), "progressIndicator") && holds(kAccess->written(), "Stalls") &&
+                    kAccess->focused().has_value());
+    // A tree seated behind it is not read, nor pressed.
+    RAWFRAME_EXPECT(seat.seat(ui, kRoot).has_value() && seat.wait(kWaiting).has_value() && seat.update().has_value());
+    RAWFRAME_EXPECT(holds(kAccess->written(), "progressIndicator") && !holds(kAccess->written(), "Play"));
+    RAWFRAME_EXPECT(!kAccess->ask({.kind = AccessRequest::Kind::Press, .node = kPlay}));
+    // Over: the tree alone, by the same access, which a browser's user has
+    // turned on by hand.
+    RAWFRAME_EXPECT(seat.wait(std::nullopt).has_value() && seat.update().has_value() && seat.access() == kAccess);
+    RAWFRAME_EXPECT(holds(kAccess->written(), "Play") && !holds(kAccess->written(), "progressIndicator") &&
+                    !kAccess->focused().has_value());
+    RAWFRAME_EXPECT(kAccess->ask({.kind = AccessRequest::Kind::Press, .node = kPlay}));
+}
+
 RAWFRAME_TEST(AScreenReadersPressesAndFocusesAreKeptForTheOwner) {
     auto made = Tree::create(8);
     RAWFRAME_EXPECT(made.has_value());

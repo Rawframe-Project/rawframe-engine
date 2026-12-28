@@ -139,4 +139,4 @@ A `loading <file>` line in the [game description](game-description.md) names a `
 
 ## Accessibility
 
-Screen readers read the UI through the platform's own accessibility API (AT-SPI, UI Automation, the AX API, UIAccessibility, Android's framework, ARIA in the browser): each node with its role, name and state, the focus, and a text field's text. Give every node that takes presses a label, as it is what a screen reader says. They are given it once the game's loading no longer covers it. `ui.accessibility = false` turns it off.
+Screen readers read the UI through the platform's own accessibility API (AT-SPI, UI Automation, the AX API, UIAccessibility, Android's framework, ARIA in the browser): each node with its role, name and state, the focus, and a text field's text. Give every node that takes presses a label, as it is what a screen reader says. From the loading's first picture until it gives way to the game they say how far it is, under the window's title (`window.title`), and nothing of the UI behind it. `ui.accessibility = false` turns it off.

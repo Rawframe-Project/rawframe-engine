@@ -58,7 +58,7 @@ done
 # The package's configuration, but for where the server is and how long the
 # bot plays.
 sed -e "s/^bots.endpoint = .*/bots.endpoint = 127.0.0.1:$port/" -e '/^bots.player/d' -e '/^render\./d' \
-    -e '/^audio\./d' -e '/^scene\./d' "$site/client.conf" >"$site/bots.conf"
+    -e '/^audio\./d' -e '/^scene\./d' -e '/^window\./d' "$site/client.conf" >"$site/bots.conf"
 printf 'host.maximum_iterations = 360\nbots.count = 1\n' >>"$site/bots.conf"
 "$bots" --config "$site/bots.conf" >"$out/bots.log" 2>&1
 kill -INT "$served" 2>/dev/null

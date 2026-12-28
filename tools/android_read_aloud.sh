@@ -15,8 +15,8 @@ for _ in $(seq 12); do
     "${adb[@]}" shell uiautomator dump /sdcard/rawframe-a11y.xml >/dev/null 2>&1
     dump="$("${adb[@]}" shell cat /sdcard/rawframe-a11y.xml 2>/dev/null)"
     # The window's view and the provider's root are views; the UI's nodes
-    # are what lies under them.
-    if sed 's/<node /\n<node /g' <<<"$dump" | grep "package=\"$package\"" | grep -qv 'class="android.view.View"\|class="android.widget.FrameLayout"\|class="android.widget.LinearLayout"'; then
+    # are what lies under them, the bar of a loading aside.
+    if sed 's/<node /\n<node /g' <<<"$dump" | grep "package=\"$package\"" | grep -qv 'class="android.view.View"\|class="android.widget.FrameLayout"\|class="android.widget.LinearLayout"\|class="android.widget.ProgressBar"'; then
         sed 's/<node /\n<node /g' <<<"$dump" | grep "package=\"$package\"" |
             sed -n 's/.*text="\([^"]*\)".*class="\([^"]*\)".*content-desc="\([^"]*\)".*/a11y: \2 text=\1 name=\3/p'
         "${adb[@]}" shell rm -f /sdcard/rawframe-a11y.xml

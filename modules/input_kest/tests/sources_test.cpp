@@ -313,9 +313,9 @@ RAWFRAME_TEST(TheSampleReadsThePlayersView) {
     const Stick kNone{1000, 111, 0, 0, 1000};
     RAWFRAME_EXPECT(play(**player, 1)[0] == kNone);
     // While the game loads its player is told so, and a bot is not.
-    covering.tell(true);
+    covering.tell(true, 0);
     RAWFRAME_EXPECT(play(**player, 1)[0][4] == -1 && play(**bot, 1)[0] == kNone);
-    covering.tell(false);
+    covering.tell(false, 1);
     RAWFRAME_EXPECT(play(**player, 1)[0] == kNone);
     // The canvas's view, the window's right half: its place, and view
     // point (320, 180) a quarter of its height above its middle, which is

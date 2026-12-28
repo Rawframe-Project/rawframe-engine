@@ -286,8 +286,9 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
                                      // A page has little memory.
                                      "scene.texture_budget_mib = 256\n"
                                      "render.read_every = 0\n" +
-                                     partsLeftOut() + backgroundLine(exported) + "kest.game_resource = " +
-                                     exported.gameResource + "\ncontent.composition = " + exported.record +
+                                     partsLeftOut() + "window.title = " + exported.title + "\n" +
+                                     backgroundLine(exported) + "kest.game_resource = " + exported.gameResource +
+                                     "\ncontent.composition = " + exported.record +
                                      "\ncontent.library = library\nkest.plan_only = true\n"));
     play.add("files", std::move(files));
     play.add("port", document::Value::integer(std::stoll(exported.port)));
@@ -346,7 +347,7 @@ bool writeMobile(const Exported& exported,
         // A phone has little memory.
         "scene.texture_budget_mib = 256\n"
         "render.read_every = 0\n" +
-        partsLeftOut() + backgroundLine(exported) + kContent +
+        partsLeftOut() + "window.title = " + exported.title + "\n" + backgroundLine(exported) + kContent +
         "kest.plan_only = true\nnetwork.quic.pin = " + network_quic::formatFingerprint(kFingerprint) +
         "\nbots.endpoint = " + address + ":" + exported.port + "\n";
     return copyInto(server, exported, "server/rawframe-server" + exported.suffix, written) &&

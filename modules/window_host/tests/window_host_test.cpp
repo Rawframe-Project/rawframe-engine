@@ -350,7 +350,7 @@ public:
         pointing_->onPress({});
     }
     void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
-        covering_->tell(++iterationsRun < 6);
+        covering_->tell(++iterationsRun < 6, 0);
         feed_->deliver(*mapper_, input::PlayerSlot{0});
         mapper_->update();
         const input::ActionState& kStick = mapper_->current(input::PlayerSlot{0}, 0);
