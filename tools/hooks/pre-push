@@ -15,9 +15,11 @@ if ! git -C "$root" diff --quiet HEAD --; then
     echo "pre-push: tracked files differ from HEAD; commit or stash them, so the check tests what is pushed" >&2
     exit 1
 fi
-pushed=$(cut -d' ' -f3)
+# A branch that is deleted brings nothing to check.
+pushed=$(awk '$2 !~ /^0+$/ { print $3 }')
+[ -n "$pushed" ] || exit 0
 tier=(quick)
-if [ -n "$pushed" ] && ! grep -qv '^refs/heads/cook/' <<<"$pushed"; then
+if ! grep -qv '^refs/heads/cook/' <<<"$pushed"; then
     tier=(quick uncooked)
 fi
 case "$(uname -s)" in
