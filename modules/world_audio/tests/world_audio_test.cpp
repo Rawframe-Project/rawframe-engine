@@ -23,6 +23,7 @@
 #include "rawframe/world/jumps.h"
 #include "rawframe/world_audio/attendance.h"
 #include "rawframe/world_audio/errors.h"
+#include "rawframe/world_audio/headphones.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
 
@@ -915,15 +916,29 @@ struct Content {
         RAWFRAME_EXPECT(kRead.size() > 4);
         const std::vector<std::byte> kOpus{kRead.begin(), kRead.end()};
         const std::vector<std::byte> kCut{kRead.begin(), kRead.end() - std::min<std::ptrdiff_t>(4, std::ssize(kRead))};
+        const std::string kSet = test::readFile(RAWFRAME_HRTF_SET);
+        const auto kSetBytes = std::as_bytes(std::span{kSet});
+        const std::vector<std::byte> kEars{kSetBytes.begin(), kSetBytes.end()};
         std::vector<content::ContentSource> sources;
-        sources.push_back(std::move(*content::ContentSource::memory(
-            {{"a", kShort}, {"b", kLong}, {"c", kNoClip}, {"d", waveOf(4, 0.125F)}, {"opus", kOpus}, {"cut", kCut}})));
+        sources.push_back(std::move(*content::ContentSource::memory({{"a", kShort},
+                                                                     {"b", kLong},
+                                                                     {"c", kNoClip},
+                                                                     {"d", waveOf(4, 0.125F)},
+                                                                     {"opus", kOpus},
+                                                                     {"cut", kCut},
+                                                                     {"ears", kEars}})));
         store = std::move(*content::ContentStore::create(io, execution::OwnerId{1}, root, clock, std::move(sources)));
         entries = {entryOf(1, "a", kShort),
                    entryOf(2, "b", kLong),
                    entryOf(3, "c", kNoClip),
                    entryOf(5, "opus", kOpus),
-                   entryOf(6, "cut", kCut)};
+                   entryOf(6, "cut", kCut),
+                   entryOf(7, "ears", kEars),
+                   entryOf(8, "c", kNoClip)};
+        for (std::size_t at = entries.size() - 2; at < entries.size(); ++at) {
+            entries[at].type = hrtfRepresentation().type;
+            entries[at].representation = hrtfRepresentation().representation;
+        }
         publish(1);
     }
 
@@ -932,7 +947,9 @@ struct Content {
 
     void publish(std::uint64_t generation) const {
         const std::vector<content::BoundManifest> kManifests = {{.entries = entries, .source = 0}};
-        store->publish(*content::ContentCatalog::build(kManifests, soundRepresentations(), generation, generation));
+        std::vector<content::AdmittedRepresentation> admitted = soundRepresentations();
+        admitted.push_back(hrtfRepresentation());
+        store->publish(*content::ContentCatalog::build(kManifests, admitted, generation, generation));
     }
     ~Content() {
         store.reset();
@@ -1261,4 +1278,39 @@ RAWFRAME_TEST(AnIdleOnDemandSoundIsReleasedAndReadAgain) {
                     (*loader)->clipStatistics().resident == 0);
     // Wanted again: asked for anew, and heard again.
     RAWFRAME_EXPECT(!sounds->play(0).has_value() && kPlayUntilHeard(300));
+}
+
+RAWFRAME_TEST(HeadphonesAreReadOnceAPlayerPutsThemOn) {
+    Content content;
+    const auto kOf = [&content](std::uint64_t resource) {
+        return Headphones::create(*content.store,
+                                  content.cpu,
+                                  execution::OwnerId{1},
+                                  content.root,
+                                  content.clock,
+                                  base::Bits128{.high = 0, .low = resource});
+    };
+    auto mixer = *audio::Mixer::create(layout(), {.rate = 44'100});
+    // Updated for as long as nothing comes of it, ten seconds at the most.
+    std::uint64_t tick = 0;
+    const auto kPutOn = [&](Headphones& headphones) {
+        const auto kDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        result::Status told;
+        while (told.has_value() && !mixer->binaural() && std::chrono::steady_clock::now() < kDeadline) {
+            told = headphones.update(*mixer, true, ++tick);
+            content.pause();
+        }
+        return told;
+    };
+    // A set that does not read is told once.
+    auto broken = *kOf(8);
+    RAWFRAME_EXPECT(!kPutOn(*broken).has_value() && broken->update(*mixer, true, ++tick).has_value());
+    // Loudspeakers ask for nothing, not even one that is not there.
+    auto absent = *kOf(9);
+    RAWFRAME_EXPECT(absent->update(*mixer, false, ++tick).has_value() &&
+                    !absent->update(*mixer, true, ++tick).has_value() && !mixer->binaural());
+    auto headphones = *kOf(7);
+    RAWFRAME_EXPECT(kPutOn(*headphones).has_value() && mixer->binaural());
+    RAWFRAME_EXPECT(headphones->update(*mixer, false, ++tick).has_value() && !mixer->binaural());
+    RAWFRAME_EXPECT(headphones->update(*mixer, true, ++tick).has_value() && mixer->binaural());
 }

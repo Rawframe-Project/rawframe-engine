@@ -14,6 +14,7 @@
 #include "rawframe/world_audio/attendance.h"
 #include "rawframe/world_audio/errors.h"
 #include "rawframe/world_audio/frame_sink.h"
+#include "rawframe/world_audio/headphones.h"
 #include "rawframe/world_audio/registrar.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
@@ -63,6 +64,7 @@ constexpr EventIdentity kVoicesFull{"audio", "voices_full"};
 constexpr EventIdentity kSoundsFull{"audio", "sounds_full"};
 constexpr EventIdentity kPriorityLost{"audio", "priority_sound_lost"};
 constexpr std::size_t kMostUnknownSaid = 64;
+constexpr EventIdentity kNoHeadphones{"audio", "headphones_unavailable"};
 constexpr EventIdentity kSoundNotReloaded{"audio", "sound_reload_failed"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        game_content::kGameContent.name,
@@ -167,6 +169,12 @@ struct Hearing {
     bool priorityLostSaid = false;
     bool soundsFullSaid = false;
     std::uint64_t volumesSet = 0;
+    /// What the game offers on headphones, none for one that does not; whether the
+    /// player's configuration asks for it, until the game says; and whether the log
+    /// told that there is none to have.
+    std::unique_ptr<Headphones> headphones;
+    bool onHeadphones = false;
+    bool noHeadphonesSaid = false;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
     /// sounds from the Runtime's cooked content (`rawframe.content.game`). `key` names the
@@ -239,8 +247,19 @@ struct Hearing {
 
         // The game's cooked content, admitting sound clips.
         RAWFRAME_TRY_ASSIGN(game_content::GameContent * content, context.capability(game_content::kGameContent));
-        const std::vector<content::AdmittedRepresentation> kSounds = soundRepresentations();
-        RAWFRAME_TRY(content->admit(kSounds));
+        std::vector<content::AdmittedRepresentation> admitted = soundRepresentations();
+        admitted.push_back(hrtfRepresentation());
+        RAWFRAME_TRY(content->admit(admitted));
+        RAWFRAME_TRY_ASSIGN(onHeadphones, configuration.truth("audio.headphones", false));
+        if (game.layout.headphones.has_value()) {
+            RAWFRAME_TRY_ASSIGN(headphones,
+                                Headphones::create(content->store(),
+                                                   *context.cpuExecutor(),
+                                                   context.owner(),
+                                                   context.scope(),
+                                                   context.clock(),
+                                                   *game.layout.headphones));
+        }
         RAWFRAME_TRY_ASSIGN(loader,
                             SoundLoader::create(content->store(),
                                                 *context.cpuExecutor(),
@@ -302,6 +321,27 @@ struct Hearing {
                         "a sound's new revision could not be used: the old one plays on",
                         {diagnostics::field("sound", identityText(settings.sounds[kSound].first)),
                          diagnostics::field("reason", std::string{kError.description()})});
+        }
+    }
+
+    /// Has the player's headphones heard, or the loudspeakers, as the game said last,
+    /// else as the configuration does.
+    void wearHeadphones() noexcept {
+        const bool kOn = volumes != nullptr ? volumes->headphones.value_or(onHeadphones) : onHeadphones;
+        std::string why;
+        if (headphones != nullptr) {
+            if (const result::Status kGiven = headphones->update(*mixer, kOn, tick); !kGiven.has_value()) {
+                why = std::string{kGiven.error().description()};
+            }
+        } else if (kOn) {
+            why = "the game's mixer document offers none";
+        }
+        if (!why.empty() && !noHeadphonesSaid) {
+            noHeadphonesSaid = true;
+            emitter.log(diagnostics::Severity::Warning,
+                        kNoHeadphones,
+                        "headphones were asked for and cannot be had: sounds are panned, as over loudspeakers",
+                        {diagnostics::field("reason", why)});
         }
     }
 
@@ -468,6 +508,7 @@ struct Hearing {
         }
         // The player's volumes as they are now, each role's on its bus, and
         // each snapshot sent since.
+        wearHeadphones();
         if (volumes != nullptr && volumes->revision != volumesSeen) {
             for (std::size_t role = 1; role < volumes->decibels.size(); ++role) {
                 mixer->setRoleVolume(static_cast<audio::Role>(role), volumes->decibels[role]);

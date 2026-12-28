@@ -22,25 +22,9 @@ using document::Value;
 constexpr std::uintmax_t kMostNamingBytes = std::uintmax_t{4} * 1024 * 1024;
 
 /// The extensions of files whose bytes are no text a path is named in.
-constexpr std::array<std::string_view, 19> kUnread = {".png",
-                                                      ".jpg",
-                                                      ".jpeg",
-                                                      ".bmp",
-                                                      ".tga",
-                                                      ".hdr",
-                                                      ".glb",
-                                                      ".wav",
-                                                      ".ogg",
-                                                      ".opus",
-                                                      ".flac",
-                                                      ".mp3",
-                                                      ".ttf",
-                                                      ".otf",
-                                                      ".bin",
-                                                      ".ktx2",
-                                                      ".rfframe",
-                                                      ".rfprofile",
-                                                      ".picture"};
+constexpr std::array<std::string_view, 20> kUnread = {
+    ".png",  ".jpg", ".jpeg",     ".bmp", ".tga", ".hdr", ".glb",  ".wav",     ".ogg",       ".opus",
+    ".flac", ".mp3", ".maudhrtf", ".ttf", ".otf", ".bin", ".ktx2", ".rfframe", ".rfprofile", ".picture"};
 
 result::Error failure(authoring::AuthoringError error, result::ErrorClass kind, std::string_view why) {
     return result::fail(kind, authoring::kAuthoringDomain, code(error), why).error();

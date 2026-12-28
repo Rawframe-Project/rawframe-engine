@@ -7,6 +7,7 @@
 #include "rawframe/cook/cover.h"
 #include "rawframe/cook/font.h"
 #include "rawframe/cook/game.h"
+#include "rawframe/cook/hrtf.h"
 #include "rawframe/cook/kest.h"
 #include "rawframe/cook/light_volume.h"
 #include "rawframe/cook/mesh.h"
@@ -40,7 +41,7 @@ std::vector<Importer> engineImporters(std::optional<ShaderTools> tools) {
         meshImporter(),        modImporter(),      postProcessImporter(), scatterImporter(),
         sceneImporter(),       sequenceImporter(), coverImporter(),       standImporter(),
         lightVolumeImporter(), terrainImporter(),  textImporter(),        textureImporter(),
-        tilemapImporter(),     vfxImporter()};
+        tilemapImporter(),     vfxImporter(),      hrtfImporter()};
     for (Importer& importer : made) {
         const auto kFound = std::ranges::find(kImporterDigests, importer.identity, &ImporterDigest::identity);
         if (kFound != kImporterDigests.end()) {

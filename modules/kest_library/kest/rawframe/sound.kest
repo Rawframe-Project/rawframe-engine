@@ -93,6 +93,17 @@ fn volume(role: u32, decibels: f32) {
     Sound.volume(role, decibels)
 }
 
+extern fn Sound.headphones(on: bool)
+
+// Says whether the player wears headphones: sounds with a place are then heard
+// from all round, above and behind too, where the mixer document offers it
+// (`headphones`). It is the player's to say, in a settings menu, and over
+// loudspeakers it sounds wrong. A client's present systems set it for the
+// client's own hearing; in every simulation it does nothing.
+fn headphones(on: bool) {
+    Sound.headphones(on)
+}
+
 extern fn Sound.snapshot(name: text, seconds: f32)
 extern fn Sound.release(name: text, seconds: f32)
 

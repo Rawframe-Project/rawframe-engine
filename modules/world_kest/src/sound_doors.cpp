@@ -16,6 +16,7 @@ constexpr std::array<kest::Parameter, 2> kSnapshotTakes = {kest::Parameter{kest:
 constexpr std::array<kest::Parameter, 2> kMusicTakes = {kest::Parameter{kest::Slot::Text},
                                                         kest::Parameter{kest::Slot::U64}};
 constexpr std::array<kest::Parameter, 1> kSilenceTakes = {kest::Parameter{kest::Slot::F32}};
+constexpr std::array<kest::Parameter, 1> kHeadphonesTakes = {kest::Parameter{kest::Slot::Bool}};
 constexpr std::array<kest::Parameter, 3> kStemTakes = {
     kest::Parameter{kest::Slot::Text}, kest::Parameter{kest::Slot::F32}, kest::Parameter{kest::Slot::F32}};
 
@@ -130,6 +131,17 @@ void stemDoor(kest::DoorCall& call, void* context) noexcept {
     found->revision = ++kVolumes->revision;
 }
 
+/// `Sound.headphones(on)`.
+void headphonesDoor(kest::DoorCall& call, void* context) noexcept {
+    PresentedVolumes* const kVolumes = volumesOf(context);
+    const bool kOn = call.integer(0) != 0;
+    if (kVolumes == nullptr || kVolumes->headphones == kOn) {
+        return;
+    }
+    kVolumes->headphones = kOn;
+    ++kVolumes->revision;
+}
+
 } // namespace
 
 result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* context) {
@@ -157,6 +169,11 @@ result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* con
                                       .function = &silenceDoor,
                                       .context = const_cast<SoundDoorContext*>(context),
                                       .takes = kSilenceTakes,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.headphones",
+                                      .function = &headphonesDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kHeadphonesTakes,
                                       .safeForUntrusted = true}));
     return doors.add(kest::Door{.name = "Sound.stem",
                                 .function = &stemDoor,

@@ -769,3 +769,59 @@ RAWFRAME_TEST(TheMixThreadRendersWhileTheOwnerPlays) {
     RAWFRAME_EXPECT(played > 100 && !anyLeft);
 }
 #endif
+
+RAWFRAME_TEST(AMixerGivenItsHrtfSetLaterHearsTheFirstVoicesThroughIt) {
+    const std::string kRead = test::readFile(RAWFRAME_HRTF_SET);
+    const auto kSet = Hrtf::load(std::as_bytes(std::span{kRead.data(), kRead.size()}), 48'000);
+    RAWFRAME_EXPECT(kSet.has_value());
+    if (!kSet.has_value()) {
+        return;
+    }
+    // Two may be heard so, and three play to the right through some air.
+    auto mixer = *Mixer::create(layout(), {.headphoneVoices = 2});
+    std::vector<Playback> playing;
+    for (int at = 0; at < 3; ++at) {
+        playing.push_back(*mixer->play(constant(0.1F, 480'000),
+                                       {.bus = kMusic, .pan = 1, .airDistance = 30, .place = Place{.x = 2}}));
+    }
+    // What the left ear hears: nothing of a voice panned to the right.
+    const auto kLeft = [&mixer] {
+        const std::vector<float> kOut = render(*mixer, 2'048);
+        return kOut[kOut.size() - 2];
+    };
+    RAWFRAME_EXPECT(!mixer->binaural() && near(kLeft(), 0, 1e-6F));
+    // From one to the other in a fade: no frame jumps from the last by more than
+    // that takes it.
+    const auto kLargestStep = [&mixer] {
+        const std::vector<float> kOut = render(*mixer, 1'024);
+        float largest = 0;
+        for (std::size_t at = 2; at < kOut.size(); ++at) {
+            largest = std::max(largest, std::abs(kOut[at] - kOut[at - 2]));
+        }
+        return largest;
+    };
+    RAWFRAME_EXPECT(mixer->giveHrtf(*kSet).has_value() && mixer->binaural());
+    const float kOn = kLargestStep();
+    const float kTwo = kLeft();
+    mixer->setBinaural(false);
+    const float kOff = kLargestStep();
+    std::printf("the left ear hears %.4f of two, and a step of %.4f on, %.4f off\n", kTwo, kOn, kOff);
+    RAWFRAME_EXPECT(kTwo > 0.01F && kOn < 0.01F && kOff < 0.01F && near(kLeft(), 0, 1e-6F));
+    mixer->setBinaural(true);
+    static_cast<void>(kLargestStep());
+    // A little louder, the third is panned still; clearly louder, it takes over from
+    // one, in a fade too, and keeps the ears once it is like the others again.
+    mixer->setVolume(playing[2], 2);
+    RAWFRAME_EXPECT(near(kLeft(), kTwo, 0.001F));
+    mixer->setVolume(playing[2], 6);
+    RAWFRAME_EXPECT(kLargestStep() < 0.01F && near(kLeft(), kTwo * 1.5F, 0.001F));
+    mixer->setVolume(playing[2], 0);
+    RAWFRAME_EXPECT(near(kLeft(), kTwo, 0.001F));
+    // One that ends leaves its own to the one without.
+    mixer->stop(playing[2]);
+    RAWFRAME_EXPECT(near(kLeft(), kTwo, 0.001F));
+    // One set a mixer, at its own rate.
+    RAWFRAME_EXPECT(!mixer->giveHrtf(*kSet).has_value());
+    auto other = *Mixer::create(layout(), {.rate = 44'100});
+    RAWFRAME_EXPECT(!other->giveHrtf(*kSet).has_value() && !other->giveHrtf(nullptr).has_value() && !other->binaural());
+}

@@ -5,6 +5,7 @@
 // for headphones. Loaded from the bytes of a .maudhrtf file, which are
 // treated as hostile, at the rate of the mixer that uses it.
 
+#include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"
 
 #include <cstddef>
@@ -14,6 +15,10 @@
 #include <string_view>
 
 namespace rawframe::audio {
+
+/// A cooked set's type and form: a `.maudhrtf` file's bytes as they are.
+inline constexpr base::Bits128 kHrtfType = base::parseBits128Hex("e025a03d556cfe81a30dc368860d7f75").value;
+inline constexpr std::string_view kHrtfRepresentation = "rawframe.audio.hrtf";
 
 class Hrtf {
 public:

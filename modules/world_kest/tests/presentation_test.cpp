@@ -350,6 +350,7 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     sound.snapshot("paused", 0.5)
     sound.release("under_water", 1.0)
     sound.snapshot("paused", -1.0)
+    sound.headphones(true)
 }
 )";
     const auto kFiles =
@@ -393,7 +394,8 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     // The effects' role set once; none's and one past the roles changed
     // nothing; each snapshot sent once, a negative time changing nothing;
     // the same again moves no revision.
-    RAWFRAME_EXPECT(volumes.decibels[3] == -12.0F && volumes.decibels[0] == 0 && volumes.revision == 3);
+    RAWFRAME_EXPECT(volumes.decibels[3] == -12.0F && volumes.decibels[0] == 0 && volumes.headphones == true &&
+                    volumes.revision == 4);
     RAWFRAME_EXPECT(volumes.snapshots.size() == 2);
     if (volumes.snapshots.size() == 2) {
         const PresentedSnapshot& kPaused = volumes.snapshots[0];
@@ -403,7 +405,7 @@ fn quiet(count: i32, views: [canvas.Camera]) {
                         kUnder.revision == 3);
     }
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(volumes.revision == 3);
+    RAWFRAME_EXPECT(volumes.revision == 4);
 }
 
 namespace {

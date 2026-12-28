@@ -21,8 +21,8 @@ using document::invalid;
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 5> kDocumentFields = {
-    "kind", "formatVersion", "master", "concurrency", "snapshots"};
+constexpr std::array<std::string_view, 6> kDocumentFields = {
+    "kind", "formatVersion", "master", "concurrency", "snapshots", "headphones"};
 constexpr std::array<std::string_view, 4> kSnapshotFields = {"snapshotId", "name", "buses", "effects"};
 constexpr std::array<std::string_view, 2> kSnapshotBusFields = {"bus", "volume"};
 constexpr std::array<std::string_view, 5> kSnapshotEffectFields = {"bus", "effect", "band", "parameter", "value"};
@@ -786,6 +786,15 @@ result::Result<Layout> readLayout(std::string_view text, const LayoutLimits& lim
         }
     }
     RAWFRAME_TRY(reader.snapshots(kRecord));
+    RAWFRAME_TRY_ASSIGN(const std::optional<std::string_view> kHeadphones, kRecord.optionalText("headphones"));
+    if (kHeadphones.has_value()) {
+        const base::Bits128Parse kParsed = base::parseBits128Hex(*kHeadphones);
+        if (!kParsed.parsed || kParsed.value == base::Bits128{}) {
+            return invalid(kRecord.pathOf("headphones"),
+                           "an HRTF set is a resource identity of 32 lowercase hexadecimal digits, not nought");
+        }
+        reader.layout.headphones = kParsed.value;
+    }
     return std::move(reader.layout);
 }
 

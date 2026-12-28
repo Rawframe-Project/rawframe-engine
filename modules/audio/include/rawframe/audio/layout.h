@@ -4,6 +4,7 @@
 // with sends that routes all sound, and the concurrency sets sounds share
 // voices in. Parsed and checked, never executed.
 
+#include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"
 
 #include <cstddef>
@@ -237,6 +238,9 @@ struct Layout {
     std::vector<Bus> buses;
     std::vector<ConcurrencySet> concurrency;
     std::vector<Snapshot> snapshots;
+    /// The HRTF set its placed sounds may be heard through on headphones, a cooked
+    /// resource; none for a game that does not offer it.
+    std::optional<base::Bits128> headphones;
 
     [[nodiscard]] std::optional<std::size_t> busWithId(std::uint64_t id) const noexcept;
     [[nodiscard]] std::optional<std::size_t> busWithRole(Role role) const noexcept;
