@@ -156,7 +156,7 @@ public:
                 double all = 0;
                 for (const render::PassTime& kEach : frames_->passTimes()) {
                     now[std::string{kEach.pass}] += static_cast<double>(kEach.nanoseconds) / 1e6;
-                    all += static_cast<double>(kEach.nanoseconds) / 1e6;
+                    all += kEach.pass == "WHOLE" ? 0.0 : static_cast<double>(kEach.nanoseconds) / 1e6;
                 }
                 for (const auto& [kName, kTime] : now) {
                     kept[kName].push_back(kTime);
