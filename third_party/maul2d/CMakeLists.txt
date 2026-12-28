@@ -57,6 +57,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/math_functions.c
     src/mover.c
     src/object_ids.c
+    src/pair_search.c
     src/parallel.c
     src/particle.c
     src/particle_contacts.c
