@@ -14,9 +14,6 @@
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/world/world.h"
-#include "rawframe/world_kest/client_statics.h"
-#include "rawframe/world_kest/game_files.h"
-#include "rawframe/world_kest/shown_riders.h"
 
 #include <array>
 #include <cstddef>
@@ -26,6 +23,12 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace rawframe::world_kest {
+class GameFiles;
+struct ShownRiders;
+struct StaticsView;
+} // namespace rawframe::world_kest
 
 namespace rawframe::world_audio {
 

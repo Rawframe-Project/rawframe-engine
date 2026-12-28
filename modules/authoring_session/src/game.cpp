@@ -6,6 +6,7 @@
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/kest/program.h"
+#include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/layouts.h"
 
 #include <algorithm>

@@ -15,6 +15,7 @@
 #include "rawframe/render_canvas/errors.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/layer.h"
+#include "rawframe/world_kest/game_files.h"
 
 #include <algorithm>
 #include <cmath>

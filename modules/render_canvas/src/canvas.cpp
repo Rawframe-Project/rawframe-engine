@@ -5,6 +5,7 @@
 #include "rawframe/world/column_query.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/layouts.h"
 
 #include <algorithm>

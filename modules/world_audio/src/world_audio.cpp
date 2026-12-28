@@ -7,8 +7,11 @@
 #include "rawframe/world/column_query.h"
 #include "rawframe/world/jumps.h"
 #include "rawframe/world_audio/errors.h"
+#include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/layouts.h"
+#include "rawframe/world_kest/shown_riders.h"
 
 #include <algorithm>
 #include <array>
