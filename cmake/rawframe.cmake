@@ -361,9 +361,13 @@ endfunction()
 
 # Declares a module's test executable and registers it with CTest.
 #
+# With PARTS its cases are dealt to so many tests, NAME, NAME_2 and on: they run
+# beside each other, and on two machines where a tier shares its tests between
+# two. For a program that alone takes longer than all others together.
+#
 #   rawframe_module_tests(NAME base SOURCES tests/a_test.cpp)
 function(rawframe_module_tests)
-    cmake_parse_arguments(arg "" "NAME" "SOURCES" ${ARGN})
+    cmake_parse_arguments(arg "" "NAME;PARTS" "SOURCES" ${ARGN})
     if(NOT RAWFRAME_BUILD_TESTS)
         return()
     endif()
@@ -372,13 +376,22 @@ function(rawframe_module_tests)
     rawframe_windows_program(${target})
     target_link_libraries(${target} PRIVATE rawframe::${arg_NAME} rawframe::test)
     rawframe_precompile(${target})
-    add_test(NAME ${arg_NAME} COMMAND ${target})
+    set(tests ${arg_NAME})
+    if(arg_PARTS)
+        add_test(NAME ${arg_NAME} COMMAND ${target} --part 1/${arg_PARTS})
+        foreach(part RANGE 2 ${arg_PARTS})
+            add_test(NAME ${arg_NAME}_${part} COMMAND ${target} --part ${part}/${arg_PARTS})
+            list(APPEND tests ${arg_NAME}_${part})
+        endforeach()
+    else()
+        add_test(NAME ${arg_NAME} COMMAND ${target})
+    endif()
     # A thread build's suppressions are every test's (tools/thread.tsan,
     # the root CMakeLists.txt).
     if(RAWFRAME_SANITIZE MATCHES "address")
         # Other libraries' leaks: ALSA's configuration, an OpenXR
         # runtime's bindings.
-        set_tests_properties(${arg_NAME} PROPERTIES ENVIRONMENT
+        set_tests_properties(${tests} PROPERTIES ENVIRONMENT
                              "LSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/tools/libraries.lsan")
     endif()
     # On the web, Maul RHI's page side for Node's run of a test that holds
@@ -386,7 +399,7 @@ function(rawframe_module_tests)
     if(TARGET maul-rhi)
         get_target_property(rawframe_rhi_glue maul-rhi MAUL_RHI_WEB_GLUE)
         if(rawframe_rhi_glue)
-            set_tests_properties(${arg_NAME} PROPERTIES ENVIRONMENT "RAWFRAME_MAUL_RHI_GLUE=${rawframe_rhi_glue}")
+            set_tests_properties(${tests} PROPERTIES ENVIRONMENT "RAWFRAME_MAUL_RHI_GLUE=${rawframe_rhi_glue}")
         endif()
     endif()
 endfunction()
