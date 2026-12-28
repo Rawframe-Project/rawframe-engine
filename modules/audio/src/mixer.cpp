@@ -24,9 +24,11 @@ namespace {
 /// The least and most a role's volume is.
 constexpr float kQuietestRole = -80;
 constexpr float kLoudestRole = 12;
-/// The lowest rate Maul Audio's direct effect, the filter of a voice's
-/// air and occlusion, runs at.
-constexpr std::uint32_t kLowestAirRate = 32'000;
+/// The lowest rate at which Maul Audio's direct effect, the filter of a voice's
+/// air and occlusion, has all its three bands. Under it the middle one reaches to
+/// the top, and its air would take some 3 dB of 2 kHz over 100 m, where air
+/// takes one.
+constexpr std::uint32_t kLowestAirRate = 25'142;
 
 /// A bounded queue from one thread to one other, allocated once. Neither
 /// side waits: a push to a full queue and a pop from an empty one say so.
@@ -271,7 +273,7 @@ struct Mixer::State {
     std::array<float, 7> roleDecibels{};
     // The mix thread's.
     std::vector<Voice> voices;
-    /// One a voice, or none below kLowestAirRate; made with the mixer.
+    /// One a voice, made with the mixer.
     std::vector<PathFilter> filters;
     /// One a voice, or none without an HRTF set; made with the mixer. The
     /// owner's and the mix thread's word for whether it is binaural.
@@ -353,14 +355,13 @@ struct Mixer::State {
         return true;
     }
 
-    /// Makes each voice's filter at a rate that has one; false when Maul
-    /// Audio refuses one.
+    /// Makes each voice's filter; false when Maul Audio refuses one.
     [[nodiscard]] bool makeFilters() {
-        if (settings.rate < kLowestAirRate) {
-            return true;
-        }
         maudDirectEffectDef def = maudDefaultDirectEffectDef();
         def.sampleRate = settings.rate;
+        if (settings.rate < kLowestAirRate) {
+            std::ranges::fill(def.airAbsorption, 0.0F);
+        }
         filters.resize(voices.size());
         for (PathFilter& filter : filters) {
             for (maudDirectEffect*& effect : filter.channels) {
@@ -439,10 +440,8 @@ struct Mixer::State {
                           .risen = command.rises ? 0.0F : 1.0F,
                           .riseStep = 1.0F / std::max(settings.shortestFade * static_cast<float>(settings.rate), 1.0F),
                           .keepsTime = command.keepsTime};
-            if (!filters.empty()) {
-                for (maudDirectEffect* effect : filters[command.voice].channels) {
-                    static_cast<void>(maudDirectEffect_Reset(effect));
-                }
+            for (maudDirectEffect* effect : filters[command.voice].channels) {
+                static_cast<void>(maudDirectEffect_Reset(effect));
             }
             if (!binaurals.empty()) {
                 static_cast<void>(maudBinaural_Reset(binaurals[command.voice]));
@@ -565,7 +564,7 @@ struct Mixer::State {
         const std::size_t frames = blockFrames - offset;
         float* const bus = buses[voice.bus].buffer.data() + (offset * 2);
         const bool kBinaural = binaural && voice.placed && voice.channels == 1;
-        const bool kFiltered = voice.filtered && !filters.empty();
+        const bool kFiltered = voice.filtered;
         if (!kBinaural && !kFiltered) {
             mixSource(voice, frames, bus, rendered + offset, false);
             return;

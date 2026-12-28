@@ -195,10 +195,10 @@ RAWFRAME_TEST(AVoicesHighsFadeOverItsAir) {
     const float kLowFar = kLevel(200, 100, 48'000);
     // Measured: 23.6 dB down at 12 kHz, 0.14 dB at 200 Hz.
     RAWFRAME_EXPECT(near(kHighFar - kHigh, -23.6F, 1.5F) && near(kLowFar - kLow, -0.14F, 0.1F));
-    // Below 32 kHz no air: the 12 kHz tone of a 30 kHz mixer.
-    const float kSlow = kLevel(12'000, 0, 30'000);
-    const float kSlowFar = kLevel(12'000, 100, 30'000);
-    RAWFRAME_EXPECT(near(kSlowFar, kSlow));
+    // As well in a mixer at 30 kHz: 4 kHz over 100 m, 3.3 dB at 48 kHz and 2.6 there.
+    // At 16 kHz none.
+    RAWFRAME_EXPECT(near(kLevel(4'000, 100, 30'000) - kLevel(4'000, 0, 30'000), -3, 0.8F));
+    RAWFRAME_EXPECT(near(kLevel(2'000, 100, 16'000), kLevel(2'000, 0, 16'000), 0.05F));
 
     // Air given while playing, then taken back to nought: the highs fall,
     // then come back whole, the filter flat.
@@ -261,9 +261,10 @@ RAWFRAME_TEST(AnOccludedVoiceIsHeardThroughWhatHidesIt) {
     // equalizer's fit), and 6.02 dB half hidden.
     RAWFRAME_EXPECT(near(kHighBehind - kHigh, -20, 1) && near(kLowBehind - kLow, -0.12F, 0.1F) &&
                     near(kLowHalf - kLow, -6.02F, 0.1F));
-    // Out of range, a clear path; below 32 kHz no occlusion.
+    // Out of range, a clear path; hidden as well in a mixer at the lowest rate.
     RAWFRAME_EXPECT(near(kLevel(200, {.hidden = 2, .transmission = {0, 0, 0}}, 48'000), kLow));
-    RAWFRAME_EXPECT(near(kLevel(200, {.hidden = 1, .transmission = {0, 0, 0}}, 30'000), kLevel(200, {}, 30'000)));
+    RAWFRAME_EXPECT(
+        near(kLevel(200, {.hidden = 0.5F, .transmission = {0, 0, 0}}, 8'000) - kLevel(200, {}, 8'000), -6.02F, 0.1F));
 
     // Hidden while playing, then clear again: the tone falls, then comes back
     // whole; values out of range change nothing.
