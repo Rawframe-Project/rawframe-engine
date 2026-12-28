@@ -55,24 +55,32 @@ constexpr std::array<kest::Parameter, 7> kShapeEach3Takes = {kClass, kProbe3, kP
 constexpr std::array<kest::Parameter, 4> kOverlapShape3Takes = {kClass, kProbe3, kPose3, kIndex};
 constexpr std::array<kest::Parameter, 8> kEach3Takes = {kClass, kReal, kReal, kReal, kFloat, kFloat, kFloat, kIndex};
 
-/// Takes back what one connection was sent, no further than it was sent.
+/// Takes back what one connection was sent, no further than it was sent, and
+/// everything without a connection. Who saw nothing takes nothing back: tick
+/// nought is what a client says that has nothing to show, and one that lies
+/// too, not the oldest moment kept.
 class SentGate final : public physics::RewindGate {
 public:
-    SentGate(const world_replication::InterestHistory& interest, std::uint32_t viewer, std::uint64_t tick) noexcept
-        : interest_(&interest), viewer_(viewer), tick_(tick) {
+    SentGate(const world_replication::InterestHistory* interest, std::uint32_t viewer, std::uint64_t tick) noexcept
+        : interest_(interest), viewer_(viewer), tick_(tick) {
     }
     [[nodiscard]] std::optional<std::uint64_t> since(world::EntityHandle entity) const noexcept override {
-        return interest_->sentSince(viewer_, entity, tick_);
+        if (tick_ == 0) {
+            return std::nullopt;
+        }
+        return interest_ != nullptr ? interest_->sentSince(viewer_, entity, tick_) : std::optional<std::uint64_t>{0};
     }
 
 private:
+    /// None for a moment no connection claimed.
     const world_replication::InterestHistory* interest_;
     std::uint32_t viewer_;
     std::uint64_t tick_;
 };
 
-/// The moment a Perception names, gated by what its connection was sent
-/// when a connection claimed it and the doors know who was sent what.
+/// The moment a Perception names, gated by whether it saw anything, and by
+/// what its connection was sent when a connection claimed it and the doors know
+/// who was sent what.
 struct Seen {
     physics::Moment moment;
     std::optional<SentGate> gate;
@@ -86,17 +94,15 @@ struct Seen {
         call.fail("the program's Perception is not the engine's");
         return false;
     }
-    if (doors.interest != nullptr && perception.viewer != 0) {
-        seen.gate.emplace(*doors.interest, perception.viewer, perception.baseTick);
-    }
+    const world_replication::InterestHistory* const kInterest = perception.viewer != 0 ? doors.interest : nullptr;
     const world_replication::StatesSeen kStates =
-        doors.interest != nullptr && perception.viewer != 0
-            ? doors.interest->statesSeen(perception)
+        kInterest != nullptr
+            ? kInterest->statesSeen(perception)
             : world_replication::StatesSeen{.from = perception.baseTick, .fraction = perception.fraction};
     seen.moment = physics::Moment{.base = kStates.from,
                                   .fraction = kStates.fraction,
                                   .ticks = kStates.ticks,
-                                  .gate = seen.gate.has_value() ? &*seen.gate : nullptr};
+                                  .gate = &seen.gate.emplace(kInterest, perception.viewer, perception.baseTick)};
     return true;
 }
 

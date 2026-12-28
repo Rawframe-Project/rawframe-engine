@@ -479,7 +479,8 @@ extern fn Physics3D.castRayAt(originX: f64, originY: f64, originZ: f64, towardX:
                               towardZ: f32, seen: replication.Perception) -> RayHit3D
 
 // The same ray against every body where it was at the moment a player saw,
-// taking back only what the player was sent.
+// taking back only what the player was sent, and nothing for one that saw
+// nothing (tick 0).
 fn castRayAt(originX: f64, originY: f64, originZ: f64, towardX: f32, towardY: f32, towardZ: f32,
              seen: replication.Perception) -> RayHit3D {
     return Physics3D.castRayAt(originX, originY, originZ, towardX, towardY, towardZ, seen)
