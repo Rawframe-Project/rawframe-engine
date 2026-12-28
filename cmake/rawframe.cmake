@@ -273,6 +273,8 @@ if(RAWFRAME_PRECOMPILE)
             WORKING_DIRECTORY "${rawframe_precompile_directory}" COMMAND_ERROR_IS_FATAL ANY)
         file(RENAME "${rawframe_precompile_directory}/standard.${rawframe_precompile_beside}" "${RAWFRAME_PRECOMPILED}")
     endif()
+    # Whoever empties the folder has it made again by the next build.
+    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RAWFRAME_PRECOMPILED}")
 endif()
 function(rawframe_precompile target)
     if(RAWFRAME_PRECOMPILED)
