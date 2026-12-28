@@ -207,6 +207,52 @@ RAWFRAME_TEST(DynamicsFollowTheirCurves) {
              1.5F));
 }
 
+RAWFRAME_TEST(ALimiterLetsNothingPastItsThreshold) {
+    // A quiet tone with what an attack of a millisecond is too slow for: peaks of one
+    // frame, some alone and some close together, and a loud tone from one frame to the
+    // next, at the least rate a mixer runs at too.
+    for (const std::uint32_t kAt : {8'000U, kRate}) {
+        auto clip = std::make_shared<Clip>(*sine(330, 0.4F, 0.6F));
+        clip->rate = kAt;
+        clip->samples.resize(kAt);
+        const std::size_t kFrames = clip->samples.size() / 2;
+        for (std::size_t frame = kFrames / 5; frame < kFrames; ++frame) {
+            const bool kPeak = frame % 997 == 0 || frame % 1'511 < 3 || frame % 2'003 == 40;
+            const float kBy = frame >= kFrames * 4 / 5 ? 5.0F : kPeak ? 0.0F : 1.0F;
+            for (std::size_t sample = frame * 2; sample < (frame * 2) + 2; ++sample) {
+                clip->samples[sample] = kPeak ? (frame % 2 == 0 ? 1.9F : -2.6F) : clip->samples[sample] * kBy;
+            }
+        }
+        const auto kThrough = [&](std::vector<Effect> chain) {
+            auto mixer = *Mixer::create(master(std::move(chain)), {.rate = kAt});
+            RAWFRAME_EXPECT(mixer->play(clip, {.bus = 0}).has_value());
+            return render(*mixer, 0.5F, kAt);
+        };
+        const std::vector<float> kPlain = kThrough({});
+        const std::vector<float> kHeld =
+            kThrough({dynamics({.processor = Processor::Limiter, .threshold = -1, .attack = 0.001F})});
+        const float kCeiling = std::pow(10.0F, -1.0F / 20.0F);
+        const float kTop = std::abs(*std::ranges::max_element(kHeld, {}, [](float each) {
+            return std::abs(each);
+        }));
+        const float kCame = std::abs(*std::ranges::max_element(kPlain, {}, [](float each) {
+            return std::abs(each);
+        }));
+        std::printf("%u Hz: %.3f comes in, %.4f goes out of %.4f\n",
+                    kAt,
+                    static_cast<double>(kCame),
+                    static_cast<double>(kTop),
+                    static_cast<double>(kCeiling));
+        RAWFRAME_EXPECT(kCame > 1.8F && kTop <= kCeiling * 1.00001F && kTop > kCeiling * 0.95F);
+        // What is below it is as it was, a millisecond and a half later.
+        const std::size_t kLater = static_cast<std::size_t>(kAt) * 3 / 2'000 * 2;
+        const std::size_t kQuiet = kFrames / 5 * 2 - kLater;
+        RAWFRAME_EXPECT(std::equal(kPlain.begin(),
+                                   kPlain.begin() + static_cast<std::ptrdiff_t>(kQuiet),
+                                   kHeld.begin() + static_cast<std::ptrdiff_t>(kLater)));
+    }
+}
+
 RAWFRAME_TEST(AKeyFromAnotherBusDucksABus) {
     // The music is compressed by the voice's level: quiet music under no
     // voice is left alone, and falls when the voice speaks.
@@ -354,6 +400,9 @@ RAWFRAME_TEST(NoWrittenParameterIsHeardAsAStep) {
         {dynamics({.processor = Processor::Compressor, .threshold = 0, .ratio = 4}), EffectParameter::Threshold, -40},
         {{.type = EffectType::Gain, .level = -20}, EffectParameter::Bypass, 1},
         {{.type = EffectType::Gain, .bypass = true, .level = -20}, EffectParameter::Bypass, 0},
+        {{.type = EffectType::Dynamics, .bypass = true, .dynamics = {.processor = Processor::Limiter}},
+         EffectParameter::Bypass,
+         0},
     };
     auto level = std::make_shared<Clip>();
     level->samples.assign(48'000, 0.5F);

@@ -80,6 +80,9 @@ private:
     /// Takes a frame into the level a dynamics effect follows, in decibels, and
     /// moves its gate by it.
     [[nodiscard]] float measure(const float* frame, float threshold) noexcept;
+    /// Hands a limiter's frame on `ahead_` frames later, by when the gain has come
+    /// down over all of them to where the frame passes `ceiling` by nothing.
+    void guard(float* frame, float ceiling) noexcept;
 
     Effect effect_;
     std::uint32_t rate_ = 0;
@@ -110,6 +113,18 @@ private:
     float attack_ = 0;
     float release_ = 0;
     float gateStep_ = 0;
+    /// A limiter's look ahead, none for one keyed by another bus: over the last
+    /// `ahead_` frames and this one, the frames, the share of each that may pass, and
+    /// the least of those at each. The shares are whole numbers, `kWhole` for all of
+    /// it, so their sum stays exact however long it runs.
+    std::size_t ahead_ = 0;
+    std::vector<float> waiting_;
+    std::vector<std::uint32_t> shares_;
+    std::vector<std::uint32_t> least_;
+    std::uint64_t leastSum_ = 0;
+    /// Where the next frame goes, and how long ago the least share came in.
+    std::size_t next_ = 0;
+    std::size_t leastAge_ = 0;
     /// Reverb: the pre-delay line (mono) and its early taps; the tail, Maul
     /// Audio's (none at a rate below what it takes), its params, and a
     /// step's send and first-order bed.

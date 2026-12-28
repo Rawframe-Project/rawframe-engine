@@ -34,6 +34,12 @@ constexpr float kFloor = -100;
 constexpr float kQuietest = -96;
 constexpr float kMostBoost = 24;
 
+/// How far ahead a limiter sees, in seconds, and so how much later a bus with one
+/// is heard.
+constexpr float kLooksAhead = 0.0015F;
+/// All of a frame, as a limiter counts what share of it may pass.
+constexpr std::uint32_t kWhole = 1U << 30U;
+
 float decibelsOf(float gain) noexcept {
     return std::max(kFloor, 20.0F * std::log10(std::max(gain, 1e-5F)));
 }
@@ -220,6 +226,12 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
         attack_ = coefficient(effect.dynamics.attack, rate);
         release_ = coefficient(effect.dynamics.release, rate);
         gateStep_ = 1.0F - coefficient(shortestFade, rate);
+        if (effect.dynamics.processor == Processor::Limiter && !effect.dynamics.key.has_value()) {
+            ahead_ = framesOf(kLooksAhead, rate);
+            waiting_.resize((ahead_ + 1) * 2);
+            shares_.resize(ahead_ + 1);
+            least_.resize(ahead_ + 1);
+        }
         break;
     case EffectType::Reverb: {
         const Reverb& reverb = effect.reverb;
@@ -247,7 +259,7 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
         break;
     }
     }
-    clear();
+    mend();
 }
 
 void ReverbTailRelease::operator()(ReverbTail* tail) const noexcept {
@@ -290,6 +302,11 @@ void EffectRuntime::clear() noexcept {
 
 void EffectRuntime::mend() noexcept {
     clear();
+    std::ranges::fill(waiting_, 0.0F);
+    std::ranges::fill(shares_, kWhole);
+    std::ranges::fill(least_, kWhole);
+    leastSum_ = std::uint64_t{kWhole} * least_.size();
+    leastAge_ = 0;
     held_ = 0;
     envelope_ = 0;
     gate_ = 0;
@@ -370,6 +387,11 @@ void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noe
     if (kHeard == heard_) {
         if (kHeard) {
             apply(buffer, key, frames);
+        } else if (ahead_ > 0) {
+            // What it has waiting goes on too: empty, it would come back with a silence
+            // and a step.
+            std::copy_n(buffer, frames * 2, dry_.begin());
+            apply(dry_.data(), key, frames);
         } else if (effect_.type == EffectType::Dynamics) {
             // It listens on: measured only from when it comes back, the level would
             // leave the makeup heard whole until the attack has caught up, and a gate
@@ -463,6 +485,45 @@ float EffectRuntime::measure(const float* frame, float threshold) noexcept {
     return kLevel;
 }
 
+void EffectRuntime::guard(float* frame, float ceiling) noexcept {
+    // Each frame leaves by the mean of the least shares of as many frames as it
+    // waited, and its own share is among those each of them is the least of: so the
+    // mean is no more than its own, and moves in no step.
+    const std::size_t kLength = shares_.size();
+    const float kPeak = std::max(std::abs(frame[0]), std::abs(frame[1]));
+    const std::uint32_t kShare =
+        kPeak > ceiling ? static_cast<std::uint32_t>(static_cast<double>(ceiling) / kPeak * kWhole) : kWhole;
+    const std::size_t kNow = next_;
+    const std::uint32_t kBefore = least_[(kNow + kLength - 1) % kLength];
+    shares_[kNow] = kShare;
+    std::uint32_t least = kBefore;
+    ++leastAge_;
+    if (kShare <= least) {
+        least = kShare;
+        leastAge_ = 0;
+    } else if (leastAge_ >= kLength) {
+        // It has left: the least of what is there now, the newest of them.
+        least = kWhole;
+        for (std::size_t age = kLength; age-- > 0;) {
+            const std::uint32_t kThen = shares_[(kNow + kLength - age) % kLength];
+            if (kThen <= least) {
+                least = kThen;
+                leastAge_ = age;
+            }
+        }
+    }
+    leastSum_ += least;
+    leastSum_ -= least_[kNow];
+    least_[kNow] = least;
+    waiting_[kNow * 2] = frame[0];
+    waiting_[(kNow * 2) + 1] = frame[1];
+    next_ = (kNow + 1) % kLength;
+    const auto kGain = static_cast<float>(static_cast<double>(leastSum_) /
+                                          (static_cast<double>(kWhole) * static_cast<double>(kLength)));
+    frame[0] = waiting_[next_ * 2] * kGain;
+    frame[1] = waiting_[(next_ * 2) + 1] * kGain;
+}
+
 void EffectRuntime::runDynamics(float* buffer, const float* key, std::size_t frames) noexcept {
     // A curve or makeup written while playing moves across the block.
     const Dynamics& to = effect_.dynamics;
@@ -480,13 +541,21 @@ void EffectRuntime::runDynamics(float* buffer, const float* key, std::size_t fra
             dynamics.knee = std::lerp(kFrom.knee, to.knee, kInto);
         }
         const float kLevel = measure(kHeard + (frame * 2), dynamics.threshold);
-        float gain = std::lerp(appliedGain_, kMakeup, kInto);
+        const float kRaised = std::lerp(appliedGain_, kMakeup, kInto);
+        float gain = kRaised;
         switch (dynamics.processor) {
         case Processor::Compressor:
             gain *= gainOf(above(kLevel, dynamics.threshold, dynamics.knee, 1.0F / dynamics.ratio));
             break;
         case Processor::Limiter:
             gain *= gainOf(above(kLevel, dynamics.threshold, dynamics.knee, 0.0F));
+            if (ahead_ > 0) {
+                // What the attack is too slow for.
+                buffer[frame * 2] *= gain;
+                buffer[(frame * 2) + 1] *= gain;
+                guard(buffer + (frame * 2), gainOf(dynamics.threshold) * kRaised);
+                continue;
+            }
             break;
         case Processor::Expander:
             gain *= gainOf(below(kLevel, dynamics.threshold, dynamics.knee, dynamics.ratio));
