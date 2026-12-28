@@ -24,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 using namespace rawframe;
@@ -485,6 +486,282 @@ RAWFRAME_TEST(ABinauralMixerHearsASoundFromWhereTheListenerHasIt) {
     sounds->setListener(Listener{.right = {.x = -1, .y = 0, .z = 0}, .forward = {.x = 0, .y = 0, .z = 1}});
     static_cast<void>(kEars());
     RAWFRAME_EXPECT(kHeld(kEars(), 0.323478F, 0.163299F));
+}
+
+RAWFRAME_TEST(TheLouderSoundHasTheVoice) {
+    // Eighteen voices: sixteen heard, two for those that come and go.
+    auto mixer = *Mixer::create(layout(), {.voices = 18});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    const auto kAdd = [&sounds](float decibels, bool loop, std::int32_t priority) {
+        return *sounds->add(declared(
+            {0.01F},
+            {.volumeMinimum = decibels, .volumeMaximum = decibels, .loop = loop, .bus = kSfx, .priority = priority}));
+    };
+    const std::size_t kWheel = kAdd(-20, true, 0);
+    const std::size_t kWhistle = kAdd(0, false, 0);
+    const std::size_t kStep = kAdd(-18, false, 0);
+    const std::size_t kVoice = kAdd(-40, false, 1);
+    const auto kFrame = [&] {
+        std::vector<float> out(960);
+        mixer->render(out);
+        sounds->update(0.01F);
+    };
+    // A hundred endless sounds: sixteen are heard, the others wait, and no voice
+    // changes hands while nothing moves.
+    std::vector<Instance> wheels;
+    for (int wheel = 0; wheel < 100; ++wheel) {
+        wheels.push_back(*sounds->play(kWheel));
+    }
+    const auto kPlaying = [&] {
+        return std::ranges::count_if(wheels, [&](Instance each) {
+            return sounds->state(each) == InstanceState::Playing;
+        });
+    };
+    for (int frame = 0; frame < 20; ++frame) {
+        kFrame();
+    }
+    RAWFRAME_EXPECT(kPlaying() == 16 && sounds->statistics().waited == 84 && sounds->statistics().yielded == 0);
+    // A louder one is heard at once, from its first sample. One a little louder is
+    // not, and is lost; one of a higher priority is, however quiet.
+    const auto kLoud = sounds->play(kWhistle);
+    RAWFRAME_EXPECT(kLoud.has_value() && sounds->state(*kLoud) == InstanceState::Playing && kPlaying() == 15);
+    RAWFRAME_EXPECT(!sounds->play(kStep).has_value() && sounds->statistics().unvoiced == 1);
+    const auto kSaid = sounds->play(kVoice);
+    RAWFRAME_EXPECT(kSaid.has_value() && sounds->state(*kSaid) == InstanceState::Playing && kPlaying() == 14);
+    for (int frame = 0; frame < 20; ++frame) {
+        kFrame();
+    }
+    RAWFRAME_EXPECT(sounds->statistics().yielded == 2);
+    // Many at once, more than there are voices free: each is heard, none refused.
+    std::vector<Instance> loud;
+    for (int each = 0; each < 6; ++each) {
+        loud.push_back(*sounds->play(kWhistle));
+    }
+    for (int frame = 0; frame < 12; ++frame) {
+        kFrame();
+    }
+    RAWFRAME_EXPECT(std::ranges::all_of(loud, [&](Instance each) {
+        return sounds->state(each) == InstanceState::Playing;
+    }));
+    RAWFRAME_EXPECT(sounds->statistics().unvoiced == 1);
+    // They end, and as many wheels are heard as before.
+    for (int frame = 0; frame < 130; ++frame) {
+        kFrame();
+    }
+    RAWFRAME_EXPECT(kPlaying() == 16);
+}
+
+RAWFRAME_TEST(AVoiceChangesHandsOnceAsASoundGrows) {
+    // Sixteen endless sounds are heard, and a seventeenth grows from the quietest to
+    // the loudest: it takes one voice, and who gave it up does not get another.
+    auto mixer = *Mixer::create(layout(), {.voices = 18});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    const std::size_t kWheel = *sounds->add(declared({0.01F}, {.loop = true, .bus = kSfx}));
+    std::vector<Instance> wheels;
+    for (int wheel = 0; wheel < 17; ++wheel) {
+        wheels.push_back(*sounds->play(kWheel));
+        sounds->setLevel(wheels.back(), wheel == 16 ? -12.0F : static_cast<float>(-wheel) * 0.1F);
+    }
+    for (int frame = 0; frame < 100; ++frame) {
+        sounds->setLevel(wheels.back(), std::min(-12.0F + (static_cast<float>(frame) * 0.5F), 12.0F));
+        std::vector<float> out(960);
+        mixer->render(out);
+        sounds->update(0.01F);
+    }
+    RAWFRAME_EXPECT(sounds->state(wheels[16]) == InstanceState::Playing &&
+                    sounds->state(wheels[15]) == InstanceState::Virtual);
+    RAWFRAME_EXPECT(sounds->statistics().yielded == 1 && sounds->statistics().revived == 1);
+}
+
+RAWFRAME_TEST(WhereAllPlacesAreTakenWhoWaitsLastGivesItsOwn) {
+    auto mixer = *Mixer::create(layout(), {.voices = 2});
+    auto sounds = *Sounds::create(*mixer, layout(), {.maximumInstances = 4});
+    const std::size_t kWheel = *sounds->add(declared({0.01F}, {.loop = true, .bus = kSfx}));
+    const std::size_t kStep = *sounds->add(declared({0.01F}, {.bus = kSfx}));
+    const std::size_t kVoice =
+        *sounds->add(declared({0.01F}, {.volumeMinimum = -40, .volumeMaximum = -40, .bus = kSfx, .priority = 1}));
+    std::vector<Instance> wheels;
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        wheels.push_back(*sounds->play(kWheel));
+    }
+    // One no louder is refused, and told; one of a higher priority is heard.
+    RAWFRAME_EXPECT(!sounds->play(kStep).has_value() && sounds->statistics().crowded == 1 &&
+                    sounds->statistics().unvoiced == 1);
+    const auto kSaid = sounds->play(kVoice);
+    RAWFRAME_EXPECT(kSaid.has_value() && sounds->state(wheels[3]) == InstanceState::Finished);
+    for (int frame = 0; frame < 10; ++frame) {
+        std::vector<float> out(960);
+        mixer->render(out);
+        sounds->update(0.01F);
+    }
+    RAWFRAME_EXPECT(kSaid.has_value() && sounds->state(*kSaid) == InstanceState::Playing &&
+                    sounds->statistics().crowded == 1);
+}
+
+RAWFRAME_TEST(ASoundThatWaitedComesInAsDeclaredOrIsCountedLost) {
+    auto rising = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 48'000; ++frame) {
+        rising->samples.push_back(static_cast<float>(frame) / 48'000.0F);
+    }
+    const auto kFrame = [](Mixer& mixer, Sounds& sounds) {
+        std::vector<float> out(960);
+        mixer.render(out);
+        sounds.update(0.01F);
+        return out[958];
+    };
+    // Half a second behind a louder sound: one comes in where it would be, one from
+    // its beginning, and the third is over before a voice is free.
+    for (const auto& [kHow, kWait, kFrom, kTo] : {std::tuple{Virtualization::TrackPosition, 50, 0.35F, 0.40F},
+                                                  std::tuple{Virtualization::Restart, 50, 0.0F, 0.05F},
+                                                  std::tuple{Virtualization::TrackPosition, 110, 0.0F, 0.0F}}) {
+        auto mixer = *Mixer::create(layout(), {.voices = 1});
+        auto sounds = *Sounds::create(*mixer, layout(), {});
+        const std::size_t kLoud = *sounds->add(declared({0.0F}, {.loop = true, .bus = kSfx, .priority = 1}));
+        LoadedSound waits{.declaration = {.variants = {Variant{}}, .bus = kSfx, .virtualization = kHow},
+                          .clips = {rising},
+                          .cooked = {}};
+        const std::size_t kWaits = *sounds->add(std::move(waits));
+        const auto kFirst = *sounds->play(kLoud);
+        const auto kSecond = *sounds->play(kWaits);
+        for (int frame = 0; frame < kWait; ++frame) {
+            static_cast<void>(kFrame(*mixer, *sounds));
+        }
+        sounds->stop(kFirst);
+        float last = 0;
+        for (int frame = 0; frame < 3; ++frame) {
+            last = kFrame(*mixer, *sounds);
+        }
+        const bool kLost = kWait > 100;
+        RAWFRAME_EXPECT(last >= kFrom && last <= kTo &&
+                        sounds->state(kSecond) == (kLost ? InstanceState::Finished : InstanceState::Playing));
+        RAWFRAME_EXPECT(sounds->statistics().waited == 1 && sounds->statistics().unvoiced == (kLost ? 1 : 0) &&
+                        sounds->statistics().unvoicedPriority == 0);
+    }
+    // One that takes the only voice begins from its first sample once the other has
+    // faded, and is not cut by what the fade took.
+    auto mixer = *Mixer::create(layout(), {.voices = 1});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    const std::size_t kHum = *sounds->add(declared({0.0F}, {.loop = true, .bus = kSfx}));
+    LoadedSound signal{
+        .declaration = {.variants = {Variant{}}, .bus = kSfx, .priority = 1}, .clips = {rising}, .cooked = {}};
+    const std::size_t kSignal = *sounds->add(std::move(signal));
+    RAWFRAME_EXPECT(sounds->play(kHum).has_value());
+    static_cast<void>(kFrame(*mixer, *sounds));
+    RAWFRAME_EXPECT(sounds->play(kSignal).has_value());
+    float last = 0;
+    for (int frame = 0; frame < 10; ++frame) {
+        last = kFrame(*mixer, *sounds);
+    }
+    RAWFRAME_EXPECT(last > 0.01F && last < 0.05F);
+}
+
+RAWFRAME_TEST(AStemHeldForAVoiceComesInInStep) {
+    auto rising = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 48'000; ++frame) {
+        rising->samples.push_back(static_cast<float>(frame) / 48'000.0F);
+    }
+    // The only voice fades for 50 ms, 2,400 frames, and an update comes each 480: the
+    // stem's frame is past by then, or about then, or still to come.
+    for (const std::uint64_t kAhead : {0, 960, 2'200, 2'700, 4'800}) {
+        auto mixer = *Mixer::create(layout(), {.voices = 1});
+        auto sounds = *Sounds::create(*mixer, layout(), {});
+        const std::size_t kHum = *sounds->add(declared({0.0F}, {.loop = true, .bus = kSfx}));
+        const std::size_t kStem = *sounds->add(
+            LoadedSound{.declaration = {.variants = {Variant{}}, .bus = kSfx}, .clips = {rising}, .cooked = {}});
+        RAWFRAME_EXPECT(sounds->play(kHum).has_value());
+        const auto kFrame = [&] {
+            std::vector<float> out(960);
+            mixer->render(out);
+            sounds->update(0.01F);
+            return out[958];
+        };
+        static_cast<void>(kFrame());
+        const std::uint64_t kOn = mixer->clock() + kAhead;
+        RAWFRAME_EXPECT(
+            sounds->play(kStem, std::nullopt, std::nullopt, {}, Begin{.on = kAhead == 0 ? 0 : kOn, .keepsTime = true})
+                .has_value());
+        float last = 0;
+        for (int frame = 0; frame < 15; ++frame) {
+            last = kFrame();
+        }
+        const float kIn = static_cast<float>(mixer->clock() - 1 - kOn) / 48'000.0F;
+        RAWFRAME_EXPECT(std::abs(last - (kIn / std::sqrt(2.0F))) < 1e-4F);
+    }
+}
+
+RAWFRAME_TEST(ALongFrameIsNoTimeOfWhatBeginsInIt) {
+    // Sounds are played and then the update is told the seconds since the last one,
+    // which are over before they began: 0.12 s here.
+    auto mixer = *Mixer::create(layout(), {.voices = 2});
+    auto sounds = *Sounds::create(*mixer, layout(), {});
+    const std::size_t kHum = *sounds->add(declared({0.0F}, {.loop = true, .bus = kSfx}));
+    const std::size_t kSignal = *sounds->add(declared({0.0F}, {.bus = kSfx, .priority = 1}));
+    auto brief = std::make_shared<Clip>();
+    brief->samples.assign(4'800, 0.0F);
+    const std::size_t kBrief = *sounds->add(LoadedSound{
+        .declaration = {.variants = {Variant{}}, .bus = kSfx, .virtualization = Virtualization::TrackPosition},
+        .clips = {brief},
+        .cooked = {}});
+    const auto kFrame = [&](float seconds) {
+        std::vector<float> out(static_cast<std::size_t>(seconds * 48'000.0F) * 2);
+        mixer->render(out);
+        sounds->update(seconds);
+    };
+    for (int hum = 0; hum < 2; ++hum) {
+        RAWFRAME_EXPECT(sounds->play(kHum).has_value());
+    }
+    kFrame(0.01F);
+    // One takes a voice that fades first, and one a tenth of a second long waits.
+    const auto kHeld = *sounds->play(kSignal);
+    const auto kWaits = *sounds->play(kBrief);
+    sounds->update(0.12F);
+    RAWFRAME_EXPECT(sounds->state(kHeld) == InstanceState::Virtual && sounds->state(kWaits) == InstanceState::Virtual);
+    for (int frame = 0; frame < 8; ++frame) {
+        kFrame(0.01F);
+    }
+    RAWFRAME_EXPECT(sounds->state(kHeld) == InstanceState::Playing && sounds->statistics().unvoiced == 0);
+    for (int frame = 0; frame < 4; ++frame) {
+        kFrame(0.01F);
+    }
+    RAWFRAME_EXPECT(sounds->state(kWaits) == InstanceState::Finished && sounds->statistics().unvoiced == 1);
+}
+
+RAWFRAME_TEST(WhatFadesForLongHoldsNoVoiceFromWhatMustBeHeard) {
+    // Eighteen voices, sixteen heard, and five of those end over a quarter of a
+    // second while others wait, or all of them do, as when a World is left: sounds
+    // with a priority are heard all the same.
+    for (const std::size_t kEnd : {5, 30}) {
+        auto mixer = *Mixer::create(layout(), {.voices = 18});
+        auto sounds = *Sounds::create(*mixer, layout(), {});
+        const std::size_t kWheel = *sounds->add(declared({0.01F}, {.loop = true, .bus = kSfx}));
+        const std::size_t kSignal =
+            *sounds->add(declared({0.01F}, {.volumeMinimum = -40, .volumeMaximum = -40, .bus = kSfx, .priority = 1}));
+        std::vector<Instance> wheels;
+        for (int wheel = 0; wheel < 30; ++wheel) {
+            wheels.push_back(*sounds->play(kWheel));
+        }
+        const auto kFrame = [&] {
+            std::vector<float> out(960);
+            mixer->render(out);
+            sounds->update(0.01F);
+        };
+        kFrame();
+        for (std::size_t wheel = 0; wheel < kEnd; ++wheel) {
+            sounds->stop(wheels[wheel], 0.25F);
+        }
+        kFrame();
+        std::vector<Instance> signals;
+        for (int each = 0; each < 4; ++each) {
+            signals.push_back(*sounds->play(kSignal));
+        }
+        for (int frame = 0; frame < 8; ++frame) {
+            kFrame();
+        }
+        RAWFRAME_EXPECT(std::ranges::all_of(signals, [&](Instance each) {
+            return sounds->state(each) == InstanceState::Playing;
+        }));
+        RAWFRAME_EXPECT(sounds->statistics().unvoiced == 0);
+    }
 }
 
 RAWFRAME_TEST(AnInstanceWithoutAVoiceWaitsVirtual) {

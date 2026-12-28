@@ -367,7 +367,7 @@ struct WorldAudio::State {
               std::optional<audio::Position> facing,
               const Parameters& given,
               bool continuous) {
-        auto instance = sounds->play(sound, at, facing, given);
+        auto instance = sounds->play(sound, at, facing, given, {.waits = continuous});
         if (!instance.has_value()) {
             ++statistics.refused;
             return;
@@ -660,6 +660,12 @@ void WorldAudio::setRiders(const world_kest::ShownRiders* riders) noexcept {
 
 void WorldAudio::update(world::World& world, float seconds, double shown, const std::optional<HeadPose>& head) {
     state_->update(world, seconds, shown, head);
+    const audio::SoundsStatistics& kSounds = state_->sounds->statistics();
+    state_->statistics.lostForVoice = kSounds.unvoiced;
+    state_->statistics.lostWithPriority = kSounds.unvoicedPriority;
+    state_->statistics.waitedForVoice = kSounds.waited;
+    state_->statistics.yieldedVoice = kSounds.yielded;
+    state_->statistics.crowded = kSounds.crowded;
 }
 
 void WorldAudio::hearStatics(const world_kest::StaticsView& statics) {

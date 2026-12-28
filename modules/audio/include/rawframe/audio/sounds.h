@@ -63,7 +63,7 @@ struct Instance {
 
 enum class InstanceState : std::uint8_t {
     Playing,
-    /// Logically playing without a voice: out of range, or none free.
+    /// Logically playing without a voice: out of range, or louder sounds have them.
     Virtual,
     Stopping,
     Finished,
@@ -85,7 +85,8 @@ struct LoadedSound {
 struct SoundsSettings {
     /// Where variant choices and drawn volumes and pitches come from.
     std::uint64_t seed = 0;
-    std::size_t maximumInstances = 256;
+    /// How many sounds play, wait for a voice or are out of hearing at once.
+    std::size_t maximumInstances = 1024;
     /// What keeps streamed sounds decoded ahead; a Sounds without one
     /// refuses them.
     Streamer* streamer = nullptr;
@@ -109,6 +110,18 @@ struct SoundsStatistics {
     std::uint64_t notLoaded = 0;
     /// On-demand sounds let go for playing nothing.
     std::uint64_t idled = 0;
+    /// Sounds that ended without a voice though they were within hearing, since
+    /// louder ones or ones of a higher priority had them all, and those of them
+    /// with a priority above nought; an endless sound is not among them. Times a
+    /// sound within hearing began to want a voice, each once until it had one.
+    /// Sounds that yielded their voice to one that goes before them.
+    std::uint64_t unvoiced = 0;
+    std::uint64_t unvoicedPriority = 0;
+    std::uint64_t waited = 0;
+    std::uint64_t yielded = 0;
+    /// Plays within hearing refused since as many instances were as there may be,
+    /// none of which it went before that had no voice.
+    std::uint64_t crowded = 0;
 };
 
 /// When a play begins, as a mixer frame (`Mixer::clock`; nought for at once), and
@@ -118,6 +131,8 @@ struct Begin {
     std::uint64_t on = 0;
     double into = 0;
     bool keepsTime = false;
+    /// Whether it waits for a voice though its document does not say so.
+    bool waits = false;
 };
 
 class Sounds {

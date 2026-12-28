@@ -10,6 +10,7 @@
 #include <limits>
 #include <maul-audio/spatializer.h>
 #include <numbers>
+#include <span>
 #include <utility>
 
 namespace rawframe::audio {
@@ -67,6 +68,20 @@ maudPose poseAt(Position at) noexcept {
     return maudPose{.position = vectorOf(at), .orientation = maudQuaternion{.x = 0, .y = 0, .z = 0, .w = 1}};
 }
 
+/// How much louder another has to be to take a voice from who has one: 3 dB.
+constexpr float kHoldsVoice = 1.4125F;
+
+/// How long one that yields its voice fades out, in seconds.
+constexpr float kYieldSeconds = 0.05F;
+
+/// How long a sound that may not wait is held for a voice where more begin at
+/// once than are kept free, in seconds of the mixer's clock.
+constexpr float kLongestWait = 0.1F;
+
+/// How long the mixer renders nothing before what is held is let go, in seconds: its
+/// device is lost, and sounds held till one is back would all begin at once.
+constexpr float kStandsStill = 1.0F;
+
 /// One instance, as the owner keeps it.
 struct Live {
     std::uint32_t generation = 0;
@@ -104,8 +119,26 @@ struct Live {
     /// top of its gain.
     std::uint64_t on = 0;
     float level = 1;
-    /// Whether its stream leaves out what it missed.
+    /// Whether it leaves out what it missed, late or after its stream ran dry.
     bool keepsTime = false;
+    /// Whether it was stopped with a fade longer than one that yields has, or for
+    /// a frame to come: it is heard still, and holds its place among those heard.
+    bool lingers = false;
+    /// Goes before any lower one where voices run short.
+    std::int64_t priority = 0;
+    /// Whether it begins as soon as a voice is free.
+    bool begins = false;
+    /// The mixer frame its time runs from, that it was played at or begins on, and
+    /// whether none of it is counted yet.
+    std::uint64_t from = 0;
+    bool fresh = true;
+    /// The voice it gave up, which fades: it has no other until that is out.
+    std::optional<Playback> leaving;
+    /// Whether it waits for a voice though its document does not say so.
+    bool patient = false;
+    /// Whether it has had a voice, and whether it wants one it does not have.
+    bool voiced = false;
+    bool wants = false;
 };
 
 [[nodiscard]] Position movedBy(const Position& from, const Position& by) noexcept {
@@ -136,6 +169,15 @@ struct Sounds::State {
     std::vector<float> idle;
     std::vector<std::size_t> idled;
     std::vector<Live> instances;
+    /// Who would have a voice at this update, kept so that its room is.
+    std::vector<Live*> wants;
+    /// Whether the last voice not given was for a full command queue, and not for
+    /// want of voices.
+    bool queueFull = false;
+    bool noVoice = false;
+    /// The mixer's clock at the last update, and for how long it has stood there.
+    std::uint64_t lastClock = 0;
+    float stoodStill = 0;
     std::uint64_t serial = 0;
     std::optional<Listener> listener;
     /// Where the listener was at the last update, and its velocity since.
@@ -445,8 +487,11 @@ struct Sounds::State {
             .airDistance = airOf(live),
             .occlusion = live.occlusion,
             .place = placeOf(live),
-            // One that comes back after its frame begins at once.
-            .at = live.frame == 0 || live.on > mixer->clock() ? live.on : 0,
+            // One that comes back after its frame begins at once; one that keeps time and
+            // has yet to begin, where it would be by then.
+            .at = live.frame == 0 || live.on > mixer->clock() || (live.keepsTime && (live.begins || !live.wants))
+                      ? live.on
+                      : 0,
             .keepsTime = live.keepsTime};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
@@ -457,6 +502,7 @@ struct Sounds::State {
                                         .loop = declaration.loop,
                                         .startFrame = static_cast<std::uint64_t>(live.frame)});
             if (!stream.has_value()) {
+                queueFull = false;
                 return false;
             }
             while ((*stream)->available() < kPrimedFrames && !(*stream)->ended()) {
@@ -465,13 +511,7 @@ struct Sounds::State {
             const Stream& kPrimed = **stream;
             parameters.rises = wouldClick(live, kPrimed.available() == 0 ? 0.0F : loudestOf(kPrimed));
             settings.streamer->add(*stream);
-            auto playback = mixer->play(std::move(*stream), parameters);
-            if (!playback.has_value()) {
-                return false;
-            }
-            live.playback = *playback;
-            live.state = InstanceState::Playing;
-            return true;
+            return hold(live, mixer->play(std::move(*stream), parameters));
         }
         const Clip& clip = *sound.clips[live.variant];
         parameters.loop = declaration.loop;
@@ -481,16 +521,40 @@ struct Sounds::State {
         }
         parameters.startFrame = static_cast<std::uint32_t>(live.frame);
         parameters.rises = wouldClick(live, clip.samples.empty() ? 0.0F : loudestOf(clip));
-        auto playback = mixer->play(sound.clips[live.variant], parameters);
-        if (!playback.has_value()) {
+        return hold(live, mixer->play(sound.clips[live.variant], parameters));
+    }
+
+    /// Has a live instance play on what the mixer gave it; false where it gave none.
+    bool hold(Live& live, const result::Result<Playback>& given) noexcept {
+        if (!given.has_value()) {
+            queueFull = given.error().code() == code(AudioError::QueueFull);
+            noVoice = given.error().code() == code(AudioError::NoVoice);
             return false;
         }
-        live.playback = *playback;
+        live.playback = *given;
         live.state = InstanceState::Playing;
+        live.voiced = true;
+        live.wants = false;
         return true;
     }
 
+    /// Notes that an instance that would be heard has no voice, once until it has
+    /// one. One at no level to speak of is not missed.
+    void want(Live& live) noexcept {
+        constexpr float kFaint = 1e-4F;
+        if (!live.wants && loudness(live) > kFaint) {
+            live.wants = true;
+            statistics.waited += canWait(live) ? 1 : 0;
+        }
+    }
+
     void release(Live& live) noexcept {
+        // An endless one that is ended while it waits had not been missed yet.
+        const SoundDeclaration& declaration = sounds[live.sound].declaration;
+        if (live.wants && !live.voiced && !declaration.loop) {
+            ++statistics.unvoiced;
+            statistics.unvoicedPriority += live.priority > 0 ? 1 : 0;
+        }
         if (live.source.index1 != 0) {
             static_cast<void>(maudDestroySource(spatializer, live.source));
             live.source = maudSourceId{};
@@ -516,7 +580,7 @@ struct Sounds::State {
 
     void virtualize(Live& live) {
         if (live.playback) {
-            mixer->stop(*live.playback, 0.05F);
+            mixer->stop(*live.playback, kYieldSeconds);
             live.playback.reset();
         }
         if (sounds[live.sound].declaration.virtualization == Virtualization::Restart) {
@@ -526,14 +590,28 @@ struct Sounds::State {
         ++statistics.virtualized;
     }
 
+    /// The seconds of the mixer's clock since the time of `live` began to run.
+    [[nodiscard]] float runFor(const Live& live) const noexcept {
+        const std::uint64_t kNow = mixer->clock();
+        return kNow > live.from ? static_cast<float>(kNow - live.from) / static_cast<float>(mixer->rate()) : 0.0F;
+    }
+
+    /// How much of the `seconds` since the last update are of `live`'s time: not
+    /// those before it was played, which is mostly just before the update, nor
+    /// those before its frame. After a long frame they would end a short sound, or
+    /// give up a held one, in the update it was played in.
+    [[nodiscard]] float ofIts(Live& live, float seconds) const noexcept {
+        if (!live.fresh) {
+            return seconds;
+        }
+        live.fresh = live.from > mixer->clock();
+        return std::min(seconds, runFor(live));
+    }
+
     /// Advances an instance's own count of frames; false when a sound that
     /// does not loop has run out.
     bool advance(Live& live, float seconds) noexcept {
-        // Nothing of it has played before its frame.
-        if (live.on > mixer->clock()) {
-            return true;
-        }
-        return enter(live, seconds);
+        return enter(live, ofIts(live, seconds));
     }
 
     /// Moves an instance's own count of frames `seconds` on, a loop's round; false
@@ -553,6 +631,195 @@ struct Sounds::State {
             live.frame = kStart + std::fmod(live.frame - kStart, kEnd - kStart);
         }
         return true;
+    }
+
+    /// How many sounds are heard at once: the mixer's voices but a ninth, in
+    /// which one begins at once while another fades out for it.
+    [[nodiscard]] std::size_t most() const noexcept {
+        return mixer->voices() - (mixer->voices() / 9);
+    }
+
+    /// How loud it is heard, for who has a voice; nought where a pose or a
+    /// parameter that is no number makes it none, so that all have an order.
+    [[nodiscard]] static float loudness(const Live& live) noexcept {
+        const float kLoudness = live.gain * live.level * live.drivenGain * live.audible;
+        return kLoudness > 0 ? kLoudness : 0;
+    }
+
+    /// Whether `one` goes before `other`: by priority, then by loudness, where
+    /// who has a voice counts for more, so that two of about the same loudness do
+    /// not take it from each other in turns.
+    [[nodiscard]] static bool goesBefore(const Live& one, const Live& other) noexcept {
+        if (one.priority != other.priority) {
+            return one.priority > other.priority;
+        }
+        const auto kHeld = [](const Live& live) {
+            return loudness(live) * (live.playback ? kHoldsVoice : 1.0F);
+        };
+        return kHeld(one) > kHeld(other);
+    }
+
+    /// Whether it waits where it has no voice, and is not lost: an endless sound,
+    /// and one whose document says so.
+    [[nodiscard]] bool canWait(const Live& live) const noexcept {
+        const SoundDeclaration& declaration = sounds[live.sound].declaration;
+        return live.patient || declaration.loop || declaration.virtualization != Virtualization::Disabled;
+    }
+
+    /// Whether it is among those heard: playing, or fading for longer than the
+    /// spare voices are meant for.
+    [[nodiscard]] static bool isHeard(const Live& live) noexcept {
+        return live.used && live.playback &&
+               (live.state == InstanceState::Playing || (live.state == InstanceState::Stopping && live.lingers));
+    }
+
+    /// Takes its voice from one that others go before.
+    void yield(Live& live) {
+        ++statistics.yielded;
+        if (live.state == InstanceState::Stopping) {
+            mixer->stop(*live.playback, kYieldSeconds);
+            live.lingers = false;
+        } else if (canWait(live)) {
+            const std::optional<Playback> kLeaving = live.playback;
+            virtualize(live);
+            live.leaving = kLeaving;
+        } else {
+            mixer->stop(*live.playback, kYieldSeconds);
+            live.state = InstanceState::Stopping;
+        }
+    }
+
+    /// A place for `made` among the instances: a free one, or that of the last in
+    /// order of those that have no voice, one out of hearing before any other. None
+    /// where `made` would not be heard, or goes before none of them.
+    Live* placeFor(const Live& made) {
+        const auto kFree = std::ranges::find(instances, false, &Live::used);
+        if (kFree != instances.end()) {
+            return &*kFree;
+        }
+        if (!(made.audible > 0)) {
+            return nullptr;
+        }
+        const auto kBefore = [](const Live& one, const Live& other) {
+            const bool kOne = one.audible > 0;
+            return kOne != (other.audible > 0) ? kOne : goesBefore(one, other);
+        };
+        Live* last = nullptr;
+        for (Live& each : instances) {
+            if (each.state == InstanceState::Virtual && (last == nullptr || !kBefore(each, *last))) {
+                last = &each;
+            }
+        }
+        if (last == nullptr || !kBefore(made, *last)) {
+            return nullptr;
+        }
+        release(*last);
+        return last;
+    }
+
+    /// Gives a new play a voice, or has it wait; false where it is lost.
+    bool voiceNew(Live& live, float pan) {
+        std::size_t playing = 0;
+        Live* last = nullptr;
+        bool behind = false;
+        for (Live& each : instances) {
+            if (!each.used || &each == &live) {
+                continue;
+            }
+            // One that is held for a voice has its place among those heard, and
+            // goes first where a voice is free.
+            if (each.begins) {
+                ++playing;
+                behind = behind || !goesBefore(live, each);
+            } else if (isHeard(each)) {
+                ++playing;
+                // Between equals who began first goes first.
+                const bool kAfter = last == nullptr || goesBefore(*last, each) ||
+                                    (!goesBefore(each, *last) && each.started > last->started);
+                last = kAfter ? &each : last;
+            }
+        }
+        if (playing >= most()) {
+            if (last == nullptr || !goesBefore(live, *last)) {
+                want(live);
+                if (canWait(live)) {
+                    virtualize(live);
+                }
+                return canWait(live);
+            }
+            yield(*last);
+        }
+        if (!behind && voice(live, live.audible, pan)) {
+            return true;
+        }
+        // More begin at once than voices are kept free: it begins with an update
+        // soon, from its first frame, or a stem where it would be by then.
+        live.state = InstanceState::Virtual;
+        live.begins = true;
+        if (behind || !queueFull) {
+            want(live);
+        }
+        return true;
+    }
+
+    /// Gives one that waited a voice, where it would be by now or, if its document
+    /// has it start over, from its beginning.
+    bool revive(Live& live, float pan) {
+        const double kWas = live.frame;
+        if (!live.begins && sounds[live.sound].declaration.virtualization == Virtualization::Restart) {
+            begin(live);
+        }
+        if (voice(live, live.audible, pan)) {
+            return true;
+        }
+        live.frame = kWas;
+        return false;
+    }
+
+    /// Takes the voices back from those that enough others go before, and gives
+    /// those among the first a voice that have none.
+    void share() {
+        wants.clear();
+        bool waits = false;
+        for (Live& live : instances) {
+            const bool kWaits = live.used && live.state == InstanceState::Virtual && live.audible > 0;
+            if (kWaits || isHeard(live)) {
+                waits = waits || kWaits;
+                wants.push_back(&live);
+            }
+        }
+        const std::size_t kMost = std::min(most(), wants.size());
+        if (!waits && wants.size() == kMost) {
+            return;
+        }
+        std::ranges::sort(wants, [](const Live* one, const Live* other) {
+            if (goesBefore(*one, *other) || goesBefore(*other, *one)) {
+                return goesBefore(*one, *other);
+            }
+            const bool kPlays = one->playback.has_value();
+            return kPlays != other->playback.has_value() ? kPlays : one->started < other->started;
+        });
+        for (Live* live : std::span{wants}.subspan(kMost)) {
+            if (live->playback) {
+                yield(*live);
+            } else {
+                want(*live);
+            }
+        }
+        for (Live* live : std::span{wants}.first(kMost)) {
+            if (live->playback || (live->leaving && mixer->state(*live->leaving) != PlaybackState::Finished)) {
+                continue;
+            }
+            live->leaving.reset();
+            noVoice = false;
+            queueFull = false;
+            if (revive(*live, placement(*live).second)) {
+                live->begins = false;
+                ++statistics.revived;
+            } else if (noVoice || queueFull) {
+                break;
+            }
+        }
     }
 
     /// Makes room in a full concurrency set for a new play, by the set's
@@ -747,49 +1014,63 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                       AudioError::Concurrency,
                       "the sound's concurrency set is full and it yields");
     }
-    const auto kFree = std::ranges::find(state.instances, false, &Live::used);
-    if (kFree == state.instances.end()) {
-        return refuse(result::ErrorClass::ResourceExhausted, AudioError::NoVoice, "every instance slot is in use");
-    }
-    Live& live = *kFree;
-    live = Live{.generation = live.generation + 1,
-                .used = true,
-                .state = InstanceState::Playing,
-                .sound = sound,
-                .variant = state.pickVariant(sound),
-                .at = at,
-                .facing = facing,
-                .lastAt = at,
-                .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
-                .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
-                .started = ++state.serial,
-                .on = begin.on,
-                .keepsTime = begin.keepsTime};
-    state.begin(live);
-    if (begin.into > 0 && !state.enter(live, begin.into)) {
-        state.release(live);
+    Live made{.used = true,
+              .state = InstanceState::Playing,
+              .sound = sound,
+              .variant = state.pickVariant(sound),
+              .at = at,
+              .facing = facing,
+              .lastAt = at,
+              .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
+              .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
+              .started = ++state.serial,
+              // One that keeps time and is held for a voice has a frame to keep.
+              .on = begin.keepsTime && begin.on == 0 ? state.mixer->clock() : begin.on,
+              .keepsTime = begin.keepsTime,
+              // The stems of a clip stay together, whatever else is loud.
+              .priority = begin.keepsTime ? std::numeric_limits<std::int64_t>::max()
+                                          : static_cast<std::int64_t>(declaration.priority),
+              .patient = begin.waits};
+    made.from = std::max(made.on, state.mixer->clock());
+    state.begin(made);
+    if (begin.into > 0 && !state.enter(made, begin.into)) {
         return refuse(result::ErrorClass::OutOfRange, AudioError::BadPlay, "the play begins past its sound's end");
     }
-    state.give(live, given);
+    state.give(made, given);
+    made.audible = state.placement(made).first;
+    Live* const place = state.placeFor(made);
+    if (place == nullptr) {
+        const bool kHeard = made.audible > 0;
+        const bool kLost = kHeard && !state.canWait(made);
+        state.statistics.crowded += kHeard ? 1 : 0;
+        state.statistics.unvoiced += kLost ? 1 : 0;
+        state.statistics.unvoicedPriority += kLost && made.priority > 0 ? 1 : 0;
+        return refuse(result::ErrorClass::ResourceExhausted, AudioError::NoVoice, "every instance slot is in use");
+    }
+    made.generation = place->generation + 1;
+    *place = made;
+    Live& live = *place;
     state.idle[sound] = 0;
     state.addSource(live);
     if (live.source.index1 != 0) {
         state.occlude(0, &live);
     }
-    const auto [kAudible, kPan] = state.placement(live);
-    live.audible = kAudible;
-    const bool kInRange = !declaration.attenuation || kAudible > 0;
-    if (!kInRange || !state.voice(live, kAudible, kPan)) {
-        if (declaration.virtualization == Virtualization::Disabled) {
+    if (!declaration.attenuation || live.audible > 0) {
+        if (!state.voiceNew(live, state.placement(live).second)) {
             state.release(live);
             return refuse(result::ErrorClass::ResourceExhausted,
                           AudioError::NoVoice,
-                          kInRange ? "no voice is free and the sound may not go virtual"
-                                   : "the sound is out of range and may not go virtual");
+                          "louder sounds have every voice and the sound may not wait for one");
         }
+    } else if (declaration.virtualization == Virtualization::Disabled) {
+        state.release(live);
+        return refuse(result::ErrorClass::ResourceExhausted,
+                      AudioError::NoVoice,
+                      "the sound is out of range and may not go virtual");
+    } else {
         state.virtualize(live);
     }
-    return Instance{.slot = static_cast<std::uint32_t>(kFree - state.instances.begin()), .generation = live.generation};
+    return Instance{.slot = static_cast<std::uint32_t>(place - state.instances.data()), .generation = live.generation};
 }
 
 void Sounds::stop(Instance instance, float fade, std::uint64_t on) {
@@ -801,6 +1082,7 @@ void Sounds::stop(Instance instance, float fade, std::uint64_t on) {
     if (live->playback) {
         state.mixer->stop(*live->playback, fade, on);
         live->state = InstanceState::Stopping;
+        live->lingers = fade > kYieldSeconds || on > state.mixer->clock();
     } else {
         state.release(*live);
     }
@@ -909,6 +1191,8 @@ void Sounds::update(float seconds) {
     }
     state.occlude(seconds, nullptr);
     state.mixer->collect();
+    const std::uint64_t kClock = state.mixer->clock();
+    state.stoodStill = kClock == std::exchange(state.lastClock, kClock) ? state.stoodStill + seconds : 0.0F;
     if (state.settings.streamer != nullptr) {
         state.settings.streamer->update();
     }
@@ -917,7 +1201,8 @@ void Sounds::update(float seconds) {
             continue;
         }
         const SoundDeclaration& declaration = state.sounds[live.sound].declaration;
-        const bool kRunning = state.advance(live, seconds);
+        // One that has yet to begin does so from its first frame.
+        const bool kRunning = live.begins || state.advance(live, seconds);
         if (live.playback && state.mixer->state(*live.playback) == PlaybackState::Finished) {
             state.release(live);
             continue;
@@ -929,10 +1214,9 @@ void Sounds::update(float seconds) {
             state.release(live);
             continue;
         }
-        const auto [kAudible, kPan] = state.placement(live);
-        live.audible = kAudible;
-        const bool kInRange = !declaration.attenuation || kAudible > 0;
-        if (live.state == InstanceState::Playing && !kInRange) {
+        live.audible = state.placement(live).first;
+        const bool kInRange = !declaration.attenuation || live.audible > 0;
+        if (!kInRange && live.state != InstanceState::Virtual) {
             if (declaration.virtualization == Virtualization::Disabled) {
                 state.mixer->stop(*live.playback);
                 live.state = InstanceState::Stopping;
@@ -940,10 +1224,21 @@ void Sounds::update(float seconds) {
             } else {
                 state.virtualize(live);
             }
-        } else if (live.state == InstanceState::Playing && live.playback) {
-            state.mixer->setVolume(
-                *live.playback,
-                20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * kAudible, 1e-6F)));
+        } else if (!kInRange && declaration.virtualization == Virtualization::Disabled) {
+            // It waited for a voice, and out of range is the end of it.
+            state.release(live);
+            ++state.statistics.culled;
+        }
+    }
+    state.share();
+    for (Live& live : state.instances) {
+        if (!live.used || live.state == InstanceState::Stopping) {
+            continue;
+        }
+        const SoundDeclaration& declaration = state.sounds[live.sound].declaration;
+        const float kPan = state.placement(live).second;
+        if (live.state == InstanceState::Playing && live.playback) {
+            state.mixer->setVolume(*live.playback, 20.0F * std::log10(std::max(State::loudness(live), 1e-6F)));
             state.mixer->setPan(*live.playback, kPan);
             if ((declaration.attenuation && declaration.attenuation->doppler > 0) || !declaration.drives.empty()) {
                 state.mixer->setPitch(*live.playback, live.pitch * live.drivenPitch * live.doppler);
@@ -959,8 +1254,14 @@ void Sounds::update(float seconds) {
                     state.mixer->setPlace(*live.playback, *kPlace);
                 }
             }
-        } else if (live.state == InstanceState::Virtual && kInRange && state.voice(live, kAudible, kPan)) {
-            ++state.statistics.revived;
+        } else if (live.begins && (state.runFor(live) > kLongestWait || state.stoodStill > kStandsStill)) {
+            // By now it would come too late to be heard as what it is: it waits as
+            // others do, or is lost. With no device nothing is missed.
+            live.begins = false;
+            live.wants = live.wants && !(state.stoodStill > kStandsStill);
+            if (!state.canWait(live) || !state.advance(live, state.runFor(live))) {
+                state.release(live);
+            }
         }
     }
     // An on-demand sound nothing has played for long enough is let go: an

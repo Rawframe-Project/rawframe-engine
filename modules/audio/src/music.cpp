@@ -311,6 +311,8 @@ struct Music::State {
         float now = 1;
         float target = 1;
         float rate = 0;
+        /// The mixer frame it was last asked for at, until that is counted.
+        std::optional<std::uint64_t> asked;
     };
     std::vector<Level> levels;
 
@@ -881,6 +883,7 @@ bool Music::setLevel(std::string_view stem, float decibels, float seconds) {
         kFound->rate = 0;
     } else {
         kFound->rate = kDistance / seconds;
+        kFound->asked = state.mixer->clock();
     }
     return true;
 }
@@ -909,7 +912,11 @@ void Music::update(float seconds) {
     state.takeUp(kNow, kHorizon);
     for (State::Level& level : state.levels) {
         if (level.now != level.target) {
-            const float kBy = std::isfinite(seconds) && seconds > 0 ? level.rate * seconds : 0.0F;
+            // Of the seconds since the last update only those since it was asked for.
+            const double kPassed =
+                level.asked ? std::min(double{seconds}, state.secondsOf(kNow - *level.asked)) : double{seconds};
+            level.asked.reset();
+            const float kBy = std::isfinite(seconds) && seconds > 0 ? level.rate * static_cast<float>(kPassed) : 0.0F;
             level.now = level.now < level.target ? std::min(level.target, level.now + kBy)
                                                  : std::max(level.target, level.now - kBy);
         }

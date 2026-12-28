@@ -59,6 +59,9 @@ constexpr EventIdentity kMusicUnknown{"audio", "music_unknown"};
 constexpr EventIdentity kStemUnheard{"audio", "music_stem_unheard"};
 constexpr EventIdentity kPastFull{"audio", "mix_past_full_scale"};
 constexpr EventIdentity kBroken{"audio", "mix_broken"};
+constexpr EventIdentity kVoicesFull{"audio", "voices_full"};
+constexpr EventIdentity kSoundsFull{"audio", "sounds_full"};
+constexpr EventIdentity kPriorityLost{"audio", "priority_sound_lost"};
 constexpr std::size_t kMostUnknownSaid = 64;
 constexpr EventIdentity kSoundNotReloaded{"audio", "sound_reload_failed"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
@@ -158,6 +161,11 @@ struct Hearing {
     std::uint64_t pastBefore = 0;
     bool pastFullSaid = false;
     bool brokenSaid = false;
+    /// Whether the log told that a sound was lost for want of a voice, and that one
+    /// with a priority was.
+    bool voicesFullSaid = false;
+    bool priorityLostSaid = false;
+    bool soundsFullSaid = false;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -298,7 +306,8 @@ struct Hearing {
     }
 
     /// Has the log tell once of a mix past full scale for ten milliseconds of a
-    /// second, and once of one that is no numbers. A limiter lets a millisecond
+    /// second, once of one that is no numbers, and once of a sound that was lost
+    /// for want of a voice. A limiter lets a millisecond
     /// or so through each time it takes hold, which adds up over a session and
     /// not in a second.
     void weighMix() noexcept {
@@ -320,6 +329,28 @@ struct Hearing {
             emitter.log(diagnostics::Severity::Error,
                         kBroken,
                         "a sound or an effect gave what is no number: the bus it is on is silent for as long",
+                        {});
+        }
+        if (!voicesFullSaid && heard->statistics().lostForVoice > 0) {
+            voicesFullSaid = true;
+            emitter.log(diagnostics::Severity::Warning,
+                        kVoicesFull,
+                        "a sound was not heard, since as many louder ones were as are heard at once",
+                        {});
+        }
+        if (!soundsFullSaid && heard->statistics().crowded > 0) {
+            soundsFullSaid = true;
+            emitter.log(diagnostics::Severity::Warning,
+                        kSoundsFull,
+                        "a sound was not played, since as many play or wait as may at once",
+                        {});
+        }
+        if (!priorityLostSaid && heard->statistics().lostWithPriority > 0) {
+            priorityLostSaid = true;
+            emitter.log(diagnostics::Severity::Warning,
+                        kPriorityLost,
+                        "a sound with a priority was not heard, since as many of its priority or above were as are "
+                        "heard at once",
                         {});
         }
     }
@@ -419,6 +450,8 @@ struct Hearing {
         }
         const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
         last = frame.now;
+        // Before this frame asks for others: these seconds are not theirs.
+        snapshots->update(static_cast<float>(kSeconds), *mixer);
         if (music != nullptr && kView.seconds) {
             music->worldAt(*kView.seconds);
         }
@@ -473,9 +506,9 @@ struct Hearing {
         heard->update(
             *kView.world, static_cast<float>(kSeconds), base::secondsOn(shownTo, kView.seconds, kSeconds), head);
         shownTo = kView.seconds;
-        // After the World is heard, so a zone entered moves its snapshot
-        // in this frame.
-        snapshots->update(static_cast<float>(kSeconds), *mixer);
+        // After the World is heard, so what comes in at once does in this frame, and
+        // a zone's snapshot too.
+        snapshots->update(0, *mixer);
         // After the Sounds' update, which the World's hearing ends with.
         if (music != nullptr) {
             music->update(static_cast<float>(kSeconds));
@@ -611,7 +644,10 @@ public:
                       diagnostics::field("volumesSet", hearing_.volumesSet),
                       diagnostics::field("continuous", kHeard.continuous),
                       diagnostics::field("framesPastFullScale", hearing_.mixer->pastFullScale().frames),
-                      diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken)});
+                      diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken),
+                      diagnostics::field("lostForVoice", kHeard.lostForVoice),
+                      diagnostics::field("waitedForVoice", kHeard.waitedForVoice),
+                      diagnostics::field("yieldedVoice", kHeard.yieldedVoice)});
     }
 
 private:
@@ -780,7 +816,10 @@ public:
                           diagnostics::field("volumesSet", hearing_.volumesSet),
                           diagnostics::field("continuous", kHeard.continuous),
                           diagnostics::field("framesPastFullScale", hearing_.mixer->pastFullScale().frames),
-                          diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken)});
+                          diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken),
+                          diagnostics::field("lostForVoice", kHeard.lostForVoice),
+                          diagnostics::field("waitedForVoice", kHeard.waitedForVoice),
+                          diagnostics::field("yieldedVoice", kHeard.yieldedVoice)});
             return;
         }
         if (output_ == nullptr) {
@@ -809,7 +848,10 @@ public:
                       diagnostics::field("continuous", kHeard.continuous),
                       diagnostics::field("moves", kOutput.moves),
                       diagnostics::field("framesPastFullScale", hearing_.mixer->pastFullScale().frames),
-                      diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken)});
+                      diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken),
+                      diagnostics::field("lostForVoice", kHeard.lostForVoice),
+                      diagnostics::field("waitedForVoice", kHeard.waitedForVoice),
+                      diagnostics::field("yieldedVoice", kHeard.yieldedVoice)});
     }
 
 private:

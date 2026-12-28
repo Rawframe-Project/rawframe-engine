@@ -472,6 +472,24 @@ RAWFRAME_TEST(WhatIsPutSomewhereBendsNoPitch) {
     RAWFRAME_EXPECT(kPlain());
 }
 
+RAWFRAME_TEST(WhatFindsNoVoiceIsCountedOnce) {
+    Rig rig;
+    rig.spawn(std::nullopt, Listener{.active = true}, 0);
+    for (int voice = 0; voice < 64; ++voice) {
+        rig.spawn(Emitter{.sound = kHum, .playing = true}, std::nullopt, 0);
+    }
+    const auto kLate = rig.spawn(Emitter{.sound = kClick}, std::nullopt, 0);
+    static_cast<void>(rig.frame());
+    RAWFRAME_EXPECT(rig.heard->statistics().lostForVoice == 0 && rig.heard->statistics().waitedForVoice == 0);
+    // A cue is lost. An emitter that is to play on waits.
+    rig.emitterOf(kLate).cue = 1;
+    rig.spawn(Emitter{.sound = kHum, .playing = true}, std::nullopt, 0);
+    for (int frame = 0; frame < 5; ++frame) {
+        static_cast<void>(rig.frame());
+    }
+    RAWFRAME_EXPECT(rig.heard->statistics().lostForVoice == 1 && rig.heard->statistics().waitedForVoice == 1);
+}
+
 RAWFRAME_TEST(TheMusicBeginsAnewOnceTheWorldsTimeIsKnown) {
     Attendance attendance;
     const auto kHeed = [&attendance](bool gone, bool known, std::uint64_t asked) {

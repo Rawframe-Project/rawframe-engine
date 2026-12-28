@@ -98,9 +98,9 @@ struct PlayParameters {
     /// takes the play, begins at once. A volume set before then is the one
     /// it begins at.
     std::uint64_t at = 0;
-    /// For a stream: whether it goes on where it would be by now after its ring
-    /// ran dry, what it missed left out, as music in step with other voices
-    /// does. Else it goes on where it stopped, late.
+    /// Whether it is where it would be by now though it comes after its frame, what
+    /// it missed left out, as music in step with other voices is; for a stream also
+    /// after its ring ran dry. Else it begins, or goes on where it stopped, late.
     bool keepsTime = false;
 };
 
@@ -141,7 +141,7 @@ struct MixerSettings {
     /// The most frames one render step takes; a longer request is rendered
     /// in steps.
     std::uint32_t blockFrames = 256;
-    std::uint32_t voices = 64;
+    std::uint32_t voices = 72;
     std::uint32_t commandQueue = 1024;
     /// A stop without a fade still fades over this long, so it never clicks.
     float shortestFade = 0.005F;
@@ -184,7 +184,8 @@ public:
     /// before the frame it was to begin on never sounds. Of two stops, the
     /// one that comes sooner stands: a stop at once, or on an earlier frame,
     /// replaces one still to come, as the last asked for does on the same
-    /// frame, and a later one changes nothing.
+    /// frame, and a later one changes nothing. One that fades already fades
+    /// faster by a stop at once with a shorter fade.
     void stop(Playback playback, float fade = 0, std::uint64_t at = 0);
     void setVolume(Playback playback, float decibels);
     void setPitch(Playback playback, float pitch);
@@ -233,6 +234,8 @@ public:
     void collect();
     [[nodiscard]] PlaybackState state(Playback playback) const noexcept;
     [[nodiscard]] BusMeter meter(std::size_t bus) const noexcept;
+    /// How many voices it has.
+    [[nodiscard]] std::size_t voices() const noexcept;
     [[nodiscard]] const MixerStatistics& statistics() const noexcept;
     [[nodiscard]] PastFullScale pastFullScale() const noexcept;
     /// The frames a second it renders.

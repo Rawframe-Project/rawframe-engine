@@ -114,6 +114,15 @@ struct WorldAudioStatistics {
     std::uint64_t loopingCues = 0;
     /// Plays the Sounds refused (a full concurrency set, no voice).
     std::uint64_t refused = 0;
+    /// What the Sounds count, as of the last update: sounds that ended without a
+    /// voice though within hearing, those of them with a priority above nought,
+    /// times a sound began to wait for a voice, and sounds that yielded theirs.
+    std::uint64_t lostForVoice = 0;
+    std::uint64_t lostWithPriority = 0;
+    std::uint64_t waitedForVoice = 0;
+    std::uint64_t yieldedVoice = 0;
+    /// Plays refused since the Sounds held as many as they may.
+    std::uint64_t crowded = 0;
     /// Sounds played once by `playOnce`, a predicted effect's.
     std::uint64_t once = 0;
     /// Sounds started playing on while an emitter is `playing`.
