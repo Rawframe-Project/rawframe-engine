@@ -239,6 +239,19 @@ RAWFRAME_TEST(SpritesDrawInOrderAndBatchOnlyWhereTheOrderAllows) {
     const CanvasFrame& kAgain = rig.frame({.height = 10});
     RAWFRAME_EXPECT(kAgain.drawn == 3 && kAgain.draws.size() == 2 && kAgain.draws[0].indexCount == 12 &&
                     kAgain.vertices.size() == 12);
+    // One that tiles its texture is a draw of its own, along the axis it does it on;
+    // a sheet's last cell is within it, rounded as it may be.
+    rig.spawn(Sprite{.texture = kRunner, .u0 = 80, .u1 = 0, .layer = 3}, physics2d::Pose2D{});
+    rig.spawn(Sprite{.texture = kRunner, .u0 = 0.1F, .u1 = 0.4F, .layer = 4, .frame = 2, .columns = 3},
+              physics2d::Pose2D{});
+    const CanvasFrame& kTiled = rig.frame({.height = 10});
+    RAWFRAME_EXPECT(kTiled.draws.size() == 4);
+    if (kTiled.draws.size() == 4) {
+        constexpr std::array<bool, 2> kNowhere{};
+        constexpr std::array<bool, 2> kAcross = {true, false};
+        RAWFRAME_EXPECT(kTiled.draws[1].repeats == kNowhere && kTiled.draws[2].repeats == kAcross &&
+                        kTiled.draws[3].repeats == kNowhere);
+    }
 }
 
 RAWFRAME_TEST(AnEntityShowsOneSpriteOfEachComponent) {

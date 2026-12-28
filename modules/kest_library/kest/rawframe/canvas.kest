@@ -9,8 +9,10 @@ module rawframe.canvas
 // line gives it, `width` by `height` meters, placed so the point at
 // (`pivotX`, `pivotY`) of it, each from nought (left, bottom) to one, is on
 // the pose, and turned as the pose turns. The region is in the texture's
-// own terms, nought to one from its top left; past one the texture repeats,
-// so a region four wide tiles it four times. `color` multiplies it, as
+// own terms, nought to one from its top left; past one, or below nought, the
+// texture repeats, so a region four wide tiles it four times. All of it does:
+// a picture that shares a texture with others, as in an atlas, is not tiled by
+// a wider region, which shows what lies beside it. `color` multiplies it, as
 // 0xRRGGBBAA; an alpha of nought draws nothing, as does texture nought
 // without a material. Higher `layer`s draw over lower ones.
 //

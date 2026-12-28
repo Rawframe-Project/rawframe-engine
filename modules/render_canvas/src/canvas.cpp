@@ -85,6 +85,15 @@ struct Canvas::State {
     std::vector<const SpriteInstance*> order;
     CanvasFrame frame;
 
+    /// Whether a region leaves the texture along an axis, and not by the rounding of
+    /// a sheet's last cell.
+    static bool leaves(const std::array<CanvasVertex, 4>& corners, float CanvasVertex::* along) {
+        constexpr float kRounding = 1e-4F;
+        return std::ranges::any_of(corners, [along](const CanvasVertex& corner) {
+            return corner.*along < -kRounding || corner.*along > 1 + kRounding;
+        });
+    }
+
     /// The quad's corners in clip space, bottom left first, counter
     /// clockwise.
     static std::array<CanvasVertex, 4> corners(const SpriteInstance& instance, const CanvasCamera& camera) {
@@ -174,10 +183,13 @@ struct Canvas::State {
                 ++frame.culled;
                 continue;
             }
+            const std::array<bool, 2> kRepeats = {leaves(kCorners, &CanvasVertex::u),
+                                                  leaves(kCorners, &CanvasVertex::v)};
             // Past a limit, this sprite and every one after it are left out,
             // so what is drawn is a prefix of the order.
             const bool kNewDraw = frame.draws.empty() || frame.draws.back().texture != kSprite.texture ||
-                                  frame.draws.back().material != kPlace->second;
+                                  frame.draws.back().material != kPlace->second ||
+                                  frame.draws.back().repeats != kRepeats;
             full = full || frame.drawn == settings.limits.maximumSprites ||
                    (kNewDraw && frame.draws.size() == settings.limits.maximumDraws);
             if (full) {
@@ -187,6 +199,7 @@ struct Canvas::State {
             if (kNewDraw) {
                 frame.draws.push_back(CanvasDraw{.texture = kSprite.texture,
                                                  .material = kPlace->second,
+                                                 .repeats = kRepeats,
                                                  .firstIndex = static_cast<std::uint32_t>(frame.indices.size())});
             }
             const auto kFirst = static_cast<std::uint32_t>(frame.vertices.size());
