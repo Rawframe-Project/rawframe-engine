@@ -146,6 +146,8 @@ public:
     /// The reflection probes last extracted, where their poses put them;
     /// none while the scene is idle.
     [[nodiscard]] virtual std::span<const ProbeInstance> probes() const noexcept = 0;
+    /// And the punctual lights.
+    [[nodiscard]] virtual std::span<const LightInstance> lamps() const noexcept = 0;
     /// The mesh a draw names, the game's or the engine's; none for another,
     /// while the scene is idle, and while one that was let go of is read again.
     [[nodiscard]] virtual std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const = 0;

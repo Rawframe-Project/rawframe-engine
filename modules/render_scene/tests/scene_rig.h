@@ -38,6 +38,8 @@ inline constexpr auto kDecalId = schema::ComponentTypeId::fromText("4d8e1f52-7d0
 inline constexpr auto kEmitterId = schema::ComponentTypeId::fromText("7d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kPlacedId = schema::ComponentTypeId::fromText("8d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kCastingId = schema::ComponentTypeId::fromText("0e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kWallsId = schema::ComponentTypeId::fromText("1e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
+inline constexpr auto kCrossingId = schema::ComponentTypeId::fromText("2e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b19");
 inline constexpr auto kTrackedId = schema::ComponentTypeId::fromText("2f6c9a41-8b3e-4d17-a5c2-7e90d1b4f863");
 inline constexpr auto kWindId = schema::ComponentTypeId::fromText("9d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18");
 inline constexpr auto kSourceId = schema::ComponentTypeId::fromText("27f4c0a9-61be-4d35-8c7e-b3902d5e1fa6");
@@ -78,6 +80,8 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<particles::ParticleEmitter>(kEmitterId, "test.emitter"));
     builder.add(plain<Placed>(kPlacedId, "test.placed"));
     builder.add(plain<Casting>(kCastingId, "test.casting"));
+    builder.add(plain<Walls>(kWallsId, "test.walls"));
+    builder.add(plain<Crossing>(kCrossingId, "test.crossing"));
     builder.add(plain<Tracked>(kTrackedId, "test.tracked"));
     builder.add(plain<Cover>(kCoverId, "test.cover"));
     builder.add(plain<Stand>(kStandId, "test.stand"));
@@ -111,6 +115,8 @@ struct Rig {
                                {.models = {kModelId, kHatId},
                                 .placements = {kPlacedId},
                                 .castings = {kCastingId},
+                                .walls = {kWallsId},
+                                .crossings = {kCrossingId},
                                 .tracking = {kTrackedId},
                                 .sun = kSunId,
                                 .sky = kSkyId,

@@ -99,6 +99,54 @@ RAWFRAME_TEST(EachDirectionIsTakenFromTheFaceThatLooksItsWay) {
     RAWFRAME_EXPECT(!pictureOf(empty, 64).has_value());
 }
 
+RAWFRAME_TEST(ALampThatAClosedBoxPartsFromWhatItLightsIsTold) {
+    // Walls two meters about where the faces stand, but for +X, where what is seen
+    // lies five meters off.
+    std::vector<BakedFace> faces = facesLit(16, [](std::size_t, std::uint32_t, std::uint32_t) {
+        return std::array<float, 3>{};
+    });
+    for (std::size_t face = 0; face < faces.size(); ++face) {
+        faces[face].light.ahead.assign(16UL * 16, face == 0 ? 5.0F : 2.0F);
+    }
+    // A closed box a hand's breadth within the walls, one the same but open, and a
+    // closed one where the far thing stands.
+    std::vector<render_scene::ProbeInstance> probes(3);
+    probes[0].probe = {.halfX = 1.9F, .halfY = 1.9F, .halfZ = 1.9F, .environment = 1};
+    probes[0].position = {1000, 2, -3};
+    probes[0].closed = true;
+    probes[1] = probes[0];
+    probes[1].closed = false;
+    probes[2] = probes[0];
+    probes[2].position = {1006, 2, -3};
+    std::vector<render_scene::LightInstance> lamps(3);
+    for (render_scene::LightInstance& lamp : lamps) {
+        lamp.light.range = 10;
+        lamp.position = probes[0].position;
+    }
+    lamps[1].crosses = true;
+    // This one shines along +X alone, short of what is there.
+    lamps[2].spot = true;
+    lamps[2].light.outer = 0.3F;
+    lamps[2].light.range = 4;
+    lamps[2].rotation = {0, -0.7071F, 0, 0.7071F};
+    std::vector<PartedLamp> parted = partedLamps(lamps, probes);
+    RAWFRAME_EXPECT(parted.size() == 2 && parted[0].within && parted[0].room.position == probes[0].position);
+    if (parted.size() != 2) {
+        return;
+    }
+    // One side of six; then none; then all, once it reaches there.
+    const double kPoint = strayingShare(parted[0], faces);
+    RAWFRAME_EXPECT(kPoint > 0.15 && kPoint < 0.18 && strayingShare(parted[1], faces) == 0);
+    parted[1].lamp.light.range = 10;
+    RAWFRAME_EXPECT(strayingShare(parted[1], faces) > 0.99);
+    // In no closed box, it would light what is in the one ahead: a square of 3.8
+    // meters at five, but for a wall's breadth at its sides, 0.03 of all ways.
+    probes[0].closed = false;
+    const std::vector<PartedLamp> kInto = partedLamps(std::span{lamps}.first(1), probes);
+    RAWFRAME_EXPECT(kInto.size() == 1 && !kInto[0].within && strayingShare(kInto[0], faces) > 0.02 &&
+                    strayingShare(kInto[0], faces) < 0.05);
+}
+
 RAWFRAME_TEST(WithinAFaceEachDirectionIsTakenWhereItsViewPutsIt) {
     // Each face's pixels lit by their column and row.
     const std::vector<BakedFace> kFaces = facesLit(32, [](std::size_t, std::uint32_t column, std::uint32_t row) {

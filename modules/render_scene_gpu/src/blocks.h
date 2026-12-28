@@ -284,6 +284,8 @@ render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept;
 /// The frame's lights as the shaders read them, never none: a buffer bound
 /// is never empty.
 std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame);
+/// Whether a probe of `frame` is a closed room (`SceneProbe::room`).
+bool hasClosedRooms(const render_scene::SceneFrame& frame) noexcept;
 
 /// The frame's squares of the punctual shadows' atlas as the shaders read
 /// them, never none.

@@ -244,4 +244,121 @@ pictureOf(std::span<const BakedFace> faces, std::uint32_t width, std::span<const
     return picture;
 }
 
+namespace {
+
+/// How far `place` lies within the box of `probe`, from its nearest side; below
+/// nought outside.
+double depthIn(const render_scene::ProbeInstance& probe, const std::array<double, 3>& place) noexcept {
+    const std::array<std::array<double, 3>, 3> kAxes = axesOf(probe.rotation);
+    const std::array<double, 3> kFrom = {
+        place[0] - probe.position[0], place[1] - probe.position[1], place[2] - probe.position[2]};
+    const std::array<double, 3> kHalf = {probe.probe.halfX, probe.probe.halfY, probe.probe.halfZ};
+    double depth = std::numeric_limits<double>::infinity();
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        depth = std::min(depth, kHalf[axis] - std::abs(dot(kFrom, kAxes[axis])));
+    }
+    return depth;
+}
+
+/// How far from a side of its box a wall may stand, in meters.
+constexpr double kWall = 0.25;
+
+} // namespace
+
+std::vector<PartedLamp> partedLamps(std::span<const render_scene::LightInstance> lamps,
+                                    std::span<const render_scene::ProbeInstance> probes) {
+    std::vector<const render_scene::ProbeInstance*> closed;
+    for (const render_scene::ProbeInstance& probe : probes) {
+        if (probe.closed) {
+            closed.push_back(&probe);
+        }
+    }
+    // As a point takes them.
+    std::ranges::sort(closed, {}, [](const render_scene::ProbeInstance* each) {
+        return std::tuple{-static_cast<std::int64_t>(each->probe.priority),
+                          each->probe.halfX * each->probe.halfY * each->probe.halfZ,
+                          each->entity};
+    });
+    std::vector<PartedLamp> made;
+    for (const render_scene::LightInstance& lamp : lamps) {
+        if (lamp.crosses || !(lamp.light.range > 0)) {
+            continue;
+        }
+        const auto kIn = std::ranges::find_if(closed, [&lamp](const render_scene::ProbeInstance* each) {
+            return depthIn(*each, lamp.position) >= 0;
+        });
+        if (kIn != closed.end()) {
+            if (depthIn(**kIn, lamp.position) < lamp.light.range) {
+                made.push_back({.lamp = lamp, .room = **kIn, .within = true});
+            }
+            continue;
+        }
+        for (const render_scene::ProbeInstance* each : closed) {
+            if (-depthIn(*each, lamp.position) < lamp.light.range) {
+                made.push_back({.lamp = lamp, .room = *each});
+            }
+        }
+    }
+    return made;
+}
+
+double strayingShare(const PartedLamp& parted, std::span<const BakedFace> faces) {
+    constexpr std::uint32_t kWide = 128;
+    std::vector<render_scene::Matrix> seen;
+    for (const BakedFace& face : faces) {
+        if (face.light.width == 0 ||
+            face.light.ahead.size() != std::size_t{face.light.width} * std::size_t{face.light.height}) {
+            return 0;
+        }
+        seen.push_back(product(face.projection, face.view));
+    }
+    const render_scene::SpotLight& kLight = parted.lamp.light;
+    const std::array<double, 3> kBack = axesOf(parted.lamp.rotation)[2];
+    const double kCone = parted.lamp.spot ? base::cos(std::clamp(double{kLight.outer}, 0.0, std::numbers::pi)) : -1;
+    double sum = 0;
+    double strays = 0;
+    for (std::uint32_t row = 0; row < kWide / 2; ++row) {
+        const double kDown = (row + 0.5) / (kWide / 2.0);
+        // A row near a pole is as short as this.
+        const double kWeight = base::sin(kDown * std::numbers::pi);
+        for (std::uint32_t x = 0; x < kWide; ++x) {
+            const std::array<double, 3> kWay = texture_import::pictureDirection((x + 0.5) / kWide, kDown);
+            if (-dot(kWay, kBack) < kCone) {
+                continue;
+            }
+            sum += kWeight;
+            std::size_t best = 0;
+            std::array<double, 3> clip{};
+            for (std::size_t at = 0; at < faces.size(); ++at) {
+                const std::array<double, 3> kClip = directed(seen[at], kWay);
+                if (at == 0 || kClip[2] > clip[2]) {
+                    best = at;
+                    clip = kClip;
+                }
+            }
+            if (faces.empty() || !(clip[2] > 0)) {
+                continue;
+            }
+            const render_scene_gpu::LightCapture& kSeen = faces[best].light;
+            const auto kTexel = [](double part, std::uint32_t side) {
+                return static_cast<std::size_t>(std::clamp(part * side, 0.0, side - 1.0));
+            };
+            const std::size_t kAt = (kTexel((1 - (clip[1] / clip[2])) / 2, kSeen.height) * kSeen.width) +
+                                    kTexel(((clip[0] / clip[2]) + 1) / 2, kSeen.width);
+            const double kFar = static_cast<double>(kSeen.ahead[kAt]) / clip[2];
+            // Nothing is there, or the light does not reach it.
+            if (!(kFar < kLight.range)) {
+                continue;
+            }
+            std::array<double, 3> place{};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                place[axis] = parted.lamp.position[axis] + (kWay[axis] * kFar);
+            }
+            const double kDepth = depthIn(parted.room, place);
+            strays += (parted.within ? -kDepth : kDepth) > kWall ? kWeight : 0;
+        }
+    }
+    return sum > 0 ? strays / sum : 0;
+}
+
 } // namespace rawframe::scene_bake

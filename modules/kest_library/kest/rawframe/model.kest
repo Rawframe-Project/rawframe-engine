@@ -685,6 +685,23 @@ struct ReflectionProbe {
     environment: u64
 }
 
+// The walls of a `ReflectionProbe`'s room, on the probe's entity: while `closed`,
+// no lamp shines through its box's sides. One within lights what is within, and
+// one that stands in no closed box what is in none. The box ends within the wall,
+// or up to a hand's breadth before its inner face, and never past its outer one.
+// Of closed boxes in one another, the one whose probe counts there holds the lamp,
+// and what it lights.
+struct Walls {
+    closed: bool
+}
+
+// On a `PointLight`'s or a `SpotLight`'s entity: while it `crosses`, the lamp
+// shines through the sides of closed boxes (`Walls`), as one in a window or a
+// door, or one whose shadows say where its light goes.
+struct Crossing {
+    crosses: bool
+}
+
 // What grows, on any entity, wherever it is: `cover`, a cover document the
 // game's description names, on every ground the client shows that has a
 // layer the document grows on. `thinned` is the share of its clumps left

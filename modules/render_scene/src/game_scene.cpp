@@ -1,3 +1,5 @@
+#include "rawframe/render_scene/game_scene.h"
+
 #include "bounded.h"
 #include "rawframe/light_volume/packed.h"
 #include "rawframe/render_scene/errors.h"
@@ -144,6 +146,10 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
             loaded.placements.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Casting")) {
             loaded.castings.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Walls")) {
+            loaded.walls.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Crossing")) {
+            loaded.crossings.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Tracked")) {
             loaded.tracking.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.PointLight")) {
@@ -220,6 +226,12 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"z", offsetof(Placed, z)}}));
     RAWFRAME_TRY(kLaidOut(
         !loaded.castings.empty(), "rawframe.model.Casting", sizeof(Casting), {{"kind", offsetof(Casting, kind)}}));
+    RAWFRAME_TRY(
+        kLaidOut(!loaded.walls.empty(), "rawframe.model.Walls", sizeof(Walls), {{"closed", offsetof(Walls, closed)}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.crossings.empty(),
+                          "rawframe.model.Crossing",
+                          sizeof(Crossing),
+                          {{"crosses", offsetof(Crossing, crosses)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.tracking.empty(),
                           "rawframe.model.Tracked",
                           sizeof(Tracked),

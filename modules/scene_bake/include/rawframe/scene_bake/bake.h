@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace rawframe::scene_bake {
 
@@ -61,5 +62,25 @@ struct BakedRoom {
 /// (`LightImage::own`).
 [[nodiscard]] std::optional<texture_import::LightImage>
 pictureOf(std::span<const BakedFace> faces, std::uint32_t width, std::span<const BakedRoom> rooms = {});
+
+/// A lamp that a closed box parts from what it would light, if light gets by: it
+/// stands `within` its `room` and would light what is outside, or in no closed box
+/// and would light what is in there.
+struct PartedLamp {
+    render_scene::LightInstance lamp;
+    render_scene::ProbeInstance room;
+    bool within = false;
+};
+
+/// Every lamp of `lamps` that does not cross and that one of the closed boxes of
+/// `probes` parts, with each box it may reach.
+[[nodiscard]] std::vector<PartedLamp> partedLamps(std::span<const render_scene::LightInstance> lamps,
+                                                  std::span<const render_scene::ProbeInstance> probes);
+
+/// The share of the lamp's light that falls on what lies beyond the box's sides,
+/// from where the lamp is: past an opening, or a wall that stands too far from
+/// the box. `faces` are what is seen from the lamp, as `faceCameras` looks. What
+/// lies a quarter of a meter past a side or less may be the wall itself.
+[[nodiscard]] double strayingShare(const PartedLamp& parted, std::span<const BakedFace> faces);
 
 } // namespace rawframe::scene_bake

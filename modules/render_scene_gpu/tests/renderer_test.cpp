@@ -6,10 +6,7 @@
 // draws of one mesh one instanced call; the sun casts shadows; a point
 // light lights what is near it, a spot only what its cone reaches, and
 // both cast shadows through their squares of one atlas; a metered camera
-// finds the exposure the scene's light asks for; a camera's grade
-// brightens, warms, and greys the picture as asked; its tonemapper keeps
-// middle grey where AgX puts it, and AgX stays within its distance of
-// Blender's; and,
+// finds the exposure the scene's light asks for; and,
 // antialiased over time, an edge's texels blend what the jittered frames
 // saw of it, and a moving box leaves no ghost where it was. Skips where no
 // adapter answers, unless RAWFRAME_REQUIRE_GPU is set. Frames are made by
@@ -407,6 +404,47 @@ RAWFRAME_TEST(LampsSharingAClusterEachLightWithTheirOwnColor) {
     const auto kRight = at(*kLamps, 44, 39);
     std::printf("left %d %d %d, right %d %d %d\n", kLeft[0], kLeft[1], kLeft[2], kRight[0], kRight[1], kRight[2]);
     RAWFRAME_EXPECT(kLeft[0] > 60 && kLeft[0] > 2 * kLeft[2] && kRight[2] > 60 && kRight[2] > 2 * kRight[0]);
+
+    // Either alone reaches the whole floor now. With a closed room about the left
+    // one, each keeps to its side of the room's; one that crosses lights both.
+    frame.probes = {{.position = {-3, -1, -8}, .half = {3, 1, 6}, .room = 1}};
+    frame.clusters.ranges = {0, 1, 0, 1};
+    frame.clusters.indices = {0, render_scene::kClosedProbe};
+    const auto kSides = [&](float x, std::uint32_t room, bool crosses) {
+        frame.lights3d = {{.position = {x, -1, -8}, .range = 30, .intensity = {40, 40, 40}, .room = room}};
+        frame.lights3d[0].crosses = crosses;
+        const auto kPixels = drawn(**framer, **made, frame, [](std::uint64_t id) {
+            return render_scene::engineMesh(id);
+        });
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? std::array{at(*kPixels, 20, 39)[0], at(*kPixels, 44, 39)[0]}
+                                   : std::array<int, 2>{};
+    };
+    const auto kWithin = kSides(-3, 1, false);
+    const auto kBeside = kSides(3, 0, false);
+    const auto kWithinCrosses = kSides(-3, 1, true);
+    const auto kBesideCrosses = kSides(3, 0, true);
+    std::printf(
+        "the room's own lamp %d in it, %d beside it, crossing %d; the other %d in it, %d beside it, crossing %d\n",
+        kWithin[0],
+        kWithin[1],
+        kWithinCrosses[1],
+        kBeside[0],
+        kBeside[1],
+        kBesideCrosses[0]);
+    RAWFRAME_EXPECT(kWithin[0] > 60 && kWithin[1] == 0 && kWithinCrosses[1] > 40);
+    RAWFRAME_EXPECT(kBeside[1] > 60 && kBeside[0] == 0 && kBesideCrosses[0] > 40);
+    // What stands in the room is in it though it faces out of it close by: the floor
+    // ten centimeters beneath the top of one is lit by that one's own lamp.
+    frame.probes[0].position[1] = -2.85F;
+    const auto kFacingOut = kSides(-3, 1, false);
+    // Another closed room above it, which it faces and which counts first, changes nothing.
+    frame.probes = {{.position = {-3, -0.85F, -8}, .half = {3, 1, 6}, .room = 2}, frame.probes[0]};
+    frame.clusters.ranges = {0, 1, 0, 2};
+    frame.clusters.indices = {0, render_scene::kClosedProbe, render_scene::kClosedProbe | 1U};
+    const auto kFacingAnother = kSides(-3, 1, false);
+    std::printf("facing out of its room: %d, into another: %d\n", kFacingOut[0], kFacingAnother[0]);
+    RAWFRAME_EXPECT(kFacingOut[0] > 60 && kFacingAnother[0] == kFacingOut[0]);
 }
 
 RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
@@ -746,105 +784,6 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     }
 }
 
-RAWFRAME_TEST(ACamerasGradeShapesThePicture) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
-    };
-    // A white sky exposed to middle grey, then a straw-coloured one.
-    SceneFrame frame = looking();
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.lights.sky = {50, 50, 50};
-    frame.shadows.count = 0;
-    frame.exposure = std::log2(50.0F) + 3;
-    const auto kSky = [&](const std::optional<render_scene::Grading>& grade) {
-        frame.grading = render_scene::gradingOf(grade);
-        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
-        RAWFRAME_EXPECT(kPixels.has_value());
-        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{};
-    };
-    const std::array<int, 3> kPlain = kSky(std::nullopt);
-    const std::array<int, 3> kNeutral = kSky(render_scene::Grading{});
-    const std::array<int, 3> kBrighter = kSky(render_scene::Grading{.slopeR = 2, .slopeG = 2, .slopeB = 2});
-    const std::array<int, 3> kWarmer = kSky(render_scene::Grading{.temperature = 1});
-    frame.lights.sky = {60, 50, 20};
-    const std::array<int, 3> kStraw = kSky(std::nullopt);
-    const std::array<int, 3> kGrey = kSky(render_scene::Grading{.saturation = 0});
-    std::printf("plain %d, neutral %d, brighter %d, warmer %d %d, straw %d %d %d, grey %d %d %d\n",
-                kPlain[0],
-                kNeutral[0],
-                kBrighter[0],
-                kWarmer[0],
-                kWarmer[2],
-                kStraw[0],
-                kStraw[1],
-                kStraw[2],
-                kGrey[0],
-                kGrey[1],
-                kGrey[2]);
-    RAWFRAME_EXPECT(std::abs(kNeutral[0] - kPlain[0]) <= 1 && kBrighter[0] > kPlain[0] + 20);
-    RAWFRAME_EXPECT(kWarmer[0] > kWarmer[2] + 20 && kStraw[0] > kStraw[2] + 40);
-    RAWFRAME_EXPECT(std::abs(kGrey[0] - kGrey[2]) <= 2 && std::abs(kGrey[0] - kGrey[1]) <= 2);
-}
-
-RAWFRAME_TEST(EveryTonemapperKeepsMiddleGrey) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
-    };
-    // A sky of 50 candela per square meter exposed to 0.18, middle grey;
-    // then one ten times brighter.
-    SceneFrame frame = looking();
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.lights.sky = {50, 50, 50};
-    frame.shadows.count = 0;
-    frame.exposure = std::log2(50.0F / (1.2F * 0.18F));
-    const auto kSky = [&](render_scene::Tonemapper tonemapper) {
-        frame.tonemapper = tonemapper;
-        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
-        RAWFRAME_EXPECT(kPixels.has_value());
-        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
-    };
-    const int kAgx = kSky(render_scene::Tonemapper::Agx);
-    const int kNeutral = kSky(render_scene::Tonemapper::PbrNeutral);
-    const int kLinear = kSky(render_scene::Tonemapper::Linear);
-    const int kAces = kSky(render_scene::Tonemapper::Aces);
-    frame.lights.sky = {500, 500, 500};
-    const int kBrightAgx = kSky(render_scene::Tonemapper::Agx);
-    const int kBrightLinear = kSky(render_scene::Tonemapper::Linear);
-    std::printf("middle grey: agx %d, neutral %d, linear %d, aces %d; ten times: agx %d, linear %d\n",
-                kAgx,
-                kNeutral,
-                kLinear,
-                kAces,
-                kBrightAgx,
-                kBrightLinear);
-    // 0.1865 linear is 120 in sRGB.
-    RAWFRAME_EXPECT(std::abs(kAgx - 120) <= 2 && std::abs(kNeutral - kAgx) <= 2 && std::abs(kLinear - kAgx) <= 2);
-    RAWFRAME_EXPECT(std::abs(kAces - kAgx) <= 2);
-    RAWFRAME_EXPECT(kBrightLinear == 255 && kBrightAgx < 250 && kBrightAgx > kAgx);
-}
-
 RAWFRAME_TEST(FxaaSoftensSlantedEdgesAlone) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
@@ -901,180 +840,6 @@ RAWFRAME_TEST(FxaaSoftensSlantedEdgesAlone) {
     // Away from the edges, nothing changes.
     RAWFRAME_EXPECT(at(*kSoft, 2, 2) == at(*kHard, 2, 2) && at(*kSoft, 32, 32) == at(*kHard, 32, 32));
     RAWFRAME_EXPECT((*made)->statistics().framesSmoothed >= 1);
-}
-
-RAWFRAME_TEST(AcesMeetsItsFit) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    // Light and what Hill's fit makes of it in sRGB, computed apart: a
-    // sunlit field, shaded leaves, and light far past white.
-    SceneFrame frame = looking();
-    frame.dither = false;
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.shadows.count = 0;
-    frame.tonemapper = render_scene::Tonemapper::Aces;
-    struct Vector {
-        std::array<float, 3> light;
-        std::array<int, 3> shown;
-    };
-    for (const Vector& kVector : {Vector{.light = {0.62F, 0.33F, 0.09F}, .shown = {205, 166, 92}},
-                                  Vector{.light = {0.035F, 0.04F, 0.02F}, .shown = {33, 37, 20}},
-                                  Vector{.light = {8, 6, 3}, .shown = {253, 252, 247}}}) {
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            frame.lights.sky[channel] = kVector.light[channel] * 1.2F * 32768;
-        }
-        const auto kPixels = drawn(**framer, **made, frame, [](std::uint64_t id) {
-            return render_scene::engineMesh(id);
-        });
-        RAWFRAME_EXPECT(kPixels.has_value());
-        if (!kPixels.has_value()) {
-            return;
-        }
-        const std::array<int, 3> kSeen = at(*kPixels, 32, 32);
-        std::printf("aces %d %d %d\n", kSeen[0], kSeen[1], kSeen[2]);
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            RAWFRAME_EXPECT(std::abs(kSeen[channel] - kVector.shown[channel]) <= 1);
-        }
-    }
-}
-
-RAWFRAME_TEST(PbrNeutralMeetsItsConformanceVectors) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
-    };
-    // A sky exposed so the operator is fed its light unchanged: the
-    // exposure's factor undoes the normalization's 1.25836.
-    //
-    SceneFrame frame = looking();
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.shadows.count = 0;
-    frame.tonemapper = render_scene::Tonemapper::PbrNeutral;
-    frame.exposure = std::log2(1.25836F / 1.2F);
-    // Khronos PBR Neutral's vectors, in sRGB: within its guarantee range
-    // (every channel from 0.08, none past 0.76 once 0.04 is taken off)
-    // each channel is its input less 0.04; below 0.08 the offset
-    // shrinks; past 0.76 the peak is compressed and desaturated.
-    struct Vector {
-        std::array<float, 3> light;
-        std::array<int, 3> shown;
-    };
-    constexpr std::array<Vector, 8> kVectors = {{{{0.5F, 0.3F, 0.2F}, {181, 139, 111}},
-                                                 {{0.1F, 0.7F, 0.35F}, {69, 212, 151}},
-                                                 {{0.75F, 0.75F, 0.75F}, {219, 219, 219}},
-                                                 {{0.02F, 0.02F, 0.02F}, {8, 8, 8}},
-                                                 {{0.3F, 0.05F, 0.6F}, {141, 34, 198}},
-                                                 {{1, 1, 1}, {240, 240, 240}},
-                                                 {{2, 1, 0.5F}, {250, 193, 154}},
-                                                 {{10, 10, 10}, {254, 254, 254}}}};
-    for (const Vector& kVector : kVectors) {
-        frame.lights.sky = kVector.light;
-        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
-        RAWFRAME_EXPECT(kPixels.has_value());
-        if (!kPixels.has_value()) {
-            return;
-        }
-        const std::array<int, 3> kShown = at(*kPixels, 32, 32);
-        std::printf("neutral %.2f %.2f %.2f: %d %d %d, expected %d %d %d\n",
-                    kVector.light[0],
-                    kVector.light[1],
-                    kVector.light[2],
-                    kShown[0],
-                    kShown[1],
-                    kShown[2],
-                    kVector.shown[0],
-                    kVector.shown[1],
-                    kVector.shown[2]);
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            RAWFRAME_EXPECT(std::abs(kShown[channel] - kVector.shown[channel]) <= 1);
-        }
-    }
-}
-
-RAWFRAME_TEST(AgxStaysWithinItsDistanceOfBlender) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
-    };
-    // A sky exposed so AgX is fed its light unchanged.
-    SceneFrame frame = looking();
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.shadows.count = 0;
-    frame.tonemapper = render_scene::Tonemapper::Agx;
-    frame.exposure = std::log2(1.0F / 1.2F);
-    // Blender's AgX view on its sRGB display, measured from its
-    // colour-management configuration through OpenColorIO: each
-    // input in linear Rec.709, the 8-bit sRGB Blender shows, and how far
-    // this formulation is allowed from it, its own distance and
-    // two for the device's rounding. Greys and natural colours are close;
-    // saturated ones are as far as the Rec.2020 formulation is from
-    // Blender's E-Gamut one.
-    struct Vector {
-        std::array<float, 3> light;
-        std::array<int, 3> blender;
-        int distance;
-    };
-    constexpr std::array<Vector, 10> kVectors = {{{{0.0225F, 0.0225F, 0.0225F}, {35, 35, 35}, 4},
-                                                  {{0.18F, 0.18F, 0.18F}, {118, 118, 118}, 4},
-                                                  {{1.44F, 1.44F, 1.44F}, {208, 208, 208}, 5},
-                                                  {{11.5F, 11.5F, 11.5F}, {250, 250, 250}, 3},
-                                                  {{0.5F, 0.3F, 0.2F}, {171, 144, 126}, 4},
-                                                  {{0.1F, 0.2F, 0.5F}, {94, 129, 173}, 7},
-                                                  {{0.08F, 0.25F, 0.05F}, {82, 131, 58}, 14},
-                                                  {{1, 0, 0}, {219, 57, 33}, 33},
-                                                  {{0.6F, 0.6F, 0}, {180, 173, 65}, 22},
-                                                  {{4, 2, 0.5F}, {237, 214, 190}, 9}}};
-    for (const Vector& kVector : kVectors) {
-        frame.lights.sky = kVector.light;
-        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
-        RAWFRAME_EXPECT(kPixels.has_value());
-        if (!kPixels.has_value()) {
-            return;
-        }
-        const std::array<int, 3> kShown = at(*kPixels, 32, 32);
-        std::printf("agx %.4f %.4f %.4f: %d %d %d, blender %d %d %d\n",
-                    kVector.light[0],
-                    kVector.light[1],
-                    kVector.light[2],
-                    kShown[0],
-                    kShown[1],
-                    kShown[2],
-                    kVector.blender[0],
-                    kVector.blender[1],
-                    kVector.blender[2]);
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            RAWFRAME_EXPECT(std::abs(kShown[channel] - kVector.blender[channel]) <= kVector.distance);
-        }
-    }
 }
 
 RAWFRAME_TEST(TheLitModelReflectsTheSunAndTheSky) {

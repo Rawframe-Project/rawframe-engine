@@ -20,8 +20,9 @@ import light;
 // The most rooms a view's particles know.
 static const uint kMostLitRooms = 32u;
 
-// A room of its own light: its box's middle relative to the eye, its half
-// sides, its turn, and the light in it, as `TakenLight` has the open's.
+// A room of its own light or closed to lamps: its box's middle relative to the eye,
+// with its number where it is closed; its half sides, with one where its light is
+// known; its turn; and the light in it, as `TakenLight` has the open's.
 struct LitRoom
 {
     float4 place;
@@ -369,6 +370,10 @@ float4 roomsAt(float3 here)
     float open = 1.0;
     for (uint at = 0u; at < count && open > 0.0; ++at)
     {
+        if (view.light.rooms[at].extent.w < 0.5)
+        {
+            continue;
+        }
         const float3 extent = view.light.rooms[at].extent.xyz;
         const float3 past = (abs(unturned(view.light.rooms[at].turn, here - view.light.rooms[at].place.xyz)) - extent) /
                             (0.1 * extent);
@@ -385,6 +390,22 @@ float4 roomsAt(float3 here)
     }
     const float scale = (1.0 - open) / max(most.y + most.w, 1e-6);
     return most * float4(1.0, scale, 1.0, scale);
+}
+
+// The closed rooms `here` is in, for the lamps' light.
+Standing closedAt(float3 here)
+{
+    const uint count = min(uint(view.light.around[0].w), kMostLitRooms);
+    Standing standing = inTheOpen();
+    for (uint at = 0u; at < count && standing.open > 0.0; ++at)
+    {
+        const LitRoom room = view.light.rooms[at];
+        if (room.place.w > 0.5)
+        {
+            driftsIn(standing, uint(room.place.w), room.extent.xyz, unturned(room.turn, here - room.place.xyz));
+        }
+    }
+    return standing;
 }
 
 // A signed byte of `word`, `at` bytes up, from minus one to one.
@@ -551,6 +572,7 @@ uint3 lampsAt(float3 here, float size, float reach, float points)
     }
     const uint4 range = ranges[cellOf(mul(view.viewProjection, float4(here, 1.0)), dot(here, view.light.forward.xyz),
                                       view.light.clusterGrid.xyz, view.light.clusterDepth.xy)];
+    const Standing standing = closedAt(here);
     const float3 bright = float3(0.2126, 0.7152, 0.0722);
     float3 mean = float3(0.0);
     float3 lean = float3(0.0);
@@ -561,7 +583,7 @@ uint3 lampsAt(float3 here, float size, float reach, float points)
     {
         const Light lamp = lamps[indices[range.x + each]];
         const float3 toward = lamp.placeRange.xyz - here;
-        const float3 given = givenBy(lamp, toward, size);
+        const float3 given = shinesInto(lamp, standing) * givenBy(lamp, toward, size);
         const float light = dot(given, bright);
         whole += light;
         if (lamp.shadow.y > 0.5)
@@ -576,7 +598,8 @@ uint3 lampsAt(float3 here, float size, float reach, float points)
     {
         const Light lamp = lamps[indices[range.x + at]];
         const float3 toward = lamp.placeRange.xyz - here;
-        float3 given = lamp.shadow.y > 0.5 ? givenBy(lamp, toward, size) : float3(0.0);
+        float3 given =
+            lamp.shadow.y > 0.5 ? shinesInto(lamp, standing) * givenBy(lamp, toward, size) : float3(0.0);
         const float light = dot(given, bright);
         if (light <= 0.0)
         {

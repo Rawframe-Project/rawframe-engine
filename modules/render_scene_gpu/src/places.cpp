@@ -472,7 +472,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             for (std::size_t term = 0; term < 9; ++term) {
                 room.irradiance[term] = {kMean[term][0], kMean[term][1], kMean[term][2], 0};
             }
-            room.light = {1, 0, 0, 0};
+            room.light = {1, 0, 0, room.light[3]};
             room.extent[3] = 1;
         }
         room.within = {kVolume.half[0], kVolume.half[1], kVolume.half[2], unit};

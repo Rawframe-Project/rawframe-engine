@@ -87,13 +87,15 @@ result::Status LampShades::declare(const render_scene::SceneFrame& frame,
     }
     RAWFRAME_TRY(sized((width + 1) / 2, (height + 1) / 2));
     writing_ = ready_ ? 1 - last_ : 0;
-    block_ = ShadeBlock{
-        .toClip = block.viewProjection,
-        .toPoint = inverseOf(block.viewProjection),
-        .clusterGrid = block.clusterGrid,
-        .clusterDepth = block.clusterDepth,
-        .forward = block.forward,
-        .state = {static_cast<float>(frames_ % kNoises), frame.temporal.history && ready_ ? kNew : 1.0F, kPast, 0}};
+    block_ = ShadeBlock{.toClip = block.viewProjection,
+                        .toPoint = inverseOf(block.viewProjection),
+                        .clusterGrid = block.clusterGrid,
+                        .clusterDepth = block.clusterDepth,
+                        .forward = block.forward,
+                        .state = {static_cast<float>(frames_ % kNoises),
+                                  frame.temporal.history && ready_ ? kNew : 1.0F,
+                                  kPast,
+                                  block.mode[3]}};
     for (const auto& [kPicture, kInto] : {std::pair{kept_[writing_], &joined_},
                                           std::pair{kept_[1 - writing_], &before_},
                                           std::pair{motions_, &went_}}) {
@@ -191,7 +193,9 @@ result::Status LampShades::draw(mrhiPassId pass,
                                 const Asked& pipeline,
                                 const std::array<mrhiBinding, kTableSlots>& table,
                                 const std::array<mrhiResourceId, 3>& pictures) {
-    const std::array<mrhiBinding, 11> kBindings = {bufferAt(0, blockResource_, sizeof(ShadeBlock)),
+    mrhiBinding rooms = table[20];
+    rooms.slot = 11;
+    const std::array<mrhiBinding, 12> kBindings = {bufferAt(0, blockResource_, sizeof(ShadeBlock)),
                                                    depthAt(1, depth_),
                                                    textureAt(2, surfaces_),
                                                    table[3],
@@ -201,7 +205,8 @@ result::Status LampShades::draw(mrhiPassId pass,
                                                    table[7],
                                                    textureAt(8, pictures[0]),
                                                    textureAt(9, pictures[1]),
-                                                   textureAt(10, pictures[2])};
+                                                   textureAt(10, pictures[2]),
+                                                   rooms};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, pipeline.pipeline)) != mrhi_success ||

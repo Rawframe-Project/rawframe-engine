@@ -103,7 +103,7 @@ struct Frame
     // material's transform reads.
     float4x4 view;
     // How an editor's preview draws: nought lit, one its surfaces'
-    // own colors, two their normals as colors.
+    // own colors, two their normals as colors; and last whether it has closed rooms.
     float4 mode;
     // In a mirror's picture, the plane of its surface from the mirror's eye:
     // its normal, and how far before the eye it is, nought in any other.
@@ -898,6 +898,40 @@ float3 leftOfLamps(float3 placed, float3 across, float3 down, float3 up, float2 
     return weight > 0.0 ? sum / weight : float3(1.0);
 }
 
+// The closed rooms `placed` stands in, of the cluster `range`'s probes.
+Standing standingOf(uint4 range, float3 placed, float3 normal)
+{
+    Standing standing = inTheOpen();
+    if (frame.mode.w < 0.5)
+    {
+        return standing;
+    }
+    const uint firstProbe = range.x + range.y + range.z;
+    for (uint each = firstProbe; each < firstProbe + range.w && standing.open > 0.0; ++each)
+    {
+        const uint named = indices[each];
+        if (named < kClosedProbe)
+        {
+            continue;
+        }
+        const uint first = ((named & ~(kClosedProbe | kWholeProbe)) + uint(frame.decals.y)) * 17u;
+        const uint room = uint(asfloat(rooms[first + 3u].w));
+        if ((named & kWholeProbe) != 0u)
+        {
+            standsWhole(standing, room);
+            continue;
+        }
+        const float4 turn = asfloat(rooms[first + 2u]);
+        standsIn(standing,
+                 room,
+                 asfloat(rooms[first + 1u].xyz),
+                 unturned(turn, placed - asfloat(rooms[first].xyz)),
+                 unturned(turn, normal));
+    }
+    settle(standing);
+    return standing;
+}
+
 // All the lamps of a cluster together may be left out of a place by this share
 // of the light it has besides: one that gives less than its part of that is not
 // seen there, and one that gives twice as much is seen whole. And the least
@@ -912,6 +946,7 @@ static const float kDarkest = 0.0003;
 // that have a size, which is found for them together: their highlights, each of
 // one lamp, are held against its own square as a point's light is.
 float3 punctual(uint4 range,
+                Standing standing,
                 float3 placed,
                 float3 normal,
                 Surface surface,
@@ -932,7 +967,8 @@ float3 punctual(uint4 range,
         const float3 toLight = light.placeRange.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        float falloff = falloffOf(light, toward, square);
+        const float into = shinesInto(light, standing);
+        float falloff = into > 0.0 ? into * falloffOf(light, toward, square) : 0.0;
         // Only a light that reaches the point adds to it, and it adds inside
         // the body: SPIRV-Cross's HLSL read a light's intensity for the sum
         // after the loop had moved to the next one, so Direct3D 12 lit each
@@ -1069,12 +1105,22 @@ float3 projected(Probe probe, float3 placed, float3 mirrored)
     return local + way * min(min(far.x, far.y), far.z);
 }
 
-// How much of `placed` a probe holds: all of it in its box, fading out
-// across a tenth of its size past it; none without its picture's light.
-float heldBy(Probe probe, float3 placed)
+// How much a probe holds of what the ones before it `left` of `placed`: all of it
+// in its box, fading out across a tenth of its size past it; none without its
+// picture's light. A closed room holds what stands in it, as for its lamps: the
+// inner face of a wall, however thin, and not the outer one.
+float heldBy(Probe probe, float3 placed, Standing standing, float left)
 {
+    if (probe.extent.w < 0.5)
+    {
+        return 0.0;
+    }
+    if (probe.light.w > 0.5)
+    {
+        return saturate(shareOf(standing, uint(probe.light.w)) / max(left, 1e-4));
+    }
     const float3 past = (abs(unturned(probe.turn, placed - probe.place.xyz)) - probe.extent.xyz) / (0.1 * probe.extent.xyz);
-    return probe.extent.w < 0.5 ? 0.0 : clamp(1.0 - max(max(past.x, past.y), past.z), 0.0, 1.0);
+    return clamp(1.0 - max(max(past.x, past.y), past.z), 0.0, 1.0);
 }
 
 // How much of what a probe's picture shows is the room's own, by `alpha`, which
@@ -1157,13 +1203,14 @@ void placedAt(Probe probe, float3 at, float3 normal, out float4 terms[9])
 // the place of what the sky and the ground give.
 float3 givenAt(uint4 range, float3 placed, float3 normal)
 {
+    const Standing standing = standingOf(range, placed, normal);
     float3 around = float3(0.0);
     float open = 1.0;
     const uint firstProbe = range.x + range.y + range.z;
     for (uint each = 0u; each < range.w && open > 0.0; ++each)
     {
-        const Probe probe = probeAt(indices[firstProbe + each]);
-        const float holds = open * heldBy(probe, placed);
+        const Probe probe = probeAt(indices[firstProbe + each] & ~(kClosedProbe | kWholeProbe));
+        const float holds = open * heldBy(probe, placed, standing, open);
         if (holds <= 0.0)
         {
             continue;
@@ -1199,6 +1246,7 @@ float3 givenAt(uint4 range, float3 placed, float3 normal)
 // And in `around`, where `aroundToo`, what they show around the surface, over π:
 // both ways ask at one point, whose places are read once for the two.
 float3 probedAt(uint4 range,
+                Standing standing,
                 float3 placed,
                 float3 normal,
                 float3 mirrored,
@@ -1213,8 +1261,8 @@ float3 probedAt(uint4 range,
     const uint firstProbe = range.x + range.y + range.z;
     for (uint each = firstProbe; each < firstProbe + range.w && left.x > 0.0; ++each)
     {
-        const Probe probe = probeAt(indices[each]);
-        const float holds = heldBy(probe, placed);
+        const Probe probe = probeAt(indices[each] & ~(kClosedProbe | kWholeProbe));
+        const float holds = heldBy(probe, placed, standing, left.x);
         if (holds <= 0.0)
         {
             continue;
@@ -1758,10 +1806,11 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // Indoors what the cluster's probes that hold the point show around it and
     // along its reflection; what they left of the first is the sky's and the
     // ground's.
+    const Standing standing = standingOf(range, corner.placed, normal);
     float3 around;
     float2 remains;
     const float3 probed =
-        (1.0 - asPane) * probedAt(range, corner.placed, normal, mirrored, surface.roughness, true, around, remains);
+        (1.0 - asPane) * probedAt(range, standing, corner.placed, normal, mirrored, surface.roughness, true, around, remains);
     around += remains.x * givenFrom(normal);
     // And what a thin wall scatters through of what is behind it.
     float3 scatteredAround = float3(0.0);
@@ -1874,6 +1923,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         float3 aroundCoat;
         float2 coatLeft;
         float3 inCoat = probedAt(range,
+                                 standing,
                                  corner.placed,
                                  surface.coatNormal,
                                  coatMirrored,
@@ -1893,7 +1943,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     }
     const float3 beside = direct + sky + glowing;
     const float3 given =
-        beside + punctual(range, corner.placed, normal, byLamps, toEye, beside, shaded, lampsLeft);
+        beside + punctual(range, standing, corner.placed, normal, byLamps, toEye, beside, shaded, lampsLeft);
     lit.color = float4(lerp(bare, given, covered) * exposure[0].value.y, opacity);
     return lit;
 }

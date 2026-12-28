@@ -103,7 +103,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     block.irradiance = view.block.irradiance;
     block.land = view.block.land;
     block.landInSun = view.block.landInSun;
-    block.mode = view.block.mode;
+    block.mode = {view.block.mode[0], 0, 0, hasClosedRooms(kShown) ? 1.0F : 0.0F};
     block.mirror = {kMirror.normal[0], kMirror.normal[1], kMirror.normal[2], kMirror.offset};
     block.reflections = {0, 0, 0, kMirror.pane ? kMirror.reach : 0.0F};
     block.air = view.block.air;

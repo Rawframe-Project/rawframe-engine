@@ -289,7 +289,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
         frame.clusters.ranges = {0, 0, 0, static_cast<std::uint32_t>(frame.probes.size())};
         frame.clusters.indices.clear();
         for (std::uint32_t at = 0; at < frame.probes.size(); ++at) {
-            frame.clusters.indices.push_back(at);
+            frame.clusters.indices.push_back(at | (frame.probes[at].room != 0 ? render_scene::kClosedProbe : 0U));
         }
     };
     const render_scene::SceneProbe kGreenRoomProbe{
@@ -416,6 +416,23 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     print("away", kAway);
     print("sky in its place", kSky);
     RAWFRAME_EXPECT(kYellow(kAway) && kYellow(kSky));
+    // What a closed room lights hangs on where a wall faces: ten centimeters past
+    // its side one that faces out of it shows the sky, and one that faces into it
+    // the room, each whole; an open room fades there for both.
+    const auto kWallOf = [&](float middle, std::uint32_t room) {
+        frame.probes = {kGreenRoomProbe};
+        frame.probes[0].position[2] = middle;
+        frame.probes[0].room = room;
+        kNamed();
+        return kCenter(frame);
+    };
+    const std::array<int, 3> kOutOfOpen = kWallOf(-6.6F, 0);
+    const std::array<int, 3> kOutOfClosed = kWallOf(-6.6F, 1);
+    const std::array<int, 3> kIntoClosed = kWallOf(-0.4F, 1);
+    print("out of an open room", kOutOfOpen);
+    print("out of a closed one", kOutOfClosed);
+    print("into it", kIntoClosed);
+    RAWFRAME_EXPECT(kOutOfOpen != kSky && kOutOfClosed == kSky && kIntoClosed == kGreenRoom);
     // Where the room's wall behind is open, the sky's yellow is seen through it
     // over the edge of what stands there, and below the edge dark land; in a blue
     // hall, the hall, unless that was about it when its picture was taken.

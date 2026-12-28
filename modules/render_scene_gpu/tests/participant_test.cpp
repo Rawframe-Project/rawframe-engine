@@ -211,6 +211,10 @@ public:
     std::optional<std::uint64_t> reading() const noexcept override {
         return std::nullopt;
     }
+    std::span<const render_scene::LightInstance> lamps() const noexcept override {
+        return {};
+    }
+
     std::span<const render_scene::ProbeInstance> probes() const noexcept override {
         return {};
     }
