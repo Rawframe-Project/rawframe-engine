@@ -47,11 +47,16 @@ UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|setup
 
 
 def run(*arguments):
-    return subprocess.run(arguments, cwd=ROOT, capture_output=True, text=True, check=False).stdout
+    """What the command prints. One that fails ends the program: an empty list
+    in its place would be a change that reaches no test."""
+    done = subprocess.run(arguments, cwd=ROOT, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        sys.exit(f"affected.py: {' '.join(map(str, arguments))} failed: {done.stderr.strip()}")
+    return done.stdout
 
 
 def merge_base():
-    return run("git", "merge-base", "HEAD", "origin/main").strip() or "HEAD"
+    return run("git", "merge-base", "HEAD", "origin/main").strip()
 
 
 def added_directories(base, directories):
@@ -150,9 +155,7 @@ def reaching_down(names, uses):
 
 
 def tests_in(tree, directory):
-    # A list that failed is not an empty one, which would pass with no test run.
-    listed = subprocess.run(["ctest", "--test-dir", str(tree / directory), "-N"], cwd=ROOT, capture_output=True,
-                            text=True, check=True).stdout
+    listed = run("ctest", "--test-dir", str(tree / directory), "-N")
     return re.findall(r"^\s*Test\s+#\d+: (\S+)", listed, re.MULTILINE)
 
 
@@ -221,8 +224,6 @@ def meets(ours, theirs, depends):
 
 def print_meets(head, main_line):
     base = run("git", "merge-base", head, main_line).strip()
-    if not base:
-        sys.exit(f"affected.py: {head} and {main_line} have nothing in common")
     graphs = [graph(run("git", "show", f"{side}:tools/modules.txt")) for side in (base, head, main_line)]
     depends = {}
     for each in graphs:
