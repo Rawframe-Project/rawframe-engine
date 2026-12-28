@@ -17,7 +17,8 @@ component da209da9-9098-4260-af3a-c1c97570cf1d shore.occlusion rawframe.model.Am
 component cb92107c-907c-4eac-addd-60132f96aa87 shore.bloom rawframe.model.Bloom
 component e5a4bb15-d4dc-4513-a465-4c340b67c01f shore.reflections rawframe.model.ScreenSpaceReflections
 
-# Meshes and pictures by tools/make_shore.py, the sky by tools/make_sky.py.
+# Meshes and pictures by tools/make_shore.py, the sky by tools/make_sky.py
+# sky.hdr 1024 2.2 0.45,0.9,-0.75 0.45 6.
 mesh 983109234ecf7ccc bank.glb
 mesh d470e38955011ea2 stones.glb
 mesh 5b58439dd4e63972 timber.glb

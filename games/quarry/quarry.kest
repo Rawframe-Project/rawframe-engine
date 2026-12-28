@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Sirac Ozmen
+// SPDX-FileCopyrightText: 2014-2019 Melissa O'Neill and the PCG Project contributors
+// SPDX-License-Identifier: LicenseRef-Rawframe-Source-Available AND MIT
+//
+// `pcg` takes the steps of pcg-c's 32-bit generator (RXS-M-XS).
+
 module quarry
 
 // Quarry: a land of blocks drawn from the World's seed, which players
@@ -104,14 +110,17 @@ extern fn Terrain.count() -> i32
 extern fn Terrain.get(entity: world.Entity) -> Terrain
 extern fn Terrain.entity(index: i32) -> world.Entity
 
-// A whole number from a lattice point and the seed, the same on every
-// machine: the point's coordinates and the seed mixed by multiplying and
-// shifting, all wrapping at 32 bits.
+// O'Neill's PCG of one word, as the engine's own mixer takes it
+// (rawframe/base/pcg.h): the same on every machine, all wrapping at 32 bits.
+fn pcg(value: u32) -> u32 {
+    let state = wrapping.add(wrapping.mul(value, u32(747796405)), u32(2891336453))
+    let word = wrapping.mul((state >> ((state >> u32(28)) + u32(4))) ^ state, u32(277803737))
+    return (word >> u32(22)) ^ word
+}
+
+// A whole number from a lattice point and the seed.
 fn mixed(x: u32, z: u32, seed: u32) -> u32 {
-    let h = wrapping.add(wrapping.mul(x, u32(374761393)), wrapping.mul(z, u32(668265263)))
-    h = wrapping.add(h, wrapping.mul(seed, u32(2246822519)))
-    h = wrapping.mul(h ^ (h >> u32(13)), u32(1274126177))
-    return h ^ (h >> u32(16))
+    return pcg(wrapping.add(x, pcg(wrapping.add(z, pcg(seed)))))
 }
 
 // The ground's height at a lattice point, LOWEST to HIGHEST.
