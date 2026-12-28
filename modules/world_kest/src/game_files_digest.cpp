@@ -51,7 +51,7 @@ void GameFiles::seal() {
     }
     for (std::size_t at = 0; at < meshes_.size(); ++at) {
         field(digest, description_.meshes[at].path);
-        digest.update(meshDigests_[at]);
+        digest.update(meshResources_[at].digest.bytes);
     }
     for (const GameScatterResource& scattered : scatters_) {
         field(digest, scattered.path);

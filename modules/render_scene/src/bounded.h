@@ -56,10 +56,21 @@ struct Chunked {
 [[nodiscard]] const DrawnLevel&
 levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept;
 
+/// A mesh as every scene that shows it shares it: its vertices and indices only
+/// until a device has them, and what is asked of it after that.
+struct SharedMesh {
+    std::shared_ptr<const mesh::Mesh> mesh;
+    mesh::Extent extent;
+    std::vector<mesh::Joint> joints;
+    std::vector<mesh::Piece> pieces;
+    /// Whether it can be read again, so that it may go once a device has it.
+    bool readable = false;
+};
+
 /// A mesh with the sphere around it, in its own space.
 struct Bounded {
     /// None for a ground, which is drawn by its chunks alone.
-    std::shared_ptr<const mesh::Mesh> mesh;
+    std::shared_ptr<SharedMesh> shared;
     Vector center{};
     float radius = 0;
     /// Its least and its greatest along each axis.
@@ -96,9 +107,9 @@ struct GroundCut {
     std::shared_ptr<const texture::Texture> holes;
 };
 
-/// A mesh's parts, the next joined to one of the same material, with the
-/// pieces of each.
-[[nodiscard]] std::vector<Run> runsOf(const mesh::Mesh& mesh);
+/// `parts`, the next joined to one of the same material, with those of `pieces`
+/// that stand for each.
+[[nodiscard]] std::vector<Run> runsOf(std::span<const mesh::Part> parts, std::span<const mesh::Piece> pieces);
 
 /// `made` bounded, its runs joined.
 [[nodiscard]] Bounded bounded(std::shared_ptr<const mesh::Mesh> made);

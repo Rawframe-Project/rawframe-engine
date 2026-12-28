@@ -371,6 +371,15 @@ public:
     [[nodiscard]] const std::vector<physics3d::BodyMesh>& meshes() const noexcept {
         return meshes_;
     }
+    /// The resource each is read from, at the revision it was.
+    [[nodiscard]] const std::vector<content::PinnedResourceRef>& meshResources() const noexcept {
+        return meshResources_;
+    }
+    /// Lets go of the triangles of those that are no ground, once what draws
+    /// them has them; what is solid of them stays.
+    void letMeshesGo() noexcept;
+    /// Reads again those let go of, for a scene opened anew.
+    [[nodiscard]] result::Status readMeshesAgain(content::ContentStore& store, const execution::Helpers& helpers);
     /// What is solid in each stand that has any of it, as the physics takes
     /// it, by the identity the stand's line gives it, in the order of the lines.
     [[nodiscard]] const std::vector<physics3d::BodyStand>& bodyStands() const noexcept {
@@ -512,7 +521,7 @@ private:
     std::vector<GameModScene> modScenes_;
     std::vector<GameModProgram> modPrograms_;
     /// The digest of each mesh's cooked bytes, in the same order.
-    std::vector<base::Sha256Digest> meshDigests_;
+    std::vector<content::PinnedResourceRef> meshResources_;
     /// The digest of each tilemap's cooked bytes, where they were read.
     std::vector<base::Sha256Digest> tilemapDigests_;
     /// Each animator's graph, in the order of its lines.

@@ -1289,7 +1289,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     // A game's mesh of an engine mesh's identity is the game's.
     for (const SceneMesh& kMesh : settings.meshes) {
-        if (kMesh.ground == nullptr && kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
+        if (kMesh.bounded != nullptr) {
+            state->meshes.insert_or_assign(kMesh.id, *kMesh.bounded);
+        } else if (kMesh.ground == nullptr && kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
             state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
         }
     }
@@ -1457,22 +1459,6 @@ std::array<float, 2> temporalJitter(std::uint64_t frame) noexcept {
 std::shared_ptr<const texture::Texture> Scene::texture(std::uint64_t id) const {
     const std::uint64_t kAt = id - kFirstGroundTexture;
     return id >= kFirstGroundTexture && kAt < state_->groundTextures.size() ? state_->groundTextures[kAt] : nullptr;
-}
-
-std::shared_ptr<const mesh::Mesh> Scene::mesh(std::uint64_t id) const {
-    const auto kFound = state_->meshes.find(id);
-    return kFound != state_->meshes.end() ? kFound->second.mesh : nullptr;
-}
-
-std::vector<std::shared_ptr<const mesh::Mesh>> Scene::meshes() const {
-    std::vector<std::shared_ptr<const mesh::Mesh>> made;
-    made.reserve(state_->meshes.size());
-    for (const auto& [id, held] : state_->meshes) {
-        if (held.mesh != nullptr) {
-            made.push_back(held.mesh);
-        }
-    }
-    return made;
 }
 
 } // namespace rawframe::render_scene

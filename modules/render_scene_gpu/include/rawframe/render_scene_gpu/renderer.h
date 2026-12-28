@@ -36,8 +36,36 @@
 
 namespace rawframe::render_scene_gpu {
 
-/// The mesh a draw names; none for one that cannot be drawn.
-using MeshSource = std::function<std::shared_ptr<const mesh::Mesh>(std::uint64_t id)>;
+/// The mesh a draw names; none for one that cannot be drawn. A source that lets
+/// a mesh go once the device has it (`SceneRenderer::takeSent`) tells how much
+/// there is of it too, and gives none while the mesh is read again.
+class MeshSource {
+public:
+    using Given = std::function<std::shared_ptr<const mesh::Mesh>(std::uint64_t id)>;
+    using Known = std::function<std::optional<mesh::Extent>(std::uint64_t id)>;
+
+    MeshSource() = default;
+    template <typename Gives>
+        requires(!std::same_as<std::remove_cvref_t<Gives>, MeshSource> && std::constructible_from<Given, Gives>)
+    MeshSource(Gives&& gives) : given_(std::forward<Gives>(gives)) {
+    }
+    MeshSource(Given given, Known known) : given_(std::move(given)), known_(std::move(known)) {
+    }
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(given_);
+    }
+    [[nodiscard]] std::shared_ptr<const mesh::Mesh> operator()(std::uint64_t id) const {
+        return given_(id);
+    }
+    /// How much there is of mesh `id`, given or still to be read again; none
+    /// for one that cannot be drawn.
+    [[nodiscard]] std::optional<mesh::Extent> extent(std::uint64_t id) const;
+
+private:
+    Given given_;
+    Known known_;
+};
 /// The texture a material samples, decoded; none while it is not ready.
 using TextureSource = std::function<std::shared_ptr<const texture::Texture>(std::uint64_t id)>;
 
@@ -267,7 +295,10 @@ public:
     /// picture, one that comes into view later finds its place there. What finds
     /// none has room made for it as it comes
     /// (`RendererStatistics::meshBlocksLate`).
-    void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes, std::uint64_t textureBytes = 0);
+    void expect(std::span<const mesh::Extent> meshes, std::uint64_t textureBytes = 0);
+    /// The meshes all of which reached the device since this was last asked: it
+    /// keeps none of them in memory, and asks again for one it let go of.
+    [[nodiscard]] std::vector<std::uint64_t> takeSent();
     /// What the next frame draws: `frame`'s draws, the meshes they name
     /// and the textures their materials sample uploaded if they must be;
     /// nothing for none; and `views`' pictures, which recorders before it

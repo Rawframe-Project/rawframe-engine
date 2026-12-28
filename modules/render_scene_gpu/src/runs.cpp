@@ -101,7 +101,7 @@ std::uint64_t append(Placing& placing,
         instance[kMaterialAt] = std::copysign(static_cast<float>(draw.material), draw.castsNothing ? -1.0F : 1.0F);
         std::fill(instance.begin() + kMaterialAt + 1, instance.end(), kNoWind);
         placing.placed.instances.insert(placing.placed.instances.end(), instance.begin(), instance.end());
-        const auto kIndices = static_cast<std::uint32_t>(kMesh->source->indices.size());
+        const auto kIndices = kMesh->indexCount;
         const std::uint32_t kCount = draw.indexCount != 0 ? draw.indexCount : kIndices - draw.firstIndex;
         const Side kSide = placing.side(draw);
         const bool kLike = !runs.empty() && runs.back().mesh == kMesh && runs.back().side == kSide &&

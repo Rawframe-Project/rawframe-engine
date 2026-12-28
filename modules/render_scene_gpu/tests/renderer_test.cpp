@@ -21,6 +21,7 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -36,6 +37,7 @@
 #include <numbers>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1377,10 +1379,22 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     // One larger than any of the buffers meshes share.
     constexpr std::uint64_t kLargest = 103;
     const auto kLargestMesh = kLarger(2500000);
-    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) {
-        return id == kLargest ? kLargestMesh : id == kWhole ? kWholeMesh : id >= kHalf ? kHalfMesh : kBoxMesh;
-    };
-    const std::array kExpected = {kWholeMesh, kLargestMesh};
+    // Those let go of are read again only where it is said.
+    std::set<std::uint64_t> gone;
+    const render_scene_gpu::MeshSource kMeshes = {[&](std::uint64_t id) {
+                                                      return gone.contains(id) ? nullptr
+                                                             : id == kLargest  ? kLargestMesh
+                                                             : id == kWhole    ? kWholeMesh
+                                                             : id >= kHalf     ? kHalfMesh
+                                                                               : kBoxMesh;
+                                                  },
+                                                  [&](std::uint64_t id) {
+                                                      return std::optional{mesh::extentOf(id == kLargest ? *kLargestMesh
+                                                                                          : id == kWhole ? *kWholeMesh
+                                                                                          : id >= kHalf  ? *kHalfMesh
+                                                                                                         : *kBoxMesh)};
+                                                  }};
+    const std::array kExpected = {mesh::extentOf(*kWholeMesh), mesh::extentOf(*kLargestMesh)};
     renderer.expect(kExpected);
     const auto kDraws = [&](std::initializer_list<std::uint64_t> meshes) {
         SceneFrame frame = looking();
@@ -1424,4 +1438,13 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     }
     RAWFRAME_EXPECT(renderer.settled());
     RAWFRAME_EXPECT(renderer.statistics().meshBlocksLate == 0);
+    // What is whole on the device is drawn without its source. Once another took
+    // its room it waits for that, and the frame is not settled until then.
+    const std::vector<std::uint64_t> kSent = renderer.takeSent();
+    RAWFRAME_EXPECT(std::ranges::contains(kSent, kLargest) && renderer.takeSent().empty());
+    gone = {1, kLargest};
+    RAWFRAME_EXPECT(kDraws({kLargest}) == 0 && renderer.settled());
+    RAWFRAME_EXPECT(kDraws({2, 3}) == 0 && kDraws({1}) == 1 && !renderer.settled());
+    gone = {};
+    RAWFRAME_EXPECT(kDraws({1}) == 0 && renderer.settled());
 }

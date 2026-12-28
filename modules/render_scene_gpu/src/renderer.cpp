@@ -334,11 +334,14 @@ struct SceneRenderer::State {
     std::map<std::uint64_t, const HeldMesh*> meshesOf(const MeshSource& given, render::UploadShare& share) {
         together->meshes->settle(share, statistics);
         held->begin();
-        const MeshSource kNoted = [&](std::uint64_t id) {
-            std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
-            givenMeshes.push_back({.id = id, .what = made, .none = made == nullptr});
-            return made;
-        };
+        const MeshSource kNoted = {[&](std::uint64_t id) {
+                                       std::shared_ptr<const mesh::Mesh> made = given ? given(id) : nullptr;
+                                       givenMeshes.push_back({.id = id, .what = made, .none = made == nullptr});
+                                       return made;
+                                   },
+                                   [&](std::uint64_t id) {
+                                       return given.extent(id);
+                                   }};
         const std::uint64_t kDeferred = statistics.uploadsDeferred;
         std::map<std::uint64_t, const HeldMesh*> usable;
         for (const std::uint64_t kId : wantedMeshes) {
@@ -1379,10 +1382,14 @@ void SceneRenderer::prepare(const render_scene::SceneFrame* frame,
     state_->views.assign(views.begin(), views.end());
 }
 
-void SceneRenderer::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes, std::uint64_t textureBytes) {
+void SceneRenderer::expect(std::span<const mesh::Extent> meshes, std::uint64_t textureBytes) {
     state_->together->meshes->expect(meshes);
     // An eighth more, since each begins at an even place.
     state_->device->reserve(textureBytes + (textureBytes / 8));
+}
+
+std::vector<std::uint64_t> SceneRenderer::takeSent() {
+    return state_->together->meshes->takeSent();
 }
 
 render::FrameRecorder& SceneRenderer::ahead() noexcept {

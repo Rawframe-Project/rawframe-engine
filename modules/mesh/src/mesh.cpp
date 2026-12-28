@@ -384,6 +384,17 @@ Vector3 directionOf(std::uint32_t packed) noexcept {
 
 } // namespace
 
+Extent extentOf(const Mesh& mesh) noexcept {
+    Extent extent{.vertices = mesh.positions.size(),
+                  .indices = mesh.indices.size() + mesh.coarser.size(),
+                  .influences = mesh.influences.size(),
+                  .painted = mesh.colors.empty() ? 0U : 1U};
+    for (const std::vector<Values>& kSet : mesh.values) {
+        extent.painted += kSet.empty() ? 0 : 1;
+    }
+    return extent;
+}
+
 Vector3 normalOf(const Shading& shading) noexcept {
     return directionOf(shading.normal);
 }

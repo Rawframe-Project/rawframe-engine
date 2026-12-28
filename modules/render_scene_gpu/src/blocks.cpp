@@ -346,17 +346,13 @@ std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame) {
     return made;
 }
 
-std::uint64_t paintBytesOf(const mesh::Mesh& made) noexcept {
-    std::uint64_t words = made.colors.empty() ? 0 : 2;
-    for (const std::vector<mesh::Values>& kSet : made.values) {
-        words += kSet.empty() ? 0 : 2;
-    }
-    return words == 0 ? 0 : (1 + (words * made.positions.size())) * sizeof(std::uint32_t);
+std::uint64_t paintBytesOf(const mesh::Extent& mesh) noexcept {
+    return mesh.painted == 0 ? 0 : (1 + (std::uint64_t{mesh.painted} * 2 * mesh.vertices)) * sizeof(std::uint32_t);
 }
 
 std::vector<std::uint32_t> paintOf(const mesh::Mesh& made) {
     std::vector<std::uint32_t> words;
-    words.reserve(paintBytesOf(made) / sizeof(std::uint32_t));
+    words.reserve(paintBytesOf(mesh::extentOf(made)) / sizeof(std::uint32_t));
     words.push_back((made.colors.empty() ? 0U : 2U) | (made.values[0].empty() ? 0U : 4U) |
                     (made.values[1].empty() ? 0U : 8U));
     // Each of a color's bytes as sixteen bits of linear light.

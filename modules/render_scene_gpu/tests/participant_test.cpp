@@ -220,8 +220,16 @@ public:
     std::uint64_t textureBytes() const noexcept override {
         return 0;
     }
-    std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const override {
+    std::optional<mesh::Extent> extent(std::uint64_t id) const override {
+        const auto kMesh = mesh(id);
+        return kMesh != nullptr ? std::optional{mesh::extentOf(*kMesh)} : std::nullopt;
+    }
+    std::vector<mesh::Extent> extents() const override {
         return {};
+    }
+    void sent(std::uint64_t /*id*/) noexcept override {
+    }
+    void needs(std::uint64_t /*id*/) override {
     }
     std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
         return id == kNeverTheSame ? cubeOf({}) : nullptr;

@@ -1,5 +1,6 @@
 #include "rawframe/world_kest/game_files.h"
 
+#include "game_reads.h"
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
@@ -36,17 +37,28 @@
 
 namespace rawframe::world_kest {
 
-namespace {
-
-/// The most clips and skeletons a game's animators reach.
-constexpr std::size_t kMaximumAnimationDocuments = 4096;
-
 std::unexpected<result::Error> unreadable(std::string_view why, std::string_view where) {
     return std::unexpected<result::Error>{
         result::fail(result::ErrorClass::NotFound, kWorldKestDomain, code(WorldKestError::UnreadableFile), why)
             .error()
             .withContext("path", where)};
 }
+
+result::Result<content::VerifiedContent>
+waitedFor(result::Result<execution::AsyncHandle<content::VerifiedContent>> started) {
+    RAWFRAME_TRY_ASSIGN(execution::AsyncHandle<content::VerifiedContent> read, std::move(started));
+    // Cancelled only when the Runtime is stopping as it composes.
+    return execution::toResult(read.wait(),
+                               execution::CancellationMapping{.errorClass = result::ErrorClass::Unavailable,
+                                                              .domain = kWorldKestDomain,
+                                                              .code = code(WorldKestError::UnreadableFile),
+                                                              .description = "a game's read was cancelled"});
+}
+
+namespace {
+
+/// The most clips and skeletons a game's animators reach.
+constexpr std::size_t kMaximumAnimationDocuments = 4096;
 
 /// The largest sidecar or Kest file a game reads.
 constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
@@ -287,18 +299,6 @@ std::string hexOf(base::Bits128 id) {
     return std::string{digits.data(), digits.size()};
 }
 
-/// One resource's verified bytes, waited for where its read began.
-result::Result<content::VerifiedContent>
-waitedFor(result::Result<execution::AsyncHandle<content::VerifiedContent>> started) {
-    RAWFRAME_TRY_ASSIGN(execution::AsyncHandle<content::VerifiedContent> read, std::move(started));
-    // Cancelled only when the Runtime is stopping as it composes.
-    return execution::toResult(read.wait(),
-                               execution::CancellationMapping{.errorClass = result::ErrorClass::Unavailable,
-                                                              .domain = kWorldKestDomain,
-                                                              .code = code(WorldKestError::UnreadableFile),
-                                                              .description = "a game's read was cancelled"});
-}
-
 /// Those bytes as text.
 result::Result<std::string> readResource(content::ContentStore& store, const content::ResourceRef& reference) {
     RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kRead, waitedFor(store.read(reference)));
@@ -337,26 +337,6 @@ scenesBeside(std::ranges::random_access_range auto&& texts, const execution::Hel
         static_cast<void>(jobs->join());
     }
     return made;
-}
-
-/// The bytes of meshes decoded together: more hold more of them in memory twice.
-constexpr std::size_t kDecodedTogether = 32ULL << 20U;
-
-/// The mesh `read` holds, for the caller to name; where `solid` says so only
-/// what is solid of it.
-result::Result<physics3d::BodyMesh> decodedMesh(const content::VerifiedContent& read, bool solid) {
-    // A terrain is kept as the ground it is: a body collides with that, and a
-    // scene cuts what it draws from it.
-    physics3d::BodyMesh made;
-    if (read.descriptor().representation.text() == terrain::kGroundRepresentation) {
-        RAWFRAME_TRY_ASSIGN(terrain::Ground kept, terrain::decode(read.bytes()));
-        made.ground = std::make_shared<const terrain::Ground>(std::move(kept));
-    }
-    if (made.ground == nullptr) {
-        RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded, mesh::decode(read.bytes()));
-        made.mesh = std::make_shared<const mesh::Mesh>(std::move(decoded));
-    }
-    return solid ? physics3d::BodyMesh{.solid = physics3d::solidOf(made)} : made;
 }
 
 std::unexpected<result::Error> modRefused(std::string_view why, std::string_view mod) {
@@ -462,69 +442,6 @@ result::Status GameFiles::readMods(game_content::GameContent* content) {
 result::Result<std::shared_ptr<const kest::Program>>
 GameFiles::compileMod(const GameModProgram& program, const kest::CompileSettings& settings, std::string* report) {
     return kest_library::compile(program.entry, program.files, settings, report);
-}
-
-result::Status GameFiles::readMeshes(game_content::GameContent* content,
-                                     const std::vector<base::Bits128>& resources,
-                                     const execution::Helpers& helpers,
-                                     MeshReading reading) {
-    if (description_.meshes.empty()) {
-        return {};
-    }
-    if (content == nullptr) {
-        return unreadable("a game's meshes are read cooked, from the Runtime's content",
-                          description_.meshes.front().path);
-    }
-    const content::ResourceTypeId kMeshType{mesh::kMeshType};
-    const std::array<content::AdmittedRepresentation, 2> kAdmitted = {
-        content::AdmittedRepresentation{.type = kMeshType,
-                                        .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation)},
-        content::AdmittedRepresentation{
-            .type = kMeshType, .representation = *content::RepresentationId::parse(terrain::kGroundRepresentation)}};
-    RAWFRAME_TRY(content->admit(kAdmitted));
-    std::vector<content::ResourceRef> references;
-    references.reserve(resources.size());
-    for (const base::Bits128 kMesh : resources) {
-        references.push_back({.id = content::ResourceId{kMesh}, .type = kMeshType});
-    }
-    content::ReadsAhead reads{content->store(), std::move(references)};
-    const bool kCollides = description_.physics.has_value() && description_.physics->dimensions == 3;
-    meshes_.resize(resources.size());
-    // So many bytes at a time, decoded together while the next are read.
-    std::vector<content::VerifiedContent> read;
-    std::size_t bytes = 0;
-    for (std::size_t at = 0; at < resources.size(); ++at) {
-        auto next = waitedFor(reads.next());
-        if (!next.has_value()) {
-            return std::unexpected<result::Error>{
-                std::move(next).error().withContext("name", description_.meshes[at].path)};
-        }
-        // What the store has just checked the bytes against.
-        meshDigests_.push_back(next->descriptor().digest.bytes);
-        bytes += next->bytes().size();
-        read.push_back(*std::move(next));
-        if (bytes < kDecodedTogether && at + 1 < resources.size()) {
-            continue;
-        }
-        const std::size_t kFirst = at + 1 - read.size();
-        RAWFRAME_TRY(execution::share(helpers, read.size(), [&](std::size_t one) -> result::Status {
-            const GameMesh& declared = description_.meshes[kFirst + one];
-            if (reading == MeshReading::Solid && !kCollides) {
-                meshes_[kFirst + one].id = declared.id;
-                return {};
-            }
-            auto decoded = decodedMesh(read[one], reading == MeshReading::Solid);
-            if (!decoded.has_value()) {
-                return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
-            }
-            decoded->id = declared.id;
-            meshes_[kFirst + one] = *std::move(decoded);
-            return {};
-        }));
-        read.clear();
-        bytes = 0;
-    }
-    return {};
 }
 
 result::Status GameFiles::readTilemaps(game_content::GameContent* content) {
