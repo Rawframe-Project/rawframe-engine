@@ -131,8 +131,9 @@ float4 fs(Screen screen) : SV_Target0
     // only the next texel, which goes farther, and what is read would slide by
     // that much more with each picture.
     const float2 went = motion.Load(int3(whole ? texel : nearest, 0)).xy;
-    const float2 was = (float2(texel) + 0.5) / float2(size) - went;
-    // What stood at the eye itself has no place there, and no number either.
+    // What stood at the eye itself has no place there, and no number either,
+    // which no compiler may take for impossible.
+    precise const float2 was = (float2(texel) + 0.5) / float2(size) - went;
     if (temporal.state.x == 0.0 || !(all(was >= float2(0.0)) && all(was <= float2(1.0))))
     {
         return float4(now, depths[4]);

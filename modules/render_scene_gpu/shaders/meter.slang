@@ -61,7 +61,7 @@ void histogram(uint3 invocation : SV_DispatchThreadID, uint index : SV_GroupInde
     if (texel.x < size.x && texel.y < size.y)
     {
         const float3 color = scene.Load(int3(texel, 0)).rgb;
-        const float luminance = dot(color, float3(0.2126, 0.7152, 0.0722)) / max(exposure[0].value.y, 1e-30);
+        precise const float luminance = dot(color, float3(0.2126, 0.7152, 0.0722)) / max(exposure[0].value.y, 1e-30);
         // Light past what the target holds, or not a number at all, is the
         // brightest there is.
         uint bin = 127u;

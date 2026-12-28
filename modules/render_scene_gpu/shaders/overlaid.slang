@@ -76,7 +76,9 @@ float4 gridAt(float2 pixel)
     // looks, and where it meets the plane.
     const float3 toward = mul(ground.toEye, float4(seen, 0.0, 1.0)).xyz;
     const float height = ground.eye.y;
-    const float ahead = -height / toward.y;
+    // Endless along a way level with the ground, which is asked below: no
+    // compiler may take it that there is no such number.
+    precise const float ahead = -height / toward.y;
     const float3 hit = toward * ahead;
     const float2 place = ground.eye.xz + hit.xz;
     const float2 fromAxes = ground.spacing.xy + hit.xz;
