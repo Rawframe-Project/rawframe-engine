@@ -88,4 +88,8 @@ result::Status Output::makeDefault(std::string_view) {
     return noDevice();
 }
 
+result::Status Output::occupy(std::string_view, bool) {
+    return noDevice();
+}
+
 } // namespace rawframe::audio

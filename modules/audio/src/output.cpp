@@ -326,7 +326,7 @@ struct Output::State {
     bool place() noexcept {
         const std::optional<maudDeviceId> kChosen = withKey(context, chosen);
         const maudDeviceId kWanted = kChosen.has_value() && !same(*kChosen, refused) ? *kChosen : maudDeviceId{};
-        bool stays = stream.index1 != 0 && same(kWanted, openedOn);
+        bool stays = stream.index1 != 0 && !lost && same(kWanted, openedOn);
         if (stays) {
             maudStreamStatus status{};
             maudStreamFormat format{};
@@ -434,18 +434,24 @@ result::Status Output::start(Mixer& mixer) {
         return refuse(result::ErrorClass::FailedPrecondition, AudioError::BadSettings, "the output is rendering");
     }
     state_->shared.mixer.store(&mixer, std::memory_order_release);
+    maudResult started = maud_success;
     {
         const std::lock_guard kHeld{state_->lock};
-        if (const maudResult kStarted = maudStream_Start(state_->context, state_->stream); kStarted != maud_success) {
-            state_->shared.mixer.store(nullptr, std::memory_order_release);
-            state_->lost = true;
-            return noDevice("the output device would not start", kStarted);
+        if (state_->stream.index1 == 0) {
+            // None took it before; one may since.
+            state_->refused = maudDeviceId{};
+            static_cast<void>(state_->place());
         }
+        started = maudStream_Start(state_->context, state_->stream);
+        // Asked for all the same: one that comes takes it up (`take`).
+        state_->rendering = true;
+        state_->lost = started != maud_success;
     }
-    state_->rendering = true;
-    state_->lost = false;
     if (state_->offline()) {
         state_->startPacing();
+    }
+    if (started != maud_success) {
+        return noDevice("the output device would not start", started);
     }
     return {};
 }
@@ -457,13 +463,14 @@ void Output::stop() noexcept {
         const std::lock_guard kHeld{state_->lock};
         static_cast<void>(maudStream_Stop(state_->context, state_->stream));
         state_->rendering = false;
+        state_->lost = false;
     }
     state_->shared.mixer.store(nullptr, std::memory_order_release);
 }
 
 OutputState Output::state() const noexcept {
     if (!state_->rendering) {
-        return state_->lost ? OutputState::Lost : OutputState::Stopped;
+        return OutputState::Stopped;
     }
     // A device that went away, or a default that left no device, suspends
     // the stream: output is lost, and the mixer is not rendered. So is a
@@ -638,6 +645,23 @@ result::Status Output::makeDefault(std::string_view key) {
     if (const maudResult kSet = maudOfflineDevice_SetDefault(state_->context, *kDevice, maud_roleGeneral);
         kSet != maud_success) {
         return noDevice("the null device could not be made the default", kSet);
+    }
+    return {};
+}
+
+result::Status Output::occupy(std::string_view key, bool held) {
+    if (!state_->offline()) {
+        return scriptedOnly();
+    }
+    const std::lock_guard kHeld{state_->lock};
+    const std::optional<maudDeviceId> kDevice = withKey(state_->context, key);
+    if (!kDevice.has_value()) {
+        return noDevice("no null device has that key", maud_errorStale);
+    }
+    if (const maudResult kSet =
+            maudOfflineDevice_SetRefusal(state_->context, *kDevice, held ? maud_errorPlatform : maud_success);
+        kSet != maud_success) {
+        return noDevice("the null device could not be held", kSet);
     }
     return {};
 }

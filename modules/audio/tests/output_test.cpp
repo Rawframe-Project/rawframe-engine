@@ -185,6 +185,48 @@ RAWFRAME_TEST(ASoundGoesOnAndEndsWhileNoDeviceIsThere) {
     output->stop();
 }
 
+RAWFRAME_TEST(AnOutputNoDeviceTookAsItStartedPlaysOnTheFirstThatDoes) {
+    auto output = *Output::open({.backend = OutputBackend::Null, .periodFrames = 128});
+    auto mixer = *Mixer::create(layout(), {.rate = output->rate()});
+    const std::string kSpeakers = output->device();
+    const auto kPlaysOn = [&](std::string_view device) {
+        const std::uint64_t kBefore = mixer->clock();
+        return output->state() == OutputState::Rendering && output->device() == device && await([&] {
+                   return mixer->clock() > kBefore + 512;
+               });
+    };
+    // Suspended, the program's headphones are pulled out while another program
+    // holds the speakers.
+    const auto kSuspended = [&] {
+        output->stop();
+        RAWFRAME_EXPECT(output->occupy(kSpeakers, true).has_value() && output->unplug("headphones").has_value());
+        output->follow();
+    };
+    const auto kFindsNone = [&] {
+        const result::Status kStarted = output->start(*mixer);
+        std::vector<float> unheard(512);
+        return !kStarted.has_value() && kStarted.error().errorClass() == result::ErrorClass::Unavailable &&
+               output->state() == OutputState::Lost && output->renderLost(*mixer, unheard);
+    };
+    RAWFRAME_EXPECT(output->plug("headphones", "Headphones").has_value());
+    RAWFRAME_EXPECT(output->choose("headphones").has_value() && output->start(*mixer).has_value());
+    RAWFRAME_EXPECT(kPlaysOn("headphones"));
+
+    // The headphones are plugged in again.
+    kSuspended();
+    RAWFRAME_EXPECT(kFindsNone());
+    RAWFRAME_EXPECT(output->plug("headphones", "Headphones").has_value());
+    output->follow();
+    RAWFRAME_EXPECT(kPlaysOn("headphones"));
+
+    // Or the other program lets the speakers go before this one is resumed.
+    kSuspended();
+    RAWFRAME_EXPECT(output->occupy(kSpeakers, false).has_value() && output->start(*mixer).has_value());
+    RAWFRAME_EXPECT(kPlaysOn(kSpeakers));
+    output->stop();
+    RAWFRAME_EXPECT(output->state() == OutputState::Stopped);
+}
+
 RAWFRAME_TEST(AChosenDeviceIsPlayedOnWhileItIsThereAndReturnedTo) {
     // Chosen before it is plugged in: the default plays meanwhile.
     auto output = *Output::open({.backend = OutputBackend::Null, .periodFrames = 128, .device = "usb-dac"});
