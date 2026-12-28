@@ -10,6 +10,7 @@
 #include "lights.h"
 #include "placements.h"
 #include "probes.h"
+#include "rawframe/execution/step_workers.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
@@ -89,6 +90,8 @@ struct Scene::State {
     /// What the first of a headset's eyes played for them all, from between
     /// them, and where that is.
     particles::Frame played;
+    /// Who plays them beside the rest of the choosing; none without helpers.
+    std::unique_ptr<execution::StepWorkers> beside;
     std::array<double, 3> playedFrom{};
     /// The lines shown, and the gizmo with its part lit.
     std::vector<SceneLine> lines;

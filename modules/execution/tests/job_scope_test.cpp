@@ -4,6 +4,7 @@
 #include "rawframe/execution/errors.h"
 #include "rawframe/execution/job_scope.h"
 #include "rawframe/execution/share.h"
+#include "rawframe/execution/step_workers.h"
 #include "rawframe/test/test.h"
 #include "support.h"
 
@@ -216,4 +217,39 @@ RAWFRAME_TEST(SharedWorkGivesTheSameHoweverManyHelp) {
         });
         RAWFRAME_EXPECT(!kFailed.has_value() && kFailed.error().context().front().value == "7");
     }
+}
+
+RAWFRAME_TEST(WhatIsDoneBesideIsDoneByTheEndWhoeverDoesIt) {
+    // Before the executor: its worker is still at the gate as it opens.
+    Gate busy;
+    ManualClock clock;
+    CancellationScope root{clock};
+    Executor executor{oneWorker(&clock)};
+    RAWFRAME_EXPECT(executor.admitOwner(kOwner, Quota{.maximumPendingTasks = 64}).has_value());
+    StepWorkers workers{{.executor = &executor, .owner = kOwner, .scope = &root}};
+    // A free worker has it while this thread is at something else.
+    Gate begun;
+    std::thread::id by;
+    workers.beside([&] {
+        by = std::this_thread::get_id();
+        begun.wait();
+    });
+    while (!begun.entered.load()) {
+        std::this_thread::yield();
+    }
+    begun.open.store(true);
+    workers.finishBeside();
+    RAWFRAME_EXPECT(by != std::this_thread::get_id());
+    // One that is busy keeps nobody waiting, and does it no second time.
+    occupyWorker(executor, busy);
+    int ran = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        workers.beside([&] {
+            by = std::this_thread::get_id();
+            ++ran;
+        });
+        workers.finishBeside();
+    }
+    RAWFRAME_EXPECT(ran == 3 && by == std::this_thread::get_id());
+    busy.open.store(true);
 }

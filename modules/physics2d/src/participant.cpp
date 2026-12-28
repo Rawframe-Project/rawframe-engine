@@ -1,5 +1,5 @@
 #include "rawframe/composition/composition.h"
-#include "rawframe/physics/step_workers.h"
+#include "rawframe/execution/step_workers.h"
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/physics2d/registrar.h"
 #include "rawframe/world_runtime/simulation.h"
@@ -115,7 +115,7 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .scope = composition::LifetimeScope::World,
         .requiredCapabilities = kNeeds,
         .optionalCapabilities = kMaybe,
-        .executor = {.cpu = true, .quota = {.maximumPendingTasks = physics::kMostStepWorkers}},
+        .executor = {.cpu = true, .quota = {.maximumPendingTasks = execution::kMostStepWorkers}},
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(100)},
         .observabilityIdentity = "physics2d.world",
         .budgetOwner = "world",

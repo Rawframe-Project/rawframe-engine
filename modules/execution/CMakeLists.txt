@@ -10,6 +10,7 @@ rawframe_module(NAME execution
         src/operation.cpp
         src/parallelism.cpp
         src/share.cpp
+        src/step_workers.cpp
         src/time.cpp
     DEPS diagnostics result base
 )

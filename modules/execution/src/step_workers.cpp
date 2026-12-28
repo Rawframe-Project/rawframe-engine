@@ -1,11 +1,12 @@
-#include "rawframe/physics/step_workers.h"
+#include "rawframe/execution/step_workers.h"
 
 #include <algorithm>
 #include <mutex>
+#include <utility>
 
-namespace rawframe::physics {
+namespace rawframe::execution {
 
-StepWorkers::StepWorkers(const execution::Helpers& helpers, std::size_t leastAwake) noexcept
+StepWorkers::StepWorkers(const Helpers& helpers, std::size_t leastAwake) noexcept
     : helpers_(helpers), leastAwake_(leastAwake) {
 }
 
@@ -54,34 +55,38 @@ void StepWorkers::help() noexcept {
     }
 }
 
+void StepWorkers::open(Range* run, std::int32_t count, std::int32_t grain, std::size_t most, void* context) noexcept {
+    std::size_t ask = 0;
+    {
+        const std::lock_guard kLock{mutex_};
+        run_ = run;
+        context_ = context;
+        count_ = count;
+        grain_ = grain;
+        next_ = 0;
+        open_ = true;
+        ask = most - std::min(most, asked_);
+        asked_ += ask;
+    }
+    for (; ask > 0; --ask) {
+        if (!helpers_.executor
+                 ->submit(helpers_.owner, Priority::Normal, Task{[this]() noexcept {
+                              help();
+                          }})
+                 .has_value()) {
+            // One the queue has no room for is not missed.
+            const std::lock_guard kLock{mutex_};
+            --asked_;
+        }
+    }
+}
+
 void* StepWorkers::enqueue(Range* run, std::int32_t count, std::int32_t least, void* context, void* workers) noexcept {
     StepWorkers& self = *static_cast<StepWorkers*>(workers);
     const std::int32_t kLeast = std::max(least, 1);
     const std::size_t kHelp = std::min(self.most_, static_cast<std::size_t>(std::max(count - 1, 0) / kLeast));
-    std::size_t ask = 0;
-    {
-        const std::lock_guard kLock{self.mutex_};
-        self.run_ = run;
-        self.context_ = context;
-        self.count_ = count;
-        // A few turns each, so that one that is slow keeps nobody waiting.
-        self.grain_ = std::max(kLeast, count / static_cast<std::int32_t>(4 * (kHelp + 1)));
-        self.next_ = 0;
-        self.open_ = true;
-        ask = kHelp - std::min(kHelp, self.asked_);
-        self.asked_ += ask;
-    }
-    for (; ask > 0; --ask) {
-        if (!self.helpers_.executor
-                 ->submit(self.helpers_.owner, execution::Priority::Normal, execution::Task{[&self]() noexcept {
-                              self.help();
-                          }})
-                 .has_value()) {
-            // One the queue has no room for is not missed.
-            const std::lock_guard kLock{self.mutex_};
-            --self.asked_;
-        }
-    }
+    // A few turns each, so that one that is slow keeps nobody waiting.
+    self.open(run, count, std::max(kLeast, count / static_cast<std::int32_t>(4 * (kHelp + 1))), kHelp, context);
     return &self;
 }
 
@@ -95,4 +100,17 @@ void StepWorkers::finish(void* task, void* /*workers*/) noexcept {
     });
 }
 
-} // namespace rawframe::physics
+void StepWorkers::beside(std::function<void()> work) {
+    beside_ = std::move(work);
+    const auto kRun = [](std::int32_t /*start*/, std::int32_t /*end*/, void* context) {
+        static_cast<StepWorkers*>(context)->beside_();
+    };
+    open(kRun, 1, 1, any() ? 1 : 0, this);
+}
+
+void StepWorkers::finishBeside() noexcept {
+    finish(this, this);
+    beside_ = {};
+}
+
+} // namespace rawframe::execution

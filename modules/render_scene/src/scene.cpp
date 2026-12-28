@@ -259,6 +259,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     covers.into(materials, settings.limits, frame);
     stands.into(materials, settings.limits, frame);
     namePlants();
+    // What the particles ask is there by now, and nothing below asks them or
+    // changes it: the light, the wind and the materials.
+    const bool kBeside = beside != nullptr && beside->any() && eyes.first == nullptr;
+    if (kBeside) {
+        beside->beside([this, &camera, &eyes] {
+            playParticles(camera, eyes);
+        });
+    }
     order.clear();
     for (const ModelInstance& instance : extracted) {
         order.push_back(&instance);
@@ -761,7 +769,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
-    playParticles(camera, eyes);
+    if (kBeside) {
+        beside->finishBeside();
+    } else {
+        playParticles(camera, eyes);
+    }
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -1346,6 +1358,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         state->meshes.at(kMesh.id).ground = ground;
     }
     placeMaterials(*state, settings.materials);
+    if (settings.helpers.executor != nullptr) {
+        state->beside = std::make_unique<execution::StepWorkers>(settings.helpers);
+    }
     state->settings = std::move(settings);
     if (const auto kPose = registry.find(physics3d::Pose3D::kComponentTypeId)) {
         state->pose = *kPose;

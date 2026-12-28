@@ -6,11 +6,11 @@
 #include "joints.h"
 #include "kept.h"
 #include "rawframe/base/assert.h"
+#include "rawframe/execution/step_workers.h"
 #include "rawframe/physics/attachments.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
-#include "rawframe/physics/step_workers.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/errors.h"
 #include "rawframe/world/jumps.h"
@@ -79,7 +79,7 @@ struct Physics2D::State {
     /// taken under (`setupOf`), worked out when first asked.
     m2WorldDef madeAs{};
     /// Who helps with a step; outlives the physics.
-    std::unique_ptr<physics::StepWorkers> workers;
+    std::unique_ptr<execution::StepWorkers> workers;
     mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint2D>>> jointQuery;
     physics::Attachments<Attach2D, Pose2D, Body2D> attachments;
@@ -948,10 +948,10 @@ result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSett
     definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity);
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.enableSleep = settings.sleeping;
-    state->workers = std::make_unique<physics::StepWorkers>(helpers, kLeastAwake);
+    state->workers = std::make_unique<execution::StepWorkers>(helpers, kLeastAwake);
     if (state->workers->any()) {
-        definition.enqueueTask = &physics::StepWorkers::enqueue;
-        definition.finishTask = &physics::StepWorkers::finish;
+        definition.enqueueTask = &execution::StepWorkers::enqueue;
+        definition.finishTask = &execution::StepWorkers::finish;
         definition.userTaskContext = state->workers.get();
     }
     state->madeAs = definition;

@@ -10,11 +10,11 @@
 #include "kept.h"
 #include "meshes.h"
 #include "probes.h"
+#include "rawframe/execution/step_workers.h"
 #include "rawframe/physics/attachments.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
-#include "rawframe/physics/step_workers.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/errors.h"
 #include "rawframe/world/jumps.h"
@@ -96,7 +96,7 @@ struct Physics3D::State {
     /// taken under (`setupOf`), worked out when first asked.
     m3WorldDef madeAs{};
     /// Who helps with a step; outlives the physics.
-    std::unique_ptr<physics::StepWorkers> workers;
+    std::unique_ptr<execution::StepWorkers> workers;
     mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint3D>>> jointQuery;
     physics::Attachments<Attach3D, Pose3D, Body3D> attachments;
@@ -1067,10 +1067,10 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     definition.enableSleep = settings.sleeping;
     // Every hit is told, however slow: Contact3D says how hard.
     definition.hitEventThreshold = 0;
-    state->workers = std::make_unique<physics::StepWorkers>(helpers, kLeastAwake);
+    state->workers = std::make_unique<execution::StepWorkers>(helpers, kLeastAwake);
     if (state->workers->any()) {
-        definition.enqueueTask = &physics::StepWorkers::enqueue;
-        definition.finishTask = &physics::StepWorkers::finish;
+        definition.enqueueTask = &execution::StepWorkers::enqueue;
+        definition.finishTask = &execution::StepWorkers::finish;
         definition.userTaskContext = state->workers.get();
     }
     state->madeAs = definition;

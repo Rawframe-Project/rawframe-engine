@@ -12,6 +12,8 @@
 // drawn burst the next does; and a game's scene loads against its program. A camera's effects are camera_test's, the
 // other lights' lights_test's.
 
+#include "rawframe/execution/cancellation.h"
+#include "rawframe/execution/executor.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/render_scene/game_scene.h"
@@ -980,6 +982,33 @@ RAWFRAME_TEST(AMaskedParticleIsASurfaceAndNoHaze) {
     const std::map<std::uint32_t, std::array<bool, 3>> kWanted = {
         {1, {true, false, true}}, {2, {true, true, false}}, {3, {false, false, false}}, {4, {true, false, false}}};
     RAWFRAME_EXPECT(lit == kWanted);
+}
+
+RAWFRAME_TEST(ParticlesAreTheSameWhoeverPlaysThem) {
+    // A worker that plays them beside the rest of the choosing changes nothing.
+    execution::Executor executor{{.workers = 1}};
+    execution::ManualClock clock;
+    execution::CancellationScope scope{clock};
+    constexpr execution::OwnerId kOwner{1};
+    RAWFRAME_EXPECT(executor.admitOwner(kOwner, {.maximumPendingTasks = 4}).has_value());
+    Rig rig;
+    const auto kBeside = *Scene::create(
+        *rig.schema, {.emitters = {kEmitterId}, .helpers = {.executor = &executor, .owner = kOwner, .scope = &scope}});
+    for (const double kSide : {-2.0, 2.0}) {
+        particles::ParticleEmitter emitter{.rate = 400, .lifetime = 1, .speed = 1, .sizeStart = 0.1F, .variation = 1};
+        const world::EntityHandle kEntity = *rig.world.create();
+        RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kEmitterId), &emitter).has_value());
+        const physics3d::Pose3D kPose{.x = kSide, .z = -10, .qw = 1};
+        RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), kPose).has_value());
+    }
+    const SceneCamera kCamera{.fovY = 1, .aspect = 1, .elapsed = 0.05F};
+    for (int frame = 0; frame < 20; ++frame) {
+        kBeside->extract(rig.world);
+        const particles::Frame& kHelped = kBeside->queue(kCamera).particles;
+        const particles::Frame& kAlone = rig.frame(kCamera).particles;
+        RAWFRAME_EXPECT(!kAlone.records.empty() && kHelped.records == kAlone.records &&
+                        kHelped.emitters.size() == kAlone.emitters.size());
+    }
 }
 
 RAWFRAME_TEST(AHeadsetsEyesDrawTheSameParticles) {
