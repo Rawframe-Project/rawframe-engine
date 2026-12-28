@@ -151,17 +151,25 @@ jobs:
           push) tier=full ;;
           *) tier=${ASKED:-nightly} ;;
           esac
-          parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development"'
+          # The longest parts share their tests between two machines.
+          halves() { printf '{"part":"%s","shard":"1/2"},{"part":"%s","shard":"2/2"}' "$1" "$1"; }
+          parts='{"part":"rules"},{"part":"clang-development"},{"part":"wasm-development"}'
+          parts+=",$(halves clang-sanitize)"
           # The integration tests stand beside the programs they start. A pull
           # request that changes none of those leaves them to main, which
           # found alone what one in two weeks broke.
           files=hosts/
           [ "$EVENT" != pull_request ] || files=$(gh api --paginate "$FILES" --jq '.[].filename')
           if grep -qE '^(hosts|launcher)/' <<<"$files"; then
-            parts+=',"integration"'
+            parts+=',{"part":"integration"}'
           fi
-          [ "$tier" = pr ] || parts+=',"clang-thread"'
-          [ "$tier" != nightly ] || parts+=',"web-budget","drawn-thread"'
+          # A pull request builds gcc's tree and leaves its tests to main.
+          if [ "$tier" = pr ]; then
+            parts+=',{"part":"gcc-debug"}'
+          else
+            parts+=",$(halves gcc-debug),$(halves clang-thread)"
+          fi
+          [ "$tier" != nightly ] || parts+=',{"part":"web-budget"},{"part":"drawn-thread"}'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
           echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
       - id: metal
@@ -196,18 +204,18 @@ jobs:
   # and only restored on a pull request, so a pull request compiles what it
   # changed and never writes over main's.
   check:
-    name: check (${{ matrix.part }})
+    name: check (${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     needs: plan
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+        include: ${{ fromJSON(needs.plan.outputs.parts) }}
     # On main a part already going finishes, and those waiting behind it
     # collapse into the newest push's, which holds every one before it. Each
     # part by itself: a slow or a hanging one holds back no other's compiler
     # cache, which the pull requests build from.
     concurrency:
-      group: ci-${{ github.event_name }}-${{ github.ref }}-${{ matrix.part }}
+      group: ci-${{ github.event_name }}-${{ github.ref }}-${{ matrix.part }}-${{ matrix.shard }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -216,6 +224,9 @@ jobs:
     env:
       CCACHE_DIR: /home/runner/ccache
       CCACHE_MAXSIZE: 1G
+      # What a debugger alone reads would fill the cache four times over
+      # (cmake/rawframe.cmake).
+      RAWFRAME_LINE_TABLES: 1
       # The compiler comes from apt on every run, so it is known by its
       # content rather than by its file's time.
       CCACHE_COMPILERCHECK: content
@@ -275,7 +286,7 @@ jobs:
           fi
           ccache --show-stats
       - name: Save the compiler cache early
-        if: steps.build.outputs.saves == 'true'
+        if: steps.build.outputs.saves == 'true' && matrix.shard != '2/2'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/ccache
@@ -287,6 +298,7 @@ jobs:
         env:
           TIER: ${{ needs.plan.outputs.tier }}
           PART: ${{ matrix.part }}
+          SHARD: ${{ matrix.shard }}
           JOBS: 4
           # These machines have the shader tools: a test that finds none, or
           # one that is not its pin, fails.
@@ -308,16 +320,17 @@ jobs:
         if: failure() && matrix.part != 'clang-sanitize'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: logs-${{ matrix.part }}
+          name: logs-${{ matrix.part }}-${{ strategy.job-index }}
           path: out/*.log
           retention-days: 5
 
       # The caches are saved after a failed test too: what was fetched and
       # compiled is right whatever a test then said, and the fix builds from
-      # it.
+      # it. Main's runs alone save them: a branch's run by hand would push
+      # main's caches, and the fuzz corpora, out of the repository's 10 GB.
       - name: Save the tools
         if: >-
-          !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
+          !cancelled() && steps.install.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.shard != '2/2' &&
           matrix.part != 'rules' && steps.tools.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -325,7 +338,7 @@ jobs:
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Save the browser
         if: >-
-          !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
+          !cancelled() && steps.install.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.shard != '2/2' &&
           startsWith(matrix.part, 'w') && steps.browser.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -333,7 +346,7 @@ jobs:
           key: ${{ steps.browser.outputs.cache-primary-key }}
       - name: Save the compiler cache
         if: >-
-          !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
+          !cancelled() && steps.install.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.shard != '2/2' &&
           matrix.part != 'rules' && matrix.part != 'integration' && matrix.part != 'drawn-thread' && steps.build.outputs.saves != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

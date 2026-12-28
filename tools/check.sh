@@ -37,6 +37,9 @@
 #                            with wasm-development), integration, and in
 #                            nightly drawn-thread, tick-budget and web-budget.
 #
+# SHARD=1/2 runs the first of every two of a part's tests, 2/2 the others: two
+# machines each build the tree and share its tests.
+#
 # The builds are the presets of CMakePresets.json, in out/<preset>, reused
 # from run to run. Each tree's logs sit beside it. JOBS (default 8) bounds
 # the jobs of the whole check, split between the trees that build at once.
@@ -63,6 +66,12 @@ nightly' 'wasm-development | nightly' 'integration | nightly' 'drawn-thread | ni
     exit 2
     ;;
 esac
+
+shard=${SHARD:-1/1}
+if ! [[ "$shard" =~ ^([1-9])/([1-9])$ ]] || [ "${shard%/*}" -gt "${shard#*/}" ] || { [ -z "$part" ] && [ "$shard" != 1/1 ]; }; then
+    echo "check.sh: SHARD is one of a part's shards, as 1/2" >&2
+    exit 2
+fi
 
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -217,6 +226,20 @@ build_and_test() {
         fi
         filter+=(-R "^($(IFS='|'; echo "${reached[*]}"))\$")
     fi
+    # A shard takes every so many of the tests chosen, so what stands side by
+    # side, as a module's fuzz targets do, is spread over them.
+    if [ "${shard#*/}" -gt 1 ]; then
+        local mine
+        mapfile -t mine < <(ctest --test-dir "out/$preset" -N "${filter[@]}" |
+            sed -n 's/^ *Test *#[0-9]*: \([^ ]*\).*/\1/p' |
+            awk -v at="${shard%/*}" -v of="${shard#*/}" 'NR % of == at % of')
+        if [ "${#mine[@]}" -eq 0 ]; then
+            [ "$select" = reached ] || fail "$preset: no test in shard $shard"
+            printf '   %s: built in %ss, no test in shard %s\n' "$preset" "$((built - began))" "$shard"
+            return
+        fi
+        filter=(-R "^($(IFS='|'; echo "${mine[*]}"))\$")
+    fi
     # Integration tests play a server, a client and a GPU each: a few at once.
     local test_jobs=$run_jobs
     [ "$labels" = integration ] && test_jobs=$((run_jobs < 4 ? run_jobs : 4))
@@ -260,7 +283,7 @@ build_and_test() {
         fail "$preset $labels tests"
     fi
     # The quarantined of the drawn run with the integration ones.
-    [ "$tier" = nightly ] && [ "$labels" != drawn ] && quarantined_tests "$preset" "$labels" "$test_jobs"
+    [ "$tier" = nightly ] && [ "$labels" != drawn ] && [ "${shard%/*}" = 1 ] && quarantined_tests "$preset" "$labels" "$test_jobs"
     return 0
 }
 

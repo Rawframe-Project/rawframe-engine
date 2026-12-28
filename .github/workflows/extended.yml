@@ -217,87 +217,74 @@ jobs:
           $adb shell wm size 540x1170
           ADB="$adb" tools/android_play_exported.sh out/android-development games/tycoon "coins,Top view" '"tycoon.top": 1'
 
-  # Every fuzz target for five minutes, in three shards. Each shard's corpus
-  # carries over from night to night in an Actions cache entry, minimized
-  # with libFuzzer's merge before it is saved. A finding prints only the
-  # target and the sanitizers' report (tools/fuzz_target.sh); its input,
-  # the seed and the corpus stay on the runner and are never uploaded, and
-  # a shard that found something saves no corpus.
+  # Every fuzz target for five minutes, in five shards that run two at a time
+  # (tools/fuzz_shard.py). Each shard's corpus carries over from night to night
+  # in an Actions cache entry, minimized with libFuzzer's merge before it is
+  # saved. A finding prints only the target and the sanitizers' report
+  # (tools/fuzz_target.sh); its input, the seed and the corpus stay on the
+  # runner and are never uploaded, and a shard that found something saves no
+  # corpus.
   fuzz:
     if: github.repository == 'Rawframe-Project/rawframe-engine' && (inputs.only == '' || inputs.only == null || inputs.only == 'fuzz')
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
-    timeout-minutes: 150
+        shard: [0, 1, 2, 3, 4]
+    timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: 5
+      # As ci.yml compiles the tree, whose cache main keeps.
+      CCACHE_DIR: /home/runner/ccache
+      CCACHE_COMPILERCHECK: content
+      RAWFRAME_LINE_TABLES: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore the tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rawframe
+          key: tools-native-${{ hashFiles('tools/setup_ci.sh', 'tools/gen_shaders.py', 'tools/build_quic.sh', 'tools/msquic.patch', 'tools/build_openssl_wasm.sh', 'third_party/quic.cmake', 'third_party/openssl_wasm.cmake', 'third_party/maul-rhi/tools/shader_tools.py') }}
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/ccache
+          key: ccache-clang-sanitize-${{ github.sha }}
+          restore-keys: ccache-clang-sanitize-
       - name: Tools
         timeout-minutes: 15
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-20 ninja-build ccache python3-aioquic \
-            libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
-            libxcb-randr0-dev libxcb-xkb-dev libxcb-cursor-dev libxcb-xinput-dev \
-            libpipewire-0.3-dev libpulse-dev libasound2-dev
+        run: tools/setup_ci.sh clang-sanitize
       - name: Configure
         run: cmake --preset clang-sanitize
       - name: Build
-        run: cmake --build out/clang-sanitize
+        run: |
+          ccache --zero-stats >/dev/null
+          python3 tools/fuzz_shard.py targets out/clang-sanitize "$SHARD" "$SHARDS" |
+            xargs cmake --build out/clang-sanitize --target
+          ccache --show-stats
       - name: Restore the corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out/corpus
-          key: fuzz-corpus-${{ matrix.shard }}-${{ github.run_id }}
-          restore-keys: fuzz-corpus-${{ matrix.shard }}-
+          key: fuzz-corpus-${{ matrix.shard }}-of-${{ env.SHARDS }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.shard }}-of-${{ env.SHARDS }}-
       - name: Fuzz
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: |
-          # This shard's targets, each with the arguments its test gives it
-          # but the fixed seed and run count of the check.
-          ctest --test-dir out/clang-sanitize --show-only=json-v1 -R '_fuzz_' | python3 -c '
-          import json, sys
-          shard = int(sys.argv[1])
-          for at, test in enumerate(json.load(sys.stdin)["tests"]):
-              if at % 3 == shard:
-                  print("\t".join(a for a in test["command"] if not a.startswith(("-runs=", "-seed="))))
-          ' "$SHARD" >fuzz.commands
-          rm -rf out/fuzz-reports
-          status=0
-          while IFS=$'\t' read -r -a command; do
-            name="$(basename "${command[0]}")"
-            mkdir -p "out/corpus/$name"
-            tools/fuzz_target.sh "${command[@]}" -max_total_time=300 -timeout=20 "out/corpus/$name" </dev/null ||
-              status=1
-          done <fuzz.commands
-          cat out/fuzz-reports/*.txt 2>/dev/null || true
-          exit "$status"
-      # Each corpus is merged into a fresh directory and swapped in only when
-      # the merge finished.
+        run: python3 tools/fuzz_shard.py fuzz out/clang-sanitize "$SHARD" "$SHARDS" 300
       - name: Minimize the corpus
         run: |
-          while IFS=$'\t' read -r -a command; do
-            name="$(basename "${command[0]}")"
-            rm -rf "out/merged/$name" && mkdir -p "out/merged/$name"
-            if "${command[0]}" -merge=1 "out/merged/$name" "out/corpus/$name" >"out/fuzz-logs/$name.merge.log" 2>&1; then
-              rm -rf "out/corpus/$name" && mv "out/merged/$name" "out/corpus/$name"
-            else
-              echo "::error::$name: the merge failed"
-              exit 1
-            fi
-          done <fuzz.commands
+          python3 tools/fuzz_shard.py merge out/clang-sanitize "$SHARD" "$SHARDS"
           du -sh out/corpus
       - name: Save the corpus
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out/corpus
-          key: fuzz-corpus-${{ matrix.shard }}-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.shard }}-of-${{ env.SHARDS }}-${{ github.run_id }}
 
   # The web player the Windows package carries: a web build is made on
   # Linux, and what it makes is the same for every system.
