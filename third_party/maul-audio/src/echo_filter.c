@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2003-2008 Jean-Marc Valin (SpeexDSP)
 //
 // The echo canceller's linear stage (echo_filter.h). Each block: the render's newest spectrum joins
 // the partitions; both filters estimate the echo; the two paths' test compares their errors; the
@@ -9,6 +10,14 @@
 // expected energy (the render's times the echo's gain over it) against the error's; the background
 // adapts with steps proportionate to each partition's share of the filter, and one partition a
 // block in turn is constrained to a linear convolution.
+//
+// Altered from SpeexDSP's mdf.c.
+// Theirs: the test between the two filters, the leakage by regression, the
+// step sizes with their start rate, the steps shared across partitions, and
+// the constraint of one partition a block.
+// Ours: the leakage per band, the hold through a mute, the echo's gain in the
+// start rate, the test for a learnt filter, the bounds, the layout.
+// Their license is in LICENSES/BSD-3-Clause-speexdsp.txt.
 
 #include "echo_filter.h"
 

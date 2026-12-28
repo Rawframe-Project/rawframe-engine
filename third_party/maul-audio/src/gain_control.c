@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
 //
 // The automatic gain control, after WebRTC AGC2's adaptive digital
 // controller. Its voice detector's core analyzes the input; at each
@@ -9,6 +10,16 @@
 // by a bounded step, rising only after 12 confident speech frames in a
 // row. Across the next frame the gain ramps linearly to the new value,
 // and a peak limiter keeps every sample under -1 dBFS.
+//
+// Altered from WebRTC's AGC2 (adaptive_digital_gain_controller.cc,
+// speech_level_estimator.cc).
+// Theirs: the speech level as a leaky weighted average that counts after a
+// run of speech frames, the target gain and its cap by the noise, and the
+// bounded step toward it.
+// Ours: the voice detector it listens to, the noise floor, the ramp, the
+// peak limiter.
+// Their license is in LICENSES/BSD-3-Clause-webrtc.txt,
+// their patent grant in LICENSES/PATENTS-webrtc.txt.
 
 #include "allocator.h"
 #include "flush.h"

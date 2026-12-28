@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND ISC
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2013--2026, librosa development team.
 //
 // The rhythm (analysis_rhythm.h): the novelty is each hop's rise above
 // the mean rise of the surrounding second, in multiples of its mean over
@@ -7,6 +8,13 @@
 // correlates best with itself, preferring 120 beats a minute; the beats
 // are the chain of hops about a period apart that scores the most
 // novelty (D. P. W. Ellis, "Beat tracking by dynamic programming", 2007).
+//
+// Altered from librosa's beat.py.
+// Theirs: the beats: the score with its tightness, over half a period to two
+// periods back, and the beats dropped at both ends under half the root mean
+// square.
+// Ours: C, the novelty, the onsets, the tempo, where the last beat is sought.
+// Their license is in LICENSES/ISC-librosa.txt.
 
 #include "analysis_rhythm.h"
 

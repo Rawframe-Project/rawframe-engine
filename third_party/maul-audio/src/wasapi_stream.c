@@ -91,7 +91,7 @@ static int64_t OutputLatency(const maudWasapiStream* entry)
     {
         return 0;
     }
-    uint32_t rate = entry->core->format.sampleRate;
+    uint32_t rate = atomic_load_explicit(&entry->core->blockRate, memory_order_acquire);
     uint64_t heard = position * rate / entry->clockFrequency;
     int64_t ahead = entry->written > heard ? (int64_t)(entry->written - heard) : 0;
     int64_t now = maudNowNanoseconds();
@@ -210,7 +210,7 @@ static HRESULT Drain(maudWasapiStream* entry)
             // The packet's first frame was captured at the performance
             // counter's time, or at least the packet's length ago; later
             // chunks were captured later by what came before them.
-            uint32_t rate = entry->core->format.sampleRate;
+            uint32_t rate = atomic_load_explicit(&entry->core->blockRate, memory_order_acquire);
             int64_t now = maudNowNanoseconds();
             int64_t start =
                 maudWasapiCounterTime(counter, now, now - (int64_t)frames * 1000000000 / rate);

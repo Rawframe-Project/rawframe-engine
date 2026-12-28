@@ -240,6 +240,14 @@ if(MAUL_AUDIO_AVX2_FLAGS AND MAUL_AUDIO_SPATIAL)
     set_source_files_properties(src/fir_kernel_avx512.c PROPERTIES
         COMPILE_OPTIONS "${MAUL_AUDIO_AVX512_FLAGS}")
 endif()
+# WebAssembly builds, Emscripten's and wasm32-wasi's (cmake/wasm32-wasi.cmake),
+# have no threads, and a trap ends the module.
+if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "WASI")
+    set(MAUL_AUDIO_WASM ON)
+else()
+    set(MAUL_AUDIO_WASM OFF)
+endif()
+
 # With Emscripten's defaults a failed allocation aborts the module before
 # the library sees it. Every program that links the library through CMake,
 # in this tree or through the installed package, links so that malloc may
@@ -409,12 +417,12 @@ if(MAUL_AUDIO_BUILD_TESTS)
         maul_audio_test_data(spatial_silence)
         maul_add_test(effect_refusals)
         maul_add_test(transmission)
-        # The two sides on two threads; Emscripten builds have none.
-        if(NOT EMSCRIPTEN)
+        # The two sides on two threads; WebAssembly builds have none.
+        if(NOT MAUL_AUDIO_WASM)
             maul_add_test(spatializer_threads POSIX)
         endif()
         # The host's float modes, the tasks on threads where there are any.
-        if(EMSCRIPTEN)
+        if(MAUL_AUDIO_WASM)
             maul_add_test(float_env)
         else()
             maul_add_test(float_env THREADS)
@@ -536,16 +544,20 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     # whose callback runs on the stalled thread itself.
     if(MAUL_AUDIO_SPATIAL AND NOT EMSCRIPTEN)
         maul_add_test(stall)
-        # No underrun over a window judged clean: quarantined, so it runs
-        # at night, since a run counted one with every block on time (#211).
-        add_test(NAME stall_underruns COMMAND test_stall underruns)
-        set_tests_properties(stall_underruns PROPERTIES LABELS "stall;quarantine")
-        set_tests_properties(stall stall_underruns PROPERTIES RESOURCE_LOCK
-            pipewire-daemon)
+        set(stall_tests stall)
+        # No underrun over a window judged clean, a run of its own. Not on
+        # the Apple systems, where no nightly has a record of it, nor on
+        # Windows, whose CI runners have no output device.
+        if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+            add_test(NAME stall_underruns COMMAND test_stall underruns)
+            set_tests_properties(stall_underruns PROPERTIES LABELS stall)
+            list(APPEND stall_tests stall_underruns)
+        endif()
+        set_tests_properties(${stall_tests} PROPERTIES RESOURCE_LOCK pipewire-daemon)
         # Its stream may open ALSA's default PCM on a machine without
         # sound, where libasound leaks.
         if(MAUL_AUDIO_SANITIZE AND MAUL_AUDIO_ALSA)
-            set_tests_properties(stall stall_underruns PROPERTIES ENVIRONMENT
+            set_tests_properties(${stall_tests} PROPERTIES ENVIRONMENT
                 "LSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/test/lsan-alsa.supp")
         endif()
     endif()
@@ -557,8 +569,8 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
         maul_add_test(retry WHITEBOX)
     endif()
     # The stamp races a writer thread, and render_busy renders from a
-    # second one; Emscripten builds have none.
-    if(NOT EMSCRIPTEN)
+    # second one; WebAssembly builds have none.
+    if(NOT MAUL_AUDIO_WASM)
         maul_add_test(stamp WHITEBOX POSIX)
         maul_add_test(render_busy POSIX)
     endif()
@@ -586,12 +598,10 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
         # stream hears only the silent sink after it (#50).
         add_test(NAME pipewire_move COMMAND test_pipewire move)
         set_tests_properties(pipewire_move PROPERTIES LABELS pipewire)
-        # The tests that change the default, whose context stopped following
-        # it once on a loaded runner (#81): quarantined, so they run at
-        # night.
+        # The tests that change the default, a run of their own: they end by
+        # starting the daemon again.
         add_test(NAME pipewire_defaults COMMAND test_pipewire defaults)
         set_tests_properties(pipewire_defaults PROPERTIES LABELS pipewire)
-        maul_quarantine(pipewire_defaults)
         # An output stream's rate check with every measure starved: the
         # suite must end inconclusive (RateSuiteResult, test/test_clock.h),
         # never green, and fail nothing.
@@ -635,12 +645,10 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
         # The output stream's rate by its clock (#73), a run of its own.
         add_test(NAME pulse_rate COMMAND test_pulse rate)
         set_tests_properties(pulse_rate PROPERTIES LABELS pulse)
-        # The tests that change the server's default, which once stopped
-        # reaching the context for the rest of a run on main (#196):
-        # quarantined, so they run at night, and left out of pulse.
+        # The tests that change the server's default, a run of their own:
+        # they end by starting the daemon again.
         add_test(NAME pulse_defaults COMMAND test_pulse defaults)
         set_tests_properties(pulse_defaults PROPERTIES LABELS pulse)
-        maul_quarantine(pulse_defaults)
         # The test server is the PipeWire daemon's pulse service.
         set_tests_properties(pulse pulse_rate pulse_defaults PROPERTIES RESOURCE_LOCK
             pipewire-daemon)
@@ -730,12 +738,9 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     endif()
     if(MAUL_AUDIO_AAUDIO)
         maul_add_test(aaudio THREADS)
-        # The output stream's rate, which read fast once when the
-        # emulator's audio caught up after a stall of its own (#251):
-        # quarantined, so it runs at night, and left out of aaudio.
+        # The output stream's rate, a run of its own, left out of aaudio.
         add_test(NAME aaudio_rate COMMAND test_aaudio rate)
         set_tests_properties(aaudio_rate PROPERTIES LABELS aaudio)
-        maul_quarantine(aaudio_rate)
     endif()
     # The Java half, as an application in the emulator, built by
     # tools/build_android_app.sh without Gradle and run by
@@ -840,7 +845,7 @@ if(MAUL_AUDIO_BUILD_TESTS AND MAUL_AUDIO_DEVICE)
     endif()
     # The audio-thread trap exists only where invariants are checked. In
     # WebAssembly a trap ends the module, with no signal to catch.
-    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT MAUL_AUDIO_BUILD_SHARED AND NOT EMSCRIPTEN)
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT MAUL_AUDIO_BUILD_SHARED AND NOT MAUL_AUDIO_WASM)
         maul_add_test(trap WHITEBOX POSIX)
     endif()
 endif()

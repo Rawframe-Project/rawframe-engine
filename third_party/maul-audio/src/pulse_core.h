@@ -27,6 +27,11 @@
 #define MAUD_PULSE_FALLBACK_RATE 48000u
 // What the server appends to a sink's name to name its monitor source.
 #define MAUD_PULSE_MONITOR ".monitor"
+// How long the devices must stay unchanged before PipeWire's server is
+// asked its defaults again on a connection of its own, and how long
+// after the first change it is asked even if they never do.
+#define MAUD_PULSE_QUIET_NS 1000000000ll
+#define MAUD_PULSE_STALE_NS 5000000000ll
 
 typedef struct maudPulse maudPulse;
 
@@ -58,6 +63,23 @@ typedef struct maudPulseServer
     int64_t awayUntil;
 } maudPulseServer;
 
+// A second, short connection that reads PipeWire's server's defaults
+// again. That server keeps each client's defaults from its own binding of
+// PipeWire's default metadata, which can miss a change
+// (docs/internals/backends.md); a new client's binding reads every
+// default. Asked once the sinks and sources change and then stay
+// unchanged for MAUD_PULSE_QUIET_NS (or MAUD_PULSE_STALE_NS after the
+// first change at most); dropped by the pump once answered.
+typedef struct maudPulseCheck
+{
+    pa_context* context;
+    bool answered;
+    // When the devices last changed, and first since the last check;
+    // zero with no check due.
+    int64_t changedAt;
+    int64_t firstChangeAt;
+} maudPulseCheck;
+
 // A stream's own connection: its loop, context and pa_stream, run by
 // its thread while the stream runs and by the control thread otherwise,
 // never both at once.
@@ -87,6 +109,7 @@ struct maudPulse
     maudContext* context;
     pa_mainloop* loop;
     maudPulseServer server;
+    maudPulseCheck check;
     maudPulseNode* nodes;
     uint32_t nodeCapacity;
     maudPulseStream* streams;

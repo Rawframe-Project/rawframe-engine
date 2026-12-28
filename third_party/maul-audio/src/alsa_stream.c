@@ -55,7 +55,7 @@ static void Stamp(maudAlsaStream* entry, uint32_t frames, bool output, bool runn
     snd_pcm_sframes_t delay = 0;
     bool known = entry->api->pcmDelay(entry->pcm, &delay) == 0;
     int64_t now = entry->now();
-    uint32_t rate = entry->core->format.sampleRate;
+    uint32_t rate = entry->core->period.sampleRate;
     int64_t period = (int64_t)((uint64_t)entry->core->format.periodFrames * 1000000000u / rate);
     bool empty = output && entry->primed && known && delay <= 0;
     bool early = empty && now < entry->drainAt;

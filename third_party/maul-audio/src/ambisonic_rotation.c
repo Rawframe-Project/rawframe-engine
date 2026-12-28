@@ -1,10 +1,19 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2015 Google Inc. All Rights Reserved. (Spherical Harmonics)
+// Copyright 2018 Google Inc. All Rights Reserved. (Resonance Audio)
 //
 // Ivanic and Ruedenberg's recursion, in double: order 1 is the rotation
 // matrix itself, its rows and columns in ACN order (y, z, x); each later
 // order follows from order 1 and the order before by the functions P, U,
 // V and W of their paper as corrected.
+//
+// Altered from spherical_harmonics.cc of Google's Spherical Harmonics library
+// and hoa_rotator.cc of Resonance Audio.
+// Theirs: the recursion's functions as code, with their correction of V for
+// m below 0, and the functions left out where their factor is 0.
+// Changed: C, binary64, fixed storage up to order 3, the axes' order.
+// Their license is in LICENSES/Apache-2.0-google.txt.
 
 #include "ambisonic_rotation.h"
 

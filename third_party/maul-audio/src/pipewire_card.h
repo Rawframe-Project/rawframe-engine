@@ -26,8 +26,8 @@ void maudPipewireAddCard(maudPipewire* pipewire, uint32_t globalId);
 void maudPipewireTakeRoute(maudPipewireCard* card, uint32_t id, const struct spa_pod* param);
 
 // Forgets the card of global id, if it is one, and gives its nodes back
-// their own form factors.
-void maudPipewireRemoveCard(maudPipewire* pipewire, uint32_t globalId);
+// their own form factors. Whether it was one.
+MAUD_NODISCARD bool maudPipewireRemoveCard(maudPipewire* pipewire, uint32_t globalId);
 
 // Forgets every card, as when the daemon goes away.
 void maudPipewireDropCards(maudPipewire* pipewire);

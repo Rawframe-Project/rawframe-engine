@@ -22,6 +22,11 @@
 #define MAUD_PIPEWIRE_PUMP_ITERATIONS 64
 // The graph rate until the settings metadata gives it.
 #define MAUD_PIPEWIRE_FALLBACK_RATE 48000u
+// How long the devices must stay unchanged before the default metadata
+// is bound again to read every default anew, and how long after the
+// first change it is bound again even if they never do.
+#define MAUD_PIPEWIRE_QUIET_NS 1000000000ll
+#define MAUD_PIPEWIRE_STALE_NS 5000000000ll
 
 typedef struct maudPipewire maudPipewire;
 
@@ -94,16 +99,38 @@ typedef struct maudPipewireConnection
     // those still unanswered.
     int64_t awayUntil;
     int listing;
+    // The round trip asked after the last binding of a metadata, and
+    // whether it is unanswered: until the metadata's owner has answered
+    // a binding, the daemon holds back every other binding's changes,
+    // and a client that goes before the answer froze them for good
+    // before PipeWire 1.6.9, so the context does not disconnect then.
+    int boundSync;
+    bool boundUnanswered;
 } maudPipewireConnection;
 
 // The default metadata, whose node names go to maudPipewire's
 // defaultNames.
+//
+// The daemon can drop a change of it (docs/internals/backends.md): while
+// any client's binding of it awaits the session manager's answer, the
+// changes go to that binding alone. A new binding receives every
+// property again, so once the devices change, and then stay unchanged
+// for MAUD_PIPEWIRE_QUIET_NS (or MAUD_PIPEWIRE_STALE_NS after the first
+// change at most), a fresh binding reads them into freshNames. When the
+// round trip asked after it is answered, it replaces the old one and its
+// names replace defaultNames.
 typedef struct maudPipewireDefaults
 {
     struct pw_proxy* metadata;
     // The bound metadata's global, so its removal is noticed.
     uint32_t global;
     struct spa_hook listener;
+    struct pw_proxy* fresh;
+    struct spa_hook freshListener;
+    // When the devices last changed, and first since the last binding;
+    // zero with no binding due.
+    int64_t changedAt;
+    int64_t firstChangeAt;
 } maudPipewireDefaults;
 
 // The settings metadata and the graph rate it gives: the forced rate
@@ -158,6 +185,8 @@ struct maudPipewire
     // room for a key at the text limit, so a longer name, which no
     // device's key can be, reads as none.
     char* defaultNames[2];
+    // The same, as a fresh binding of the default metadata reads them.
+    char* freshNames[2];
     size_t nameBytes;
     maudPipewireClock clock;
     maudPipewireNode* nodes;
@@ -170,6 +199,11 @@ struct maudPipewire
 
 // The monotonic clock, in nanoseconds.
 int64_t maudPipewireNow(void);
+
+// Notes that the devices changed (a node or a card came or went, or a
+// card's route changed), so that the default metadata is bound again
+// once they stay unchanged.
+void maudPipewireDevicesChanged(maudPipewire* pipewire);
 
 // Waits on the calling thread until PipeWire has answered everything
 // asked so far, or the deadline passes. False on the deadline or a

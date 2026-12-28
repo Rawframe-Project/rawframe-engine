@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2017-2023 Valve Corporation. (Steam Audio)
 //
 // The estimate (reverb_estimate.h). A hit reflects toward the listener
 // a Lambert share (the scattering) and a specular lobe of exponent 100
@@ -9,6 +10,14 @@
 // 40 dB, the bins end or the bounces run out. Directions out of the
 // listener follow a Fibonacci lattice; the bounces' random numbers are
 // hashes of the ray and the bounce, so every run is the same.
+//
+// Altered from Steam Audio's reflection_simulator.cpp.
+// Theirs: what a hit sends to the listener (the Lambert share, the lobe and
+// its exponent, the spread with its least distance) and the choice between a
+// diffuse and a mirrored bounce.
+// Changed: C, batches in a fixed order, hashed random numbers, the air's
+// share, the energy field. The fits and the levels are ours.
+// Their license is in LICENSES/Apache-2.0-steam-audio.txt.
 
 #include "reverb_estimate.h"
 

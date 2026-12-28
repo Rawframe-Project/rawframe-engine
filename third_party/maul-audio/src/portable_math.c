@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND SunPro
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. (fdlibm)
+// Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved. (fdlibm)
 //
 // The portable functions (portable_math.h). ln 2 and pi / 2 are split
 // into parts whose products with the reduction's integer are exact, so
@@ -7,6 +9,11 @@
 // truncated past double's precision on the reduced ranges (|r| up to
 // ln 2 / 2 for exp, |f| up to 0.172 for log's atanh series, pi / 4 for
 // sine and cosine), evaluated by Horner's rule.
+//
+// Altered from fdlibm's e_exp.c, e_log.c and e_rem_pio2.c.
+// Theirs: the constants that split ln 2 and pi / 2.
+// Ours: everything else.
+// Their license is in LICENSES/SunPro-fdlibm.txt.
 
 #include "portable_math.h"
 

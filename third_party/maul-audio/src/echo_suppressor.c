@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2003 Epic Games (written by Jean-Marc Valin) (SpeexDSP)
+// Copyright (C) 2004-2006 Epic Games (SpeexDSP)
 //
 // The echo canceller's suppressor (echo_suppressor.h). Each block makes
 // a frame with the one before it. Per bin: the residual echo, the leakage
@@ -15,6 +17,14 @@
 // presence times the floor to the rest, the floor the noise's and the
 // echo's mixed by their powers, the echo's moved from -40 to -15 dB by
 // the frame's probability.
+//
+// Altered from SpeexDSP's preprocess.c.
+// Theirs: the decision-directed weight, the speech probabilities per band and
+// per frame, the gain mixed with a floor by them, and the floor mixed from
+// the noise's and the echo's.
+// Ours: the log-spectral gain per bin, the noise tracking, the bands past
+// 8 kHz, the residual echo per band, the loops in float.
+// Their license is in LICENSES/BSD-3-Clause-speexdsp.txt.
 
 #include "echo_suppressor.h"
 

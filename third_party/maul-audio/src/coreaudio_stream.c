@@ -205,7 +205,7 @@ static UInt32 ReadUInt32(AudioObjectID object, AudioObjectPropertySelector selec
 
 // What the device adds on one side of a buffer's host time, in
 // nanoseconds at its nominal rate: its latency and safety offset in
-// scope, and its first stream's latency there, as cubeb counts it.
+// scope, and its first stream's latency.
 static int64_t DeviceLatency(AudioObjectID object, AudioObjectPropertyScope scope)
 {
     uint64_t frames = (uint64_t)ReadUInt32(object, kAudioDevicePropertyLatency, scope) +

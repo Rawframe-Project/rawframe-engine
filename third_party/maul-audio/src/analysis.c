@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2011 Jan Kokemüller (libebur128)
 //
 // The signal analyzer and the analyses it saves (maul-audio/analysis.h).
 // Feeding runs three measurements over each frame: the K-weighted energy
@@ -14,6 +15,11 @@
 // tables, and the public calls that compute run in the library's
 // floating-point environment. analysis_rhythm.c finds the rhythm and
 // analysis_file.c writes and reads the bytes.
+//
+// Altered from libebur128's ebur128.c.
+// Theirs: the K filter's design at any rate (KFilter), with its constants.
+// Ours: everything else.
+// Their license is in LICENSES/MIT-libebur128.txt.
 
 #include "maul-audio/analysis.h"
 

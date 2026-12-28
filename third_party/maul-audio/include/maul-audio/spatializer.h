@@ -229,7 +229,9 @@ extern "C"
         float occlusionRadius;
         uint32_t occlusionSamples;
         // Whether an occluded path's transmission is walked through the
-        // closest-hit query.
+        // closest-hit query: one walk by a single ray's occlusion, up to 8
+        // by a volumetric source's, each a ray per surface it crosses and
+        // one more, up to maxSurfaces rays.
         bool enableTransmission;
         // Whether an occluded source looks for a path around what hides
         // it, over the probe set in use (maudSpatializer_SetPathingProbeSet).
@@ -285,11 +287,14 @@ extern "C"
         // How much of the source the path's obstacles hide, 0 to 1.
         float occlusion;
         // What passes through them, per band: the product of the crossed
-        // surfaces' transmission. 1 for a clear path; 0 for an occluded
-        // one without a walk.
+        // surfaces' transmission; for a volumetric source, the mean of it
+        // over up to 8 of the points hidden from the listener, so that the
+        // hidden share passes by what hides it. 1 for a clear path; 0 for
+        // an occluded one without a walk.
         float transmission[MAUD_BANDS];
-        // The surfaces the walk crossed; the spatializer's maxSurfaces
-        // when the limit stopped it, more surfaces perhaps uncounted.
+        // The surfaces the walk crossed, the most of a volumetric source's
+        // walks; the spatializer's maxSurfaces when the limit stopped it,
+        // more surfaces perhaps uncounted.
         uint32_t surfaceCount;
         // Whether a path around the obstacles was found. Then distance is
         // the path's length; direction and directivity blend the path's
