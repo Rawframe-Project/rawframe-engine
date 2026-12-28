@@ -352,7 +352,8 @@ public:
             // Shown on the window, drawn at its size; a window that shows
             // nothing this frame is not drawn for, unless a headset is.
             const std::span<const window::SurfaceState> kWindows = devices_->windows();
-            const auto kPrepared = kWindows.empty() ? std::nullopt : devices_->prepare(kWindows[0].window);
+            const auto kPrepared =
+                kWindows.empty() || kRest == Rest::Hidden ? std::nullopt : devices_->prepare(kWindows[0].window);
             if (kPrepared.has_value() && kPrepared->second.drawable) {
                 target_.width = kPrepared->second.size.width;
                 target_.height = kPrepared->second.size.height;
@@ -870,7 +871,9 @@ private:
         Limited,
         Busy,
         /// The last frame was, so all begin anew with the next.
-        Refused
+        Refused,
+        /// Nothing shows it: the window is covered or minimized.
+        Hidden
     };
 
     /// Whether `frame`'s iteration makes none, judged once in it.
@@ -898,7 +901,21 @@ private:
                 rest_ = kHanded == Handed::Refused ? Rest::Refused : Rest::Busy;
             }
         }
+        if (rest_ == Rest::None && hidden()) {
+            rest_ = Rest::Hidden;
+        }
         return rest_;
+    }
+
+    /// Whether the window shows nothing, and no headset does. Not while the
+    /// game loads: what a view lacks is found as it is chosen, so a game left
+    /// to load behind another window is there once it is looked at.
+    bool hidden() const noexcept {
+        if (windows_ == nullptr || headset_ != nullptr || !loading_.over()) {
+            return false;
+        }
+        const std::span<const window::SurfaceState> kWindows = devices_->windows();
+        return kWindows.empty() || kWindows[0].generation == 0 || kWindows[0].occluded;
     }
 
     /// The frames submitted, found running or done: from their

@@ -57,6 +57,10 @@ constexpr diagnostics::EventIdentity kVolumeUncooked{"scene", "scene_light_volum
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
 constexpr std::size_t kHeadsetEyes = 2;
+/// The longest after a frame that the next goes on from it. It is a choice: a
+/// covered window or a sleeping computer rests for longer, and no game that
+/// anyone plays does.
+constexpr execution::MonotonicDuration kLongestKept = execution::MonotonicDuration::fromSeconds(1);
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_kest::kGameFiles.name,
                                        game_content::kGameContent.name,
@@ -338,6 +342,10 @@ public:
             extracted_ = false;
             if (resting_ && resting_(frame)) {
                 return;
+            }
+            // What it kept of the last frame shows another time by now.
+            if (presented_.has_value() && frame.now - *presented_ > kLongestKept) {
+                beginAnew();
             }
             if (splits_ > 0) {
                 presentSplits(frame.now);

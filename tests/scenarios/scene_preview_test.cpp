@@ -289,9 +289,17 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
     iterate(composition, iteration++, clock.now());
     RAWFRAME_EXPECT(frames->queued() == nullptr);
-    clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
-    iterate(composition, iteration++, clock.now());
-    RAWFRAME_EXPECT(frames->queued() != nullptr);
+    // It goes on from the frame drawn last, the first here, and begins anew
+    // after a long rest, as a covered window's is.
+    for (const auto& [kRest, kGoesOn] : {std::pair{17, false}, std::pair{17, true}, std::pair{60'000, false}}) {
+        clock.advance(execution::MonotonicDuration::fromMilliseconds(kRest));
+        iterate(composition, iteration++, clock.now());
+        RAWFRAME_EXPECT(frames->queued() != nullptr);
+        if (frames->queued() != nullptr) {
+            RAWFRAME_EXPECT(frames->queued()->temporal.history == kGoesOn);
+        }
+        frames->taken();
+    }
 
     // A mesh of the game's is let go of once a device has it, and read again
     // when one needs it. One that cannot be read is no mesh from then on:
