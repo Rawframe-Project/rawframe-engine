@@ -1093,6 +1093,42 @@ RAWFRAME_TEST(ABodyKeepsItsChannelWhileItIsLit) {
     RAWFRAME_EXPECT(kChannels() == kFirst);
 }
 
+RAWFRAME_TEST(ABodyThatCastsNoShadowAsksNothingOfTheSun) {
+    // One more than may cast.
+    Rig rig{effectOf({steam()})};
+    rig.viewer.sun = Vector{1, 0, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return Falls::Haze;
+    };
+    for (std::size_t body = 0; body <= kMostBodyShadows; ++body) {
+        static_cast<void>(rig.place(-10.0 - (10.0 * static_cast<double>(body))));
+    }
+    static_cast<void>(rig.run(8, 0.125F));
+    std::size_t sunned = 0;
+    std::size_t skied = 0;
+    for (const EmitterDraw& kDraw : rig.frame.emitters) {
+        const auto kAny = [&](std::initializer_list<std::size_t> covers) {
+            return std::ranges::any_of(std::span{rig.frame.records}.subspan(kDraw.first, kDraw.count),
+                                       [&](const ParticleRecord& record) {
+                                           return std::ranges::any_of(covers, [&](std::size_t at) {
+                                               return record.cover.at(at) > 0;
+                                           });
+                                       });
+        };
+        sunned += kAny({0, 2}) ? 1 : 0;
+        skied += kAny({1}) ? 1 : 0;
+    }
+    RAWFRAME_EXPECT(rig.frame.shadows.size() == kMostBodyShadows && rig.frame.bodiesUncovered == 0);
+    RAWFRAME_EXPECT(sunned == kMostBodyShadows && skied == kMostBodyShadows + 1);
+    // The eye goes to the other end and looks away from them all, and no time goes
+    // by: the one that casts now does so in that very frame.
+    rig.viewer.eye[2] = -110;
+    rig.viewer.sees = [](const Vector&, float) {
+        return false;
+    };
+    RAWFRAME_EXPECT(rig.update(0).shadows.size() == kMostBodyShadows);
+}
+
 RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
     vfx::Emitter thin = steam();
     thin.color = 0xFFFFFF30;

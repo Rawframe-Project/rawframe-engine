@@ -253,7 +253,9 @@ struct CoverSize {
 /// The sizes of an effect's covers: smaller for one of few particles, whose
 /// cells would cost far more than they do, and for one of so many that all of
 /// them drawn into large ones would take the whole of a view's. The sky's
-/// light is even enough for a coarse one.
+/// light is even enough for a coarse one. Of the sun's only the shadow on what is
+/// behind the body is read, its whole depth and the place it has on the mean,
+/// which the fewest slices tell as well as many.
 std::array<CoverSize, kCoverCount> coversOf(const vfx::Vfx& effect) noexcept {
     constexpr std::uint64_t kFew = 128;
     constexpr std::uint64_t kMany = 1536;
@@ -263,9 +265,9 @@ std::array<CoverSize, kCoverCount> coversOf(const vfx::Vfx& effect) noexcept {
     }
     const bool kSmall = capacity <= kFew || capacity > kMany;
     std::array<CoverSize, kCoverCount> made{};
-    made.at(kSunsCover) = kSmall ? CoverSize{.side = 32, .slices = 16} : CoverSize{.side = 64, .slices = 32};
+    made.at(kSunsCover) = {.side = kSmall ? 32 : 64, .slices = MVFX_MIN_COVER_SLICES};
     made.at(kSkysCover) = kSmall ? CoverSize{.side = 16, .slices = 8} : CoverSize{.side = 32, .slices = 16};
-    made.at(kSunsCoarseCover) = made.at(kSkysCover);
+    made.at(kSunsCoarseCover) = {.side = made.at(kSkysCover).side, .slices = MVFX_MIN_COVER_SLICES};
     return made;
 }
 

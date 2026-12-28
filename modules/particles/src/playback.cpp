@@ -521,7 +521,8 @@ bool Particles::Playback::shade(
     frame.bodiesUncovered = giveShades(asks, limits.maximumCoverCells, kMostBodyShadows, static_cast<float>(elapsed));
     for (std::size_t at = 0; at < asks.size(); ++at) {
         Stage& stage = *asking[at];
-        if (asks[at].shade.shading != stage.shade.shading) {
+        // What it has now is worked out as it steps, seen or not.
+        if (asks[at].shade.shading != stage.shade.shading || (asks[at].shade.casts && !stage.shade.casts)) {
             static_cast<void>(mvfxInstance_SetVisible(context_, stage.instance, true));
         }
         stage.shade = asks[at].shade;
@@ -559,7 +560,10 @@ void Particles::Playback::step(
             const Vector kSun = viewer.sun.value_or(Vector{});
             std::array<std::array<float, 4>, kCoverCount> ways{};
             if (kShading != Shading::None) {
-                ways.at(kShading == Shading::Fine ? kSunsCover : kSunsCoarseCover) = {kSun[0], kSun[1], kSun[2], 0};
+                // The sun's is for the shadow the body casts, and for nothing else.
+                if (kStage.shade.casts) {
+                    ways.at(kShading == Shading::Fine ? kSunsCover : kSunsCoarseCover) = {kSun[0], kSun[1], kSun[2], 0};
+                }
                 ways.at(kSkysCover) = {0, 1, 0, 0};
             }
             for (std::size_t way = 0; way < ways.size(); ++way) {
