@@ -155,6 +155,22 @@ float lobeAtMost(float nh, float nv, float alpha, float stretch)
     return distribution * 0.5 / (seen + sqrt(seen * seen * (1.0 - alpha * alpha) + alpha * alpha));
 }
 
+// How rough a transmitting surface is to what comes through it: its index of
+// refraction spreads the light by it.
+float roughThrough(Surface surface)
+{
+    return surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
+}
+
+// How much of a light behind a surface as rough as `rough` lights the surface up.
+// Through a smooth one the eye sees what is behind it, which the surface reads as it
+// is drawn: the light's own spot there would show it once more, and without what
+// stands before it. A frosted one glows of it.
+float frosted(float rough)
+{
+    return smoothstep(0.1, 0.3, rough);
+}
+
 // About how much of a lamp's light, per unit of illuminance, a surface gives the
 // eye in the color it gives most of, `half` the lamp's radius over its distance
 // and `shines` how much of its mirror image is its own: what `reflected`,
@@ -175,13 +191,13 @@ public float roughlyGiven(Surface surface, float3 normal, float3 toEye, float3 t
                (shines * spreadOver(surface.roughness, half) *
                 lobeAtMost(max(dot(normal, halfway), 0.0), nv, alpha, surface.anisotropy));
     }
-    if (cosine < 0.0 && surface.transmission > 0.0)
+    const float rough = roughThrough(surface);
+    if (cosine < 0.0 && surface.transmission > 0.0 && frosted(rough) > 0.0)
     {
         // The way mirrored through the wall. Whatever shows the lamp itself, its
         // light through the glass is the whole of it, and no wider for its size.
         const float3 halfway = normalize(toEye + toward - 2.0 * cosine * normal);
-        const float rough = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
-        sum += surface.transmission * surface.tint *
+        sum += frosted(rough) * surface.transmission * surface.tint *
                lobeAtMost(max(dot(normal, halfway), 0.0), nv, max(rough * rough, 1e-3), 0.0);
     }
     if (cosine < 0.0 && surface.scatters)
@@ -273,10 +289,12 @@ public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 to
 // light mirrored through the surface's plane, GGX's lobe about the normal
 // at the roughness its index of refraction spreads, by what the Fresnel
 // does not reflect, tinted, times the cosine the mirrored light arrives at.
+// Nothing of it through a smooth one (`frosted`).
 public float3 passed(Surface surface, float3 normal, float3 toEye, float3 toward)
 {
     const float behind = -dot(normal, toward);
-    if (surface.transmission <= 0.0 || behind <= 0.0)
+    const float rough = roughThrough(surface);
+    if (surface.transmission <= 0.0 || behind <= 0.0 || frosted(rough) <= 0.0)
     {
         return float3(0.0);
     }
@@ -284,8 +302,8 @@ public float3 passed(Surface surface, float3 normal, float3 toEye, float3 toward
     const float3 halfway = normalize(mirrored + toEye);
     const float3 fresnel =
         surface.headOn + (surface.grazing - surface.headOn) * fifth(max(dot(toEye, halfway), 0.0));
-    const float spread = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
-    return surface.transmission * (1.0 - fresnel) * surface.tint * lobe(normal, toEye, mirrored, halfway, spread);
+    return frosted(rough) * surface.transmission * (1.0 - fresnel) * surface.tint *
+           lobe(normal, toEye, mirrored, halfway, rough);
 }
 
 // Of the light arriving from `toward` behind a thin wall, per unit of
