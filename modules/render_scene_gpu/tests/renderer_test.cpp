@@ -516,6 +516,37 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
     }
     std::printf("where it was %d, where it is %d\n", at(*kMoved, 30, 32)[0], at(*kMoved, 42, 32)[0]);
     RAWFRAME_EXPECT(std::abs(at(*kMoved, 30, 32)[0] - kSky) < 6 && std::abs(at(*kMoved, 42, 32)[0] - kBox) < 6);
+    // It moves off a white wall with one dark texel on it: that texel is all that
+    // is dark there, as without the picture before.
+    SceneFrame before = frame;
+    SceneDraw wall = box(20, 1, {1, 1, 1, 1});
+    wall.model[0] = wall.model[5] = 30;
+    wall.model[10] = 0.1F;
+    SceneDraw speck = box(19, 0.25F, {0, 0, 0, 1});
+    speck.model[12] = speck.model[13] = -0.3F;
+    SceneDraw dark = still;
+    dark.color = {0, 0, 0, 1};
+    for (SceneDraw* const each : {&wall, &speck, &dark}) {
+        each->previous = each->model;
+    }
+    before.draws = {wall, speck, dark};
+    static_cast<void>(drawn(**framer, **made, before, kMeshes));
+    before.draws[2].model[12] = 2;
+    const auto kUncovered = drawn(**framer, **made, before, kMeshes);
+    before.temporal.history = false;
+    const auto kWall = drawn(**framer, **made, before, kMeshes);
+    RAWFRAME_EXPECT(kUncovered.has_value() && kWall.has_value());
+    int darker = 0;
+    int specks = 0;
+    for (std::uint32_t texel = 0; kUncovered.has_value() && kWall.has_value() && texel < 25; ++texel) {
+        const std::uint32_t kAcross = 29 + (texel % 5);
+        const std::uint32_t kDown = 30 + (texel / 5);
+        const int kThere = at(*kWall, kAcross, kDown)[1];
+        darker = std::max(darker, kThere - at(*kUncovered, kAcross, kDown)[1]);
+        specks += kThere < 100 ? 1 : 0;
+    }
+    std::printf("%d dark on the wall, which is darker by %d where it was hidden\n", specks, darker);
+    RAWFRAME_EXPECT(specks > 0 && specks < 5 && darker < 4);
     // The eye turns about on the spot: what it sees was behind it, so nothing
     // of the picture before is in this one.
     SceneFrame about = frame;

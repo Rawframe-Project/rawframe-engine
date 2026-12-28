@@ -10,7 +10,10 @@
 // frame is kept, the brighter weighted less, so a lone bright texel does not
 // flicker; and up to three tenths where the picture before is read between
 // its texels, which softens it a little each time. Without a picture before,
-// or where the texel was off it, the frame alone.
+// or where the texel was off it, the frame alone; and as far as something stood
+// before it that is gone, which the picture's depth tells, kept beside its
+// light: its color may lie within those about the texel now, a gap between
+// leaves, and would show there as a square.
 
 import light;
 import screen;
@@ -27,6 +30,10 @@ struct Temporal
 [[vk::binding(3, 0)]] SamplerState blended;
 [[vk::binding(4, 0)]] ConstantBuffer<Temporal> temporal;
 [[vk::binding(5, 0)]] DepthTexture2D depth;
+
+// How many times nearer than anything about a texel what stood there before has
+// to be to have hidden it: more than one that goes away does in a frame.
+static const float kHid = 1.5;
 
 float3 ycocgOf(float3 color)
 {
@@ -128,14 +135,28 @@ float4 fs(Screen screen) : SV_Target0
     // What stood at the eye itself has no place there, and no number either.
     if (temporal.state.x == 0.0 || !(all(was >= float2(0.0)) && all(was <= float2(1.0))))
     {
-        return float4(now, 1.0);
+        return float4(now, depths[4]);
+    }
+    // How much of what is read there is of something nearer that stood before it and
+    // is gone; the least a kept depth tells apart on top.
+    const float2 read = was * float2(size) - 0.5;
+    const int2 corner = int2(floor(read));
+    const float2 past = read - floor(read);
+    float hidden = 0.0;
+    for (int tap = 0; tap < 4; ++tap)
+    {
+        const int2 step = int2(tap % 2, tap / 2);
+        const float2 part = lerp(1.0 - past, past, float2(step));
+        const float stood = history.Load(int3(clamp(corner + step, int2(0), size - 1), 0)).a;
+        hidden += stood > front * kHid + 1e-6 ? part.x * part.y : 0.0;
     }
     const float3 kept = max(rgbOf(clamp(ycocgOf(cubic(was, float2(size))), lowest, highest)), float3(0.0));
     // How far between two texels it was, one for halfway.
     const float2 moved = went * float2(size);
     const float2 between = abs(moved - round(moved)) * 2.0;
-    const float weight = lerp(0.1, 0.3, max(between.x, between.y));
+    // The new picture counts for as much more as was hidden there.
+    const float weight = lerp(lerp(0.1, 0.3, max(between.x, between.y)), 1.0, saturate(hidden));
     const float nowWeight = weight / (1.0 + lumaOf(now));
     const float keptWeight = (1.0 - weight) / (1.0 + lumaOf(kept));
-    return float4((now * nowWeight + kept * keptWeight) / (nowWeight + keptWeight), 1.0);
+    return float4((now * nowWeight + kept * keptWeight) / (nowWeight + keptWeight), depths[4]);
 }
