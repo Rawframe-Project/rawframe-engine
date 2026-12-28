@@ -87,9 +87,9 @@
 namespace {
 
 /// How many sources are cooked at once where no one says. A program material
-/// is built twice at once, each of its two containers by a compiler of its own,
-/// some 120 MB each: eight such take up to 4 GB. A large texture takes some
-/// hundred megabytes.
+/// is built twice at once, by as many compilers as this shared among the
+/// programs being built, one each at the least: 28 at the most for eight
+/// materials, some 130 MB each. A large texture takes some hundred megabytes.
 constexpr std::size_t kMostJobsUnasked = 8;
 
 /// The file a failure is about: its last `path`, any before it being a
@@ -476,6 +476,7 @@ int main(int argc, char** argv) {
     const std::string kNoTools = tools.has_value() ? std::string{} : " (no shader tools: " + tools.error() + ")";
     if (tools.has_value()) {
         tools->once = once;
+        tools->atOnce = jobs;
     }
     const std::vector<rawframe::cook::Importer> kImporters =
         rawframe::cook::engineImporters(tools.has_value() ? std::optional{*std::move(tools)} : std::nullopt);
