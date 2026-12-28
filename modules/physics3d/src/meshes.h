@@ -37,6 +37,8 @@ struct PreparedMesh {
         void add(std::uint64_t material);
         /// Nought past the last, and below nought.
         [[nodiscard]] std::uint64_t at(std::int32_t element) const noexcept;
+        /// No more come.
+        void close();
 
     private:
         std::vector<std::uint64_t> named_;

@@ -45,6 +45,11 @@ void PreparedMesh::Materials::add(std::uint64_t material) {
     }
 }
 
+void PreparedMesh::Materials::close() {
+    named_.shrink_to_fit();
+    places_.shrink_to_fit();
+}
+
 std::uint64_t PreparedMesh::Materials::at(std::int32_t element) const noexcept {
     const auto kAt = static_cast<std::size_t>(element);
     if (element < 0 || kAt >= alike_ + places_.size()) {
@@ -67,7 +72,11 @@ PreparedMesh prepare(const mesh::Mesh& source) {
     std::vector<std::uint32_t> used;
     PreparedMesh::Piece piece;
     const auto kClose = [&] {
+        // Held as long as the game is: no room that nothing goes into.
         if (!piece.indices.empty()) {
+            piece.vertices.shrink_to_fit();
+            piece.indices.shrink_to_fit();
+            piece.materials.close();
             out.pieces.push_back(std::move(piece));
         }
         piece = {};
@@ -98,6 +107,11 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         if (piece.vertices.size() + 3 > kPieceMost || piece.indices.size() / 3 == kPieceMost) {
             kClose();
         }
+        // Most meshes are one piece, which is then made in its own room.
+        if (piece.indices.empty()) {
+            piece.vertices.reserve(std::min(source.positions.size(), kPieceMost));
+            piece.indices.reserve(std::min(source.indices.size() - first, kPieceMost * 3));
+        }
         piece.materials.add(materials[first / 3]);
         for (const std::uint32_t kGlobal : kCorners) {
             if (local[kGlobal] < 0) {
@@ -110,6 +124,7 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         }
     }
     kClose();
+    out.pieces.shrink_to_fit();
     out.reach = reachOf(source);
     return out;
 }
@@ -171,6 +186,7 @@ PreparedMesh prepare(const terrain::Ground& source) {
             if (holes == 0) {
                 field.cells.clear();
             }
+            field.materials.close();
             out.fields.push_back(std::move(field));
         }
     }
