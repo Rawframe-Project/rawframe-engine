@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2025 Erin Catto (Box3D)
 //
 // The contact kernel: lane blocks of contact constraints and the one
 // kernel that runs the warm start, solve and relax stages on them.
+//
+// Altered from Box3D's contact_solver.c.
+// Theirs: what a block of constraints and its points hold.
+// Ours: the lanes, and what lands.
+// Their license is in LICENSES/MIT-box3d.txt.
 
 #ifndef MAUL3D_SRC_CONTACT_KERNEL_H
 #define MAUL3D_SRC_CONTACT_KERNEL_H
@@ -32,6 +38,7 @@ typedef struct m3ContactBlock
     int32_t lanes;
     int32_t pointCount; // the most points of any lane
     bool rolls;         // any lane has rolling resistance
+    bool lands;         // any lane has a contact that lands
     int32_t bodyA[M3_LANES];
     int32_t bodyB[M3_LANES];
     int32_t constraint[M3_LANES];
@@ -48,6 +55,8 @@ typedef struct m3ContactBlock
     float frictionImpulse1[M3_LANES];
     float frictionImpulse2[M3_LANES];
     float twistMass[M3_LANES];
+    float pressMass[M3_LANES]; // zero but for a contact that lands
+    float share[M3_LANES];     // one part in the number of its points
     float twistImpulse[M3_LANES];
     float tangentVelocity1[M3_LANES];
     float tangentVelocity2[M3_LANES];

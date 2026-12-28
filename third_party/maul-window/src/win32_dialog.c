@@ -13,9 +13,11 @@
 
 #include "maul-unicode/encoding.h"
 
+#include <commctrl.h>
 #include <shobjidl.h>
 #include <stdckdint.h>
 #include <string.h>
+#include <wchar.h>
 
 // The interfaces and classes, defined here: no import library needed.
 static const CLSID s_openClass = {
@@ -221,6 +223,61 @@ static const mwinRequest* Waiting(const mwinWin32Platform* platform)
     return waiting ? request : nullptr;
 }
 
+typedef struct Question
+{
+    HWND dialog;
+    HWND hwnd;
+} Question;
+
+// Whether a window is a question over the dialog: a task dialog it owns,
+// known by its classes, whatever its language.
+static BOOL CALLBACK FindQuestion(HWND hwnd, LPARAM data)
+{
+    Question* question = (Question*)data;
+    WCHAR name[8];
+    bool found = GetWindow(hwnd, GW_OWNER) == question->dialog && IsWindowVisible(hwnd) &&
+                 IsWindowEnabled(hwnd) && GetClassNameW(hwnd, name, 8) > 0 &&
+                 wcscmp(name, L"#32770") == 0 &&
+                 FindWindowExW(hwnd, nullptr, L"DirectUIHWND", nullptr) != nullptr;
+    question->hwnd = found ? hwnd : nullptr;
+    return !found;
+}
+
+// The question a dialog waits for, as whether to replace a file, or that
+// one is not there. Null for any other window over the dialog, which is
+// left alone, as is one of another thread, which could hold this one.
+static HWND QuestionOver(HWND dialog)
+{
+    Question question = {dialog, nullptr};
+    if (!IsWindowEnabled(dialog))
+    {
+        EnumThreadWindows(GetCurrentThreadId(), FindQuestion, (LPARAM)&question);
+    }
+    return question.hwnd;
+}
+
+// Closes a dialog as the user would cancel it. A question over it holds it
+// open, whatever the dialog is sent, IFileDialog::Close too: that one is
+// told Cancel, or No where it has no Cancel, never Yes, and the dialog's
+// turn comes with a later tick. Cancel is first: beside it, No may mean to
+// go on without something.
+static void CloseDialog(HWND dialog)
+{
+    HWND question = QuestionOver(dialog);
+    // One the user drags or sizes would close only once they let go:
+    // letting go of the mouse for them ends Windows' loop.
+    SendMessageW(question != nullptr ? question : dialog, WM_CANCELMODE, 0, 0);
+    if (question != nullptr)
+    {
+        PostMessageW(question, TDM_CLICK_BUTTON, IDCANCEL, 0);
+        PostMessageW(question, TDM_CLICK_BUTTON, IDNO, 0);
+    }
+    else
+    {
+        PostMessageW(dialog, WM_CLOSE, 0, 0);
+    }
+}
+
 void mwinWin32DialogTick(mwinWin32Platform* platform)
 {
     mwinContext* context = platform->context;
@@ -234,7 +291,7 @@ void mwinWin32DialogTick(mwinWin32Platform* platform)
     {
         if (SUCCEEDED(IOleWindow_GetWindow(window, &hwnd)) && hwnd != nullptr)
         {
-            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            CloseDialog(hwnd);
         }
         IOleWindow_Release(window);
     }

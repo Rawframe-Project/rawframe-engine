@@ -462,25 +462,39 @@ MWIN_NODISCARD static bool HandleWindowMessage(mwinWin32Window* window, UINT mes
     }
 }
 
+// Has Windows end the loop it runs while the user moves or sizes a window:
+// DefWindowProc lets go of the mouse, without which the loop goes on no
+// further. The program would otherwise wait for the user to let go.
+static void EndSizeMove(HWND hwnd)
+{
+    SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+}
+
 // Windows runs a loop of its own while the user moves or sizes a
-// window; frames go on from a timer in it.
+// window; frames go on from a timer in it, and one that stops the program
+// ends it.
 MWIN_NODISCARD static bool HandleSizeMove(mwinWin32Window* window, UINT message, WPARAM wParam)
 {
     mwinWin32Platform* platform = window->platform;
     switch (message)
     {
     case WM_ENTERSIZEMOVE:
-        platform->inSizeMove = true;
+        platform->sizeMove = window->hwnd;
         SetTimer(window->hwnd, SIZE_MOVE_TIMER, USER_TIMER_MINIMUM, nullptr);
         return true;
     case WM_EXITSIZEMOVE:
-        platform->inSizeMove = false;
+        platform->sizeMove = nullptr;
         KillTimer(window->hwnd, SIZE_MOVE_TIMER);
         return true;
     case WM_TIMER:
-        if (wParam == SIZE_MOVE_TIMER && platform->inSizeMove)
+        if (wParam == SIZE_MOVE_TIMER && platform->sizeMove != nullptr)
         {
             mwinRunCriticalFrame(platform->context);
+            // The frame may have destroyed the window, and the loop with it.
+            if (platform->context->stopping && platform->sizeMove != nullptr)
+            {
+                EndSizeMove(platform->sizeMove);
+            }
         }
         if (wParam == MWIN_WIN32_DIALOG_TIMER)
         {
@@ -667,6 +681,13 @@ void mwinWin32DestroyWindow(mwinContext* context, uint32_t slot)
     // icons go after it, which shows them until then.
     mwinWin32Window icons = {.icons = {window->icons[0], window->icons[1]}};
     *window = (mwinWin32Window){.monitor = -1};
+    mwinWin32Platform* platform = PlatformOf(context);
+    if (hwnd != nullptr && hwnd == platform->sizeMove)
+    {
+        // The loop's end finds no window of the program's either.
+        platform->sizeMove = nullptr;
+        EndSizeMove(hwnd);
+    }
     if (hwnd != nullptr)
     {
         DestroyWindow(hwnd);

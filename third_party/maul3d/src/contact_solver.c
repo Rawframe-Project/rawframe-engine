@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2025 Erin Catto (Box3D)
 //
 // The contact rows and stages. A pass over one constraint loads both
 // bodies' velocities, works through its rows and stores the dynamic
@@ -8,6 +9,11 @@
 // against it would fight it. The relax pass runs the normal rows rigid,
 // then twist, rolling and friction, each budgeted by the normal
 // impulses of that same pass.
+//
+// Altered from Box3D's contact_solver.c.
+// Theirs: the rows, their order and their limits, in both passes, and the bounce.
+// Ours: the code around them, and what lands (PressTogether).
+// Their license is in LICENSES/MIT-box3d.txt.
 
 #include "contact_solver.h"
 
@@ -112,38 +118,100 @@ typedef struct Budget
     float twist;
 } Budget;
 
-// The normal rows. Rows keep their prepare-time anchors; the anchors
+// What a normal row of a pass aims at: the relative speed it takes away, the
+// share of its mass it does so with, and the part of its impulse it lets go.
+typedef struct Aim
+{
+    float target;
+    float scale;
+    float leak;
+} Aim;
+
+// The normal rows' aims. Rows keep their prepare-time anchors; the anchors
 // turned by each body's rotation since the step began only measure the
 // separation. A separated point lets the bodies close the gap in this
 // substep; an overlapping one is pushed out softly, never faster than
 // the push speed limit, while solving and held rigid while relaxing.
-static Budget NormalRows(const m3World* world, const m3ContactPlan* plan, Pair* p,
-                         m3ContactConstraint* c, bool soft)
+static void TakeAim(const m3World* world, const m3ContactPlan* plan, const m3ContactConstraint* c,
+                    bool soft, Aim* aims)
 {
-    Budget budget = {0.0f, 0.0f};
     m3Vec3 drift = m3Sub3(plan->deltaPos[c->bodyB], plan->deltaPos[c->bodyA]);
     for (int32_t k = 0; k < c->pointCount; ++k)
     {
-        m3ConstraintPoint* cp = &c->points[k];
+        const m3ConstraintPoint* cp = &c->points[k];
         m3Vec3 turnedA = m3RotateVec3(plan->deltaRot[c->bodyA], cp->rA);
         m3Vec3 turnedB = m3RotateVec3(plan->deltaRot[c->bodyB], cp->rB);
         float s = cp->baseSeparation + m3Dot3(m3Add3(drift, m3Sub3(turnedB, turnedA)), c->normal);
-        float target = 0.0f;
-        float scale = 1.0f;
-        float leak = 0.0f;
+        aims[k] = (Aim){0.0f, 1.0f, 0.0f};
         if (s > 0.0f)
         {
-            target = s * plan->invH;
+            aims[k].target = s * plan->invH;
         }
         else if (soft)
         {
-            target = m3MaxF(c->softness.biasRate * s, -world->contactPushMaxSpeed);
-            scale = c->softness.massScale;
-            leak = c->softness.impulseScale;
+            aims[k].target = m3MaxF(c->softness.biasRate * s, -world->contactPushMaxSpeed);
+            aims[k].scale = c->softness.massScale;
+            aims[k].leak = c->softness.impulseScale;
         }
+    }
+}
+
+// The points of a contact that lands are pushed alike first, by what stops the
+// middle between them. One after the other, the first would take most of the
+// blow and turn a body that fell flat. It is left out while a point neither
+// pushes nor closes, as when a body rocks on an edge.
+static void PressTogether(Pair* p, m3ContactConstraint* c, const Aim* aims)
+{
+    float target = 0.0f;
+    float scale = 0.0f;
+    float leak = 0.0f;
+    float least = HUGE_VALF;
+    for (int32_t k = 0; k < c->pointCount; ++k)
+    {
+        const m3ConstraintPoint* cp = &c->points[k];
+        float old = cp->normalImpulse;
+        if (!(old > 0.0f) &&
+            !(m3Dot3(RelativeVelocity(p, cp->rA, cp->rB), c->normal) + aims[k].target < 0.0f))
+        {
+            return;
+        }
+        target += aims[k].target;
+        scale += aims[k].scale;
+        leak += aims[k].leak * old;
+        least = m3MinF(least, old);
+    }
+    float closing =
+        m3Dot3(RelativeVelocity(p, c->originA, c->originB), c->normal) + target * c->share;
+    float all = -c->pressMass * (scale * c->share) * closing - leak;
+    float each = m3MaxF(all * c->share, -least);
+    float sum = 0.0f;
+    for (int32_t k = 0; k < c->pointCount; ++k)
+    {
+        c->points[k].normalImpulse += each;
+        sum += each;
+    }
+    Push(p, c, m3MulSV3(sum, c->normal), c->originA, c->originB);
+}
+
+static Budget NormalRows(const m3World* world, const m3ContactPlan* plan, Pair* p,
+                         m3ContactConstraint* c, bool soft)
+{
+    const int32_t points = c->pointCount;
+    Aim aims[M3_MANIFOLD_MAX_POINTS];
+    TakeAim(world, plan, c, soft, aims);
+    if (c->pressMass > 0.0f)
+    {
+        PressTogether(p, c, aims);
+    }
+    Budget budget = {0.0f, 0.0f};
+    for (int32_t k = 0; k < points; ++k)
+    {
+        m3ConstraintPoint* cp = &c->points[k];
         float vn = m3Dot3(RelativeVelocity(p, cp->rA, cp->rB), c->normal);
         float old = cp->normalImpulse;
-        float next = m3MaxF(old + (-cp->normalMass * scale * (vn + target) - leak * old), 0.0f);
+        float next = m3MaxF(
+            old + (-cp->normalMass * aims[k].scale * (vn + aims[k].target) - aims[k].leak * old),
+            0.0f);
         cp->normalImpulse = next;
         cp->totalNormalImpulse += next;
         budget.normal += next;
@@ -525,6 +593,98 @@ static void ColorRange(int32_t begin, int32_t end, void* context)
     {
         SolveConstraint(task->world, plan, &plan->constraints[list[k]], task->stage);
     }
+}
+
+// The lane block of a group and its size, or no block where the rows are scalar.
+static m3ContactBlock* GroupOf(const m3ContactPlan* plan, int32_t first, int32_t* size)
+{
+    const m3SolverColoring* coloring = &plan->coloring;
+    int32_t color = coloring->colors[coloring->lists[first]];
+    int32_t left = coloring->starts[color + 1] - first;
+    int32_t most = color < M3_GRAPH_COLORS ? M3_LANES : 1;
+    *size = left < most ? left : most;
+    if (plan->blocks == NULL || color == M3_GRAPH_COLORS)
+    {
+        return NULL;
+    }
+    return &plan->blocks[plan->blockStarts[color] + (first - coloring->starts[color]) / M3_LANES];
+}
+
+void m3RunContactGroup(m3World* world, const m3ContactPlan* plan, int32_t first,
+                       m3ContactStage stage)
+{
+    int32_t size;
+    m3ContactBlock* block = GroupOf(plan, first, &size);
+    if (block != NULL)
+    {
+        m3RunContactBlock(world, plan, block, stage);
+        return;
+    }
+    for (int32_t i = 0; i < size; ++i)
+    {
+        SolveConstraint(world, plan, &plan->constraints[plan->coloring.lists[first + i]], stage);
+    }
+}
+
+int32_t m3ReadContactGroup(const m3ContactPlan* plan, int32_t first, m3ContactPush* out)
+{
+    int32_t size;
+    const m3ContactBlock* block = GroupOf(plan, first, &size);
+    for (int32_t i = 0; i < size; ++i)
+    {
+        const m3ContactConstraint* c = &plan->constraints[plan->coloring.lists[first + i]];
+        m3ContactPush push = {
+            {0}, c->frictionImpulse1, c->frictionImpulse2, c->twistImpulse, c->rollingImpulse};
+        for (int32_t p = 0; p < M3_MANIFOLD_MAX_POINTS; ++p)
+        {
+            push.normal[p] =
+                block != NULL ? block->points[p].normalImpulse[i] : c->points[p].normalImpulse;
+        }
+        if (block != NULL)
+        {
+            push.friction1 = block->frictionImpulse1[i];
+            push.friction2 = block->frictionImpulse2[i];
+            push.twist = block->twistImpulse[i];
+            push.rolling = (m3Vec3){block->rollingImpulse[0][i], block->rollingImpulse[1][i],
+                                    block->rollingImpulse[2][i]};
+        }
+        out[i] = push;
+    }
+    return size;
+}
+
+int32_t m3SetContactGroup(const m3ContactPlan* plan, int32_t first, const m3ContactPush* pushes)
+{
+    int32_t size;
+    m3ContactBlock* block = GroupOf(plan, first, &size);
+    for (int32_t i = 0; i < size; ++i)
+    {
+        const m3ContactPush* push = &pushes[i];
+        if (block != NULL)
+        {
+            for (int32_t p = 0; p < M3_MANIFOLD_MAX_POINTS; ++p)
+            {
+                block->points[p].normalImpulse[i] = push->normal[p];
+            }
+            block->frictionImpulse1[i] = push->friction1;
+            block->frictionImpulse2[i] = push->friction2;
+            block->twistImpulse[i] = push->twist;
+            block->rollingImpulse[0][i] = push->rolling.x;
+            block->rollingImpulse[1][i] = push->rolling.y;
+            block->rollingImpulse[2][i] = push->rolling.z;
+            continue;
+        }
+        m3ContactConstraint* c = &plan->constraints[plan->coloring.lists[first + i]];
+        for (int32_t p = 0; p < M3_MANIFOLD_MAX_POINTS; ++p)
+        {
+            c->points[p].normalImpulse = push->normal[p];
+        }
+        c->frictionImpulse1 = push->friction1;
+        c->frictionImpulse2 = push->friction2;
+        c->twistImpulse = push->twist;
+        c->rollingImpulse = push->rolling;
+    }
+    return size;
 }
 
 void m3DescribeContactColor(m3ContactColorTask* task, m3Stage* out)

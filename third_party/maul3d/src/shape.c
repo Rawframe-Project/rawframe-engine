@@ -78,11 +78,6 @@ static m3Result LocalRadius(float r)
     return m3CheckPositive(r, M3_LOCAL_LIMIT);
 }
 
-M3_NODISCARD static bool ZeroV3(m3Vec3 v)
-{
-    return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f;
-}
-
 static m3Result BoxExtents(m3Vec3 v)
 {
     return m3BothChecks(m3BothChecks(LocalRadius(v.x), LocalRadius(v.y)), LocalRadius(v.z));
@@ -97,7 +92,7 @@ static m3Result BoxExtents(m3Vec3 v)
 // documented character stance.
 m3Result m3ShapeGeomCheck(uint8_t type, const m3ShapeGeom* geom)
 {
-    bool restZero = ZeroV3(geom->v2) && geom->s2 == 0.0f;
+    bool restZero = m3UnusedV3(geom->v2) && m3UnusedF(geom->s2);
     switch (type)
     {
     case m3_sphereShape:
@@ -112,15 +107,15 @@ m3Result m3ShapeGeomCheck(uint8_t type, const m3ShapeGeom* geom)
     }
     case m3_capsuleShape:
         return m3BothChecks(m3BothChecks(m3CheckLocalV3(geom->v), m3CheckLocalV3(geom->v2)),
-                            m3BothChecks(LocalRadius(geom->s), m3CheckValid(geom->s2 == 0.0f)));
+                            m3BothChecks(LocalRadius(geom->s), m3CheckValid(m3UnusedF(geom->s2))));
     case m3_hullShape:
-        return m3BothChecks(ZeroV3(geom->v) ? m3_success : BoxExtents(geom->v),
-                            m3CheckValid(geom->s == 0.0f && restZero));
+        return m3BothChecks(m3UnusedV3(geom->v) ? m3_success : BoxExtents(geom->v),
+                            m3CheckValid(m3UnusedF(geom->s) && restZero));
     case m3_meshShape:
     case m3_heightFieldShape:
-        return m3CheckValid(ZeroV3(geom->v) && geom->s == 0.0f && restZero);
+        return m3CheckValid(m3UnusedV3(geom->v) && m3UnusedF(geom->s) && restZero);
     case m3_voxelChunkShape:
-        return m3BothChecks(m3CheckValid(ZeroV3(geom->v) && restZero),
+        return m3BothChecks(m3CheckValid(m3UnusedV3(geom->v) && restZero),
                             m3CheckPositive(geom->s, M3_CELL_LIMIT));
     default:
         return m3_errorInvalid;
