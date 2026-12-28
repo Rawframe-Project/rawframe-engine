@@ -186,6 +186,20 @@ struct Framer::State {
                             PassTime{.pass = kDone.timesNamed[at],
                                      .nanoseconds = static_cast<std::uint64_t>(static_cast<double>(kTicks) * period)});
                     }
+                    // MEASURING, never committed: from the first pass's begin to the last one's end.
+                    std::uint64_t from = ~std::uint64_t{0};
+                    std::uint64_t to = 0;
+                    for (std::size_t at = 0; at < ticks.size(); at += 2) {
+                        if (ticks[at] != 0 && ticks[at + 1] >= ticks[at]) {
+                            from = std::min(from, ticks[at]);
+                            to = std::max(to, ticks[at + 1]);
+                        }
+                    }
+                    if (to > from) {
+                        passTimes.push_back(PassTime{
+                            .pass = "WHOLE",
+                            .nanoseconds = static_cast<std::uint64_t>(static_cast<double>(to - from) * period)});
+                    }
                 }
             }
         }
