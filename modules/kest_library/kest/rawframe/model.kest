@@ -687,9 +687,10 @@ struct ReflectionProbe {
 
 // The walls of a `ReflectionProbe`'s room, on the probe's entity: while `closed`,
 // no lamp shines through its box's sides. One within lights what is within, and
-// one that stands in no closed box what is in none. A wall belongs on both sides
-// of a side of the box, or a hand's breadth beside it. Of closed boxes in one
-// another, the one whose probe counts there holds the lamp, and what it lights.
+// one that stands in no closed box what is in none. The box ends within the wall,
+// or up to a hand's breadth before its inner face, and never past its outer one.
+// Of closed boxes in one another, the one whose probe counts there holds the lamp,
+// and what it lights.
 struct Walls {
     closed: bool
 }
