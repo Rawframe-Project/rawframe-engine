@@ -169,6 +169,10 @@ struct Physics3DStatistics {
 };
 
 inline constexpr std::string_view kStepSystem = "rawframe.physics3d.step";
+/// As a tick begins, the riders' poses are noted, and after its barrier who was
+/// let out or got another seat in it is put there (physics/attachments.h).
+inline constexpr std::string_view kAttachedBeginSystem = "rawframe.physics3d.attached_begin";
+inline constexpr std::string_view kAttachedSettleSystem = "rawframe.physics3d.attached_settle";
 /// While the World is edited, when nothing steps, the bodies follow their
 /// entities all the same, unmoved by the physics, so what a ray meets is
 /// what the author sees: a click in an editor's view picks it.
@@ -335,8 +339,8 @@ public:
                                                                            const execution::Helpers& helpers = {});
     ~Physics3D() override;
 
-    /// Contributes kStepSystem, and kMirrorSystem after it. The registry
-    /// must hold the engine's physics components at the engine's sizes.
+    /// Contributes kStepSystem, kMirrorSystem after it, and those of what
+    /// is attached. The registry must hold the engine's physics components at the engine's sizes.
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 

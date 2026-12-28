@@ -126,6 +126,10 @@ struct Physics2DStatistics {
 };
 
 inline constexpr std::string_view kStepSystem = "rawframe.physics2d.step";
+/// As a tick begins, the riders' poses are noted, and after its barrier who was
+/// let out or got another seat in it is put there (physics/attachments.h).
+inline constexpr std::string_view kAttachedBeginSystem = "rawframe.physics2d.attached_begin";
+inline constexpr std::string_view kAttachedSettleSystem = "rawframe.physics2d.attached_settle";
 
 /// Questions about where bodies are, answered from the last step: what
 /// gameplay sees between steps.
@@ -227,7 +231,7 @@ public:
                                                                            const execution::Helpers& helpers = {});
     ~Physics2D() override;
 
-    /// Contributes kStepSystem. The registry must hold the physics
+    /// Contributes kStepSystem and those of what is attached. The registry must hold the physics
     /// components (componentLayouts()) at the engine's sizes.
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;

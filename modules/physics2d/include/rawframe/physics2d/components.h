@@ -299,7 +299,8 @@ struct Joint2D {
 /// and a sine, all noughts as none. Attachments chain, parents before
 /// children; one whose parent has no pose, or that is its own ancestor, or
 /// that has a body is left where it is. One that names itself is attached to
-/// nothing.
+/// nothing. One let out in a tick, or given another parent or place, is there
+/// as that tick ends.
 struct Attach2D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("57e25807-df70-452f-8798-ab3a1137e1f0");

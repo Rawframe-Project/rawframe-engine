@@ -51,7 +51,7 @@ replicate rawframe.physics3d.pose rawframe.physics3d.attach rawframe.world.jumps
 interpolate rawframe.physics3d.pose rawframe.physics3d.attach rawframe.world.jumps
 ```
 
-The server then moves whoever rides, and each client shows them in their seat by the pose the train is shown at, in every frame: the player, the camera and the listener on it, and what is attached to the player in turn. To let them out, take the component off, or name the player itself as the `parent`.
+The server then moves whoever rides, and each client shows them in their seat by the pose the train is shown at, in every frame: the player, the camera and the listener on it, and what is attached to the player in turn. To let them out, take the component off, or name the player itself as the `parent`. Whoever is let out, or gets another seat, is there as the tick ends; a system after the physics step in that same tick still finds them in the old seat, and one of the `commit` phase finds them there.
 
 Getting into or out of something that moves, the player goes between the two moments within 150 ms; nothing is heard to change its pitch for it. Where it stands, there is no difference. One who gets in or out somewhere else, by a portal or a camera's cut, would be seen flying there: say `world.jumped(player)` in the same tick, and they are there at once.
 

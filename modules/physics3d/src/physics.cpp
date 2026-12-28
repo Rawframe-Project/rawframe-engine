@@ -1,6 +1,5 @@
 #include "rawframe/physics3d/physics.h"
 
-#include "attachments.h"
 #include "bodies.h"
 #include "casts.h"
 #include "characters.h"
@@ -11,6 +10,7 @@
 #include "kept.h"
 #include "meshes.h"
 #include "probes.h"
+#include "rawframe/physics/attachments.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
@@ -99,7 +99,7 @@ struct Physics3D::State {
     std::unique_ptr<physics::StepWorkers> workers;
     mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint3D>>> jointQuery;
-    std::optional<Attachments> attachments;
+    physics::Attachments<Attach3D, Pose3D, Body3D> attachments;
     std::optional<Drives> drives;
     std::map<world::EntityHandle, MappedJoint> joints;
     physics::JointRefusals jointRefusals;
@@ -821,7 +821,7 @@ struct Physics3D::State {
         }
 
         // 6. Attached entities follow their parents where they now are.
-        attachments->follow(world, statistics.attachmentsRefused);
+        attachments.follow(world, statistics.attachmentsRefused);
         lastTick = tick.value;
         stepped = true;
     }
@@ -1115,8 +1115,8 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.jointQuery, (world::Query<world::Write<Joint3D>>::resolve(registry)));
     state.reads = state.bodies->reads();
     state.reads.push_back(*state.meshShape);
-    RAWFRAME_TRY_ASSIGN(state.attachments, Attachments::resolve(registry));
-    const std::vector<schema::ComponentRuntimeId> kAttachReads = state.attachments->reads();
+    RAWFRAME_TRY(state.attachments.resolve(registry));
+    const std::vector<schema::ComponentRuntimeId> kAttachReads = state.attachments.reads();
     state.reads.insert(state.reads.end(), kAttachReads.begin(), kAttachReads.end());
     RAWFRAME_TRY_ASSIGN(state.drives, Drives::resolve(registry));
     const std::vector<schema::ComponentRuntimeId> kDriveReads = state.drives->reads();
@@ -1144,6 +1144,7 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
                                                .writes = state.writes,
                                                .editing = true,
                                                .system = state.mirrorSystem.get()});
+    state.attachments.declareSystems(kAttachedBeginSystem, kAttachedSettleSystem, systems);
     return {};
 }
 

@@ -351,7 +351,8 @@ struct Joint3D {
 /// taken as none. Attachments chain, parents before children; one whose
 /// parent has no pose, or that is its own ancestor, or that has a body
 /// (whose pose is the physics world's) is left where it is. One that names
-/// itself is attached to nothing.
+/// itself is attached to nothing. One let out in a tick, or given another
+/// parent or place, is there as that tick ends.
 struct Attach3D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("488b47cb-ae24-4d20-b8c7-bbc9a8176743");

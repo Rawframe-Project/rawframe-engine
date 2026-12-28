@@ -1,12 +1,12 @@
 #include "rawframe/physics2d/physics.h"
 
-#include "attachments.h"
 #include "bodies.h"
 #include "characters.h"
 #include "drives.h"
 #include "joints.h"
 #include "kept.h"
 #include "rawframe/base/assert.h"
+#include "rawframe/physics/attachments.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
@@ -82,7 +82,7 @@ struct Physics2D::State {
     std::unique_ptr<physics::StepWorkers> workers;
     mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint2D>>> jointQuery;
-    std::optional<Attachments> attachments;
+    physics::Attachments<Attach2D, Pose2D, Body2D> attachments;
     std::optional<Drives> drives;
     DynamicBodies dynamicBodies;
     std::map<world::EntityHandle, MappedJoint> joints;
@@ -872,7 +872,7 @@ struct Physics2D::State {
             }
         }
         // 6. Attached entities follow their parents where they now are.
-        attachments->follow(world, statistics.attachmentsRefused);
+        attachments.follow(world, statistics.attachmentsRefused);
         lastTick = tick.value;
         stepped = true;
         return {};
@@ -987,9 +987,9 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     }
     RAWFRAME_TRY_ASSIGN(state.tilesShape, registry.find(Tiles2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.jointQuery, (world::Query<world::Write<Joint2D>>::resolve(registry)));
-    RAWFRAME_TRY_ASSIGN(state.attachments, Attachments::resolve(registry));
+    RAWFRAME_TRY(state.attachments.resolve(registry));
     state.reads = state.bodies->reads();
-    const std::vector<schema::ComponentRuntimeId> kAttachReads = state.attachments->reads();
+    const std::vector<schema::ComponentRuntimeId> kAttachReads = state.attachments.reads();
     state.reads.insert(state.reads.end(), kAttachReads.begin(), kAttachReads.end());
     state.reads.push_back(*state.tilesShape);
     RAWFRAME_TRY_ASSIGN(state.drives, Drives::resolve(registry));
@@ -1011,6 +1011,7 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
                                                .reads = state.reads,
                                                .writes = state.writes,
                                                .system = state.system.get()});
+    state.attachments.declareSystems(kAttachedBeginSystem, kAttachedSettleSystem, systems);
     return {};
 }
 
