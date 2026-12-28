@@ -468,11 +468,12 @@ void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene:
     std::size_t given = 0;
     for (std::size_t at = 0; at < frame.probes.size() && given < light.rooms.size(); ++at) {
         const ProbeBlock& kProbe = blocks_[at];
-        if (kProbe.extent[3] < 0.5F) {
+        // The number of a closed one, which parts the lamps before its light is known.
+        if (kProbe.extent[3] < 0.5F && kProbe.light[3] < 0.5F) {
             continue;
         }
         particles_gpu::RoomBlock& room = light.rooms[given++];
-        room.place = {kProbe.place[0], kProbe.place[1], kProbe.place[2], 0};
+        room.place = {kProbe.place[0], kProbe.place[1], kProbe.place[2], kProbe.light[3]};
         room.extent = kProbe.extent;
         room.turn = kProbe.turn;
         room.around = aroundOf(kProbe.irradiance, {kProbe.light[0], kProbe.light[0], kProbe.light[0]});

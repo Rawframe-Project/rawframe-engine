@@ -109,6 +109,18 @@ RAWFRAME_TEST(LampsLightALitParticle) {
     // None out of its reach, behind its back, or behind a box.
     RAWFRAME_EXPECT(kColor({.range = 9})[0] == 0 && kColor({.turned = true})[0] == 0 &&
                     kColor({.walled = true})[0] == 0);
+    // Nor through the sides of a closed room, into it or out of it; in one with the
+    // lamp it is lit as in the open.
+    const auto kRoomed = [&](float middle, float half, bool holdsLamp) {
+        SceneFrame frame = lampsOn({});
+        frame.probes = {render_scene::SceneProbe{.position = {middle, 0, -5}, .half = {half, half, half}, .room = 1}};
+        frame.lights3d[0].room = holdsLamp ? 1 : 0;
+        const auto kPixels =
+            litWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    RAWFRAME_EXPECT(kRoomed(Given{}.away, 1, true) == 0 && kRoomed(0, 1, false) == 0 &&
+                    std::abs(kRoomed(0, 20, true) - kNear[0]) <= 1);
     // Half out of the picture, whose edge is five meters to the right: lit by a
     // lamp out there, and not by one that reaches its middle and nothing that
     // is seen. The clusters no longer name that one, so it would go out at once.

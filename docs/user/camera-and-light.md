@@ -120,13 +120,13 @@ Rooms have light of their own from a `ReflectionProbe`, a box with a picture of 
 
 A lamp without `shadows` shines through walls: one in the next room or in the tunnel outside lights what stands in here, and costs as much as if it were seen. Shadows stop it, and a room can stop it for less. A `Walls` with `closed` on the entity of its `ReflectionProbe` lets no lamp through the sides of the box. One in the box lights what is in it, wherever the box rides, and one that stands in no closed box lights what is in none. Use it for a room with walls all round: a coach, a cellar, a house. Leave it off for a yard, or for one of a row of rooms that make up a hall or a tunnel.
 
-- Let the box end at the walls, or up to ten centimeters inside or outside them. What stands half in the box is parted there.
+- Let the box end within the walls, or up to ten centimeters before their inner face, and never past the outer one: a wall that lies in the box is lit as the room is, on both faces. Where a wall curves in, take the box to its innermost place. What stands half in the box is parted there.
 - A wall takes the light of the room's own picture and `LightVolume` on the side that faces into the box alone. An open box fades out a tenth of its size past its sides, whichever way a surface faces, so a thin wall there has some of the room's light on its outside too.
 - A lamp in a door or a window lights both sides with a `Crossing` that `crosses` on its entity. So does one outside whose light should fall in through the glass; give that one `shadows`, or it comes through the wall too.
 - Where closed boxes lie in one another, as a cupboard in a cellar, a lamp and what it lights belong to the one whose `ReflectionProbe` counts there: the higher `priority`, then the smaller box. A lamp in the cupboard does not light the cellar, nor the other way round, until it crosses.
 - A lamp in a closed box that the view sees nothing of costs nothing.
 - `rawframe-bake` says of a room it bakes which lamps would light something past its box, through a window or where the box and the wall do not meet (`lamp_strays`). Let that lamp cross, or mend the box.
-- Smoke, sparks and the air take the lamps as if every box were open.
+- Smoke is lit by the lamps of the room it is in, and goes from one side of a wall to the other over forty centimeters.
 
 ## What casts a shadow
 

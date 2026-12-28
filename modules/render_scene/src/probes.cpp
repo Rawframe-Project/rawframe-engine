@@ -88,7 +88,7 @@ void partRooms(const SceneFrame& frame,
         None
     };
     std::vector<bool> within(kLayer * kClusters.slices, false);
-    std::vector<Has> has(within.size() * seen.size(), Has::Part);
+    std::vector<Has> has(within.size() * seen.size(), Has::None);
     // A place stands a little along its normal, and the wall's share fades there.
     constexpr float kWall = 0.2F;
     const float kTanY = std::tan(view.half);
@@ -107,40 +107,57 @@ void partRooms(const SceneFrame& frame,
         }
         return span;
     };
+    // Where each slice begins: the first at the eye, since what is nearer is in it.
+    std::vector<float> begins(kClusters.slices, 0.0F);
+    for (std::uint32_t slice = 1; slice < kClusters.slices; ++slice) {
+        begins[slice] = kClusters.near * std::pow(kClusters.far / kClusters.near,
+                                                  static_cast<float>(slice) / static_cast<float>(kClusters.slices));
+    }
     std::vector<Along> columns(kClusters.tilesX);
-    float to = 0;
-    // The last slice has no end, so a room may have a part of any of it.
-    for (std::uint32_t slice = 0; slice + 1 < kClusters.slices; ++slice) {
-        // What is nearer than the first slice is in it.
-        const float kFrom = to;
-        to = kClusters.near * std::pow(kClusters.far / kClusters.near,
-                                       static_cast<float>(slice + 1) / static_cast<float>(kClusters.slices));
-        for (std::size_t room = 0; room < seen.size(); ++room) {
-            const SceneProbe& kProbe = *seen[room];
-            const std::array<Vector, 3> kOwn = axesOf(kProbe);
-            // The view's right, up and ahead in the room's axes, and the room's middle.
-            std::array<Vector, 3> turned{};
-            Vector middle{};
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                for (std::size_t part = 0; part < 3; ++part) {
-                    middle[axis] += kOwn[axis][part] * kProbe.position[part];
-                    for (std::size_t way = 0; way < 3; ++way) {
-                        turned[way][axis] += axes[way][part] * kOwn[axis][part];
-                    }
+    for (std::size_t room = 0; room < seen.size(); ++room) {
+        const SceneProbe& kProbe = *seen[room];
+        const std::array<Vector, 3> kOwn = axesOf(kProbe);
+        // The view's right, up and ahead in the room's axes, and the room's middle; and
+        // how far ahead that is, and how far the room reaches from there.
+        std::array<Vector, 3> turned{};
+        Vector middle{};
+        float ahead = 0;
+        float reaches = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            for (std::size_t part = 0; part < 3; ++part) {
+                middle[axis] += kOwn[axis][part] * kProbe.position[part];
+                for (std::size_t way = 0; way < 3; ++way) {
+                    turned[way][axis] += axes[way][part] * kOwn[axis][part];
                 }
+            }
+            ahead += axes[2][axis] * kProbe.position[axis];
+            reaches += std::abs(turned[2][axis]) * (kProbe.half[axis] + kWall);
+        }
+        for (std::uint32_t slice = 0; slice < kClusters.slices && begins[slice] <= ahead + reaches; ++slice) {
+            const float kFrom = begins[slice];
+            // The last slice has no end, so the room may have a part of any of it.
+            if (slice + 1 == kClusters.slices) {
+                for (std::size_t at = slice * kLayer; at < within.size(); ++at) {
+                    has[(at * seen.size()) + room] = Has::Part;
+                }
+                break;
+            }
+            const float kTo = begins[slice + 1];
+            if (kTo < ahead - reaches) {
+                continue;
             }
             for (std::uint32_t x = 0; x < kClusters.tilesX; ++x) {
                 const float kLeft = ((2 * static_cast<float>(x) / static_cast<float>(kClusters.tilesX)) - 1) * kTanX;
                 const float kRight = kLeft + (2 * kTanX / static_cast<float>(kClusters.tilesX));
                 columns[x] =
-                    kSpan(turned[0], std::min(kLeft * kFrom, kLeft * to), std::max(kRight * kFrom, kRight * to));
+                    kSpan(turned[0], std::min(kLeft * kFrom, kLeft * kTo), std::max(kRight * kFrom, kRight * kTo));
             }
-            const Along kAhead = kSpan(turned[2], kFrom, to);
+            const Along kAhead = kSpan(turned[2], kFrom, kTo);
             for (std::uint32_t y = 0; y < kClusters.tilesY; ++y) {
                 const float kTop = (1 - (2 * static_cast<float>(y) / static_cast<float>(kClusters.tilesY))) * kTanY;
                 const float kBottom = kTop - (2 * kTanY / static_cast<float>(kClusters.tilesY));
                 Along row =
-                    kSpan(turned[1], std::min(kBottom * kFrom, kBottom * to), std::max(kTop * kFrom, kTop * to));
+                    kSpan(turned[1], std::min(kBottom * kFrom, kBottom * kTo), std::max(kTop * kFrom, kTop * kTo));
                 for (std::size_t axis = 0; axis < 3; ++axis) {
                     row.middle[axis] += kAhead.middle[axis] - middle[axis];
                     row.reach[axis] += kAhead.reach[axis];
@@ -154,9 +171,9 @@ void partRooms(const SceneFrame& frame,
                         holds = holds && kOff + kReach <= kProbe.half[axis] - kWall;
                         misses = misses || kOff - kReach >= kProbe.half[axis] + kWall;
                     }
-                    if (holds || misses) {
+                    if (!misses) {
                         const std::size_t kAt = (slice * kLayer) + (std::size_t{y} * kClusters.tilesX) + x;
-                        has[(kAt * seen.size()) + room] = holds ? Has::All : Has::None;
+                        has[(kAt * seen.size()) + room] = holds ? Has::All : Has::Part;
                         within[kAt] = within[kAt] || holds;
                     }
                 }

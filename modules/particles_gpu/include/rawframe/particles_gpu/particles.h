@@ -28,8 +28,9 @@
 
 namespace rawframe::particles_gpu {
 
-/// A room of its own light, as the shaders read it (std140): its box's middle
-/// relative to the eye, its half sides, and its turn; and the light in it, as
+/// A room of its own light or closed to lamps, as the shaders read it (std140): its
+/// box's middle relative to the eye, with its number where it is closed; its half
+/// sides, with one where its light is known; its turn; and the light in it, as
 /// `LightBlock::around` has the open's.
 struct RoomBlock {
     std::array<float, 4> place{};

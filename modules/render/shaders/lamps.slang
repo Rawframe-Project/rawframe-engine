@@ -162,6 +162,15 @@ public void settle(inout Standing standing)
     }
 }
 
+// Adds the closed `room` for a wisp of smoke at `at`, which faces no way and drifts
+// through walls: it goes from one side to the other over forty centimeters, as far
+// about a wall as the clusters name what lies on both of its sides.
+public void driftsIn(inout Standing standing, uint room, float3 extent, float3 at)
+{
+    const float3 within = extent - abs(at);
+    take(standing, room, saturate(min(min(within.x, within.y), within.z) / 0.4 + 0.5));
+}
+
 // How much of what stands so is in the closed `room`.
 public float shareOf(Standing standing, uint room)
 {
