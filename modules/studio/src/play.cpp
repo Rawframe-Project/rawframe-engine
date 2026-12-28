@@ -358,6 +358,8 @@ result::Status Play::launch() {
                                          {"kest.plan_only", "true"},
                                          {"bots.player", "true"},
                                          {"render.device", "any"},
+                                         // Studio cooks into its content while they play.
+                                         {"content.recooked", "true"},
                                          {"window.width", "640"},
                                          {"window.height", "360"},
                                          {"world.overload_ms", "0"}},

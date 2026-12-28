@@ -45,11 +45,17 @@ struct StreamAt {
     std::uint64_t offset = 0;
 };
 
-/// A mesh held on the device: the mesh it was made from, and how many of
+/// A mesh held on the device: which it is, and how many of
 /// its streams' bytes are there yet, one stream after another, and will be once
 /// the open frame is submitted; drawn once all are.
 struct HeldMesh {
+    std::uint64_t id = 0;
+    /// Until all of it is there.
     std::shared_ptr<const mesh::Mesh> source;
+    std::uint32_t vertices = 0;
+    /// Without the coarser pieces'.
+    std::uint32_t indexCount = 0;
+    std::uint32_t joints = 0;
     /// Its places in the blocks of each kind, none for what the mesh has not.
     std::array<MeshPlace, kKept> places{};
     /// Where each stream begins in its block, and its bytes.
@@ -152,7 +158,11 @@ public:
     }
     /// Makes room for all of `meshes` together, before the first of them is
     /// drawn (`MeshBlocks::expect`).
-    void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes);
+    void expect(std::span<const mesh::Extent> meshes);
+    /// `SceneRenderer::takeSent`.
+    [[nodiscard]] std::vector<std::uint64_t> takeSent() noexcept {
+        return std::exchange(sent_, {});
+    }
     [[nodiscard]] const MeshBlocks& blocks() const noexcept {
         return blocks_;
     }
@@ -188,6 +198,8 @@ private:
     std::set<std::uint64_t> past_;
     std::map<std::uint64_t, HeldMesh> held_;
     std::uint64_t bytes_ = 0;
+    /// Whole there since last asked.
+    std::vector<std::uint64_t> sent_;
     /// Since which frame one after another lacked room on the device, and
     /// the last that did.
     std::uint64_t lackingSince_ = 0;
@@ -324,6 +336,8 @@ private:
     bool writesBare_ = false;
     render::UploadShare* share_ = nullptr;
     std::set<std::uint64_t> past_;
+    /// Those `prepare` waits for in this frame, each with a place kept for it.
+    std::size_t awaited_ = 0;
 };
 
 } // namespace rawframe::render_scene_gpu

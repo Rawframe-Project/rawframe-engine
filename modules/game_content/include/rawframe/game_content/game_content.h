@@ -35,6 +35,10 @@ public:
     /// Whether the process has cooked content at all (`content.root` or
     /// `content.composition`); a family that can do without it asks first.
     [[nodiscard]] virtual bool held() const noexcept = 0;
+    /// Whether its files may change while this runs, being a cook's output that is
+    /// cooked into again (`content.reload_every`, `content.recooked`): who needs a
+    /// resource again as it was keeps it then, and may read it again otherwise.
+    [[nodiscard]] virtual bool followed() const noexcept = 0;
     /// Admits a family's representations: the catalog now holds the
     /// manifest's resources of those, and is published as the next
     /// generation. A family admits before it asks for anything. Refused

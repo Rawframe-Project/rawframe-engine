@@ -170,6 +170,19 @@ struct Mesh {
     friend bool operator==(const Mesh&, const Mesh&) noexcept = default;
 };
 
+/// How much a mesh has of each of its streams, for who has let the mesh go.
+struct Extent {
+    std::uint64_t vertices = 0;
+    /// Its own and the coarser ones together.
+    std::uint64_t indices = 0;
+    std::uint64_t influences = 0;
+    /// Its sets of values, and its colors as one more.
+    std::uint32_t painted = 0;
+
+    friend bool operator==(const Extent&, const Extent&) = default;
+};
+[[nodiscard]] Extent extentOf(const Mesh& mesh) noexcept;
+
 /// A vertex's normal, of unit length.
 [[nodiscard]] Vector3 normalOf(const Shading& shading) noexcept;
 /// A vertex's tangent, of unit length, along a texture's rising u, and in the

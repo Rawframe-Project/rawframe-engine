@@ -106,7 +106,8 @@ public:
         std::error_code error;
         if (!settings.content.empty() &&
             std::filesystem::is_regular_file(settings.content / "content.manifest", error)) {
-            text += "content.root = " + settings.content.generic_string() + "\n";
+            // Studio cooks into it as the author works.
+            text += "content.root = " + settings.content.generic_string() + "\ncontent.recooked = true\n";
         }
         text += settings.settings;
         auto configuration = composition::Configuration::parse(text);

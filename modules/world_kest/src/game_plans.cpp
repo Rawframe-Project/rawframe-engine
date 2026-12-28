@@ -39,11 +39,18 @@ physics2d::Physics2DSettings physics2dSettingsOf(const GameDescription& game,
 }
 
 physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game, const GameFiles& files) {
+    // What is solid is all a World needs, and a plan outlives the start.
+    std::vector<physics3d::BodyMesh> meshes = files.meshes();
+    for (physics3d::BodyMesh& mesh : meshes) {
+        if (mesh.solid != nullptr) {
+            mesh = {.id = mesh.id, .mesh = nullptr, .ground = nullptr, .solid = std::move(mesh.solid)};
+        }
+    }
     return physics3d::Physics3DSettings{.gravityX = game.physics->gravityX,
                                         .gravityY = game.physics->gravityY,
                                         .gravityZ = game.physics->gravityZ,
                                         .substeps = game.physics->substeps,
-                                        .meshes = files.meshes(),
+                                        .meshes = std::move(meshes),
                                         .stands = files.bodyStands(),
                                         .collision = collisionDocumentOf(game)};
 }

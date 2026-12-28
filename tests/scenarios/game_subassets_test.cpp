@@ -17,6 +17,7 @@
 #include "rawframe/execution/cancellation.h"
 #include "rawframe/execution/executor.h"
 #include "rawframe/game_content/cooked_content.h"
+#include "rawframe/mesh/mesh.h"
 #include "rawframe/scene/scene.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
@@ -29,6 +30,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,12 +101,12 @@ RAWFRAME_TEST(AGameKnowsItsMeshesSubassetsCookedOrNot) {
         auto content = game_content::CookedContent::open(io, execution::OwnerId{1}, scope, clock, kOutput);
         RAWFRAME_EXPECT(content.has_value());
         if (content.has_value()) {
-            const auto kFromCooked = world_kest::GameFiles::fromContent(
+            auto fromCooked = world_kest::GameFiles::fromContent(
                 **content, content::ResourceId{base::parseBits128Hex("9c729ea87f092246fec883d1a3f8d6cf").value});
             const auto kFromSources = world_kest::GameFiles::fromDirectory(kPlaza / "plaza.game", content->get());
-            RAWFRAME_EXPECT(kFromCooked.has_value() && kFromSources.has_value());
-            if (kFromCooked.has_value() && kFromSources.has_value()) {
-                const std::vector<std::string> kKnown = resourcesOf(*kFromCooked);
+            RAWFRAME_EXPECT(fromCooked.has_value() && kFromSources.has_value());
+            if (fromCooked.has_value() && kFromSources.has_value()) {
+                const std::vector<std::string> kKnown = resourcesOf(*fromCooked);
                 RAWFRAME_EXPECT(kKnown == resourcesOf(*kFromSources));
                 // The crate's planks and iron, the mound's grass, and the
                 // planks' texture, beside the materials and textures the
@@ -133,11 +135,31 @@ RAWFRAME_TEST(AGameKnowsItsMeshesSubassetsCookedOrNot) {
                 {},
                 nullptr,
                 world_kest::MeshReading::Solid);
-            RAWFRAME_EXPECT(kForServer.has_value() && kFromCooked.has_value() &&
-                            kForServer->digest() == kFromCooked->digest() && !kForServer->meshes().empty() &&
+            RAWFRAME_EXPECT(kForServer.has_value() && fromCooked.has_value() &&
+                            kForServer->digest() == fromCooked->digest() && !kForServer->meshes().empty() &&
                             std::ranges::all_of(kForServer->meshes(), [](const physics3d::BodyMesh& mesh) {
                                 return mesh.id != 0 && mesh.solid != nullptr && mesh.mesh == nullptr;
                             }));
+            // A client lets go of its meshes once they are drawn, and reads those
+            // again that it needs: what they are is still what was read.
+            if (fromCooked.has_value()) {
+                std::vector<std::optional<mesh::Extent>> before;
+                const auto kExtents = [&] {
+                    std::vector<std::optional<mesh::Extent>> made;
+                    for (const physics3d::BodyMesh& kEach : fromCooked->meshes()) {
+                        made.push_back(kEach.mesh != nullptr ? std::optional{mesh::extentOf(*kEach.mesh)}
+                                                             : std::nullopt);
+                    }
+                    return made;
+                };
+                before = kExtents();
+                fromCooked->letMeshesGo();
+                RAWFRAME_EXPECT(std::ranges::all_of(fromCooked->meshes(), [](const physics3d::BodyMesh& mesh) {
+                    return mesh.mesh == nullptr && (mesh.solid != nullptr || mesh.ground != nullptr);
+                }));
+                RAWFRAME_EXPECT(fromCooked->readMeshesAgain((*content)->store(), {}).has_value() &&
+                                kExtents() == before);
+            }
             // Its picture is there for whoever waits for one, once. One that
             // cannot be read, here for its image is asked for as a scene, is said and
             // keeps no game from starting.

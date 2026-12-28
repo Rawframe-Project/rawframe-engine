@@ -25,6 +25,7 @@
 #include "rawframe/render_scene/components.h"
 #include "rawframe/render_scene/draw.h"
 #include "rawframe/render_scene/lens.h"
+#include "rawframe/render_scene/scene_mesh.h"
 #include "rawframe/render_scene/wind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
@@ -189,25 +190,6 @@ struct ScenePostProcess {
     float weight = 1;
 
     friend bool operator==(const ScenePostProcess&, const ScenePostProcess&) = default;
-};
-
-/// A ground as the scenes that show it draw it: its chunks and its pictures.
-struct GroundCut;
-
-/// `ground` cut for drawing, once for every scene that shows it: a large one
-/// takes some tenths of a second and tens of megabytes, so `helpers` share it.
-[[nodiscard]] result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground,
-                                                                     const execution::Helpers& helpers = {});
-
-/// A mesh models may name; the ground in its place where it is a terrain,
-/// which is then drawn in chunks, each culled alone and in the
-/// coarsest of its levels that is within a pixel of the ground. `cut` is
-/// that ground's; without one the scene cuts its own.
-struct SceneMesh {
-    std::uint64_t id = 0;
-    std::shared_ptr<const mesh::Mesh> mesh;
-    std::shared_ptr<const terrain::Ground> ground;
-    std::shared_ptr<const GroundCut> cut;
 };
 
 /// A model as the extract stage copies it out of the World: owned values,
@@ -1414,10 +1396,20 @@ public:
     [[nodiscard]] std::span<const particles::BeamInstance> extractedBeams() const noexcept;
 
     /// The mesh a Model names by `id`: the game's or the engine's; none for
-    /// another.
+    /// another, and for one let go of.
     [[nodiscard]] std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const;
-    /// All of them.
-    [[nodiscard]] std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const;
+    /// Whether it was let go of and may be read again: not one that could not be.
+    [[nodiscard]] bool lacks(std::uint64_t id) const;
+    /// How much there is of it, let go of or not; none for another.
+    [[nodiscard]] std::optional<mesh::Extent> extent(std::uint64_t id) const;
+    /// Of all of them.
+    [[nodiscard]] std::vector<mesh::Extent> extents() const;
+    /// Lets mesh `id` go from every scene that shares it, where it can be read
+    /// again.
+    void letGo(std::uint64_t id) noexcept;
+    /// Gives it back to them; none where it could not be read, which is then no
+    /// mesh of theirs any more.
+    void giveBack(std::uint64_t id, std::shared_ptr<const mesh::Mesh> mesh) noexcept;
     /// A texture a SceneGround names by `id`; none for another.
     [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const;
 

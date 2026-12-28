@@ -1,3 +1,4 @@
+#include "asked_meshes.h"
 #include "camera.h"
 #include "cameras.h"
 #include "frame_figures.h"
@@ -42,6 +43,7 @@ constexpr diagnostics::EventIdentity kSceneSummary{"scene", "scene_summary"};
 constexpr diagnostics::EventIdentity kParticlesSummary{"scene", "scene_particles_summary"};
 constexpr std::string_view kProvided[] = {kSceneFrames.name};
 constexpr diagnostics::EventIdentity kMaterialUnread{"scene", "material_unread"};
+constexpr diagnostics::EventIdentity kMeshUnread{"scene", "mesh_unread"};
 constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_reloaded"};
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
@@ -77,7 +79,7 @@ public:
     result::Status load(composition::ParticipantContext& context) {
         // Its keys are read first, so a scene left idle does not leave them
         // unread.
-        const world_kest::GameFiles* files = nullptr;
+        world_kest::GameFiles* files = nullptr;
         if (context.has(world_kest::kGameFiles.name)) {
             RAWFRAME_TRY_ASSIGN(files, context.capability(world_kest::kGameFiles));
         }
@@ -117,10 +119,17 @@ public:
                                                       .withContext("program", files->description().program)
                                                       .withContext("report", report)};
         }
-        auto game =
-            loadGameScene(*files,
-                          **program,
-                          {.executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()});
+        const execution::Helpers kHelpers{
+            .executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()};
+        // A World before this one may have let them go.
+        game_content::GameContent* held = nullptr;
+        if (context.has(game_content::kGameContent.name)) {
+            RAWFRAME_TRY_ASSIGN(held, context.capability(game_content::kGameContent));
+        }
+        if (held != nullptr && held->held()) {
+            RAWFRAME_TRY(files->readMeshesAgain(held->store(), kHelpers));
+        }
+        auto game = loadGameScene(*files, **program, kHelpers);
         if (!game.has_value()) {
             // A game without models draws nothing in 3D, and needs nothing
             // drawn.
@@ -210,6 +219,16 @@ public:
         }
         RAWFRAME_TRY(
             pictures_.read(context, *files, game->meshes, kConfigured.textureBudgetBytes, materials, postProcesses));
+        // The scenes hold them from here on, until a device does.
+        files->letMeshesGo();
+        if (held != nullptr && held->held() && context.cpuExecutor() != nullptr) {
+            askedMeshes_ = AskedMeshes{game_textures::TextureReading{.store = &held->store(),
+                                                                     .cpu = context.cpuExecutor(),
+                                                                     .owner = context.owner(),
+                                                                     .scope = &context.scope(),
+                                                                     .clock = &context.clock()},
+                                       *files};
+        }
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
                                   .castings = std::move(game->castings),
@@ -304,6 +323,7 @@ public:
             eyeFrames_.clear();
             ++tick_;
             pictures_.update(tick_);
+            takeMeshes();
             followMaterials();
             if (standing_ && scene_ != nullptr) {
                 extracted_ = true;
@@ -629,8 +649,21 @@ public:
         return clients_ != nullptr ? pictures_.bytes() : 0;
     }
 
-    std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const override {
-        return scene_ != nullptr ? scene_->meshes() : std::vector<std::shared_ptr<const mesh::Mesh>>{};
+    std::optional<mesh::Extent> extent(std::uint64_t id) const override {
+        return scene_ != nullptr ? scene_->extent(id) : std::nullopt;
+    }
+    std::vector<mesh::Extent> extents() const override {
+        return scene_ != nullptr ? scene_->extents() : std::vector<mesh::Extent>{};
+    }
+    void sent(std::uint64_t id) noexcept override {
+        if (scene_ != nullptr) {
+            scene_->letGo(id);
+        }
+    }
+    void needs(std::uint64_t id) override {
+        if (scene_ != nullptr && scene_->lacks(id)) {
+            askedMeshes_.ask(id);
+        }
     }
 
     std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
@@ -1188,7 +1221,24 @@ private:
         settings_.postProcesses = std::move(postProcesses);
     }
 
+    /// The meshes that were read again, for every scene.
+    void takeMeshes() noexcept {
+        for (AskedMeshes::Answer& answer : askedMeshes_.update(tick_)) {
+            if (!answer.mesh.has_value()) {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kMeshUnread,
+                             "a mesh could not be read again: its models are not drawn",
+                             {diagnostics::field("mesh", graph::nodeIdText(answer.id)),
+                              diagnostics::field("reason", std::string{answer.mesh.error().description()})});
+            }
+            if (scene_ != nullptr) {
+                scene_->giveBack(answer.id, answer.mesh.has_value() ? *std::move(answer.mesh) : nullptr);
+            }
+        }
+    }
+
     world_replication::ClientWorlds* clients_ = nullptr;
+    AskedMeshes askedMeshes_;
     std::optional<std::size_t> client_;
     SceneSettings settings_;
     ShadowSettings shadows_;

@@ -1,3 +1,4 @@
+#include "bounded.h"
 #include "rawframe/light_volume/packed.h"
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/render_scene/scene.h"
@@ -553,7 +554,12 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
     RAWFRAME_TRY(execution::share(helpers, loaded.meshes.size(), [&](std::size_t at) -> result::Status {
         const physics3d::BodyMesh& kMesh = game.meshes()[at];
         SceneMesh& made = loaded.meshes[at];
-        made = SceneMesh{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};
+        made = SceneMesh{.id = kMesh.id, .mesh = nullptr, .bounded = nullptr, .ground = kMesh.ground, .cut = nullptr};
+        if (kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
+            Bounded kept = bounded(kMesh.mesh);
+            kept.shared->readable = game.meshesReadable() && helpers.executor != nullptr;
+            made.bounded = std::make_shared<const Bounded>(std::move(kept));
+        }
         if (made.ground != nullptr) {
             RAWFRAME_TRY_ASSIGN(made.cut, cutOf(*made.ground, helpers));
         }

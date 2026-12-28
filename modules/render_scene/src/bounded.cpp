@@ -124,16 +124,16 @@ Bounded wholeOf(std::span<const terrain::Chunk> chunks) {
 
 } // namespace
 
-std::vector<Run> runsOf(const mesh::Mesh& mesh) {
-    std::vector<Run> runs = joined(std::span<const mesh::Part>{mesh.parts});
+std::vector<Run> runsOf(std::span<const mesh::Part> parts, std::span<const mesh::Piece> pieces) {
+    std::vector<Run> runs = joined(parts);
     std::size_t first = 0;
-    auto part = mesh.parts.begin();
+    auto part = parts.begin();
     for (Run& run : runs) {
         const std::size_t kFirst = first;
-        for (; part != mesh.parts.end() && part->firstIndex < run.firstIndex + run.indexCount; ++part) {
+        for (; part != parts.end() && part->firstIndex < run.firstIndex + run.indexCount; ++part) {
             first += part->pieces;
         }
-        run.pieces = std::span{mesh.pieces}.subspan(kFirst, first - kFirst);
+        run.pieces = pieces.subspan(kFirst, first - kFirst);
     }
     return runs;
 }
@@ -141,8 +141,10 @@ std::vector<Run> runsOf(const mesh::Mesh& mesh) {
 Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
     const Round kRound = roundOf(made->positions);
     const float kFills = fillsOf(*made, kRound);
-    std::vector<Run> runs = runsOf(*made);
-    return Bounded{.mesh = std::move(made),
+    auto shared = std::make_shared<SharedMesh>(
+        SharedMesh{.mesh = made, .extent = mesh::extentOf(*made), .joints = made->joints, .pieces = made->pieces});
+    std::vector<Run> runs = runsOf(made->parts, shared->pieces);
+    return Bounded{.shared = std::move(shared),
                    .center = kRound.center,
                    .radius = kRound.radius,
                    .low = kRound.low,

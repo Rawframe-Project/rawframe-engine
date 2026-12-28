@@ -28,6 +28,7 @@ public:
     result::Status load(composition::ParticipantContext& context) {
         const composition::Configuration& configuration = context.configuration();
         RAWFRAME_TRY_ASSIGN(reloadEvery_, configuration.unsignedInteger("content.reload_every", 0));
+        RAWFRAME_TRY_ASSIGN(recooked_, configuration.truth("content.recooked", false));
         if (context.blockingIoExecutor() == nullptr) {
             return std::unexpected<result::Error>{result::fail(result::ErrorClass::FailedPrecondition,
                                                                content::kContentDomain,
@@ -150,6 +151,13 @@ public:
         return {};
     }
 
+    /// Before any family reads: they keep what they could not read again.
+    void follow() noexcept {
+        if (reloadEvery_ != 0 || recooked_) {
+            content_->follow();
+        }
+    }
+
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         if (const auto& kId = content_->compositionId()) {
@@ -194,12 +202,14 @@ public:
 private:
     std::unique_ptr<CookedContent> content_;
     std::uint64_t reloadEvery_ = 0;
+    bool recooked_ = false;
     diagnostics::Emitter emitter_;
 };
 
 result::Result<composition::ParticipantOwner> makeContent(composition::ParticipantContext& context) noexcept {
     auto participant = std::make_unique<ContentParticipant>();
     RAWFRAME_TRY(participant->load(context));
+    participant->follow();
     return composition::ParticipantOwner{participant.release()};
 }
 

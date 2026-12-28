@@ -68,8 +68,8 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
     const auto kSkin = [&](const render_scene::SceneDraw& draw, std::uint32_t palette) {
         const auto kMesh = usable.find(draw.mesh);
         if (draw.joints == 0 || kMesh == usable.end() || !kMesh->second->has(Stream::Influences) ||
-            palette + std::uint64_t{draw.joints} > frame.palette.size() ||
-            draw.joints != kMesh->second->source->joints.size() || found_.contains({kMesh->second, palette})) {
+            palette + std::uint64_t{draw.joints} > frame.palette.size() || draw.joints != kMesh->second->joints ||
+            found_.contains({kMesh->second, palette})) {
             return;
         }
         found_.emplace(std::pair{kMesh->second, palette}, 0);
@@ -97,7 +97,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
             found_[{kMesh, kPalette}] = jobs_.size();
             jobs_.push_back({.mesh = kMesh, .palette = kPalette, .first = static_cast<std::uint32_t>(vertices_)});
             table_.insert(table_.end(), {kPalette, static_cast<std::uint32_t>(vertices_), 0, 0});
-            vertices_ += kMesh->source->positions.size();
+            vertices_ += kMesh->vertices;
         }
     }
     if (jobs_.empty()) {
@@ -109,7 +109,7 @@ result::Status DeviceSkinning::declare(const render_scene::SceneFrame& frame,
     }
     blocks_.assign(meshed_.size() * kBlockWords, 0);
     for (std::size_t at = 0; at < meshed_.size(); ++at) {
-        blocks_[at * kBlockWords] = static_cast<std::uint32_t>(meshed_[at].mesh->source->positions.size());
+        blocks_[at * kBlockWords] = meshed_[at].mesh->vertices;
         blocks_[(at * kBlockWords) + 1] = meshed_[at].firstJob;
         blocks_[(at * kBlockWords) + 2] = static_cast<std::uint32_t>(vertices_);
     }
@@ -185,7 +185,7 @@ result::Status DeviceSkinning::record(const Pipelines& pipelines, const DeviceMe
     // A mesh bound once and dispatched once, a row of workgroups a palette.
     for (std::size_t at = 0; at < meshed_.size(); ++at) {
         const Meshed& kMeshed = meshed_[at];
-        const std::uint64_t kVertices = kMeshed.mesh->source->positions.size();
+        const std::uint64_t kVertices = kMeshed.mesh->vertices;
         mrhiBinding block = bufferAt(4, blocksResource_, kBlockBytes);
         block.offset = std::uint64_t{at} * kBlockBytes;
         const auto kStreamAt = [&](std::uint32_t slot, Stream stream, std::uint64_t each) {

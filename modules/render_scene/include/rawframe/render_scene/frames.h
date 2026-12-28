@@ -147,10 +147,16 @@ public:
     /// none while the scene is idle.
     [[nodiscard]] virtual std::span<const ProbeInstance> probes() const noexcept = 0;
     /// The mesh a draw names, the game's or the engine's; none for another,
-    /// and while the scene is idle.
+    /// while the scene is idle, and while one that was let go of is read again.
     [[nodiscard]] virtual std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const = 0;
-    /// Every mesh a draw may name; none while the scene is idle.
-    [[nodiscard]] virtual std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const = 0;
+    /// How much there is of it, there or not; none for another.
+    [[nodiscard]] virtual std::optional<mesh::Extent> extent(std::uint64_t id) const = 0;
+    /// Of every mesh a draw may name; none while the scene is idle.
+    [[nodiscard]] virtual std::vector<mesh::Extent> extents() const = 0;
+    /// A device has mesh `id` whole: the scene may let it go.
+    virtual void sent(std::uint64_t id) noexcept = 0;
+    /// A device needs it again: it is read, if it was let go of.
+    virtual void needs(std::uint64_t id) = 0;
     /// The bytes of the textures the game declares, but for the largest, which
     /// have memory of their own on a device; nought while the scene is idle.
     [[nodiscard]] virtual std::uint64_t textureBytes() const noexcept = 0;

@@ -91,9 +91,16 @@ public:
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
         }
-        meshes_ = [scene = scene_](std::uint64_t id) {
-            return scene->mesh(id);
-        };
+        meshes_ = {[scene = scene_](std::uint64_t id) {
+                       std::shared_ptr<const mesh::Mesh> mesh = scene->mesh(id);
+                       if (mesh == nullptr) {
+                           scene->needs(id);
+                       }
+                       return mesh;
+                   },
+                   [scene = scene_](std::uint64_t id) {
+                       return scene->extent(id);
+                   }};
         textures_ = [scene = scene_](std::uint64_t id) {
             return scene->texture(id);
         };
@@ -159,7 +166,7 @@ public:
             renderer_ = std::move(*made);
             // Room for all the game may show, while nothing is drawn yet: asking
             // the system for it at one that comes into view holds a picture up.
-            renderer_->expect(scene_->meshes(), scene_->textureBytes());
+            renderer_->expect(scene_->extents(), scene_->textureBytes());
             prewarm();
             // The render textures' views first, so the scene samples what
             // they drew in the same frame.
@@ -195,6 +202,10 @@ public:
         if (!kPlanned.has_value()) {
             dropViews();
             return;
+        }
+        // What the device has whole, the scene need not hold.
+        for (const std::uint64_t kSent : renderer_->takeSent()) {
+            scene_->sent(kSent);
         }
         // What any of the scene's views wanted, the players' of a split too.
         sayRefusedPrograms();

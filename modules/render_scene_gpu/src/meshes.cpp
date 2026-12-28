@@ -46,11 +46,11 @@ std::vector<std::uint32_t> indicesOf(const mesh::Mesh& mesh) {
 }
 
 /// How many bytes each takes on the device.
-std::array<std::uint64_t, kStreams> sizesOf(const mesh::Mesh& mesh) noexcept {
-    return {std::uint64_t{mesh.positions.size()} * kPositionBytes,
-            std::uint64_t{mesh.shading.size()} * kShadingBytes,
-            std::uint64_t{mesh.influences.size()} * sizeof(mesh::Influence),
-            std::uint64_t{mesh.indices.size() + mesh.coarser.size()} * sizeof(std::uint32_t),
+std::array<std::uint64_t, kStreams> sizesOf(const mesh::Extent& mesh) noexcept {
+    return {mesh.vertices * kPositionBytes,
+            mesh.vertices * kShadingBytes,
+            mesh.influences * sizeof(mesh::Influence),
+            mesh.indices * sizeof(std::uint32_t),
             paintBytesOf(mesh)};
 }
 
@@ -65,10 +65,10 @@ constexpr std::array<mrhiAccessKind, kKept> kWrites = {
 
 /// The units of each kind that hold `mesh`: the vertices' streams side by side,
 /// the words' one after another, each from a unit's start.
-std::array<std::uint64_t, kKept> unitsOf(const mesh::Mesh& mesh) noexcept {
+std::array<std::uint64_t, kKept> unitsOf(const mesh::Extent& mesh) noexcept {
     const std::array<std::uint64_t, kStreams> kSizes = sizesOf(mesh);
     std::array<std::uint64_t, kKept> units{};
-    units[static_cast<std::size_t>(Kept::Vertices)] = (mesh.positions.size() + kUnitElements - 1) / kUnitElements;
+    units[static_cast<std::size_t>(Kept::Vertices)] = (mesh.vertices + kUnitElements - 1) / kUnitElements;
     for (std::size_t at = 0; at < kStreams; ++at) {
         const auto kAt = static_cast<std::size_t>(kKeptAs.at(at));
         if (kKeptAs.at(at) != Kept::Vertices) {
@@ -94,6 +94,16 @@ bool same(mrhiResourceId one, mrhiResourceId other) noexcept {
 
 } // namespace
 
+std::optional<mesh::Extent> MeshSource::extent(std::uint64_t id) const {
+    std::optional<mesh::Extent> extent;
+    if (known_) {
+        extent = known_(id);
+    } else if (const std::shared_ptr<const mesh::Mesh> kMesh = given_ ? given_(id) : nullptr; kMesh != nullptr) {
+        extent = mesh::extentOf(*kMesh);
+    }
+    return extent.has_value() && extent->vertices != 0 && extent->indices != 0 ? extent : std::nullopt;
+}
+
 MeshStore::~MeshStore() {
     if (bare_.index1 != 0) {
         static_cast<void>(mrhiDestroyBuffer(native_, bare_));
@@ -106,12 +116,11 @@ void MeshStore::letGo(const HeldMesh& mesh) {
     }
 }
 
-void MeshStore::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes) {
+void MeshStore::expect(std::span<const mesh::Extent> meshes) {
     std::vector<std::array<std::uint64_t, kKept>> units;
-    for (const std::shared_ptr<const mesh::Mesh>& kMesh : meshes) {
-        if (sound(kMesh)) {
-            units.push_back(unitsOf(*kMesh));
-        }
+    units.reserve(meshes.size());
+    for (const mesh::Extent& kMesh : meshes) {
+        units.push_back(unitsOf(kMesh));
     }
     blocks_.expect(units);
 }
@@ -134,8 +143,14 @@ void MeshStore::letGoUntil(May&& may, Enough&& enough, RendererStatistics& stati
 }
 
 HeldMesh* MeshStore::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source) {
-    const std::array<std::uint64_t, kKept> kUnits = unitsOf(*source);
-    HeldMesh made{.source = source, .sizes = sizesOf(*source)};
+    const mesh::Extent kExtent = mesh::extentOf(*source);
+    const std::array<std::uint64_t, kKept> kUnits = unitsOf(kExtent);
+    HeldMesh made{.id = id,
+                  .vertices = static_cast<std::uint32_t>(kExtent.vertices),
+                  .indexCount = static_cast<std::uint32_t>(source->indices.size()),
+                  .joints = static_cast<std::uint32_t>(source->joints.size()),
+                  .sizes = sizesOf(kExtent)};
+    made.source = std::move(source);
     for (std::size_t at = 0; at < kKept; ++at) {
         if (kUnits.at(at) == 0) {
             continue;
@@ -214,18 +229,24 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
             }
             continue;
         }
+        // Neither a mesh there is no place for nor one that is no mesh is asked
+        // for: a source may have to read it again.
+        if (std::ranges::none_of(given_, [&kEach](const MeshSource* each) {
+                return *each && each->extent(kEach.id).has_value();
+            })) {
+            continue;
+        }
+        if (lacking.size() >= most_) {
+            past_.insert(kEach.id);
+            continue;
+        }
         std::shared_ptr<const mesh::Mesh> source;
         for (auto given = given_.begin(); given != given_.end() && source == nullptr; ++given) {
             source = **given ? (**given)(kEach.id) : nullptr;
         }
-        if (!sound(source)) {
-            continue;
-        }
-        if (lacking.size() < most_) {
+        if (sound(source)) {
             order.emplace_back(false, lacking.size());
             lacking.emplace_back(kEach.id, std::move(source));
-        } else {
-            past_.insert(kEach.id);
         }
     }
     given_.clear();
@@ -329,6 +350,7 @@ void DeviceMeshes::begin(render::UploadShare* share) noexcept {
     uploads_.clear();
     joined_.clear();
     past_.clear();
+    awaited_ = 0;
     writesBare_ = false;
     share_ = share;
 }
@@ -369,7 +391,9 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
     }
     const auto kFound = store_->held_.find(id);
     HeldMesh* mesh = kFound != store_->held_.end() ? &kFound->second : nullptr;
-    if (mesh == nullptr && !sound(given ? given(id) : nullptr)) {
+    // Asked for even where there is an extent: `given` notes what it gave, by which
+    // a frame is told apart from the one its mesh comes in.
+    if (mesh == nullptr && !sound(given ? given(id) : nullptr) && !given.extent(id).has_value()) {
         return nullptr;
     }
     // The first view that draws it uploads what the frame has uploads for, and
@@ -389,8 +413,17 @@ std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given) {
     const auto kFound = store_->held_.find(id);
     HeldMesh* mesh = kFound != store_->held_.end() ? &kFound->second : nullptr;
     if (mesh == nullptr) {
-        std::shared_ptr<const mesh::Mesh> source = given ? given(id) : nullptr;
-        if (!sound(source) || store_->places() == 0 || (mesh = store_->made(id, std::move(source))) == nullptr) {
+        // Asked for only where it has a place: a source may have to read it again,
+        // and would hold it for nothing.
+        if (store_->places() <= awaited_ || !couldHold(id, given)) {
+            return 0;
+        }
+        std::shared_ptr<const mesh::Mesh> source = given(id);
+        if (!sound(source)) {
+            ++awaited_;
+            return 0;
+        }
+        if ((mesh = store_->made(id, std::move(source))) == nullptr) {
             return 0;
         }
     }
@@ -407,7 +440,7 @@ std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given) {
 }
 
 bool DeviceMeshes::couldHold(std::uint64_t id, const MeshSource& given) const {
-    return !store_->held_.contains(id) && given && sound(given(id));
+    return !store_->held_.contains(id) && given && given.extent(id).has_value();
 }
 
 bool DeviceMeshes::holds(std::uint64_t id) const noexcept {
@@ -609,6 +642,8 @@ void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcep
             if (kUpload.to == wholeSizeOf(*kUpload.mesh)) {
                 kUpload.mesh->paint = {};
                 kUpload.mesh->indices = {};
+                kUpload.mesh->source.reset();
+                store_->sent_.push_back(kUpload.mesh->id);
                 ++statistics.meshesUploaded;
             }
         }

@@ -291,7 +291,7 @@ std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame);
 
 /// The bytes of a mesh's color and values as the vertex stage reads them
 /// (painted.slang); nought for a mesh with neither.
-std::uint64_t paintBytesOf(const mesh::Mesh& made) noexcept;
+std::uint64_t paintBytesOf(const mesh::Extent& mesh) noexcept;
 
 /// They themselves: which of them it has, then each vertex's, one after
 /// another.
