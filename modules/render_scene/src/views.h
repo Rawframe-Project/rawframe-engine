@@ -67,6 +67,8 @@ public:
     /// scene begins anew, and one drawn on demand is offered again. Before
     /// `forget`.
     void beginAnew() noexcept;
+    /// So do they after a rest, as Scene::rested says.
+    void rested() noexcept;
     /// Every view's scene given `materials`.
     void replaceMaterials(const std::vector<SceneMaterial>& materials,
                           const std::vector<ScenePostProcessMaterial>& postProcesses);

@@ -554,6 +554,12 @@ public:
                 const Limits& limits,
                 float elapsed);
 
+    /// Nobody saw the view since the last frame, for longer than frames are
+    /// apart: with the next, what burst or was told to start over meanwhile is
+    /// over, what is steady has what it would have by then, and a trail begins
+    /// where it is.
+    void rested() noexcept;
+
 private:
     /// A point a trail has left: where in the World, and when on the
     /// particle clock (seconds).

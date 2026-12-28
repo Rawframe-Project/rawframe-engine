@@ -546,6 +546,12 @@ void Particles::update(Frame& frame,
     makeRibbons(frame, trails, beams, viewer, materials, limits);
 }
 
+void Particles::rested() noexcept {
+    playback_->rested();
+    simulation_->rested();
+    trails_.clear();
+}
+
 float asksAbout(const ParticleRecord& record) noexcept {
     // As in particle.slang: how far light goes along a body before it comes out.
     constexpr float kSpreads = 1.4F;

@@ -262,6 +262,9 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
             }
             jumped = std::hypot(velocity[0], velocity[1], velocity[2]) > limits.maximumInheritedSpeed;
         }
+        if (rested_ && kKnown != emitters_.end() && !kKnown->second.left.has_value()) {
+            stand(kKnown->first, kInstance, jumped || kStill, limits, elapsed);
+        }
         const float kInherit = std::clamp(kEmitter.inherit, 0.0F, 1.0F);
         held = held || (jumped && kInherit > 0);
         const double kInherited = jumped ? 0 : std::hypot(velocity[0], velocity[1], velocity[2]) * kInherit;
@@ -310,6 +313,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
             .drains = kOff,
         });
     }
+    rested_ = false;
     // The nearest up to the limit, drawn farthest first.
     std::ranges::stable_sort(kept, {}, &Kept::distance);
     bound(kept, limits, elapsed);

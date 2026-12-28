@@ -26,6 +26,11 @@ public:
     Playback& operator=(const Playback&) = delete;
     ~Playback();
 
+    /// What the next frame's effects were told since the last is over.
+    void rested() noexcept {
+        rested_ = true;
+    }
+
     /// The frame's effects stepped to `clock`, the particle clock at its
     /// end, and their particles added to `frame.records` and `drawn`, the
     /// nearest effects first. An effect has its emitters' capacities of the
@@ -156,6 +161,8 @@ private:
     mvfxContext* context_ = nullptr;
     mvfxLayoutId layout_{};
     std::int64_t ticks_ = 0;
+    /// Whether nobody saw the view since the frame before.
+    bool rested_ = false;
     Effects effects_;
     std::map<Key, Player> players_;
     std::vector<std::uint32_t> scratch_;
