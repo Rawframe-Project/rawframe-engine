@@ -139,6 +139,9 @@ inline constexpr std::size_t kMostCanvasLines = 1024;
 struct CanvasDraw {
     std::uint64_t texture = 0;
     std::uint32_t material = 0;
+    /// Whether its regions leave the texture along U and V, which repeats there. One
+    /// that does not is never filtered across the texture's far edge.
+    std::array<bool, 2> repeats{};
     std::uint32_t firstIndex = 0;
     std::uint32_t indexCount = 0;
 };

@@ -168,6 +168,20 @@ RAWFRAME_TEST(TheCanvasDrawsItsFrameInOrder) {
     quarters = smooth;
     const int kMixed = std::to_integer<int>(kDraw()[((std::size_t{4} * kSide) + 16) * 4]);
     RAWFRAME_EXPECT(kMixed > 150 && kMixed < 220);
+
+    // Twice across, it repeats: red, all but a sixteenth of it, near the middle of the
+    // second's first texel. Down, where it does not, the top row has none of the
+    // bottom's blue.
+    smooth =
+        std::make_shared<texture::Texture>(*image(2, {255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0, 255}));
+    smooth->smooth = true;
+    quarters = smooth;
+    for (std::size_t corner : {1U, 2U}) {
+        frame.vertices.at(corner).u = 2;
+    }
+    frame.draws.front().repeats = {true, false};
+    const std::vector<std::byte> kTiled = kDraw();
+    RAWFRAME_EXPECT(near(kTiled, 19, 0, {248, 0, 0, 255}));
 }
 
 RAWFRAME_TEST(AFrameOutOfCommandSpaceIsRefusedWithMaulRhisOwnOutcome) {

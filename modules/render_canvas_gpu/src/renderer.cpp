@@ -165,8 +165,8 @@ struct CanvasRenderer::State {
     bool pipelineReady = false;
     /// Exact textures (pixel art, interface images) are sampled nearest;
     /// block-compressed ones linearly, across their levels.
-    mrhiSamplerId nearest{};
-    mrhiSamplerId linear{};
+    /// A sprite's own texture's, by `spriteSamplerOf`.
+    std::array<mrhiSamplerId, 8> spriteSamplers{};
     /// A material's texture's, by its declared filter and address.
     std::array<mrhiSamplerId, 4> materialSamplers{};
     /// What a sprite with no texture, or a material with none, samples.
@@ -206,7 +206,7 @@ struct CanvasRenderer::State {
             return;
         }
         // Maul RHI retires what a frame still uses once the frame is done.
-        for (const mrhiSamplerId kSampler : {nearest, linear}) {
+        for (const mrhiSamplerId kSampler : spriteSamplers) {
             static_cast<void>(mrhiDestroySampler(native, kSampler));
         }
         for (const mrhiSamplerId kSampler : materialSamplers) {
@@ -269,17 +269,22 @@ struct CanvasRenderer::State {
             }
             pipelineRequests.at(blend) = render::requestKey(request.index1, request.generation);
         }
-        for (auto [filter, sampler] :
-             {std::pair{mrhi_filterNearest, &nearest}, std::pair{mrhi_filterLinear, &linear}}) {
-            mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
-            samplerDef.magFilter = filter;
-            samplerDef.minFilter = filter;
-            samplerDef.mipFilter = filter;
-            samplerDef.addressU = mrhi_addressClampToEdge;
-            samplerDef.addressV = mrhi_addressClampToEdge;
-            samplerDef.addressW = mrhi_addressClampToEdge;
-            if (const mrhiResult kMade = mrhiCreateSampler(native, &samplerDef, sampler); kMade != mrhi_success) {
-                return failed("a sampler could not be made", kMade);
+        for (const bool kSmooth : {false, true}) {
+            for (const std::array<bool, 2> kRepeats :
+                 {std::array{false, false}, {false, true}, {true, false}, {true, true}}) {
+                mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
+                const mrhiFilter kHow = kSmooth ? mrhi_filterLinear : mrhi_filterNearest;
+                samplerDef.magFilter = kHow;
+                samplerDef.minFilter = kHow;
+                samplerDef.mipFilter = kHow;
+                samplerDef.addressU = kRepeats[0] ? mrhi_addressRepeat : mrhi_addressClampToEdge;
+                samplerDef.addressV = kRepeats[1] ? mrhi_addressRepeat : mrhi_addressClampToEdge;
+                samplerDef.addressW = mrhi_addressClampToEdge;
+                if (const mrhiResult kMade =
+                        mrhiCreateSampler(native, &samplerDef, &spriteSamplers.at(spriteSamplerOf(kSmooth, kRepeats)));
+                    kMade != mrhi_success) {
+                    return failed("a sampler could not be made", kMade);
+                }
             }
         }
         for (const material::Filter kFilter : {material::Filter::Linear, material::Filter::Nearest}) {
@@ -302,6 +307,11 @@ struct CanvasRenderer::State {
             }
         }
         return {};
+    }
+
+    /// Where a sprite's texture and how its draw repeats it put its sampler.
+    static std::size_t spriteSamplerOf(bool smooth, const std::array<bool, 2>& repeats) noexcept {
+        return (smooth ? 4U : 0U) + (repeats[0] ? 2U : 0U) + (repeats[1] ? 1U : 0U);
     }
 
     /// Where a material's filter and address put its sampler.
@@ -696,7 +706,7 @@ struct CanvasRenderer::State {
                 block.size = sizeof(MaterialBlock);
                 const std::array<mrhiBinding, 5> kBindings = {
                     textureAt(0, resourceOf(kTexture)),
-                    samplerAt(1, held->smooth(draw.texture) ? linear : nearest),
+                    samplerAt(1, spriteSamplers.at(spriteSamplerOf(held->smooth(draw.texture), draw.repeats))),
                     block,
                     textureAt(3, resourceOf(kSampled)),
                     samplerAt(4, materialSamplers.at(samplerOf(kMaterial.sampled.filter, kMaterial.sampled.address)))};
