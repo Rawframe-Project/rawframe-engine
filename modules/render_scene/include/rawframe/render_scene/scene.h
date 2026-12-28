@@ -1378,13 +1378,13 @@ public:
     /// place. The scenes are made of the same settings and show the same
     /// World.
     const SceneFrame& queueEye(const SceneCamera& camera, const HeadsEyes& eyes);
-    /// The frame queued last was never drawn, as when the device was busy: the
-    /// next one's motion, and what else it has of the frame before, is from the
-    /// one drawn before it, whose picture is still the one kept.
+    /// The frame queued last was never drawn, as when the device was busy: what
+    /// the next has of the frame before is from the one drawn before it.
     void undrawn() noexcept;
-    /// More than that was never drawn: the next frame is as one after a cut, with
-    /// nothing before it to measure from.
+    /// More than that was never drawn: the next frame is as one after a cut.
     void beginAnew() noexcept;
+    /// So it is after nobody saw it for long, its particles by Particles::rested.
+    void rested() noexcept;
 
     /// The lines each frame from the next draws, in place of those
     /// before, at most `kMostSceneLines`.

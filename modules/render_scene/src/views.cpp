@@ -221,6 +221,14 @@ void TextureViews::beginAnew() noexcept {
     }
 }
 
+void TextureViews::rested() noexcept {
+    for (TextureView& each : views_) {
+        if (each.scene != nullptr) {
+            each.scene->rested();
+        }
+    }
+}
+
 void TextureViews::replaceMaterials(const std::vector<SceneMaterial>& materials,
                                     const std::vector<ScenePostProcessMaterial>& postProcesses) {
     for (TextureView& each : views_) {

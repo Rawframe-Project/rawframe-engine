@@ -48,6 +48,11 @@ public:
                 double clock,
                 double elapsed);
 
+    /// What the next frame's emitters burst since the last is over.
+    void rested() noexcept {
+        rested_ = true;
+    }
+
     /// All its particles in the air.
     [[nodiscard]] std::uint32_t flying();
 
@@ -248,6 +253,8 @@ private:
     std::map<Key, Emitter> emitters_;
     /// The emitters a frame leaves out as out of its view.
     std::set<Key> away_;
+    /// Whether nobody saw the view since the frame before.
+    bool rested_ = false;
     std::vector<std::uint32_t> scratch_;
 };
 

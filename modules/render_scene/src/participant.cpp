@@ -58,6 +58,10 @@ constexpr diagnostics::EventIdentity kVolumeUncooked{"scene", "scene_light_volum
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
 constexpr std::size_t kHeadsetEyes = 2;
+/// The longest after a frame that the next goes on from it. It is a choice: a
+/// covered window or a sleeping computer rests for longer, and no game that
+/// anyone plays does.
+constexpr execution::MonotonicDuration kLongestKept = execution::MonotonicDuration::fromSeconds(1);
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_kest::kGameFiles.name,
                                        game_content::kGameContent.name,
@@ -341,6 +345,11 @@ public:
             extracted_ = false;
             if (resting_ && resting_(frame)) {
                 return;
+            }
+            // What it kept of the last frame shows another time by now.
+            if (presented_.has_value() && frame.now - *presented_ > kLongestKept) {
+                textureViews_.rested();
+                eachScene(&Scene::rested);
             }
             if (splits_ > 0) {
                 presentSplits(frame.now);
@@ -842,17 +851,22 @@ private:
     /// What was taken for shown was not: every scene goes on as after a cut.
     void beginAnew() noexcept {
         textureViews_.beginAnew();
+        eachScene(&Scene::beginAnew);
+    }
+
+    /// Tells every scene that draws the window or the headset.
+    void eachScene(void (Scene::*tell)() noexcept) noexcept {
         if (scene_ != nullptr) {
-            scene_->beginAnew();
+            (scene_.get()->*tell)();
         }
         for (const auto* scenes : {&eyeScenes_, &splitScenes_}) {
             for (const std::unique_ptr<Scene>& kEach : *scenes) {
-                kEach->beginAnew();
+                (kEach.get()->*tell)();
             }
         }
         for (const LocalPlayer& kEach : localPlayers_) {
             if (kEach.scene != nullptr) {
-                kEach.scene->beginAnew();
+                (kEach.scene.get()->*tell)();
             }
         }
     }

@@ -252,6 +252,7 @@ struct Scene::State {
 
     /// Leaves the next frame nothing to measure from.
     void beginAnew() noexcept;
+    void rested() noexcept;
 
     /// The frame's mirror, chosen and queued: of the flat surfaces in view
     /// that have one, that which fills most of the picture (mirror.cpp).

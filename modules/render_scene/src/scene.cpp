@@ -1410,6 +1410,18 @@ void Scene::beginAnew() noexcept {
     state_->beginAnew();
 }
 
+void Scene::State::rested() noexcept {
+    beginAnew();
+    particles.rested();
+    if (reflecting != nullptr) {
+        reflecting->particles.rested();
+    }
+}
+
+void Scene::rested() noexcept {
+    state_->rested();
+}
+
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     const SceneFrame& kFrame = state_->queue(camera);
     state_->reflect(camera);

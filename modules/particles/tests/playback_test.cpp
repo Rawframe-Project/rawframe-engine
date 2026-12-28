@@ -357,6 +357,11 @@ RAWFRAME_TEST(AnEffectStartsOverWhenToldTo) {
     ++rig.effects[0].player.restarts;
     static_cast<void>(rig.update(0.125F));
     RAWFRAME_EXPECT(rig.frame.records.size() == 20);
+    // Told while nobody saw the view, it is over once somebody does.
+    static_cast<void>(rig.run(20, 0.125F));
+    ++rig.effects[0].player.restarts;
+    rig.particles.rested();
+    RAWFRAME_EXPECT(rig.update(0.125F).records.empty());
     // Played through, it gives the view's one place to a farther one, and
     // does not play again when that is through as well.
     static_cast<void>(rig.run(20, 0.125F));

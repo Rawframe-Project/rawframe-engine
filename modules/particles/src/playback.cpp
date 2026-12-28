@@ -331,6 +331,9 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(
             each.position[0] - viewer.eye[0], each.position[1] - viewer.eye[1], each.position[2] - viewer.eye[2]);
         each.distance = static_cast<float>(each.away);
         if (kPlayer != nullptr) {
+            if (rested_) {
+                kPlayer->restarts = base::Steps{kInstance.player.restarts};
+            }
             // One that played through does not again until it is told to.
             if (!kInstance.player.playing || kPlayer->restarts.to(kInstance.player.restarts, elapsed) > 0 ||
                 kPlayer->spent != kDocument) {
@@ -344,6 +347,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(
         }
         kept.push_back(std::move(each));
     }
+    rested_ = false;
     // Those behind the eye count too: an effect does not start over as the
     // eye turns round.
     std::ranges::stable_sort(kept, {}, &Kept::distance);
@@ -460,6 +464,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
                                        each.position[1] - player.position[1],
                                        each.position[2] - player.position[2]);
         each.jumped = elapsed > 0 && kWay / elapsed > limits.maximumInheritedSpeed;
+        goLast(player.position, each.position, elapsed, limits);
         made.push_back(each);
     }
     for (auto each = players_.begin(); each != players_.end();) {
@@ -781,8 +786,7 @@ std::uint32_t Particles::Playback::update(Frame& frame,
             giveParameters(kStage.instance, *kEach.instance, *kEach.document);
         }
     }
-    // A longer frame than its particles are ever drawn for shows this much.
-    const auto kMost = static_cast<std::int64_t>((2 * double{limits.maximumParticleLifetime} + 1) * kTicksPerSecond);
+    const auto kMost = static_cast<std::int64_t>(mostSeconds(limits) * kTicksPerSecond);
     const std::int64_t kTicks = std::min(kFrame, kMost);
     constexpr auto kLongest = static_cast<std::int64_t>(MVFX_MAX_STEP_SECONDS * kTicksPerSecond);
     // Whose shade is given out has it worked out in the same frame. Where no

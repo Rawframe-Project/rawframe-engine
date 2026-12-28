@@ -694,6 +694,54 @@ RAWFRAME_TEST(AnEmitterSeenAgainIsInFullFlow) {
     RAWFRAME_EXPECT(kAlong);
 }
 
+RAWFRAME_TEST(WhatBurstWhileNobodySawTheViewIsOver) {
+    // A gun that fired forty times in a minute, a fountain, and a trail that
+    // outlasts the minute, all gone on six meters.
+    Rig rig{{.maximumParticleLifetime = 100}};
+    rig.place(fountain(), -5);
+    const std::size_t kGun = rig.place(sparks(16), -90);
+    std::vector<TrailInstance> trails = {{.entity = {.slot = 9, .generation = 1},
+                                          .ribbon = {.lifetime = 100, .widthStart = 0.2F, .widthEnd = 0.2F},
+                                          .position = {0, 0, -5}}};
+    const auto kUpdate = [&](float elapsed) {
+        rig.particles.update(rig.frame, rig.emitters, trails, {}, {}, rig.viewer, {}, rig.limits, elapsed);
+    };
+    for (int frame = 0; frame < 12; ++frame) {
+        kUpdate(kEighth);
+    }
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 1);
+    rig.emitters[kGun].emitter.bursts = 40;
+    for (EmitterInstance& each : rig.emitters) {
+        each.position[0] = 6;
+    }
+    trails[0].position[0] = 6;
+    rig.particles.rested();
+    kUpdate(60);
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 1 && rig.of(0).size() >= 64 && rig.of(0).size() <= 65);
+    RAWFRAME_EXPECT(rig.frame.ribbons.empty());
+    // What bursts from now on is seen.
+    ++rig.emitters[kGun].emitter.bursts;
+    kUpdate(kEighth);
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.of(0).size() == 16);
+
+    // An engine at twenty meters a second, whose steam hangs for eight seconds
+    // where it was born: a minute on, it trails the last eight of its way.
+    Rig line;
+    ParticleEmitter steam = fountain();
+    steam.rate = 8;
+    steam.lifetime = 8;
+    steam.speed = 0;
+    const std::size_t kEngine = line.place(steam, -5);
+    static_cast<void>(line.update(0));
+    line.emitters[kEngine].position[0] = 1200;
+    line.particles.rested();
+    static_cast<void>(line.update(60));
+    RAWFRAME_EXPECT(line.of(0).size() >= 64 && line.of(0).size() <= 65);
+    RAWFRAME_EXPECT(std::ranges::all_of(line.of(0), [](const ParticleRecord& record) {
+        return near(record.place[0], 1200 - (160 * record.through), 1.0F);
+    }));
+}
+
 RAWFRAME_TEST(AnEmitterSeenAgainIsWhatItCameToBe) {
     // Four whose smoke hangs for ten seconds. While they are unseen, for five
     // seconds, one is put three hundred meters away, one comes to live one
