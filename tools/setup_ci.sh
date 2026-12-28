@@ -60,17 +60,18 @@ esac
 # in the log, for the time it stops at one.
 echo "::group::Packages"
 download_packages() {
-    sudo timeout -k 10 60 apt-get update -q &&
-        sudo timeout -k 10 "$1" apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"
+    sudo timeout -k 10 "$1" apt-get update -q &&
+        sudo timeout -k 10 "$2" apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"
 }
 # The runner's image asks the mirror of the cloud it stands in first, by the
 # list in apt-mirrors.txt. Now and then that one
 # gives a package at a crawl, the same one at every try, which apt takes for no
-# failure; without it apt asks Ubuntu's own. A download takes some 20 seconds.
-if ! download_packages 90; then
+# failure; without it apt asks Ubuntu's own. The lists take two
+# seconds and the packages some 10, and one install in ten met the crawl.
+if ! download_packages 15 40; then
     echo "setup_ci.sh: the packages came too slowly, so without the cloud's mirror" >&2
     echo http://archive.ubuntu.com/ubuntu/ | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-    fetched download_packages 180
+    fetched download_packages 60 180
 fi
 sudo timeout -k 10 300 apt-get install -y -q --no-install-recommends "${packages[@]}"
 echo "::endgroup::"

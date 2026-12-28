@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 #endif
-    const std::string_view filter = argc > 1 ? std::string_view{argv[1]} : std::string_view{};
+    std::string_view filter = argc > 1 ? std::string_view{argv[1]} : std::string_view{};
     if (filter == "--list") {
         for (const auto& entry : registry()) {
             std::printf("%.*s\n", static_cast<int>(entry.name.size()), entry.name.data());
@@ -198,10 +198,23 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // `--part 1/2` runs the first of every two cases, 2/2 the others: a long
+    // program's cases then run beside each other, or on two machines.
+    int part = 1;
+    int parts = 1;
+    if (filter == "--part") {
+        if (argc != 3 || std::sscanf(argv[2], "%d/%d", &part, &parts) != 2 || part < 1 || part > parts) {
+            std::fputs("--part takes one of so many, as 1/2\n", stderr);
+            return 2;
+        }
+        filter = {};
+    }
+
     int run = 0;
     int failed = 0;
+    int at = 0;
     for (const auto& entry : registry()) {
-        if (!filter.empty() && entry.name.find(filter) == std::string_view::npos) {
+        if (at++ % parts != part - 1 || (!filter.empty() && entry.name.find(filter) == std::string_view::npos)) {
             continue;
         }
         rawframe::test::failuresInCurrentTest() = 0;
