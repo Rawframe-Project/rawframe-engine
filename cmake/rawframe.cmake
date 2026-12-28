@@ -55,6 +55,13 @@ if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
 elseif(NOT MSVC)
     add_compile_options("-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=")
 endif()
+# CI keeps what it compiled between runs, and nearly all of an object is what a
+# debugger reads of its variables and types. It sets RAWFRAME_LINE_TABLES and
+# gets the files and lines of the code alone, which the sanitizers' reports
+# name. Trees without debug information get none by it.
+if(NOT MSVC AND "$ENV{RAWFRAME_LINE_TABLES}")
+    add_compile_options("$<$<CONFIG:Debug,RelWithDebInfo>:-g1>")
+endif()
 if(MSVC)
     # A program names its symbols' file: by its name alone, beside it.
     add_link_options("/PDBALTPATH:%_PDB%")
