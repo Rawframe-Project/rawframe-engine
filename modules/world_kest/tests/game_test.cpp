@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -417,17 +418,23 @@ RAWFRAME_TEST(AKestSystemShootsBackInTime) {
     // The target passes the spot around tick 29 and is gone by tick 35; the
     // scope, shooting at tick 30's world, hits on every tick from the one
     // after tick 30 was stepped, besides the few before it when the moment
-    // was still ahead and so clamped to now.
+    // was still ahead and so clamped to now. The one that saw nothing hits what
+    // is there now, for the five ticks until the target has left.
     world::World& world = *simulation->world();
     const auto kScope =
         world.registry().find(schema::ComponentTypeId::fromText("4e18ba81-c515-47e7-94a6-abd288fa6c60"));
     const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kScope, world::Access::Read}};
     auto query = world::ColumnQuery::resolve(kTerms, world.registry());
-    std::int32_t hits = -1;
+    std::map<double, std::int32_t> hits;
     query->forEachChunk(world, [&hits](const world::ColumnChunk& chunk) {
-        std::memcpy(&hits, chunk.columns[0] + 8, sizeof hits);
+        for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+            double aim = 0;
+            std::memcpy(&aim, chunk.columns[0] + (row * 16), sizeof aim);
+            std::memcpy(&hits[aim], chunk.columns[0] + (row * 16) + 8, sizeof(std::int32_t));
+        }
     });
-    RAWFRAME_EXPECT(hits >= 59 && hits <= 66);
+    RAWFRAME_EXPECT(hits.size() == 2 && hits[0] >= 59 && hits[0] <= 66);
+    RAWFRAME_EXPECT(hits[-3] >= 1 && hits[-3] <= 7);
     composition.stop();
     simulation = nullptr;
 }

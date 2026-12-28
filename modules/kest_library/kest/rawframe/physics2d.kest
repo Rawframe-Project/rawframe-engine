@@ -409,7 +409,8 @@ extern fn Physics2D.castRayAt(originX: f64, originY: f64, towardX: f32, towardY:
 
 // The same ray against every body where it was at the moment a player saw:
 // what the player shot at, not where it has
-// gone since. The moment is clamped into the kept history.
+// gone since. The moment is clamped into the kept history; tick 0 saw nothing,
+// and takes nothing back.
 fn castRayAt(originX: f64, originY: f64, towardX: f32, towardY: f32, seen: replication.Perception) -> RayHit2D {
     return Physics2D.castRayAt(originX, originY, towardX, towardY, seen)
 }
