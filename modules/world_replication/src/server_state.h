@@ -218,7 +218,16 @@ struct ReplicationServer::State {
     std::vector<std::uint64_t> heldMark;
     std::uint64_t markNow = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> inDatagram;
-    std::vector<std::uint32_t> ridersInDatagram;
+    /// Of those in the datagram that waited, what is shown between two states and
+    /// hangs on nothing; and who is shown late by it all.
+    struct Waits {
+        Mapping* mapping = nullptr;
+        std::uint64_t waited = 0;
+        std::uint64_t after = 0;
+    };
+    std::vector<Waits> waitsInDatagram;
+    std::vector<std::uint32_t> lateInDatagram;
+    std::vector<Hangers::Shown> hungShown;
     struct Candidate {
         std::uint64_t priority = 0;
         /// Its place in `kept`.
@@ -424,16 +433,15 @@ struct ReplicationServer::State {
     [[nodiscard]] std::optional<Hanging> hangs(const Peer& peer, world::EntityHandle entity, const Mapping& held);
     /// A value goes out: where it is an attachment, the carrier it names to the
     /// client is noted, and since when.
-    void noteCarrier(Peer& peer, Mapping& mapping, const KeptValues::Value& value, world::TickIndex tick) const;
-    /// The pose of `carrier` that goes in the state of `tick` waited: so did
-    /// that of all a client works out by it, each of which keeps its own account
-    /// of that, as there. So neither has to follow who hangs on what.
-    void tellRiders(Peer& peer,
-                    std::size_t pose,
-                    world::EntityHandle carrier,
-                    std::uint64_t tick,
-                    std::uint64_t waited,
-                    std::uint64_t after);
+    void noteCarrier(const Peer& peer, Mapping& mapping, const KeptValues::Value& value, world::TickIndex tick) const;
+    /// Notes what the client shows late once the datagram laid out is there, as
+    /// it does that itself (`Hangers`, `LateStates`).
+    void noteLate(Peer& peer, world::TickIndex tick);
+    /// How long the entity's pose waited, for one whose client has it by what it
+    /// hangs on: since that one's changed, or since its own is another, but the
+    /// client was told of either since.
+    [[nodiscard]] std::uint64_t
+    waitsHungSince(const Peer& peer, const Mapping& held, std::size_t pose, std::uint64_t since) const;
     /// Whether the entity's pose is the one its attachment gives, in the bytes
     /// a client is sent. Asked once a publish, whoever asks.
     [[nodiscard]] bool fits(world::EntityHandle entity, std::size_t kind);

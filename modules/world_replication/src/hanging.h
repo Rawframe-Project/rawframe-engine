@@ -2,7 +2,10 @@
 
 // What a client knows of the entities that hang on another (fastening.h): the
 // attachments and poses it heard, and which of them the server left to it to
-// work out. Private to the module.
+// work out. A server that casts shots back to what a client showed keeps one for
+// each connection, told what it sent, so both know of the same states by the
+// same steps; it asks for no poses, and tells and gets values of no bytes.
+// Private to the module.
 
 #include "rawframe/result/result.h"
 #include "rawframe/world_replication/codec.h"
@@ -28,7 +31,9 @@ inline constexpr std::size_t kMostLinks = 32;
 
 class Hangers {
 public:
-    [[nodiscard]] result::Status prepare(std::span<const Fastening> rules, std::span<const ComponentCodec> table);
+    /// With `bare`, no poses are worked out, only for whom and when.
+    [[nodiscard]] result::Status
+    prepare(std::span<const Fastening> rules, std::span<const ComponentCodec> table, bool bare = false);
 
     /// Whether anything of the component is to be told here: never, where no
     /// attachment replicates.
@@ -63,6 +68,10 @@ public:
     /// The IDs from `first` to before `end` are no one's any more.
     void retire(std::uint32_t first, std::uint64_t end);
     void reset() noexcept;
+    /// About what it holds, for one without poses.
+    [[nodiscard]] std::size_t heldBytes() const noexcept {
+        return known_.size() * (sizeof(Key) + sizeof(Known) + kNode) + byCarrier_.size() * (sizeof(Key) + kNode);
+    }
 
     struct Shown {
         std::uint32_t net = 0;
@@ -70,6 +79,9 @@ public:
         /// No earlier than that of any shown before of this pose, whose place
         /// it takes.
         std::uint64_t tick = 0;
+        /// That of the one shown before, which it takes the place of where they
+        /// are the same.
+        std::uint64_t before = 0;
         /// In memory layout, valid until the next call; none where it is gone.
         std::optional<std::span<const std::byte>> value;
         /// As the record says that it follows from.
@@ -91,6 +103,7 @@ public:
     void settle(std::uint32_t except, std::vector<Shown>& into);
 
 private:
+    static constexpr std::size_t kNode = 32;
     static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
     struct Role {
         std::uint32_t attachmentOf = kNone;
@@ -105,9 +118,10 @@ private:
     using Key = std::pair<std::uint32_t, std::uint32_t>;
     /// What is known of one entity, for one kind.
     struct Known {
-        /// The attachment, in memory layout, empty for none; whom it names, and
+        /// The attachment, in memory layout, and whether it has one; whom it names, and
         /// the tick of the state that brought it.
         std::vector<std::byte> attachment;
+        bool hangs = false;
         std::uint32_t carrier = 0;
         std::uint64_t attachedAt = 0;
         std::uint64_t attachedWaited = 0;
@@ -116,8 +130,9 @@ private:
         std::vector<std::byte> told;
         std::uint64_t toldAt = 0;
         std::uint64_t toldWaited = 0;
-        /// What the pose is, empty where it is gone, and as of which tick.
+        /// What the pose is, and whether it is there, and as of which tick.
         std::vector<std::byte> pose;
+        bool there = false;
         std::uint64_t at = 0;
         std::uint64_t waited = 0;
         /// The latest tick one was shown for.
@@ -131,6 +146,7 @@ private:
     /// What its pose is may be another this turn, said as often as it may be.
     Known& due(Key key);
 
+    bool bare_ = false;
     std::vector<Kind> kinds_;
     /// By replication table index.
     std::vector<Role> roles_;

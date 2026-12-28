@@ -35,13 +35,14 @@ public:
     /// Ticks before the newest state that a moment is still asked for.
     static constexpr std::uint64_t kKept = 128;
 
-    /// The entity's state of `tick` waited for `waited` ticks. `after` is the
-    /// tick of the one sent before it, for who also hears of losses.
-    void tell(std::uint64_t tick, std::uint64_t waited, std::uint32_t behind, std::uint64_t after = 0) {
-        if (State* const kHeld = of(tick); kHeld != nullptr) {
-            kHeld->waited = std::max(kHeld->waited, waited);
-        } else {
-            states_.push_back({.tick = tick, .waited = waited, .after = after});
+    /// The entity's state of `tick` waited for `waited` ticks, and is shown after
+    /// that of `after`: it is on its way for no longer than since then.
+    void tell(std::uint64_t tick, std::uint64_t waited, std::uint64_t after, std::uint32_t behind) {
+        const State kNew{.tick = tick, .waited = waited, .after = after};
+        if (State* const kHeld = of(tick); kHeld == nullptr) {
+            states_.push_back(kNew);
+        } else if (waitOf(kNew) > waitOf(*kHeld)) {
+            *kHeld = {.tick = tick, .waited = waited, .after = after, .lost = kHeld->lost};
         }
         // One long past counts no more once a later one, past too, asks for as much.
         const std::uint64_t kPast = tick - std::min(tick, kKept);
@@ -79,13 +80,14 @@ public:
             if (common >= comes(each, behind)) {
                 further = std::max(further, asks(each, common, behind));
             } else {
-                stands = std::min(stands, setsOut(each.tick, each.waited, behind));
+                stands = std::min(stands, setsOut(each.tick, waitOf(each), behind));
             }
         }
         return std::min(common - further, stands);
     }
 
-    /// The moment an entity sets out for its state of `tick` that waited so long.
+    /// The moment an entity sets out for its state of `tick` that is on its way
+    /// for so long.
     [[nodiscard]] static double setsOut(std::uint64_t tick, std::uint64_t waited, std::uint32_t behind) noexcept {
         return static_cast<double>(tick) - std::min(static_cast<double>(waited), comesAfter(behind) + kMost);
     }
@@ -109,7 +111,7 @@ public:
                 stood = Way{.from = kFrom, .to = each.tick};
                 continue;
             }
-            const double kOut = setsOut(each.tick, each.waited, behind);
+            const double kOut = setsOut(each.tick, waitOf(each), behind);
             return Way{.from = kFrom,
                        .to = each.tick,
                        .along = std::max(moment - kOut, 0.0) / (static_cast<double>(each.tick) - kOut)};
@@ -135,19 +137,24 @@ private:
         const auto kFound = std::ranges::find(states_, tick, &State::tick);
         return kFound != states_.end() ? &*kFound : nullptr;
     }
-    /// The tick of what the entity was last seen as before it was on its way to
-    /// `state`: past every one before it that was lost.
+    /// The lost state that was to be shown before this one, if it was lost.
+    [[nodiscard]] const State* lostBefore(const State& state) const noexcept {
+        const auto kBefore = std::ranges::find(states_, state.after, &State::tick);
+        return kBefore != states_.end() && kBefore->lost && kBefore->tick < state.tick ? &*kBefore : nullptr;
+    }
+    /// How long the entity is on its way to the state.
+    [[nodiscard]] std::uint64_t waitOf(const State& state) const noexcept {
+        const std::uint64_t kShown = state.tick - std::min(state.after, state.tick);
+        return lostBefore(state) != nullptr ? state.waited : std::min(state.waited, kShown);
+    }
+    /// The tick of what the entity was last seen as before that: past every one
+    /// before it that was lost.
     [[nodiscard]] std::uint64_t shownFrom(const State& state) const noexcept {
-        std::uint64_t from = state.tick - state.waited;
-        for (std::uint64_t after = state.after; after != 0;) {
-            const auto kBefore = std::ranges::find(states_, after, &State::tick);
-            if (kBefore == states_.end() || !kBefore->lost) {
-                break;
-            }
-            from = kBefore->tick - kBefore->waited;
-            after = kBefore->after;
+        const State* from = &state;
+        while (const State* const kBefore = lostBefore(*from)) {
+            from = kBefore;
         }
-        return from;
+        return from->tick - waitOf(*from);
     }
     [[nodiscard]] static double comesAfter(std::uint32_t behind) noexcept {
         return static_cast<double>(behind - (behind / 2));
@@ -158,8 +165,8 @@ private:
     }
     /// How far behind the others it asks for the entity to be at `common`, once
     /// it came.
-    [[nodiscard]] static double asks(const State& state, double common, std::uint32_t behind) noexcept {
-        const double kAsked = std::min(static_cast<double>(state.waited) - comesAfter(behind), kMost);
+    [[nodiscard]] double asks(const State& state, double common, std::uint32_t behind) const noexcept {
+        const double kAsked = std::min(static_cast<double>(waitOf(state)) - comesAfter(behind), kMost);
         return kAsked - (kReturns * std::max(common - comes(state, behind) - kStays, 0.0));
     }
 

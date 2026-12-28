@@ -118,7 +118,7 @@ void Interpolation::sample(std::uint32_t net,
                         : !states.back().value.has_value() || !std::ranges::equal(*states.back().value, *value));
     std::optional<double> until;
     if (waited > 0 && !states.empty()) {
-        heard.late.tell(tick, waited, settings_.delay);
+        heard.late.tell(tick, waited, states.back().tick, settings_.delay);
         until = std::max(static_cast<double>(states.back().tick), LateStates::setsOut(tick, waited, settings_.delay));
     }
     states.push_back(State{.tick = tick,

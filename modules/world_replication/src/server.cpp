@@ -140,13 +140,10 @@ void ReplicationServer::State::lose(Peer& peer, SentState& sent) const {
             kReplica != nullptr && kReplica->sentAt == sent.tick) {
             kReplica->lost = true;
         }
-        if (kMapping != nullptr && withJumps[component] != 0) {
-            kMapping->late.lost(sent.tick, true);
-        }
     }
-    for (const std::uint32_t id : sent.riders) {
-        if (Mapping* const kRider = mappingOf(peer, id); kRider != nullptr) {
-            kRider->late.lost(sent.tick, true);
+    for (const std::uint32_t id : sent.late) {
+        if (Mapping* const kShown = mappingOf(peer, id); kShown != nullptr) {
+            kShown->late.lost(sent.tick, true);
         }
     }
 }
@@ -228,9 +225,6 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             if (kReplica == nullptr) {
                 continue;
             }
-            if (sent->lost && withJumps[component] != 0) {
-                kMapping->late.lost(sent->tick, false);
-            }
             // The answer came after all, to a value given up on and sent
             // again since.
             if (kReplica->acknowledgedAt.value_or(0) < kReplica->changedAt && kReplica->changedAt <= sent->tick &&
@@ -244,9 +238,9 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             kReplica->acknowledgedAt = std::max(kReplica->acknowledgedAt.value_or(0), sent->tick);
         }
         for (const std::uint32_t id :
-             sent->lost ? std::span<const std::uint32_t>{sent->riders} : std::span<const std::uint32_t>{}) {
-            if (Mapping* const kRider = mappingOf(peer, id); kRider != nullptr) {
-                kRider->late.lost(sent->tick, false);
+             sent->lost ? std::span<const std::uint32_t>{sent->late} : std::span<const std::uint32_t>{}) {
+            if (Mapping* const kShown = mappingOf(peer, id); kShown != nullptr) {
+                kShown->late.lost(sent->tick, false);
             }
         }
     }
@@ -853,6 +847,11 @@ void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
                      .nextInputTick = event.accept.tickOrigin + 1,
                      .consumedInputTick = event.accept.tickOrigin,
                      .own = kOwn};
+            if (state.settings.perception) {
+                // The fastenings were found right as the server was made.
+                static_cast<void>(state.peers[event.connection.value].hangers.prepare(
+                    state.settings.fastenings, state.settings.table.components, true));
+            }
             if (kIdentity.has_value() && state.settings.presence != nullptr) {
                 state.settings.presence->joined(world, *player, *kIdentity);
             }
@@ -1027,7 +1026,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
         bytes += sizeof(Peer) + kNodeOverhead + capacityBytes(peer.retired) + capacityBytes(peer.lastCommand) +
                  (peer.byNetEntity.size() * (sizeof(std::pair<std::uint32_t, world::EntityHandle>) + kNodeOverhead));
         bytes += peer.mapped.capacity() * sizeof(Mappings::Entry) + capacityBytes(peer.unsettled) +
-                 capacityBytes(peer.riders) + peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
+                 peer.hangers.heldBytes() + peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
         for (const auto& [entity, mapping] : peer.mapped) {
             bytes += capacityBytes(mapping.replicas) + mapping.late.heldBytes();
             for (const Replica& replica : mapping.replicas) {
@@ -1038,7 +1037,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
             bytes += sizeof(Waiting) + kNodeOverhead + capacityBytes(waiting.command);
         }
         for (const SentState& sent : peer.sent) {
-            bytes += sizeof(SentState) + capacityBytes(sent.records) + capacityBytes(sent.riders);
+            bytes += sizeof(SentState) + capacityBytes(sent.records) + capacityBytes(sent.late);
         }
     }
     return bytes;
