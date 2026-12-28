@@ -4,6 +4,7 @@
 foreach(scenario compensation game_subassets game_tilemaps install kest_bots replication replication_commands
         replication_hanging replication_input replication_mappings replication_shown replication_turns)
     add_executable(rawframe_scenario_${scenario}_tests ${scenario}_test.cpp)
+    rawframe_precompile(rawframe_scenario_${scenario}_tests)
     rawframe_windows_program(rawframe_scenario_${scenario}_tests)
     target_link_libraries(rawframe_scenario_${scenario}_tests PRIVATE
         rawframe_policy rawframe::world_kest rawframe::physics2d rawframe::world_replication rawframe::network_loopback
@@ -19,6 +20,7 @@ endforeach()
 
 # An editor's World drawn where it is kept, as Studio's viewport draws it.
 add_executable(rawframe_scenario_scene_preview_tests scene_preview_test.cpp)
+rawframe_precompile(rawframe_scenario_scene_preview_tests)
 rawframe_windows_program(rawframe_scenario_scene_preview_tests)
 target_link_libraries(rawframe_scenario_scene_preview_tests PRIVATE
     rawframe_policy rawframe::render_canvas rawframe::render_scene rawframe::world_kest rawframe::physics3d
@@ -31,6 +33,7 @@ add_test(NAME scenario_scene_preview COMMAND rawframe_scenario_scene_preview_tes
 
 # A terrain under what walks on it.
 add_executable(rawframe_scenario_ground_tests ground_test.cpp)
+rawframe_precompile(rawframe_scenario_ground_tests)
 rawframe_windows_program(rawframe_scenario_ground_tests)
 target_link_libraries(rawframe_scenario_ground_tests PRIVATE
     rawframe_policy rawframe::terrain rawframe::navigation rawframe::test)
@@ -39,6 +42,7 @@ add_test(NAME scenario_ground COMMAND rawframe_scenario_ground_tests)
 # A join over QUIC, where the transport's own bounds are what is held.
 if(TARGET rawframe_network_quic)
     add_executable(rawframe_scenario_replication_quic_tests replication_quic_test.cpp)
+    rawframe_precompile(rawframe_scenario_replication_quic_tests)
     rawframe_windows_program(rawframe_scenario_replication_quic_tests)
     target_link_libraries(rawframe_scenario_replication_quic_tests PRIVATE
         rawframe_policy rawframe::world_replication rawframe::network_loopback rawframe::network_quic rawframe::test)
