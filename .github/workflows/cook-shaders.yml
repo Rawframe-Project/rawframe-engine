@@ -1,0 +1,64 @@
+# Cooks a branch's shader containers with the pinned tools and hands back those
+# that changed, for a machine whose processors are wanted elsewhere:
+#
+#   gh workflow run cook-shaders.yml --ref <branch>
+#   gh run download <run> --name shaders --dir <worktree of that branch>
+#
+# Nothing is committed here: who started it looks at the files and does.
+name: cook-shaders
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: cook-shaders-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cook:
+    if: github.repository == 'Rawframe-Project/rawframe-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rawframe
+          key: tools-native-${{ hashFiles('tools/setup_ci.sh', 'tools/gen_shaders.py', 'tools/build_quic.sh', 'tools/msquic.patch', 'tools/build_openssl_wasm.sh', 'third_party/quic.cmake', 'third_party/openssl_wasm.cmake', 'third_party/maul-rhi/tools/shader_tools.py') }}
+      - name: Tools
+        timeout-minutes: 12
+        run: tools/setup_ci.sh shaders
+      - name: Cook
+        env:
+          JOBS: 4
+        run: |
+          python3 -B tools/gen_shaders.py
+          python3 -B tools/gen_shaders.py --check
+      - name: What changed
+        run: |
+          mkdir "$RUNNER_TEMP/shaders"
+          git ls-files --modified --others --exclude-standard >"$RUNNER_TEMP/changed"
+          xargs -r cp --parents -t "$RUNNER_TEMP/shaders" <"$RUNNER_TEMP/changed"
+          echo "$(wc -l <"$RUNNER_TEMP/changed") files changed" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Hand back what changed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shaders
+          path: ${{ runner.temp }}/shaders
+          if-no-files-found: ignore
+          retention-days: 3

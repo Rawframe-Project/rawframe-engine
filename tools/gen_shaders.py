@@ -942,6 +942,20 @@ def build(work, shaders, name, material=None):
     return made
 
 
+def sideBySide(asked):
+    """The name and what `build` makes of each (shaders, name, material) asked
+    for, in their order, as many at once as JOBS says, or eight. Each has a
+    folder of its own, since two may compile modules of the same names. The
+    first that fails ends the cook, and none begins after it."""
+    def built(each):
+        with tempfile.TemporaryDirectory() as work:
+            return each[1], build(work, *each)
+
+    jobs = int(os.environ.get("JOBS") or min(8, os.cpu_count() or 1))
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        yield from pool.map(built, asked)
+
+
 def driveOf(path):
     """The Windows drive or network share a path lies on; the same for all elsewhere."""
     return os.path.splitdrive(os.path.realpath(path))[0].lower()
@@ -1023,17 +1037,10 @@ def main():
         if driveOf(ROOT) != driveOf(slangc):
             sys.exit(besideSlang(slangc, os.path.abspath(sys.argv[2]), sys.argv[3]))
         shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
-
-        def linkedWith(name):
-            # Both compile modules of the same names, so each in a folder of its own.
-            with tempfile.TemporaryDirectory() as work:
-                return build(work, shaders, name, os.path.abspath(sys.argv[2]))
-
-        with concurrent.futures.ThreadPoolExecutor() as pool:
-            for name, made in zip(LINKED, pool.map(linkedWith, LINKED)):
-                for suffix, data in made.items():
-                    with open(os.path.join(sys.argv[3], f"{name}{suffix}.mrsc"), "wb") as file:
-                        file.write(data)
+        for name, made in sideBySide([(shaders, name, os.path.abspath(sys.argv[2])) for name in LINKED]):
+            for suffix, data in made.items():
+                with open(os.path.join(sys.argv[3], f"{name}{suffix}.mrsc"), "wb") as file:
+                    file.write(data)
         writeProgramScene(sys.argv[3])
         return
     # DXC's build for the Mac declares a program's local arrays in another
@@ -1050,29 +1057,22 @@ def main():
     told, pinned = tools()
     if not pinned:
         sys.exit(f"the engine's containers are cooked by the pinned tools alone:\n{told}")
-    with tempfile.TemporaryDirectory() as work:
-        for module, name in TEST_MATERIALS:
-            tests = os.path.join(ROOT, "modules", module, "tests")
-            shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
-            source = os.path.join(tests, "materials", f"{name}.slang")
-            generated = os.path.join(tests, "generated")
-            os.makedirs(generated, exist_ok=True)
-            for linked in LINKED:
-                for suffix, data in build(work, shaders, linked, source).items():
-                    target = os.path.join(generated, f"{name}.{linked}{suffix}.mrsc")
-                    with open(target, "wb") as file:
-                        file.write(data)
-                    print(f"{target}: {len(data)} bytes")
-    with tempfile.TemporaryDirectory() as work:
-        for module, name in CONTAINERS:
-            shaders = os.path.join(ROOT, "modules", module, "shaders")
-            generated = os.path.join(ROOT, "modules", module, "src", "generated")
-            os.makedirs(generated, exist_ok=True)
-            for suffix, data in build(work, shaders, name).items():
-                target = os.path.join(generated, f"{name}{suffix}.mrsc")
-                with open(target, "wb") as file:
-                    file.write(data)
-                print(f"{target}: {len(data)} bytes")
+    asked, places = [], []
+    for module, name in TEST_MATERIALS:
+        tests = os.path.join(ROOT, "modules", module, "tests")
+        shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
+        for linked in LINKED:
+            asked.append((shaders, linked, os.path.join(tests, "materials", f"{name}.slang")))
+            places.append(os.path.join(tests, "generated", f"{name}.{linked}"))
+    for module, name in CONTAINERS:
+        asked.append((os.path.join(ROOT, "modules", module, "shaders"), name, None))
+        places.append(os.path.join(ROOT, "modules", module, "src", "generated", name))
+    for place, (_, made) in zip(places, sideBySide(asked)):
+        os.makedirs(os.path.dirname(place), exist_ok=True)
+        for suffix, data in made.items():
+            with open(f"{place}{suffix}.mrsc", "wb") as file:
+                file.write(data)
+            print(f"{place}{suffix}.mrsc: {len(data)} bytes", flush=True)
     if not trying:
         for directory, names in containers(ROOT).items():
             stamp(directory, names, flags)
