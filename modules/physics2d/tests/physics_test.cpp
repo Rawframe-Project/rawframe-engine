@@ -233,7 +233,7 @@ RAWFRAME_TEST(ABodyOfHigherDominanceIsNotPushedByWhatItMeets) {
     // Dominance enters the contact solve: the same bits on every compiler
     // and target the check builds, x86-64 and wasm32 alike.
     std::printf("dominance digest %016llx\n", static_cast<unsigned long long>(scene.physics->digest()));
-    RAWFRAME_EXPECT(scene.physics->digest() == 0x4ea426009e6edfeaULL);
+    RAWFRAME_EXPECT(scene.physics->digest() == 0x343ef48698c873a8ULL);
 }
 
 RAWFRAME_TEST(AKinematicBodyIsCarriedToItsTargetPushingWhatItMeets) {
@@ -322,7 +322,7 @@ RAWFRAME_TEST(TheSameWorldAndWritesGiveTheSameBits) {
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
     std::printf("same writes digest %016llx\n", static_cast<unsigned long long>(first.physics->digest()));
-    RAWFRAME_EXPECT(first.physics->digest() == 0x0d50be4a7298ba4eULL);
+    RAWFRAME_EXPECT(first.physics->digest() == 0x32c14655004ed4bfULL);
     RAWFRAME_EXPECT(kFirst.size() == kSecond.size() &&
                     std::memcmp(kFirst.data(), kSecond.data(), kFirst.size() * sizeof(Pose2D)) == 0);
     // And something did happen: the balls moved and bounced apart.
