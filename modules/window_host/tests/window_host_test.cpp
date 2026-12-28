@@ -15,6 +15,7 @@
 #include "rawframe/test/test.h"
 #include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
+#include "rawframe/view/headset.h"
 #include "rawframe/view/locales.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/view/view.h"
@@ -309,6 +310,8 @@ std::vector<std::array<float, 2>> pressedAt;
 int iterationsRun = 0;
 /// What its player's stick and triggers read then.
 std::array<float, 4> held{};
+/// Whether a headset shows it.
+bool headset = false;
 
 /// A stick and the triggers, as they are.
 input::ActionSet stickAndTrigger() {
@@ -334,6 +337,8 @@ public:
         RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
         RAWFRAME_TRY_ASSIGN(pointing_, context.capability(view::kUiPointing));
         RAWFRAME_TRY_ASSIGN(feed_, context.capability(input_kest::kFeed));
+        RAWFRAME_TRY_ASSIGN(view::HeadsetAway * away, context.capability(view::kHeadsetAway));
+        away->tell(false, headset);
         RAWFRAME_TRY_ASSIGN(mapper_, input::Mapper::create(stickAndTrigger(), {.players = 1}));
         RAWFRAME_TRY(mapper_->activate(input::PlayerSlot{0}, 0));
         pointing_->onPress([](float x, float y) {
@@ -374,8 +379,11 @@ result::Result<composition::ParticipantOwner> makeCovering(composition::Particip
     return composition::ParticipantOwner{new Covering};
 }
 
-constexpr std::array<std::string_view, 4> kCovers = {
-    view::kCovering.name, view::kUiPointing.name, input_kest::kFeed.name, view::kPreferredLocales.name};
+constexpr std::array<std::string_view, 5> kCovers = {view::kCovering.name,
+                                                     view::kUiPointing.name,
+                                                     input_kest::kFeed.name,
+                                                     view::kPreferredLocales.name,
+                                                     view::kHeadsetAway.name};
 
 void registerCovering(composition::ParticipantRegistrar& registrar) noexcept {
     registrar.submit(composition::ParticipantDeclaration{
@@ -390,6 +398,12 @@ void registerCovering(composition::ParticipantRegistrar& registrar) noexcept {
 
 const std::array<composition::RegistrarEntry, 1> kCovering = {composition::RegistrarEntry{
     "window_host_test", &registerCovering, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+
+/// Starts the host, and has its window take the focus as a platform gives it one.
+result::Status startedInFront(window_host::WindowHost& host, window::Windows& windows) {
+    RAWFRAME_TRY(host.start(windows));
+    return window::testing::post(windows, {.kind = window::EventKind::FocusGained, .window = host.window()});
+}
 
 /// The window host, its platform reporting a press, the pointer moved, a stick
 /// pushed to the right and a trigger held while the game is covered, and another
@@ -424,7 +438,7 @@ struct Covered final : window::Program {
         pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
         push(windows, window::GamepadAxis::TriggerLeft, 1);
         RAWFRAME_EXPECT(window::testing::setLocales(windows, "tr-TR,en-US").has_value());
-        return host.start(windows);
+        return startedInFront(host, windows);
     }
     window::FrameOutcome frame(window::Windows& windows) override {
         ++frames;
@@ -451,6 +465,49 @@ struct Covered final : window::Program {
         }
         if (event.kind != window::EventKind::None && host.window().valid()) {
             RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
+        }
+        return host.frame(windows);
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
+/// The window host, a stick pushed while its window has the focus, further once it
+/// has lost it, and what the game reads after each and once it has it again.
+struct Behind final : window::Program {
+    window_host::WindowHost& host;
+    window::GamepadId pad;
+    std::size_t step = 0;
+    int since = 0;
+    std::vector<float> read;
+
+    explicit Behind(window_host::WindowHost& player) : host(player) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
+        return startedInFront(host, windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        // Past the cover, and two of the game's turns after each step.
+        if (iterationsRun >= 7 && iterationsRun >= since + 2 && step < 5) {
+            since = iterationsRun;
+            if (step > 0) {
+                read.push_back(held[0]);
+            }
+            if (step == 0 || step == 2) {
+                RAWFRAME_EXPECT(
+                    window::testing::moveGamepad(windows, pad, window::GamepadAxis::StickLeftX, step == 0 ? 0.5F : 1.0F)
+                        .has_value());
+            } else if (step < 4) {
+                RAWFRAME_EXPECT(window::testing::post(
+                                    windows,
+                                    {.kind = step == 1 ? window::EventKind::FocusLost : window::EventKind::FocusGained,
+                                     .window = host.window()})
+                                    .has_value());
+            }
+            ++step;
         }
         return host.frame(windows);
     }
@@ -691,6 +748,39 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
     RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size() && covered.uncovered == held);
     RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1 &&
                     held[3] == 0);
+}
+
+RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
+    enum class Without : std::uint8_t {
+        Nothing,
+        Setting,
+        Headset
+    };
+    for (const Without kWithout : {Without::Nothing, Without::Setting, Without::Headset}) {
+        auto configuration = composition::Configuration::parse(
+            std::string{"host.maximum_iterations = 24\n"} +
+            (kWithout == Without::Setting ? "input.gamepads_unfocused = true\n" : ""));
+        RAWFRAME_EXPECT(configuration.has_value());
+        if (!configuration.has_value()) {
+            return;
+        }
+        pressedAt.clear();
+        iterationsRun = 0;
+        held = {};
+        headset = kWithout == Without::Headset;
+        window_host::WindowHost player{host::HostRequest{
+            .role = composition::TargetRole::Client, .registrars = kCovering, .configuration = &*configuration}};
+        Behind behind{player};
+        RAWFRAME_EXPECT(window::testing::run(behind, window::RunSettings{}).has_value());
+        headset = false;
+        // Once its window has lost the focus, nothing, but where a setting has it
+        // play on or a headset shows the game.
+        const std::vector<float> kExpected =
+            kWithout == Without::Nothing ? std::vector<float>{0.5F, 0, 0, 1} : std::vector<float>{0.5F, 0.5F, 1, 1};
+        RAWFRAME_EXPECT(std::ranges::equal(behind.read, kExpected, [](float one, float other) {
+            return std::abs(one - other) < 0.001F;
+        }));
+    }
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {

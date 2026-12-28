@@ -54,7 +54,7 @@ fn sample(into: [controls.Stick]) {
 
 ## Players and devices
 
-Local players are slots; which slot each device plays is decided as it connects (`input.pairing`). `input.gamepads = false` leaves the machine's gamepads out. A game with split-screen `layout` lines gives each local player their own view.
+Local players are slots; which slot each device plays is decided as it connects (`input.pairing`). `input.gamepads = false` leaves the machine's gamepads out. A gamepad plays the game its player is at: the one whose window has the focus, or that a headset shows. So a game left open does not follow what is played in another. `input.gamepads_unfocused = true` has it play without, as for two clients on one screen. On the web it plays without a click on the page first. A game with split-screen `layout` lines gives each local player their own view.
 
 ## The mouse cursor
 

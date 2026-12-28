@@ -171,6 +171,20 @@ private:
     /// Whether the players' gamepads play: `input.gamepads`, true unless
     /// told false.
     bool gamepads_ = true;
+    /// Whether the window has the focus, and whether they play without it too:
+    /// `input.gamepads_unfocused`, false unless told true.
+    bool inFront_ = false;
+    bool gamepadsUnfocused_ = false;
+    /// Whether they were heard when last looked at.
+    bool heardGamepads_ = false;
+    /// Whether the player is at this game: its window in front, or a headset
+    /// showing it.
+    [[nodiscard]] bool hearsGamepads() const noexcept {
+        return inFront_ || gamepadsUnfocused_ || away_.shown();
+    }
+    /// Lets go of what is held on them, and stills them, as they are heard no
+    /// more; has their sticks read as they are again.
+    void followGamepads(window::Windows& windows);
     /// Whether the mouse is played as a finger, `input.touch_from_mouse`,
     /// and whether that finger touches.
     bool touchFromMouse_ = false;
