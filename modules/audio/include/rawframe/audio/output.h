@@ -95,8 +95,10 @@ public:
     [[nodiscard]] std::string backendName() const;
 
     /// Renders `mixer` from the device's thread until `stop`. Refuses a
-    /// mixer at another rate, and a start while rendering. The mixer outlives
-    /// the rendering; its owner's thread stays the one calling it.
+    /// mixer at another rate, and a start while rendering. Where no device takes a
+    /// stream it says so (`Unavailable`) and is lost, and renders from the first one
+    /// that `follow` finds to take it as the devices change, or from its next start.
+    /// The mixer outlives the rendering; its owner's thread stays the one calling it.
     [[nodiscard]] result::Status start(Mixer& mixer);
     /// Returns once the device's thread no longer renders the mixer.
     void stop() noexcept;
@@ -140,6 +142,9 @@ public:
     [[nodiscard]] result::Status plug(std::string_view key, std::string_view name);
     [[nodiscard]] result::Status unplug(std::string_view key);
     [[nodiscard]] result::Status makeDefault(std::string_view key);
+    /// Has the device refuse streams, as one that another program holds, or take them
+    /// again.
+    [[nodiscard]] result::Status occupy(std::string_view key, bool held);
 
 private:
     struct State;
