@@ -229,9 +229,10 @@ jobs:
       contents: read
     env:
       CCACHE_DIR: /home/runner/ccache
-      # A tree's objects take some 100 MB. What is over, older objects fill to
-      # the last byte and ride along from run to run.
-      CCACHE_MAXSIZE: 300M
+      # GCC's tree needs over 300 MB, Clang's a little less. Under that, ccache
+      # lets go of what the same run made, and the next compiles it again; over
+      # it, older objects fill the room and ride along from run to run.
+      CCACHE_MAXSIZE: 600M
       # What a debugger alone reads would fill the cache four times over
       # (cmake/rawframe.cmake).
       RAWFRAME_LINE_TABLES: 1
