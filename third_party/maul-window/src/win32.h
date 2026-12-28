@@ -183,9 +183,9 @@ struct mwinWin32Platform
     // One per window slot, and one per monitor slot.
     mwinWin32Window* windows;
     mwinWin32Output* outputs;
-    // A window is being moved or sized: Windows runs its own loop, and
-    // frames run from its timer.
-    bool inSizeMove;
+    // The window being moved or sized, or null: Windows runs its own loop
+    // then, and frames run from the window's timer.
+    HWND sizeMove;
     // The mouse's raw input goes to the window with focus.
     bool rawInput;
     // The time of the latest input record (mwinWin32InputTime).

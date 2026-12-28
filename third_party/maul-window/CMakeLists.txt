@@ -795,7 +795,10 @@ if(MAUL_WINDOW_BUILD_TESTS)
             target_compile_options(test_${name} PRIVATE -fno-objc-arc)
             add_test(NAME ${name} COMMAND ${PROJECT_SOURCE_DIR}/tools/run_ios_app.sh
                      $<TARGET_BUNDLE_DIR:test_${name}>)
-            set_tests_properties(${name} PROPERTIES TIMEOUT 240 RESOURCE_LOCK simulator
+            # The runner waits a minute at most for an install still going on
+            # and three for the test, and says which of them ran out; the
+            # rest is for its installs and launches.
+            set_tests_properties(${name} PROPERTIES TIMEOUT 320 RESOURCE_LOCK simulator
                                  FIXTURES_REQUIRED ios_simulator LABELS "${name};integration")
         endforeach()
         # A device's first install and launch of a test application, paid
@@ -871,6 +874,9 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # The common item dialog, driven from the program's frames.
         maul_add_test(win32_dialog)
         target_link_libraries(test_win32_dialog PRIVATE user32)
+        # A question of Windows' over that dialog, which nobody answers.
+        maul_add_test(win32_dialog_prompt)
+        target_link_libraries(test_win32_dialog_prompt PRIVATE user32)
         # Owned windows and popups placed against their owners.
         maul_add_test(win32_owned)
         target_link_libraries(test_win32_owned PRIVATE user32)
@@ -883,6 +889,9 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # Styles, limits, ratio and opacity read back from Windows.
         maul_add_test(win32_window_props)
         target_link_libraries(test_win32_window_props PRIVATE user32)
+        # A program stopped, and a window destroyed, while Windows sizes it.
+        maul_add_test(win32_size_move)
+        target_link_libraries(test_win32_size_move PRIVATE user32)
         # Message boxes answered from a second thread.
         maul_add_test(win32_message_box)
         target_link_libraries(test_win32_message_box PRIVATE user32)
@@ -892,12 +901,13 @@ if(MAUL_WINDOW_BUILD_TESTS)
         set_tests_properties(win32 win32_background win32_input win32_pointer win32_ime win32_system
                              win32_clipboard win32_drop win32_services win32_dialog win32_owned
                              win32_chrome win32_touch_keyboard win32_message_box
-                             win32_window_props
+                             win32_window_props win32_size_move win32_dialog_prompt
                              PROPERTIES RESOURCE_LOCK desktop)
         mwin_integration_tests(win32 win32_background win32_input win32_pointer win32_ime win32_system
                                win32_clipboard win32_services win32_dialog win32_owned
                                win32_chrome win32_message_box win32_window_props win32_icon
-                               win32_class_icon win32_accessibility)
+                               win32_class_icon win32_accessibility win32_size_move
+                               win32_dialog_prompt)
     endif()
     maul_add_header_tests()
     # The program defines mwinAndroidMain; the library only declares it.
