@@ -9,6 +9,7 @@
 // only.
 
 #include "rawframe/audio/mixer.h"
+#include "rawframe/execution/time.h"
 #include "rawframe/result/result.h"
 
 #include <cstddef>
@@ -40,6 +41,10 @@ struct OutputSettings {
     /// to follow the system's default. A key no device has yet plays on the
     /// default until that device comes, and so does one that refuses.
     std::string device;
+    /// How long a chosen device may refuse the sound that plays on it before it is
+    /// left for the default. An audio service that restarts refuses for about as
+    /// long, and gives it back.
+    execution::MonotonicDuration patience{2'000'000'000};
 };
 
 /// The longest device key an output takes, in bytes.
@@ -61,8 +66,8 @@ enum class OutputState : std::uint8_t {
     /// Opened, not rendering.
     Stopped,
     Rendering,
-    /// The device stopped by itself (unplugged, taken away): output is
-    /// suspended, and only `renderLost` renders the mixer.
+    /// The device stopped by itself (unplugged, taken away, held by another
+    /// program): output is suspended, and only `renderLost` renders the mixer.
     Lost,
 };
 
@@ -71,6 +76,9 @@ struct OutputStatistics {
     std::uint64_t callbacks = 0;
     std::uint64_t frames = 0;
     std::uint32_t largestCallbackFrames = 0;
+    /// The frames a second of the last buffer: the output's rate, or all is heard at
+    /// another pitch.
+    std::uint32_t callbackRate = 0;
     /// The longest one render into a buffer took.
     std::int64_t longestCallbackNanoseconds = 0;
     /// Times the output went to another device: the default changed, the
@@ -117,9 +125,11 @@ public:
     /// empty key; a key no device has yet plays on the default until that
     /// device comes. A device that refuses a stream (held by another
     /// program, or its format refused) is passed over for the default until
-    /// the devices or the default change, or it is chosen again; a stream
-    /// the platform suspends a while on it (its audio service restarting)
-    /// stays, and resumes there. Refuses a key longer than
+    /// the devices or the default change, or it is chosen again. One that begins to
+    /// while it plays is left once it has for `patience` and the default takes the
+    /// sound, which goes back as soon as the device takes it again. Where the default
+    /// does not, the platform's audio service is restarting, and the sound resumes
+    /// where it was. Refuses a key longer than
     /// kMaxDeviceKeyBytes.
     [[nodiscard]] result::Status choose(std::string_view key);
     /// The chosen key, empty when the output follows the default.
@@ -128,10 +138,11 @@ public:
     [[nodiscard]] std::string device() const;
     /// Takes in what changed in the devices since the last call and moves
     /// to the device it should be on: to the new default when it follows
-    /// the default, to the default when the chosen device goes, and back to
-    /// the chosen one when its key comes back. The owner calls it regularly,
-    /// as once a frame, from its own thread. True when it moved; a move that
-    /// found no device to play on leaves the output lost, and is no move.
+    /// the default, to the default when the chosen device goes or refuses for
+    /// long, and back to the chosen one when its key comes back or it takes the
+    /// sound again. The owner calls it regularly, as once a frame, from its own
+    /// thread. True when it moved; a move that found no device to play on leaves the
+    /// output lost, and is no move.
     bool follow();
 
     /// The null backend's devices are scripted, as a platform's are plugged
@@ -145,6 +156,8 @@ public:
     /// Has the device refuse streams, as one that another program holds, or take them
     /// again.
     [[nodiscard]] result::Status occupy(std::string_view key, bool held);
+    /// Sets the device to another rate, as in the system's settings.
+    [[nodiscard]] result::Status retune(std::string_view key, std::uint32_t rate);
 
 private:
     struct State;
