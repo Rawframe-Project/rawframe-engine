@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -268,7 +269,7 @@ RAWFRAME_TEST(AParticleAmongAnothersIsDrawnWhereItIs) {
 RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     // Four players' views and the scene's own, each full of particles, more
     // than twice what a frame uploads of them: every frame is made, with as many
-    // as it may upload.
+    // as it may upload, and as many in each view.
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
@@ -298,12 +299,16 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     SceneFrame full = seen(red(), 0, 0.001F);
     full.particles.records.resize(kFull, full.particles.records[0]);
     full.particles.emitters[0].count = kFull;
-    const auto kDrawn = [&] {
-        std::uint64_t all = (**scene).statistics().particlesDrawn;
+    const auto kDrawnOf = [&] {
+        std::vector<std::uint64_t> each = {(**scene).statistics().particlesDrawn};
         for (const auto& kView : views) {
-            all += kView->statistics().particlesDrawn;
+            each.push_back(kView->statistics().particlesDrawn);
         }
-        return all;
+        return each;
+    };
+    const auto kDrawn = [&] {
+        const std::vector<std::uint64_t> kEach = kDrawnOf();
+        return std::accumulate(kEach.begin(), kEach.end(), std::uint64_t{0});
     };
     const auto kLeftOut = [&] {
         std::uint64_t all = (**scene).statistics().particlesLeftOut;
@@ -329,12 +334,17 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     }
     const std::uint64_t kEarlier = kDrawn();
     const std::uint64_t kLeftEarlier = kLeftOut();
+    const std::vector<std::uint64_t> kEachEarlier = kDrawnOf();
     static_cast<void>(kDraw());
     // Half of the frame, over them all, less the some hundred kilobytes of
     // what else they write anew.
     const std::uint64_t kMost = render::kFrameUploadBytes / 2 / sizeof(particles::ParticleRecord);
     const std::uint64_t kNow = kDrawn() - kEarlier;
     const std::uint64_t kLeft = kLeftOut() - kLeftEarlier;
+    const std::vector<std::uint64_t> kEachNow = kDrawnOf();
+    for (std::size_t at = 0; at < kEachNow.size(); ++at) {
+        RAWFRAME_EXPECT(kEachNow[at] - kEachEarlier[at] == kNow / kEachNow.size());
+    }
     constexpr std::uint64_t kBeside = 8192;
     std::printf("particles drawn by five full views: %d of %d\n", static_cast<int>(kNow), static_cast<int>(kMost));
     RAWFRAME_EXPECT(kNow > kMost - kBeside && kNow <= kMost && kNow + kLeft == std::uint64_t{5} * kFull);
@@ -396,7 +406,8 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
 RAWFRAME_TEST(ParticlesFitBesideAViewThatLoads) {
     // A texture's view, drawn first, loads all it may of a picture larger
     // than a frame uploads, in the very frame that fills the scene with
-    // particles where the one before had none: the frame is made.
+    // particles where the one before had none: the frame is made, with all of
+    // them, for the picture can wait and they cannot.
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
@@ -438,9 +449,7 @@ RAWFRAME_TEST(ParticlesFitBesideAViewThatLoads) {
     RAWFRAME_EXPECT(kMade.has_value() && (*framer)->finish(kFrameWait).has_value());
     const std::uint64_t kDrawn = (**scene).statistics().particlesDrawn - kBefore;
     std::printf("beside a view that loads: %d particles\n", static_cast<int>(kDrawn));
-    // Two megabytes of them: the view took twelve of the frame's sixteen, less
-    // what both write anew, and two are for what nobody names.
-    RAWFRAME_EXPECT(kDrawn > 31000 && kDrawn < 34000);
+    RAWFRAME_EXPECT(kDrawn == full.particles.records.size());
 }
 
 RAWFRAME_TEST(ParticlesFitBesideAsManyCastersAsAViewHas) {

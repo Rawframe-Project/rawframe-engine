@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
@@ -318,6 +319,7 @@ struct CanvasRenderer::State {
                       render::bufferUploadBytes(frame->indices.size() * sizeof(std::uint32_t)) +
                       render::bufferUploadBytes(std::max<std::size_t>(frame->materials.size(), 1) * kBlockStride) +
                       particles_gpu::besideBytesOf(frame->particles, frame->materials.size()));
+        uploads.asks(particles_gpu::uploadBytesOf(frame->particles, std::numeric_limits<std::uint64_t>::max()));
     }
 
     /// The texture `id` as held this frame, white for one the device refuses;
@@ -429,8 +431,8 @@ struct CanvasRenderer::State {
         }
         // The particles, new every frame, before the textures, which can
         // wait for another.
-        const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
-        open.uploads->needs(kParticleBytes);
+        const std::uint64_t kParticleBytes =
+            particles_gpu::uploadBytesOf(frame->particles, open.uploads->eachMayWrite());
         texturesOf(*frame, textures, *open.uploads);
         // Everything this frame uses: the textures it draws from, imported,
         // and this frame's corners and indices.

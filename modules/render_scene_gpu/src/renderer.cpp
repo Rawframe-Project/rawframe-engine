@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
@@ -240,6 +241,7 @@ struct SceneRenderer::State {
             clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
             stood->plan(*frame, limits.maximumPlants);
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
+            uploads.asks(particles_gpu::uploadBytesOf(frame->particles, std::numeric_limits<std::uint64_t>::max()));
         }
         supply.plan(frame, height);
         if (std::exchange(together->plannedIn, together->meshes->frame()) != together->meshes->frame()) {
@@ -301,8 +303,8 @@ struct SceneRenderer::State {
         // What the frame writes anew comes first (`plan`), then the particles
         // that find room; the meshes, then the textures, take from this
         // scene's share of what is left.
-        const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
-        open.uploads->needs(kParticleBytes);
+        const std::uint64_t kParticleBytes =
+            particles_gpu::uploadBytesOf(frame->particles, open.uploads->eachMayWrite());
         if (!together->share.has_value()) {
             together->share = open.uploads->share(
                 together.get(), limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, together->needed));
