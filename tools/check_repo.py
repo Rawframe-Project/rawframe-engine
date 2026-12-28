@@ -67,6 +67,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE_SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".c"}
 FAIL_LINES = 1500
 REPORT_LINES = 1000
+# So near the limit, two changes that each pass can go over it together on main.
+NEAR_LINES = 1450
 EM_DASH = chr(0x2014)
 # Git takes a trailer's key with blanks before its colon too.
 TRAILER = re.compile(r"(co-authored-by|claude-session)\s*:", re.IGNORECASE)
@@ -322,6 +324,7 @@ def check_bounds_literals(files, findings):
 
 
 def check_sizes(files, findings, notes):
+    long = 0
     for path in files:
         if path.suffix not in SOURCE_SUFFIXES or "third_party" in path.parts or "generated" in path.parts:
             continue
@@ -329,8 +332,12 @@ def check_sizes(files, findings, notes):
         relative = path.relative_to(ROOT)
         if lines >= FAIL_LINES:
             findings.append(f"{relative}: {lines} lines, the limit is {FAIL_LINES}")
+        elif lines >= NEAR_LINES:
+            notes.append(f"{relative}: {lines} lines, near the limit of {FAIL_LINES}: move something out before adding")
         elif lines >= REPORT_LINES:
-            notes.append(f"{relative}: {lines} lines, stop adding unrelated behavior")
+            long += 1
+    if long:
+        notes.append(f"{long} more files have {REPORT_LINES} lines or more: add no unrelated behavior to them")
 
 
 def check_launcher(files, allowed, findings):
