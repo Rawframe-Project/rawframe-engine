@@ -17,6 +17,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <set>
@@ -764,6 +765,11 @@ private:
     void takeFilmed(bool lacked) noexcept {
 #if RAWFRAME_FILE_SYSTEM
         if (!film_.has_value()) {
+            // MEASURING, never committed: each step's picture is waited for.
+            static const bool kWaits = std::getenv("RF_WAITS") != nullptr;
+            if (kWaits) {
+                static_cast<void>(framer_->finish(kLongestFilmed));
+            }
             return;
         }
         if (lacked) {
