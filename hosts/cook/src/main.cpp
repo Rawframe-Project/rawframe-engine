@@ -86,8 +86,10 @@
 
 namespace {
 
-/// How many sources are cooked at once where no one says: a program
-/// material's compilers and a large texture take some hundred megabytes each.
+/// How many sources are cooked at once where no one says. A program material
+/// is built twice at once, each of its two containers by a compiler of its own,
+/// some 120 MB each: eight such take up to 4 GB. A large texture takes some
+/// hundred megabytes.
 constexpr std::size_t kMostJobsUnasked = 8;
 
 /// The file a failure is about: its last `path`, any before it being a

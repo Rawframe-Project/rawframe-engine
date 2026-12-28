@@ -55,7 +55,9 @@ jobs:
       - name: What changed
         run: |
           mkdir "$RUNNER_TEMP/shaders"
-          git ls-files --modified --others --exclude-standard >"$RUNNER_TEMP/changed"
+          # The containers alone, whatever a branch's own cook wrote beside them.
+          git ls-files --modified --others --exclude-standard -- 'modules/*/src/generated/*' 'modules/*/tests/generated/*' \
+            >"$RUNNER_TEMP/changed"
           xargs -r cp --parents -t "$RUNNER_TEMP/shaders" <"$RUNNER_TEMP/changed"
           echo "$(wc -l <"$RUNNER_TEMP/changed") files changed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Hand back what changed
