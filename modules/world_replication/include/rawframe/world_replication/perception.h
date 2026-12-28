@@ -61,6 +61,8 @@ public:
     /// at most two lost in a row passed over; without that connection, the
     /// ticks around it.
     [[nodiscard]] virtual StatesSeen statesSeen(const Perception& seen) const noexcept = 0;
+    /// The player of the connection `viewer`, or the null handle.
+    [[nodiscard]] virtual world::EntityHandle playerOf(std::uint32_t viewer) const noexcept = 0;
 };
 
 } // namespace rawframe::world_replication

@@ -415,6 +415,17 @@ fn castRayAt(originX: f64, originY: f64, towardX: f32, towardY: f32, seen: repli
     return Physics2D.castRayAt(originX, originY, towardX, towardY, seen)
 }
 
+extern fn Physics2D.poseAt(entity: world.Entity, now: Pose2D, seen: replication.Perception) -> Pose2D
+
+// Where `entity`, which is at `now`, was shown to who saw `seen`. Cast from
+// there: who rides (Attach2D) saw from their seat in the vehicle where that
+// was then, meters behind where both are now. A player on foot is at `now`, as
+// their own client shows them, and so is what the server keeps no poses of. A
+// vehicle without a body has them only from when somebody rides in it.
+fn poseAt(entity: world.Entity, now: Pose2D, seen: replication.Perception) -> Pose2D {
+    return Physics2D.poseAt(entity, now, seen)
+}
+
 extern fn Physics2D.castRayAmong(among: u64, originX: f64, originY: f64, towardX: f32, towardY: f32) -> RayHit2D
 
 // The same ray meeting only bodies of one collision class, by its identity:

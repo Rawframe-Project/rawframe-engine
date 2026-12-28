@@ -60,12 +60,13 @@ struct PhysicsDoorContext {
     HeldAnswers held;
 };
 
-/// Adds `castRay`, `castRayAt`, `castRayAmong`, `castRayAtAmong`,
+/// Adds `castRay`, `castRayAt`, `castRayAmong`, `castRayAtAmong`, `poseAt`,
 /// `castRayEach`, `castShape`, `castShapeEach` and `overlapShape` of `Physics2D`, with
 /// `castCircle` and `overlapCircle`, or, for 3 `dimensions`, those of
 /// `Physics3D`, with `castSphere` and `overlapSphere`, answered from
 /// `context` as it is when a program calls one. `context` must outlive every
-/// machine started with the table.
+/// machine started with the table. None is marked safe, so untrusted code may
+/// call none of them.
 [[nodiscard]] result::Status
 addPhysicsDoors(kest::DoorTable& doors, std::uint8_t dimensions, const PhysicsDoorContext* context);
 

@@ -46,7 +46,11 @@ fn poke2(count: i32, pokes: [hostile.Poke]) {
             if physics2d.castRayEach(hostile.among(kind), a0, a1, a2, a3, hostile.index(kind)).hit {
                 hits = hits + u32(1)
             }
-            calls = calls + u32(10)
+            let under = physics2d.castRay(0.0, 5.0, 0.0, -10.0)
+            if physics2d.poseAt(under.entity, pose, hostile.moment(kind)).y == 0.0 {
+                hits = hits + u32(1)
+            }
+            calls = calls + u32(12)
             at = at + 1
         }
         kind = kind + 1

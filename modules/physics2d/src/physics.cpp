@@ -124,7 +124,7 @@ struct Physics2D::State {
         into.trigger = {};
         into.pieces.clear();
         into.tilemap = tilemapOf(row);
-        into.since.reset();
+        into.kept.since.reset();
         into.character = row.character != nullptr;
         into.halfHeight = halfHeightOf(row);
         into.riding = {};
@@ -767,13 +767,13 @@ struct Physics2D::State {
                 if (!same(entry.pose, *row.pose)) {
                     // The same body elsewhere: where it was before still
                     // counts for who saw it there.
-                    const std::optional<std::uint64_t> kSince = entry.since;
+                    const std::optional<std::uint64_t> kSince = entry.kept.since;
                     remove(entry);
                     ++statistics.teleports;
                     if (!make(row, entry)) {
                         continue;
                     }
-                    entry.since = kSince;
+                    entry.kept.since = kSince;
                 }
                 if (!same(entry.velocity, *row.velocity)) {
                     if (finite(row.velocity->x) && finite(row.velocity->y) && finite(row.velocity->angular)) {
@@ -862,13 +862,10 @@ struct Physics2D::State {
             row.pose.set(entry.pose);
             row.velocity.set(entry.velocity);
             if (settings.historyTicks != 0) {
-                entry.history.resize(settings.historyTicks);
-                entry.history[tick.value % settings.historyTicks] = entry.pose;
-                entry.since = entry.since.value_or(tick.value);
                 const auto* const kJumps =
                     jumps ? static_cast<const world::Jumps*>(std::as_const(world).getErased(row.entity, *jumps))
                           : nullptr;
-                entry.jumps.tell(tick.value, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
+                entry.kept.tell(tick.value, entry.pose, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
             }
         }
         // 6. Attached entities follow their parents where they now are.
@@ -987,7 +984,7 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     }
     RAWFRAME_TRY_ASSIGN(state.tilesShape, registry.find(Tiles2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.jointQuery, (world::Query<world::Write<Joint2D>>::resolve(registry)));
-    RAWFRAME_TRY(state.attachments.resolve(registry));
+    RAWFRAME_TRY(state.attachments.resolve(registry, state.settings.historyTicks));
     state.reads = state.bodies->reads();
     const std::vector<schema::ComponentRuntimeId> kAttachReads = state.attachments.reads();
     state.reads.insert(state.reads.end(), kAttachReads.begin(), kAttachReads.end());
@@ -1277,8 +1274,6 @@ RayHit2D Physics2D::castRayAt(double originX,
     ++state.raysRewound;
     const physics::Between kBetween = physics::between(moment, state.lastTick, kKept);
     state.rewindsClamped += kBetween.clamped ? 1 : 0;
-    const std::uint64_t kBase = kBetween.from;
-    const double kAlong = kBetween.along;
 
     RayHit2D closest;
     const m2Vec2 kToward{towardX, towardY};
@@ -1287,26 +1282,8 @@ RayHit2D Physics2D::castRayAt(double originX,
             continue;
         }
         const m2Transform kNow = m2Body_GetTransform(state.physics, entry.body);
-        // The gate may hold it to a later tick, or keep it where it is.
-        const std::optional<std::uint64_t> kSince =
-            moment.gate == nullptr ? std::optional<std::uint64_t>{0} : moment.gate->since(entity);
-        const bool kRewound = kSince.has_value() && *kSince < state.lastTick;
-        const std::uint64_t kTick = kRewound ? std::max(kBase, *kSince) : kBase;
-        const bool kTrail = entry.since.has_value() && *entry.since <= kTick;
-        m2Transform then = kNow;
-        if (kTrail && kRewound) {
-            const Pose2D& from = entry.history[kTick % kKept];
-            Pose2D at = from;
-            if (kAlong != 0 && kTick == kBase && !entry.jumps.within(kBase, kBetween.ticks)) {
-                // The client's blend of two states (interpolation.cpp).
-                const Pose2D& to = entry.history[(kTick + kBetween.ticks) % kKept];
-                at.x = from.x + ((to.x - from.x) * kAlong);
-                at.y = from.y + ((to.y - from.y) * kAlong);
-                at.c = static_cast<float>(from.c + ((static_cast<double>(to.c) - from.c) * kAlong));
-                at.s = static_cast<float>(from.s + ((static_cast<double>(to.s) - from.s) * kAlong));
-            }
-            then = transformOf(at);
-        }
+        const auto kThen = physics::poseThen(entry.kept, entity, moment, kBetween, state.lastTick);
+        const m2Transform then = kThen.pose.has_value() ? transformOf(*kThen.pose) : kNow;
         // The ray in the body's frame then is the ray in its frame now.
         const m2Pos2 kOrigin = toWorld(kNow, toLocal(then, m2Pos2{originX, originY}));
         const m2Vec2 kDirection = turnToWorld(kNow, turnToLocal(then, kToward));
@@ -1328,7 +1305,7 @@ RayHit2D Physics2D::castRayAt(double originX,
         const m2Vec2 kNormal = turnToWorld(then, turnToLocal(kNow, nearest.normal));
         closest = RayHit2D{.hit = true,
                            .inside = nearest.normal.x == 0 && nearest.normal.y == 0,
-                           .discontinuous = kRewound && !kTrail,
+                           .discontinuous = kThen.discontinuous,
                            .entity = entity,
                            .x = kPoint.x,
                            .y = kPoint.y,
@@ -1337,6 +1314,14 @@ RayHit2D Physics2D::castRayAt(double originX,
                            .fraction = nearest.fraction};
     }
     return closest;
+}
+
+Pose2D Physics2D::poseAt(world::EntityHandle entity, const Pose2D& now, const physics::Moment& moment) const noexcept {
+    const State& state = *state_;
+    return state.attachments.poseAt(entity, now, moment, [&state](world::EntityHandle each) {
+        const auto kEntry = state.mapped.find(each);
+        return kEntry == state.mapped.end() || kEntry->second.refused ? nullptr : &kEntry->second.kept;
+    });
 }
 
 Physics2DStatistics Physics2D::statistics() const noexcept {

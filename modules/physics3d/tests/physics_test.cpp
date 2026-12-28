@@ -442,6 +442,98 @@ RAWFRAME_TEST(RaysFindBodiesNowAndThen) {
         road.physics->castRayAt(kBefore, 0, -5, 0, 0, 10, {.base = 1, .fraction = 0}, physics::kEveryClass).hit);
 }
 
+namespace {
+
+/// Takes back all but one entity.
+class AllBut final : public physics::RewindGate {
+public:
+    explicit AllBut(world::EntityHandle entity) noexcept : entity_(entity) {
+    }
+    [[nodiscard]] std::optional<std::uint64_t> since(world::EntityHandle entity) const noexcept override {
+        return entity == entity_ ? std::nullopt : std::optional<std::uint64_t>{0};
+    }
+
+private:
+    world::EntityHandle entity_;
+};
+
+} // namespace
+
+RAWFRAME_TEST(ARiderIsWhereTheirSeatWasShown) {
+    // A train without a body, at 18 m/s in a bend, somebody in a seat of it and
+    // a lamp in their hand; a cart with a body; and one on foot.
+    Scene scene{{.gravityY = 0, .historyTicks = 16}};
+    const auto kAttach = *scene.schema->key<Attach3D>();
+    const auto kAt = [](int tick) {
+        const double kTurned = 0.01 * tick;
+        return Pose3D{.x = 0.3 * tick,
+                      .z = 0.05 * tick * tick,
+                      .qy = static_cast<float>(std::sin(kTurned)),
+                      .qw = static_cast<float>(std::cos(kTurned))};
+    };
+    const world::EntityHandle kTrain = *scene.world.create();
+    RAWFRAME_EXPECT(scene.world.insert(kTrain, *scene.schema->key<Pose3D>(), kAt(0)).has_value());
+    const Attach3D kSeat{.parent = kTrain, .x = 4, .y = 2, .z = -1};
+    const world::EntityHandle kRider = *scene.world.create();
+    RAWFRAME_EXPECT(scene.world.insert(kRider, kAttach, kSeat).has_value() &&
+                    scene.world.insert(kRider, *scene.schema->key<Pose3D>(), Pose3D{}).has_value());
+    const Attach3D kHand{.parent = kRider, .y = 0.5F};
+    const world::EntityHandle kLamp = *scene.world.create();
+    RAWFRAME_EXPECT(scene.world.insert(kLamp, kAttach, kHand).has_value() &&
+                    scene.world.insert(kLamp, *scene.schema->key<Pose3D>(), Pose3D{}).has_value());
+    const world::EntityHandle kCart = scene.body(kCrate, {.y = 50, .qw = 1}, {.x = 18});
+    // One who gets into another train on the way.
+    const world::EntityHandle kOther = *scene.world.create();
+    const world::EntityHandle kLate = *scene.world.create();
+    RAWFRAME_EXPECT(scene.world.insert(kOther, *scene.schema->key<Pose3D>(), kAt(0)).has_value() &&
+                    scene.world.insert(kLate, *scene.schema->key<Pose3D>(), Pose3D{}).has_value());
+    std::vector<Pose3D> carts;
+    for (int tick = 0; tick < 12; ++tick) {
+        scene.pose(kOther) = kAt(tick);
+        if (tick == 7) {
+            RAWFRAME_EXPECT(scene.world.insert(kLate, kAttach, Attach3D{.parent = kOther, .x = 1}).has_value());
+        }
+        scene.pose(kTrain) = kAt(tick);
+        scene.run(1);
+        carts.push_back(scene.pose(kCart));
+    }
+    const auto kNear = [](const Pose3D& a, const Pose3D& b) {
+        return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1e-5 && std::abs(a.qy - b.qy) < 1e-5 &&
+               std::abs(a.qw - b.qw) < 1e-5;
+    };
+    // What the client showed: the train between two states, three ticks apart.
+    const physics::Moment kSeen{.base = 5, .fraction = 32768, .ticks = 3};
+    const Pose3D kShown = placed(blended(kAt(5), kAt(8), 0.5), kSeat);
+    RAWFRAME_EXPECT(kNear(scene.physics->poseAt(kRider, scene.pose(kRider), kSeen), kShown));
+    RAWFRAME_EXPECT(kNear(scene.physics->poseAt(kLamp, scene.pose(kLamp), kSeen), placed(kShown, kHand)));
+    RAWFRAME_EXPECT(!kNear(scene.pose(kRider), kShown));
+    RAWFRAME_EXPECT(kNear(scene.physics->poseAt(kCart, scene.pose(kCart), kSeen), blended(carts[5], carts[8], 0.5)));
+    // Of that train nothing is known from before: it is where it was then.
+    RAWFRAME_EXPECT(kNear(scene.physics->poseAt(kLate, scene.pose(kLate), kSeen),
+                          placed(kAt(7), Attach3D{.parent = kOther, .x = 1})));
+    // On foot, their own client shows them and what hangs on them where they are,
+    // to the bit, also after the step; so is one in a train that was never sent,
+    // what the physics knows nothing of, and one in a vehicle whose body it has
+    // refused since.
+    const world::EntityHandle kDriver = *scene.world.create();
+    RAWFRAME_EXPECT(scene.world.insert(kDriver, kAttach, Attach3D{.parent = kCart}).has_value() &&
+                    scene.world.insert(kDriver, *scene.schema->key<Pose3D>(), Pose3D{}).has_value());
+    scene.world.get(kCart, *scene.schema->key<Body3D>())->width = -1;
+    scene.run(1);
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesRefused == 1);
+    const AllBut kGate{kOther};
+    const Pose3D kStrange{.x = 1.0 / 3, .qx = 0.3F, .qw = 2};
+    for (const auto& [kEntity, kViewer] : {std::pair{kTrain, kTrain},
+                                           std::pair{kLamp, kTrain},
+                                           std::pair{kLate, kTrain},
+                                           std::pair{world::EntityHandle{99, 5}, kTrain},
+                                           std::pair{kDriver, kTrain}}) {
+        const Pose3D kThen =
+            scene.physics->poseAt(kEntity, kStrange, {.base = 5, .fraction = 32768, .gate = &kGate, .viewer = kViewer});
+        RAWFRAME_EXPECT(std::memcmp(&kThen, &kStrange, sizeof(Pose3D)) == 0);
+    }
+}
+
 RAWFRAME_TEST(SettingsAndDocumentsAreChecked) {
     RAWFRAME_EXPECT(!Physics3D::create({.substeps = 0}).has_value());
     RAWFRAME_EXPECT(!Physics3D::create({.historyTicks = 2048}).has_value());

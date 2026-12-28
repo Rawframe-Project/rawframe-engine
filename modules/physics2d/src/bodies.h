@@ -85,11 +85,7 @@ struct Mapped {
     std::uint64_t tilemap = 0;
     /// How far from its origin any of its shapes reaches.
     double reach = 0;
-    /// Its pose after each of the last steps, by tick modulo the history's
-    /// length, and the first tick of its unbroken trail.
-    std::vector<Pose2D> history;
-    std::optional<std::uint64_t> since;
-    physics::JumpsKept jumps;
+    physics::PosesKept<Pose2D> kept;
     bool refused = false;
     /// Made as a character's, which character queries do not see.
     bool character = false;

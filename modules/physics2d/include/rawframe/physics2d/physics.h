@@ -159,6 +159,12 @@ public:
                                              float towardY,
                                              const physics::Moment& moment,
                                              std::uint64_t among) const noexcept = 0;
+    /// Where `entity`, which is at `now`, was shown to the moment's viewer. One
+    /// who rides (Attach2D) is in their seat of now, in what carries them where
+    /// that was then; a body is where a ray cast back meets it. The viewer
+    /// themselves, unless they ride, and what is not known are at `now`.
+    [[nodiscard]] virtual Pose2D
+    poseAt(world::EntityHandle entity, const Pose2D& now, const physics::Moment& moment) const noexcept = 0;
     /// A circle of `radius` swept from the origin along `toward`: the first
     /// body it meets, as a ray's answer; one it starts inside is met
     /// `inside`, at its start, with no normal (start_solid).
@@ -249,6 +255,8 @@ public:
                                      float towardY,
                                      const physics::Moment& moment,
                                      std::uint64_t among) const noexcept override;
+    [[nodiscard]] Pose2D
+    poseAt(world::EntityHandle entity, const Pose2D& now, const physics::Moment& moment) const noexcept override;
     [[nodiscard]] RayHit2D castCircle(double originX,
                                       double originY,
                                       float radius,

@@ -134,7 +134,7 @@ struct Physics3D::State {
         into.pieces.clear();
         into.mesh = meshOf(row);
         into.reach = reachOf(body);
-        into.since.reset();
+        into.kept.since.reset();
         into.character = row.character != nullptr;
         into.halfHeight = halfHeightOf(row);
         into.riding = {};
@@ -699,13 +699,13 @@ struct Physics3D::State {
                 if (!same(entry.pose, *row.pose)) {
                     // The same body elsewhere: where it was before still
                     // counts for who saw it there.
-                    const std::optional<std::uint64_t> kSince = entry.since;
+                    const std::optional<std::uint64_t> kSince = entry.kept.since;
                     remove(row.entity, entry);
                     ++statistics.teleports;
                     if (!make(row, entry)) {
                         continue;
                     }
-                    entry.since = kSince;
+                    entry.kept.since = kSince;
                 }
                 if (!same(entry.velocity, *row.velocity)) {
                     const Velocity3D& velocity = *row.velocity;
@@ -810,13 +810,10 @@ struct Physics3D::State {
             row.pose.set(entry.pose);
             row.velocity.set(entry.velocity);
             if (settings.historyTicks != 0) {
-                entry.history.resize(settings.historyTicks);
-                entry.history[tick.value % settings.historyTicks] = kStands;
-                entry.since = entry.since.value_or(tick.value);
                 const auto* const kJumps =
                     jumps ? static_cast<const world::Jumps*>(std::as_const(world).getErased(row.entity, *jumps))
                           : nullptr;
-                entry.jumps.tell(tick.value, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
+                entry.kept.tell(tick.value, kStands, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
             }
         }
 
@@ -1115,7 +1112,7 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.jointQuery, (world::Query<world::Write<Joint3D>>::resolve(registry)));
     state.reads = state.bodies->reads();
     state.reads.push_back(*state.meshShape);
-    RAWFRAME_TRY(state.attachments.resolve(registry));
+    RAWFRAME_TRY(state.attachments.resolve(registry, state.settings.historyTicks));
     const std::vector<schema::ComponentRuntimeId> kAttachReads = state.attachments.reads();
     state.reads.insert(state.reads.end(), kAttachReads.begin(), kAttachReads.end());
     RAWFRAME_TRY_ASSIGN(state.drives, Drives::resolve(registry));
@@ -1345,8 +1342,6 @@ RayHit3D Physics3D::castRayAt(double originX,
     ++state.raysRewound;
     const physics::Between kBetween = physics::between(moment, state.lastTick, kKept);
     state.rewindsClamped += kBetween.clamped ? 1 : 0;
-    const std::uint64_t kBase = kBetween.from;
-    const double kAlong = kBetween.along;
     const Turned kOrigin{originX, originY, originZ};
     const Turned kToward{towardX, towardY, towardZ};
 
@@ -1355,34 +1350,9 @@ RayHit3D Physics3D::castRayAt(double originX,
         if (entry.refused || (among != physics::kEveryClass && entry.made.collisionClass != among)) {
             continue;
         }
-        // The gate may hold it to a later tick, or keep it where it is.
-        const std::optional<std::uint64_t> kSince =
-            moment.gate == nullptr ? std::optional<std::uint64_t>{0} : moment.gate->since(entity);
-        const bool kRewound = kSince.has_value() && *kSince < state.lastTick;
-        const std::uint64_t kTick = kRewound ? std::max(kBase, *kSince) : kBase;
-        const bool kTrail = entry.since.has_value() && *entry.since <= kTick;
         const m3Transform kNow = m3Body_GetTransform(state.physics, entry.body);
-        m3Transform then = kNow;
-        if (kTrail && kRewound) {
-            const Pose3D& from = entry.history[kTick % kKept];
-            Pose3D at = from;
-            if (kAlong != 0 && kTick == kBase && !entry.jumps.within(kBase, kBetween.ticks)) {
-                // The client's blend of two states (interpolation.cpp),
-                // field by field, made unit when shown.
-                const Pose3D& to = entry.history[(kTick + kBetween.ticks) % kKept];
-                const auto kBlend = [kAlong](float one, float other) {
-                    return static_cast<float>(one + ((static_cast<double>(other) - one) * kAlong));
-                };
-                at.x = from.x + ((to.x - from.x) * kAlong);
-                at.y = from.y + ((to.y - from.y) * kAlong);
-                at.z = from.z + ((to.z - from.z) * kAlong);
-                at.qx = kBlend(from.qx, to.qx);
-                at.qy = kBlend(from.qy, to.qy);
-                at.qz = kBlend(from.qz, to.qz);
-                at.qw = kBlend(from.qw, to.qw);
-            }
-            then = transformOf(at);
-        }
+        const auto kThen = physics::poseThen(entry.kept, entity, moment, kBetween, state.lastTick);
+        const m3Transform then = kThen.pose.has_value() ? transformOf(*kThen.pose) : kNow;
         if (!passesNear(kOrigin, kToward, Turned{then.p.x, then.p.y, then.p.z}, entry.reach)) {
             continue;
         }
@@ -1408,7 +1378,7 @@ RayHit3D Physics3D::castRayAt(double originX,
         const Turned kNormal =
             turn(then.q, turn(kNow.q, Turned{kHit->normal.x, kHit->normal.y, kHit->normal.z}, true), false);
         closest = RayHit3D{.hit = true,
-                           .discontinuous = kRewound && !kTrail,
+                           .discontinuous = kThen.discontinuous,
                            .entity = entity,
                            .x = kPoint.x,
                            .y = kPoint.y,
@@ -1420,6 +1390,14 @@ RayHit3D Physics3D::castRayAt(double originX,
                            .material = state.materialOf(entity, kHit->shapeId, kHit->element)};
     }
     return closest;
+}
+
+Pose3D Physics3D::poseAt(world::EntityHandle entity, const Pose3D& now, const physics::Moment& moment) const noexcept {
+    const State& state = *state_;
+    return state.attachments.poseAt(entity, now, moment, [&state](world::EntityHandle each) {
+        const auto kEntry = state.mapped.find(each);
+        return kEntry == state.mapped.end() || kEntry->second.refused ? nullptr : &kEntry->second.kept;
+    });
 }
 
 Physics3DStatistics Physics3D::statistics() const noexcept {

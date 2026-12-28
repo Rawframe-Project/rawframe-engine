@@ -198,11 +198,7 @@ struct Mapped {
     bool upright = false;
     /// The sensor twin of a body whose class triggers with another.
     m3ShapeId trigger{};
-    /// Its pose after each of the last steps, by tick modulo the history's
-    /// length, and the first tick of its unbroken trail.
-    std::vector<Pose3D> history;
-    std::optional<std::uint64_t> since;
-    physics::JumpsKept jumps;
+    physics::PosesKept<Pose3D> kept;
     bool refused = false;
     /// Made as a character's, which character queries do not see.
     bool character = false;

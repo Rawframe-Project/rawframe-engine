@@ -46,6 +46,11 @@ constexpr kest::Parameter kProbe2{kest::Slot::Value, "rawframe.physics2d.Probe2D
 constexpr kest::Parameter kPose2{kest::Slot::Value, "rawframe.physics2d.Pose2D"};
 constexpr kest::Parameter kProbe3{kest::Slot::Value, "rawframe.physics3d.Probe3D"};
 constexpr kest::Parameter kPose3{kest::Slot::Value, "rawframe.physics3d.Pose3D"};
+constexpr kest::Parameter kEntity{kest::Slot::Value, "rawframe.world.Entity"};
+constexpr std::array<kest::Parameter, 3> kPoseAtTakes = {kEntity, kPose2, kSeen};
+constexpr std::array<kest::Parameter, 3> kPose3AtTakes = {kEntity, kPose3, kSeen};
+constexpr std::array<kest::Parameter, 1> kPoseGives = {kPose2};
+constexpr std::array<kest::Parameter, 1> kPose3Gives = {kPose3};
 constexpr std::array<kest::Parameter, 5> kShapeTakes = {kClass, kProbe2, kPose2, kFloat, kFloat};
 constexpr std::array<kest::Parameter, 6> kShapeEachTakes = {kClass, kProbe2, kPose2, kFloat, kFloat, kIndex};
 constexpr std::array<kest::Parameter, 4> kOverlapShapeTakes = {kClass, kProbe2, kPose2, kIndex};
@@ -102,7 +107,9 @@ struct Seen {
     seen.moment = physics::Moment{.base = kStates.from,
                                   .fraction = kStates.fraction,
                                   .ticks = kStates.ticks,
-                                  .gate = &seen.gate.emplace(kInterest, perception.viewer, perception.baseTick)};
+                                  .gate = &seen.gate.emplace(kInterest, perception.viewer, perception.baseTick),
+                                  .viewer = kInterest != nullptr ? kInterest->playerOf(perception.viewer)
+                                                                 : world::EntityHandle{}};
     return true;
 }
 
@@ -344,6 +351,31 @@ struct Deep {
     }
 };
 
+/// `poseAt(entity, now, seen)`.
+template <typename Of> void poseAtDoor(kest::DoorCall& call, void* context) noexcept {
+    const PhysicsDoorContext& doors = *static_cast<const PhysicsDoorContext*>(context);
+    const auto* const kQueries = Of::in(doors);
+    if (kQueries == nullptr) {
+        call.fail("this World has no physics to ask");
+        return;
+    }
+    world::EntityHandle entity;
+    typename Of::Pose now;
+    if (!call.value(0, std::as_writable_bytes(std::span{&entity, 1})) ||
+        !call.value(1, std::as_writable_bytes(std::span{&now, 1}))) {
+        call.fail("the program's Entity or pose is not the engine's");
+        return;
+    }
+    Seen seen;
+    if (!readSeen(call, 2, doors, seen)) {
+        return;
+    }
+    const typename Of::Pose kThen = kQueries->poseAt(entity, now, seen.moment);
+    if (!call.answerValue(std::as_bytes(std::span{&kThen, 1}))) {
+        call.fail("the program's pose is not the engine's");
+    }
+}
+
 /// Answers with the hit at `index`, none past the last.
 template <typename Of>
 void answerHit(kest::DoorCall& call, const HeldAnswers::Answer& answer, std::int64_t index) noexcept {
@@ -537,6 +569,11 @@ result::Status addPhysicsDoors(kest::DoorTable& doors, std::uint8_t dimensions, 
                                           .context = kContext,
                                           .takes = kRay3AtAmongTakes,
                                           .gives = kRay3Gives}));
+        RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics3D.poseAt",
+                                          .function = &poseAtDoor<Deep>,
+                                          .context = kContext,
+                                          .takes = kPose3AtTakes,
+                                          .gives = kPose3Gives}));
         RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics3D.castSphere",
                                           .function = &sphereDoor,
                                           .context = kContext,
@@ -588,6 +625,11 @@ result::Status addPhysicsDoors(kest::DoorTable& doors, std::uint8_t dimensions, 
                                       .context = kContext,
                                       .takes = kRayAtAmongTakes,
                                       .gives = kRayGives}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics2D.poseAt",
+                                      .function = &poseAtDoor<Flat>,
+                                      .context = kContext,
+                                      .takes = kPoseAtTakes,
+                                      .gives = kPoseGives}));
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics2D.castCircle",
                                       .function = &circleDoor,
                                       .context = kContext,

@@ -370,6 +370,9 @@ struct Attach3D {
 
 /// Where what is attached by `attach` is, its parent at `parent`.
 [[nodiscard]] Pose3D placed(const Pose3D& parent, const Attach3D& attach) noexcept;
+/// What a client shows `along` of the way from one state to the next
+/// (world_replication's interpolation), its rotation not made unit.
+[[nodiscard]] Pose3D blended(const Pose3D& from, const Pose3D& to, double along) noexcept;
 
 /// A force and a torque that act on a dynamic body through every step while
 /// the entity holds them, unlike an Impulse3D, which acts once: a thruster,
