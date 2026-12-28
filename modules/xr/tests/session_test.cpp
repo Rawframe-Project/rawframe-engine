@@ -18,6 +18,7 @@
 
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 #include "rawframe/xr/errors.h"
 #include "rawframe/xr/runtime.h"
@@ -215,7 +216,7 @@ RAWFRAME_TEST(ASessionShowsPicturesOnTheDeviceItsRuntimeMadeAndEndsWhenAsked) {
             askedToEnd = true;
         }
     }
-    RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+    RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
     const xr::SessionStatistics& kTotals = session.statistics();
     const render::FramerStatistics& kDrawn = (*framer)->statistics();
     std::printf("frames ended %llu, shown %llu, located %llu, tracked %llu, submitted %llu, with the panel %llu, "

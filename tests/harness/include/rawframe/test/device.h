@@ -13,6 +13,7 @@
 #include "rawframe/render/errors.h"
 #include "rawframe/test/test.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -21,6 +22,12 @@
 #include <utility>
 
 namespace rawframe::test {
+
+/// How long a test waits for a frame, in nanoseconds: long enough that running out
+/// means it never ends. A software card compiles a shader's program in the wait of the
+/// first frame that draws with it: over a second for the particles' under a sanitizer,
+/// four where eight tests share four processors, and more on a slower machine.
+inline constexpr std::uint64_t kFrameWait = 60'000'000'000;
 
 /// What the environment says of `name`; empty where it says nothing.
 [[nodiscard]] inline std::string environmentOf(const char* name) {

@@ -346,7 +346,7 @@ RAWFRAME_TEST(ViewsOfOneFrameShareItsUploads) {
             }
             return;
         }
-        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         ++frames;
     }
     const render::FramerStatistics& kUsed = (*framer)->statistics();
@@ -396,7 +396,7 @@ RAWFRAME_TEST(CastersThatComeAllAtOnceFindTheirRoomWhileTexturesLoad) {
             (*right)->prepare(&frame, kMeshes, kTextures);
             const auto kMade = (*framer)->make(kViews, {.width = kSide, .height = kSide});
             RAWFRAME_EXPECT(kMade.has_value());
-            RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+            RAWFRAME_EXPECT((*framer)->finish(test::kFrameWait).has_value());
         }
         return (*left)->statistics().models;
     };

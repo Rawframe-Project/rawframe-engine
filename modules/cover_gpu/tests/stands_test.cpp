@@ -32,9 +32,9 @@ using namespace rawframe::cover_gpu;
 
 namespace {
 
-constexpr std::uint64_t kFrameWait = 60'000'000'000;
 constexpr std::size_t kWords = kInstanceBytes / 4;
 
+using test::kFrameWait;
 using test::opened;
 
 mrhiResourceId resourceOf(std::uint64_t key) noexcept {

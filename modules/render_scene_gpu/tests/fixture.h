@@ -29,12 +29,7 @@
 
 namespace rawframe::scene_fixture {
 
-/// How long a test waits for a frame it drew: lavapipe compiles a
-/// pipeline on the CPU the first time a frame uses it, which a machine
-/// loaded by other builds takes far longer over than its five seconds
-/// alone; past this, a frame that never ends still fails.
-inline constexpr std::uint64_t kFrameWait = 60'000'000'000;
-
+using test::kFrameWait;
 using test::opened;
 
 /// The target's side, in pixels.
