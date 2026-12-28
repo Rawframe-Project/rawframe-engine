@@ -153,7 +153,11 @@ RAWFRAME_TEST(StatePayloadsCarryRecordsForTheTable) {
         encodeStateRecordHead(writer, {.entity = NetEntityId{1}, .component = 0, .says = Says::Gone}, 2).has_value());
     RAWFRAME_EXPECT(
         encodeStateRecordHead(writer, {.entity = NetEntityId{3}, .component = 1, .says = Says::Hangs}, 2).has_value());
-    RAWFRAME_EXPECT(encodeStateRecordHead(writer, {.entity = NetEntityId{2}, .component = 3}, 0).has_value());
+    const StateRecordHead kLate{.entity = NetEntityId{4}, .component = 1, .says = Says::Hangs, .waited = 30};
+    const std::size_t kBefore = writer.written().size();
+    RAWFRAME_EXPECT(encodeStateRecordHead(writer, kLate, 2).has_value() &&
+                    writer.written().size() - kBefore == stateRecordHeadSize(kLate, 2));
+    RAWFRAME_EXPECT(encodeStateRecordHead(writer, {.entity = NetEntityId{2}, .component = 6}, 0).has_value());
     network::Reader reader{writer.written()};
     const auto kHeader = decodeStateHeader(reader);
     RAWFRAME_EXPECT(kHeader.has_value() && kHeader->serverTick == 1000 && kHeader->playerWhole &&
@@ -162,7 +166,14 @@ RAWFRAME_TEST(StatePayloadsCarryRecordsForTheTable) {
     RAWFRAME_EXPECT(kGone.has_value() && kGone->component == 0 && kGone->says == Says::Gone);
     const auto kHangs = decodeStateRecordHead(reader, 2);
     RAWFRAME_EXPECT(kHangs.has_value() && kHangs->component == 1 && kHangs->says == Says::Hangs);
+    const auto kWaited = decodeStateRecordHead(reader, 2);
+    RAWFRAME_EXPECT(kWaited.has_value() && kWaited->component == 1 && kWaited->says == Says::Hangs &&
+                    kWaited->waited == 30);
     RAWFRAME_EXPECT(failedWith(decodeStateRecordHead(reader, 1), ReplicationError::UnknownComponent));
+    // One that waited says for how long.
+    const std::array<std::byte, 3> kNoWait = {std::byte{1}, std::byte{6}, std::byte{0}};
+    network::Reader noWait{kNoWait};
+    RAWFRAME_EXPECT(failedWith(decodeStateRecordHead(noWait, 2), ReplicationError::Malformed));
     // A count that the rest could not hold is refused before any record.
     std::array<std::byte, 16> lying{};
     network::Writer liar{lying};

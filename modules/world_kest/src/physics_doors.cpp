@@ -66,21 +66,27 @@ constexpr std::array<kest::Parameter, 8> kEach3Takes = {kClass, kReal, kReal, kR
 /// too, not the oldest moment kept.
 class SentGate final : public physics::RewindGate {
 public:
-    SentGate(const world_replication::InterestHistory* interest, std::uint32_t viewer, std::uint64_t tick) noexcept
-        : interest_(interest), viewer_(viewer), tick_(tick) {
+    SentGate(const world_replication::InterestHistory* interest, const world_replication::Perception& seen) noexcept
+        : interest_(interest), seen_(seen) {
     }
     [[nodiscard]] std::optional<std::uint64_t> since(world::EntityHandle entity) const noexcept override {
-        if (tick_ == 0) {
+        if (seen_.baseTick == 0) {
             return std::nullopt;
         }
-        return interest_ != nullptr ? interest_->sentSince(viewer_, entity, tick_) : std::optional<std::uint64_t>{0};
+        return interest_ != nullptr ? interest_->sentSince(seen_.viewer, entity, seen_.baseTick)
+                                    : std::optional<std::uint64_t>{0};
+    }
+    [[nodiscard]] std::optional<Own> own(world::EntityHandle entity) const noexcept override {
+        const auto kLate = interest_ != nullptr ? interest_->lateStatesSeen(seen_, entity) : std::nullopt;
+        return kLate.has_value()
+                   ? std::optional{Own{.base = kLate->from, .fraction = kLate->fraction, .ticks = kLate->ticks}}
+                   : std::nullopt;
     }
 
 private:
     /// None for a moment no connection claimed.
     const world_replication::InterestHistory* interest_;
-    std::uint32_t viewer_;
-    std::uint64_t tick_;
+    world_replication::Perception seen_;
 };
 
 /// The moment a Perception names, gated by whether it saw anything, and by
@@ -107,7 +113,7 @@ struct Seen {
     seen.moment = physics::Moment{.base = kStates.from,
                                   .fraction = kStates.fraction,
                                   .ticks = kStates.ticks,
-                                  .gate = &seen.gate.emplace(kInterest, perception.viewer, perception.baseTick),
+                                  .gate = &seen.gate.emplace(kInterest, perception),
                                   .viewer = kInterest != nullptr ? kInterest->playerOf(perception.viewer)
                                                                  : world::EntityHandle{}};
     return true;

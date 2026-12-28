@@ -6,6 +6,7 @@
 
 #include "checksums.h"
 #include "due_slots.h"
+#include "late_states.h"
 #include "rawframe/network/admission.h"
 #include "rawframe/network/provider.h"
 #include "rawframe/world/entity.h"
@@ -84,6 +85,8 @@ struct Replica {
     std::optional<std::uint64_t> acknowledgedAt;
     /// Grows every tick the value needs sending and is not sent.
     std::uint64_t priority = 0;
+    /// The tick from which on the value is another than was last sent.
+    std::optional<std::uint64_t> waitsSince;
 
     /// Whether what was last sent says the same, with `value` for a value.
     [[nodiscard]] bool same(std::span<const std::byte> value, Says now) const noexcept {
@@ -116,6 +119,9 @@ struct Mapping {
     std::uint64_t carrierSince = 0;
     /// By replication table index.
     std::vector<Replica> replicas;
+    /// The entity's states shown between two that had to wait, for a game whose
+    /// input is perceived.
+    LateStates late;
 };
 
 /// A connection's mappings by entity, in entity order. A sorted vector, not

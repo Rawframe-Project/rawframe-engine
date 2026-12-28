@@ -16,6 +16,14 @@ std::unexpected<result::Error> malformed(std::string_view why) {
         result::ErrorClass::InvalidArgument, kReplicationDomain, code(ReplicationError::Malformed), why);
 }
 
+/// How many things a record can say of a component.
+constexpr std::uint64_t kSaid = 3;
+
+/// The number a record's head names its component and what it says by.
+std::uint64_t rowOf(const StateRecordHead& head, std::size_t componentCount) noexcept {
+    return head.component + (componentCount * (static_cast<std::uint64_t>(head.says) + (head.waited > 0 ? kSaid : 0)));
+}
+
 result::Result<NetEntityId> readEntity(network::Reader& reader) {
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kValue, reader.varintAtMost(std::numeric_limits<std::uint32_t>::max()));
     if (kValue == 0) {
@@ -117,9 +125,15 @@ result::Result<StateHeader> decodeStateHeader(network::Reader& reader) {
     return header;
 }
 
+std::size_t stateRecordHeadSize(const StateRecordHead& head, std::size_t componentCount) noexcept {
+    return network::varintSize(head.entity.value) + network::varintSize(rowOf(head, componentCount)) +
+           (head.waited > 0 ? network::varintSize(std::min(head.waited, kMaximumWaited)) : 0);
+}
+
 result::Status encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head, std::size_t componentCount) {
     RAWFRAME_TRY(writer.varint(head.entity.value));
-    return writer.varint(head.component + (componentCount * static_cast<std::size_t>(head.says)));
+    RAWFRAME_TRY(writer.varint(rowOf(head, componentCount)));
+    return head.waited > 0 ? writer.varint(std::min(head.waited, kMaximumWaited)) : result::Status{};
 }
 
 result::Result<StateRecordHead> decodeStateRecordHead(network::Reader& reader, std::size_t componentCount) {
@@ -127,10 +141,20 @@ result::Result<StateRecordHead> decodeStateRecordHead(network::Reader& reader, s
     RAWFRAME_TRY_ASSIGN(head.entity, readEntity(reader));
     RAWFRAME_TRY_ASSIGN(head.component, reader.varint());
     // Past the table, its components once more: those that are gone; and once
-    // more: those that hang.
-    if (componentCount != 0 && head.component < 3 * std::uint64_t{componentCount}) {
-        head.says = static_cast<Says>(head.component / componentCount);
+    // more: those that hang. Past these, all three again: those that waited.
+    if (componentCount != 0 && head.component < 2 * kSaid * std::uint64_t{componentCount}) {
+        const std::uint64_t kSays = head.component / componentCount;
+        head.says = static_cast<Says>(kSays % kSaid);
         head.component %= componentCount;
+        if (kSays >= kSaid) {
+            RAWFRAME_TRY_ASSIGN(head.waited, reader.varintAtMost(kMaximumWaited));
+            if (head.waited == 0) {
+                return result::fail(result::ErrorClass::InvalidArgument,
+                                    kReplicationDomain,
+                                    code(ReplicationError::Malformed),
+                                    "a state record that waited says that it did not");
+            }
+        }
     } else {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kReplicationDomain,

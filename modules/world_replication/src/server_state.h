@@ -85,8 +85,8 @@ inline constexpr std::size_t kLeastFramePayload = 8 + 8 + 8 + 1;
 /// Bytes a state datagram's framing takes around its payload, at most.
 inline constexpr std::size_t kStateHeaderRoom = 4 * 8;
 /// The most a state record's head takes before its value: two varints,
-/// the entity's name and the component's.
-inline constexpr std::size_t kRecordHead = 10;
+/// the entity's name and the component's, and the ticks it waited.
+inline constexpr std::size_t kRecordHead = 11;
 
 struct ReplicationServer::State {
     network::Sessions* sessions = nullptr;
@@ -229,6 +229,8 @@ struct ReplicationServer::State {
         std::size_t bytes = 0;
         Mapping* mapping = nullptr;
         Says says = Says::Value;
+        /// As its record says.
+        std::uint64_t waited = 0;
         /// How many from this one on go in one datagram or not at all, for the
         /// first of them.
         std::size_t together = 1;
@@ -316,6 +318,8 @@ struct ReplicationServer::State {
     [[nodiscard]] std::uint64_t waitOf(const Peer& peer) const noexcept;
     [[nodiscard]] std::uint64_t ticksASecond(const Peer& peer) const noexcept;
     /// How many ticks back `peer` may claim to have seen.
+    /// The ticks of a player's lag that are made up for at the most.
+    [[nodiscard]] double mostLagOf(const Peer& peer) const noexcept;
     [[nodiscard]] double furthestOf(const Peer& peer) const noexcept;
 
     void onInput(Peer& peer, const network::SessionEvent& event);

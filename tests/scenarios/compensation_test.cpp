@@ -108,6 +108,12 @@ public:
     [[nodiscard]] std::optional<std::uint64_t> since(world::EntityHandle entity) const noexcept override {
         return interest_->sentSince(seen_.viewer, entity, seen_.baseTick);
     }
+    [[nodiscard]] std::optional<Own> own(world::EntityHandle entity) const noexcept override {
+        const auto kLate = interest_->lateStatesSeen(seen_, entity);
+        return kLate.has_value()
+                   ? std::optional{Own{.base = kLate->from, .fraction = kLate->fraction, .ticks = kLate->ticks}}
+                   : std::nullopt;
+    }
 
 private:
     const world_replication::InterestHistory* interest_;
@@ -135,6 +141,8 @@ struct Shots {
     std::uint64_t furthest = 0;
     /// The most ticks a moment kept lay back as it was shot at.
     std::uint64_t oldest = 0;
+    /// The most ticks the target was taken back by.
+    double back = 0;
 };
 
 /// The server's shooter: every player that aims casts back to the moment
@@ -161,6 +169,11 @@ public:
                 const world_replication::StatesSeen kStates = interest_->statesSeen(seen);
                 counted.oldest = std::max(counted.oldest, tick - seen.baseTick);
                 counted.furthest = std::max(counted.furthest, seen.baseTick - kStates.from);
+                if (const auto kOwn = kGate.own(target_); kOwn.has_value()) {
+                    counted.back =
+                        std::max(counted.back,
+                                 static_cast<double>(tick - kOwn->base) - (kOwn->ticks * kOwn->fraction / 65536.0));
+                }
                 const physics::Moment kGated{
                     .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks, .gate = &kGate};
                 const physics::Moment kEvery{
@@ -206,6 +219,8 @@ struct Play {
     std::int64_t latencyMilliseconds = 50;
     /// Ticks the client shows others behind.
     std::uint32_t behind = 6;
+    /// Others that move too, high above, where a publish holds three of them.
+    int crowd = 0;
     /// Ticks further ahead than it is asked that it names its commands once.
     std::uint64_t ahead = 0;
 };
@@ -246,6 +261,11 @@ Played play(const Play& about) {
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<physics2d::Contact2D>(), {}).has_value());
     world::Jumps jumps;
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<world::Jumps>(), jumps).has_value());
+    std::vector<world::EntityHandle> crowd(static_cast<std::size_t>(about.crowd));
+    for (world::EntityHandle& each : crowd) {
+        each = *server.create();
+        RAWFRAME_EXPECT(server.insert(each, *kSchema->key<Pose2D>(), Pose2D{.y = 90}).has_value());
+    }
     auto serverTransport = *network.provider(kTransport);
     auto serverSessions = *network::Sessions::server(
         *serverTransport, clock, {.profile = kSessions, .expected = compatibility(), .seed = 1});
@@ -257,6 +277,9 @@ Played play(const Play& about) {
         .input = aimCodec(),
         .perception = true,
         .statePeriod = about.statePeriod};
+    if (about.crowd > 0) {
+        settings.stateBytesPerPublish = 110;
+    }
     if (unseen) {
         // The player stands at the origin, and its own pose keeps states
         // coming.
@@ -311,6 +334,9 @@ Played play(const Play& about) {
             server.get(kTarget, *kSchema->key<Pose2D>())->x += jumps.count % 2 == 0 ? -5 : 5;
             *server.get(kTarget, *kSchema->key<world::Jumps>()) = jumps;
         }
+        for (const world::EntityHandle kEach : crowd) {
+            server.get(kEach, *kSchema->key<Pose2D>())->x += 1;
+        }
         RAWFRAME_EXPECT(schedule.runTick(server, tick, *world::TickRate::of(60)).has_value());
         client->pump();
         clock.advance(MonotonicDuration{8'333'334});
@@ -324,7 +350,7 @@ Played play(const Play& about) {
         Aim aim{.x = 1};
         if (!unseen) {
             shown.forEach(mirror, [&aim](world::EntityHandle, const Pose2D& pose) {
-                aim.x = pose.x;
+                aim.x = pose.y < 90 ? pose.x : aim.x;
             });
         }
         RAWFRAME_EXPECT(client->submitInput(std::as_bytes(std::span{&aim, 1})).has_value());
@@ -352,6 +378,22 @@ RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
     // The step reads the target's count of jumps and leaves it at rest: with
     // its pose alone, little more than a value a tick.
     RAWFRAME_EXPECT(kPlayed.replication.valuesEncoded < 220);
+}
+
+RAWFRAME_TEST(AShotHitsWhatIsShownFurtherBehindThanTheOthers) {
+    // Among so many that its states come some ten ticks apart, the target is
+    // shown that much further behind, and hit there.
+    const Played kPlayed = play({.latencyMilliseconds = 10, .crowd = 20});
+    std::printf("in a crowd: %d shots, %d to the centimeter, at most %.1f ticks back\n",
+                kPlayed.shots.shots,
+                kPlayed.shots.exact,
+                kPlayed.shots.back);
+    RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
+    RAWFRAME_EXPECT(kPlayed.shots.back > 15);
+    // Yet no further than the six ticks others are shown behind and 250 ms.
+    const Played kFar = play({.crowd = 40});
+    std::printf("and far away in a larger one: at most %.1f ticks back\n", kFar.shots.back);
+    RAWFRAME_EXPECT(kFar.shots.back > 20 && kFar.shots.back < 21.01);
 }
 
 RAWFRAME_TEST(AShotHitsWhatJumpedWhereThePlayerSawIt) {

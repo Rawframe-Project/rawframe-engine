@@ -1,5 +1,6 @@
 #pragma once
 
+#include "late_states.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_replication/codec.h"
 #include "rawframe/world_replication/interpolation.h"
@@ -55,11 +56,12 @@ public:
     /// A state datagram for `serverTick` arrived just now.
     void heard(std::uint64_t serverTick);
     /// A received state of one entity's component, in memory layout; none where
-    /// the entity has it no more.
+    /// the entity has it no more. `waited` as its record says.
     void sample(std::uint32_t net,
                 std::size_t component,
                 std::uint64_t tick,
-                std::optional<std::span<const std::byte>> value);
+                std::optional<std::span<const std::byte>> value,
+                std::uint64_t waited = 0);
     /// The value in the World may be another than was shown there: it is
     /// written again.
     void wake(std::uint32_t net, std::size_t component);
@@ -90,17 +92,24 @@ private:
         std::uint64_t tick = 0;
         /// The tick of the entity's state before this one; nought if unknown.
         std::uint64_t before = 0;
+        /// Of one that waited for room, the moment until which the entity was as
+        /// the state before says.
+        std::optional<double> until;
+        /// Whether that is no earlier than the entity was shown at as it came.
+        bool placed = false;
         /// Of `world::Jumps`: whether the entity jumped since the state before.
         bool rose = false;
         /// None from this tick on where it is gone.
         std::optional<std::vector<std::byte>> value;
     };
 
-    /// The ticks of an entity's first state and of its last two.
+    /// The ticks of an entity's first state and of its last two, and its states
+    /// that had to wait.
     struct Ticks {
         std::uint64_t first = 0;
         std::uint64_t earlier = 0;
         std::uint64_t later = 0;
+        LateStates late;
     };
 
     InterpolationSettings settings_;

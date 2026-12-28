@@ -40,6 +40,7 @@ struct Staged {
     std::size_t component = 0;
     std::size_t offset = 0;
     Says says = Says::Value;
+    std::uint64_t waited = 0;
 };
 
 /// Entities by the IDs this client mirrors them under.
@@ -528,7 +529,8 @@ struct ReplicationClient::State {
                                     // Checked against the table as it was read.
                                     .component = static_cast<std::size_t>(kHead->component),
                                     .offset = kOffset,
-                                    .says = kHead->says});
+                                    .says = kHead->says,
+                                    .waited = kHead->waited});
         }
         if (reader.remaining() != 0) {
             ++statistics.datagramsRefused;
@@ -565,7 +567,7 @@ struct ReplicationClient::State {
                 hangers.posed(record.net, record.component, kHeader->serverTick, record.says, kStaged);
                 continue;
             }
-            take(record.net, record.entity, record.component, kHeader->serverTick, kStaged);
+            take(record.net, record.entity, record.component, kHeader->serverTick, kStaged, record.waited);
         }
         shown.clear();
         hangers.settle(session.ownedNet, shown);
@@ -592,15 +594,16 @@ struct ReplicationClient::State {
     }
 
     /// Takes what an entity's component is from `tick` on, none where it is gone,
-    /// to be shown in its time.
+    /// to be shown in its time; `waited` as its record says.
     void take(std::uint32_t net,
               world::EntityHandle entity,
               std::size_t component,
               std::uint64_t tick,
-              std::optional<std::span<const std::byte>> value) {
+              std::optional<std::span<const std::byte>> value,
+              std::uint64_t waited = 0) {
         if (interpolation && interpolation->interpolates(component) && net != session.ownedNet) {
             // Shown when the moment shown reaches it.
-            interpolation->sample(net, component, tick, value);
+            interpolation->sample(net, component, tick, value, waited);
             return;
         }
         if (tickBlend && tickBlend->blends(component) &&

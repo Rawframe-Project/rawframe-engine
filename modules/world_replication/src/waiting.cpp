@@ -1,6 +1,7 @@
 // What a connection waits for (server_state.h): how much of a join a publish may
 // take to it, and whether it has fallen behind.
 
+#include "rawframe/world_replication/interpolation.h"
 #include "server_state.h"
 
 #include <algorithm>
@@ -58,9 +59,8 @@ void ReplicationServer::State::noteWaiting(Peer& peer, world::TickIndex tick, st
                                 .joining = true});
     }
     // Where a budget holds what changes, a value waits for a publish or two and
-    // seldom for four. A quarter of a second is longer than a client shows
-    // others behind.
-    const bool kIsLate = behind.whole && longest > 4 && peer.waitsTicks * 4 >= kSecond;
+    // seldom for four. Past what a client shows others behind, its player sees it.
+    const bool kIsLate = behind.whole && longest > 4 && peer.waitsTicks > InterpolationSettings{}.delay;
     if (fallenBehind.size() >= 64 || !behind.notes(kIsLate, allowed < peer.stateBytesPerPublish, tick.value, kSecond)) {
         return;
     }

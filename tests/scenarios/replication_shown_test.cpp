@@ -391,8 +391,9 @@ RAWFRAME_TEST(NoPictureOwesItsMomentToTheTurnItFellIn) {
 RAWFRAME_TEST(AnEntitysValuesShareTheBudgetsTurn) {
     // Four movers whose place and direction both change every tick, and room
     // for three values a publish: an entity's two go together and not each at
-    // its own turn, so they are shown of one moment, and evenly.
-    for (const bool kInterpolating : {false, true}) {
+    // its own turn, so they are shown of one moment, and evenly. With twenty each
+    // comes later than others are shown behind: evenly too, and told of.
+    for (const auto& [kInterpolating, kMovers] : {std::pair{false, 4}, std::pair{true, 4}, std::pair{true, 20}}) {
         Scenario scenario{{},
                           {.stateBytesPerPublish = 90,
                            .interpolating = kInterpolating,
@@ -401,7 +402,7 @@ RAWFRAME_TEST(AnEntitysValuesShareTheBudgetsTurn) {
                            .stepLength = MonotonicDuration{16'666'667}}};
         const auto kPosition = *scenario.schema->key<Position>();
         const auto kSteer = *scenario.schema->key<Steer>();
-        std::array<world::EntityHandle, 4> movers;
+        std::vector<world::EntityHandle> movers(kMovers);
         for (world::EntityHandle& mover : movers) {
             mover = *scenario.serverWorld.create();
             RAWFRAME_EXPECT(scenario.serverWorld.insert(mover, kPosition, Position{}).has_value());
@@ -439,7 +440,9 @@ RAWFRAME_TEST(AnEntitysValuesShareTheBudgetsTurn) {
                                before[entity] = place.x;
                            });
         }
-        std::printf("a mover's steps, interpolated %d: %.3f to %.3f\n", kInterpolating ? 1 : 0, least, most);
+        std::printf(
+            "a mover's steps, interpolated %d, of %d: %.3f to %.3f\n", kInterpolating ? 1 : 0, kMovers, least, most);
+        RAWFRAME_EXPECT(scenario.server->takeFallenBehind().empty() == (kMovers == 4));
         RAWFRAME_EXPECT(before.size() == movers.size() && scenario.server->statistics().recordsDeferred > 0);
         RAWFRAME_EXPECT(apart == 0 && least > 1.4F && most < 1.6F);
     }

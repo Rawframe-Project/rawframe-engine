@@ -342,10 +342,14 @@ std::uint64_t ReplicationServer::State::ticksASecond(const Peer& peer) const noe
     return (peer.accept.tickRateTicks + kSeconds - 1) / kSeconds;
 }
 
+double ReplicationServer::State::mostLagOf(const Peer& peer) const noexcept {
+    return static_cast<double>(settings.perceptionMaximumLagMilliseconds) *
+           static_cast<double>(peer.accept.tickRateTicks) /
+           (1000.0 * static_cast<double>(std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1)));
+}
+
 double ReplicationServer::State::furthestOf(const Peer& peer) const noexcept {
-    const double kMost = static_cast<double>(settings.perceptionMaximumLagMilliseconds) *
-                         static_cast<double>(peer.accept.tickRateTicks) /
-                         (1000.0 * static_cast<double>(std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1)));
+    const double kMost = mostLagOf(peer);
     // Its round trip and how much its answers vary, a tick each way to the
     // next pump, and the ticks its newest state ages until the next is sent.
     // What it varies by is the client's own word too, so no more than a skew.
@@ -928,6 +932,38 @@ StatesSeen ReplicationServer::statesSeen(const Perception& seen) const noexcept 
             .fraction = static_cast<std::uint16_t>((((seen.baseTick - from) * 65536) + seen.fraction) / kTicks)};
 }
 
+std::optional<StatesSeen> ReplicationServer::lateStatesSeen(const Perception& seen,
+                                                            world::EntityHandle entity) const noexcept {
+    const State& state = *state_;
+    const auto kFound = std::ranges::find_if(state.peers, [&](const auto& each) {
+        return each.second.viewer == seen.viewer;
+    });
+    const Mapping* const kMapping = kFound != state.peers.end() ? kFound->second.mapped.find(entity) : nullptr;
+    if (kMapping == nullptr || kMapping->late.empty()) {
+        return std::nullopt;
+    }
+    const std::uint32_t kBehind = state.settings.perceptionBehind;
+    const double kSeen = static_cast<double>(seen.baseTick) + (seen.fraction / 65536.0);
+    // As far back as the longest link is made up for, and not further.
+    const double kLeast =
+        std::max(static_cast<double>(state.pumpTick) - kBehind - state.mostLagOf(kFound->second), 0.0);
+    const double kAt = std::max(kMapping->late.momentOf(kSeen, kBehind), std::min(kLeast, kSeen));
+    if (const auto kLate = kMapping->late.at(kAt); kLate.has_value()) {
+        const double kFrom = LateStates::setsOut(kLate->tick, kLate->waited, kBehind);
+        const double kAlong = std::max(kAt - kFrom, 0.0) / (static_cast<double>(kLate->tick) - kFrom);
+        return StatesSeen{.from = kLate->tick - kLate->waited,
+                          .ticks = static_cast<std::uint32_t>(kLate->waited),
+                          .fraction = static_cast<std::uint16_t>(kAlong * 65536)};
+    }
+    if (kAt == kSeen) {
+        return std::nullopt;
+    }
+    const double kBase = std::floor(kAt);
+    return statesSeen({.baseTick = static_cast<std::uint64_t>(kBase),
+                       .fraction = static_cast<std::uint16_t>((kAt - kBase) * 65536),
+                       .viewer = seen.viewer});
+}
+
 ServerReplicationStatistics ReplicationServer::statistics() const noexcept {
     return state_->statistics;
 }
@@ -966,7 +1002,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
         bytes += peer.mapped.capacity() * sizeof(Mappings::Entry) + capacityBytes(peer.unsettled) +
                  peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
         for (const auto& [entity, mapping] : peer.mapped) {
-            bytes += capacityBytes(mapping.replicas);
+            bytes += capacityBytes(mapping.replicas) + mapping.late.heldBytes();
             for (const Replica& replica : mapping.replicas) {
                 bytes += replica.lastSent.heapBytes();
             }
