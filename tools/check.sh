@@ -54,6 +54,11 @@ quick | changed | pr | full | nightly) ;;
     ;;
 esac
 part=${2:-}
+# Of a branch that is pushed to have its shaders cooked (tools/hooks/pre-push).
+uncooked=
+if [ "$tier $part" = "quick uncooked" ]; then
+    uncooked=1 part=
+fi
 case "$tier $part" in
 *' ' | pr' 'rules | full' 'rules | nightly' 'rules) ;;
 pr' 'clang-development | pr' 'clang-sanitize | pr' 'gcc-debug | pr' 'wasm-development | pr' 'integration) ;;
@@ -134,8 +139,13 @@ rules() {
     python3 tools/quarantined_test.py -q || fail "quarantined.py's tests"
     python3 tools/affected_test.py -q || fail "affected.py's tests"
     python3 tools/build_paths_test.py -q || fail "build_paths.py's tests"
-    python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
-    python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
+    # The tool's tests change a copy of this tree, whose stamps are to be right.
+    if [ -n "$uncooked" ]; then
+        echo "skipped the shader containers' stamps and gen_shaders.py's tests: the branch is pushed to be cooked"
+    else
+        python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
+        python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
+    fi
     python3 tools/make_functions_test.py -q || fail "make_functions.py's tests"
     python3 tools/gen_math_constants.py --check || fail "the math constants"
     if [ -f "$org/scripts/docs_check.py" ]; then

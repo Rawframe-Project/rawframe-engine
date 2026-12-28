@@ -1,9 +1,12 @@
 # Cooks a branch's shader containers with the pinned tools and hands back those
 # that changed, for a machine whose processors are wanted elsewhere:
 #
-#   gh workflow run cook-shaders.yml --ref <branch>
-#   gh run download <run> --name shaders --dir <worktree of that branch>
+#   git push origin HEAD:cook/<name>
+#   gh workflow run cook-shaders.yml --ref cook/<name>
+#   gh run download <run> --name shaders --dir <worktree>
 #
+# A branch named cook/... is pushed without its containers fitting its shaders
+# yet (tools/hooks/pre-push); a pull request is not green before they do.
 # Nothing is committed here: who started it looks at the files and does.
 name: cook-shaders
 

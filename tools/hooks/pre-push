@@ -4,6 +4,10 @@
 #   git config core.hooksPath tools/hooks
 # On Windows, inside the Rawframe workspace, it runs on Linux, in the
 # workspace's WSL distribution (tools/linux.sh), which has the tools.
+#
+# A branch named cook/... goes to GitHub to have its shaders cooked
+# (.github/workflows/cook-shaders.yml), so where only such are pushed the
+# containers may still be those of the shaders before.
 root="$(git rev-parse --show-toplevel)"
 # The check reads the working tree, so a change left out of the commit
 # would pass here and fail in CI.
@@ -11,13 +15,18 @@ if ! git -C "$root" diff --quiet HEAD --; then
     echo "pre-push: tracked files differ from HEAD; commit or stash them, so the check tests what is pushed" >&2
     exit 1
 fi
+pushed=$(cut -d' ' -f3)
+tier=(quick)
+if [ -n "$pushed" ] && ! grep -qv '^refs/heads/cook/' <<<"$pushed"; then
+    tier=(quick uncooked)
+fi
 case "$(uname -s)" in
 MINGW* | MSYS* | CYGWIN*)
     dir=$root
     while [ "$dir" != "$(dirname "$dir")" ]; do
         dir=$(dirname "$dir")
-        [ -f "$dir/tools/linux.sh" ] && exec "$dir/tools/linux.sh" tools/check.sh quick
+        [ -f "$dir/tools/linux.sh" ] && exec "$dir/tools/linux.sh" tools/check.sh "${tier[@]}"
     done
     ;;
 esac
-exec "$root/tools/check.sh" quick
+exec "$root/tools/check.sh" "${tier[@]}"
