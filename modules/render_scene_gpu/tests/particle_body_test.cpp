@@ -1,7 +1,8 @@
 // Lit bodies of particles: a body's are put together in any order, so two that
 // pass each other change nothing at once; what lies among them is seen past those
 // before it, none of it that is far behind through a slit; and one body lies over
-// another by where each ends.
+// another by where each ends. Large ones are drawn at half the side, and what stands
+// before them, the smallest hole in that and each of two eyes are as clean as before.
 
 #include "fixture.h"
 #include "rawframe/material/material.h"
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -324,4 +326,247 @@ RAWFRAME_TEST(NoCellShowsInTheSmokeThatItIsPutTogetherBy) {
     }
     std::printf("moved by two rows, a pixel changes by at most %d\n", most);
     RAWFRAME_EXPECT(most <= 10);
+}
+
+RAWFRAME_TEST(AWireBeforeLargeSmokeStaysAsThinAndDark) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    static_cast<void>(
+        litWith(**framer, **made, puffs({{}}), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    // Puffs that each cover all of the view, so they are drawn at half the side; and a
+    // black wire before them, a pixel and a half wide and leaning, so that it lies
+    // between that picture's pixels in every way.
+    constexpr std::uint32_t kRows = 1024;
+    const auto kSeen = [&](std::size_t smoke, bool wire) {
+        SceneFrame frame =
+            puffs(std::vector<Puff>(smoke, {.color = {0.8F, 0.8F, 0.8F}, .ahead = 12, .thickness = 1, .size = 40}));
+        if (wire) {
+            render_scene::SceneDraw rod = box(4, 1, {0, 0, 0, 1});
+            rod.model[0] = 1.5F * 4 / kRows;
+            rod.model[4] = 0.6F;
+            rod.model[5] = 6;
+            frame.draws = {rod};
+        }
+        return drawn(**framer, **made, frame, kMeshes, {}, kRows);
+    };
+    const auto kSky = kSeen(0, false);
+    const auto kWire = kSeen(0, true);
+    const auto kSmoke = kSeen(6, false);
+    const auto kBoth = kSeen(6, true);
+    RAWFRAME_EXPECT(kSky.has_value() && kWire.has_value() && kSmoke.has_value() && kBoth.has_value());
+    if (!kSky.has_value() || !kWire.has_value() || !kSmoke.has_value() || !kBoth.has_value()) {
+        return;
+    }
+    // Each pixel is the wire's or the smoke's, whole.
+    std::size_t wires = 0;
+    int onIt = 0;
+    int besideIt = 0;
+    int apart = 255;
+    for (std::size_t each = 0; each < std::size_t{kRows} * kRows * 4; each += 4) {
+        const auto kAt = [each](const auto& picture) {
+            return std::to_integer<int>((*picture)[each + 1]);
+        };
+        if (kAt(kWire) == kAt(kSky)) {
+            besideIt = std::max(besideIt, std::abs(kAt(kBoth) - kAt(kSmoke)));
+        } else {
+            ++wires;
+            onIt = std::max(onIt, std::abs(kAt(kBoth) - kAt(kWire)));
+            apart = std::min(apart, std::abs(kAt(kSmoke) - kAt(kWire)));
+        }
+    }
+    std::printf("%zu pixels of wire, off by %d at most where the smoke is %d away, and those beside it by %d\n",
+                wires,
+                onIt,
+                apart,
+                besideIt);
+    RAWFRAME_EXPECT(wires > 1000 && onIt <= 6 && besideIt <= 6 && apart > 40);
+}
+
+RAWFRAME_TEST(LargeSmokeShowsThroughTheSmallestHolesAndToTheRim) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    static_cast<void>(
+        litWith(**framer, **made, puffs({{}}), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    // An odd side, whose last pixels the half picture has no pixel of its own for.
+    constexpr std::uint32_t kRows = 1001;
+    // Black boards six meters ahead: with a leaning slit of about a pixel between each
+    // two; or upright and level ones, so that a hole of one pixel is left where a gap
+    // of each meet, at even and odd places.
+    enum class Boards : std::uint8_t {
+        None,
+        Slits,
+        Holes
+    };
+    const auto kSeen = [&](std::size_t smoke, Boards boards) {
+        SceneFrame frame =
+            puffs(std::vector<Puff>(smoke, {.color = {0.1F, 0.1F, 0.1F}, .ahead = 12, .thickness = 1, .size = 40}));
+        constexpr float kPixel = 2 * 6 / static_cast<float>(kRows);
+        const auto kBoard = [&](float across, float up, float halfAcross, float halfUp, float leans) {
+            render_scene::SceneDraw board = box(6, 1, {0, 0, 0, 1});
+            board.model[0] = halfAcross * kPixel;
+            board.model[4] = leans;
+            board.model[5] = halfUp * kPixel;
+            board.model[10] = 1e-4F;
+            board.model[12] = across * kPixel;
+            board.model[13] = up * kPixel;
+            frame.draws.push_back(board);
+        };
+        for (int each = -40; boards != Boards::None && each <= 40; ++each) {
+            const auto kAt = static_cast<float>(each);
+            if (boards == Boards::Slits) {
+                kBoard(kAt * 40.2F, 0, 19.5F, 600, 7);
+            } else {
+                // The middle of the picture is that of a pixel.
+                kBoard((kAt * 39) + 19.5F, 0, 19, 600, 0);
+                kBoard(0, (kAt * 39) + 19.5F, 600, 19, 0);
+            }
+        }
+        return drawn(**framer, **made, frame, kMeshes, {}, kRows);
+    };
+    const auto kSky = kSeen(0, Boards::None);
+    const auto kSmoke = kSeen(6, Boards::None);
+    RAWFRAME_EXPECT(kSky.has_value() && kSmoke.has_value());
+    if (!kSky.has_value() || !kSmoke.has_value()) {
+        return;
+    }
+    const auto kGreen = [](const auto& picture, std::size_t pixel) {
+        return std::to_integer<int>((*picture)[(pixel * 4) + 1]);
+    };
+    for (const Boards kBoards : {Boards::Slits, Boards::Holes}) {
+        const auto kAlone = kSeen(0, kBoards);
+        const auto kBoth = kSeen(6, kBoards);
+        RAWFRAME_EXPECT(kAlone.has_value() && kBoth.has_value());
+        if (!kAlone.has_value() || !kBoth.has_value()) {
+            return;
+        }
+        std::size_t open = 0;
+        int most = 0;
+        int apart = 255;
+        for (std::size_t each = 0; each < std::size_t{kRows} * kRows; ++each) {
+            // Where a slit runs out of the picture after some pixels, no line of it is
+            // left to be met.
+            const std::size_t kRim = kBoards == Boards::Slits ? 4 : 0;
+            const std::size_t kAcross = each % kRows;
+            const std::size_t kDown = each / kRows;
+            if (kGreen(kAlone, each) == kGreen(kSky, each) && std::min(kAcross, kDown) >= kRim &&
+                std::max(kAcross, kDown) < kRows - kRim) {
+                ++open;
+                most = std::max(most, std::abs(kGreen(kBoth, each) - kGreen(kSmoke, each)));
+                apart = std::min(apart, std::abs(kGreen(kSmoke, each) - kGreen(kSky, each)));
+            }
+        }
+        std::printf("%zu pixels of %s, off by %d at most where the smoke is %d from the sky\n",
+                    open,
+                    kBoards == Boards::Slits ? "slits" : "holes",
+                    most,
+                    apart);
+        // One in each cell of 39 pixels, or a line of them.
+        RAWFRAME_EXPECT(kBoards == Boards::Slits ? open > 20'000 : open > 600 && open < 700);
+        RAWFRAME_EXPECT(most <= 10 && apart > 30);
+    }
+    // The smoke is as thick at the last pixels as at those four before.
+    int onRim = 0;
+    for (std::size_t each = 0; each < std::size_t{kRows} * kRows; ++each) {
+        const std::size_t kAcross = each % kRows;
+        const std::size_t kDown = each / kRows;
+        if (kAcross == kRows - 1 || kDown == kRows - 1) {
+            const std::size_t kBefore = each - (kAcross == kRows - 1 ? 4 : 0) - (kDown == kRows - 1 ? 4 * kRows : 0);
+            onRim = std::max(onRim, std::abs(kGreen(kSmoke, each) - kGreen(kSmoke, kBefore)));
+        }
+    }
+    std::printf("the rim is off by %d\n", onRim);
+    RAWFRAME_EXPECT(onRim <= 6);
+}
+
+RAWFRAME_TEST(TwoEyesSeeLargeSmokeAsOneDoes) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    static_cast<void>(
+        litWith(**framer, **made, puffs({{}}), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    // An odd side, so that the half picture's last pixels are over the eye's rim; and
+    // the eyes 64 mm apart, a rod before the smoke and two meters off.
+    constexpr std::uint32_t kEye = 1001;
+    const auto kSeenFrom = [&](float right) {
+        SceneFrame frame =
+            puffs(std::vector<Puff>(6, {.color = {0.8F, 0.8F, 0.8F}, .ahead = 12, .thickness = 1, .size = 40}));
+        render_scene::SceneDraw rod = box(2, 1, {0, 0, 0, 1});
+        rod.model[0] = 0.02F;
+        rod.model[4] = 0.6F;
+        rod.model[5] = 6;
+        rod.model[12] -= right;
+        for (auto& each : frame.particles.records) {
+            each.place[0] -= right;
+        }
+        frame.draws = {rod};
+        return frame;
+    };
+    const std::array<SceneFrame, 2> kFrames = {kSeenFrom(-0.032F), kSeenFrom(0.032F)};
+    const std::array kAlone = {drawn(**framer, **made, kFrames[0], kMeshes, {}, kEye),
+                               drawn(**framer, **made, kFrames[1], kMeshes, {}, kEye)};
+    auto left = render_scene_gpu::TextureView::create(*kDevice, **made, 0, kEye, kEye);
+    auto right = render_scene_gpu::TextureView::create(*kDevice, **made, 0, kEye, kEye);
+    RAWFRAME_EXPECT(left.has_value() && right.has_value() && kAlone[0].has_value() && kAlone[1].has_value());
+    if (!left.has_value() || !right.has_value() || !kAlone[0].has_value() || !kAlone[1].has_value()) {
+        return;
+    }
+    const std::array<render::FrameRecorder*, 3> kRecorders = {left->get(), right->get(), made->get()};
+    std::optional<std::vector<std::byte>> both;
+    for (int attempt = 0; attempt < 1000 && !((**left).settled() && (**right).settled() && both.has_value());
+         ++attempt) {
+        (**left).prepare(&kFrames[0], kMeshes, {}, {}, render_scene_gpu::Placement{.x = 0, .y = 0});
+        (**right).prepare(&kFrames[1], kMeshes, {}, {}, render_scene_gpu::Placement{.x = kEye, .y = 0});
+        (**made).prepare(nullptr, kMeshes);
+        RAWFRAME_EXPECT(
+            (*framer)->make(kRecorders, {.width = 2 * kEye, .height = kEye, .readBack = true}).value_or(false));
+        RAWFRAME_EXPECT((*framer)->finish(kFrameWait).has_value());
+        both = (*framer)->pixels();
+    }
+    RAWFRAME_EXPECT(both.has_value());
+    if (!both.has_value()) {
+        return;
+    }
+    for (std::size_t eye = 0; eye < 2; ++eye) {
+        int most = 0;
+        for (std::size_t each = 0; each < std::size_t{kEye} * kEye; ++each) {
+            const std::size_t kIn = ((each / kEye) * 2 * kEye) + (eye * kEye) + (each % kEye);
+            most = std::max(most,
+                            std::abs(std::to_integer<int>((*both)[(kIn * 4) + 1]) -
+                                     std::to_integer<int>((*kAlone.at(eye))[(each * 4) + 1])));
+        }
+        std::printf("eye %zu is off by %d at most from the same picture alone\n", eye, most);
+        RAWFRAME_EXPECT(most <= 1);
+    }
 }

@@ -375,15 +375,16 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) 
         }
         ends = std::move(fewer);
     }
-    // A lit one is drawn into both pictures of its body as the eye sees it too,
-    // and one of a body that the sun shines on into both as the sun sees it. Those
+    // A lit one is drawn into both pictures of its body as the eye sees it too, and
+    // into that of half the side where it is large; and one of a body that the sun
+    // shines on into both as the sun sees it. Those
     // of one material in two bodies are two pictures: a draw tells one body's.
     std::vector<Drawn> drawn;
     std::ranges::transform(frame.emitters, std::back_inserter(drawn), [](const EmitterDraw& each) {
         const bool kHaze = isHaze(each);
         const std::uint32_t kAlike = (each.material * 2) + (each.streak > 0 ? 1 : 0);
         return Drawn{.picture = (kAlike * kBodyChannels) + (kHaze ? each.channel : 0),
-                     .draws = 1U + (kHaze ? 2U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
+                     .draws = 1U + (kHaze ? 3U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
     });
     // The bodies' take a run a material in each, whatever lies among them. Each
     // is then laid over the picture, and cuts one run of the others in two: or more
@@ -391,7 +392,7 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) 
     std::ranges::stable_sort(bodies, {}, [&frame](std::uint32_t at) {
         return std::pair{frame.emitters[at].channel, frame.emitters[at].material};
     });
-    constexpr std::size_t kMostOfOne = 5;
+    constexpr std::size_t kMostOfOne = 6;
     std::size_t spent = 0;
     for (std::size_t at = 0; at < bodies.size(); ++at) {
         const EmitterDraw& kDraw = frame.emitters[bodies[at]];
