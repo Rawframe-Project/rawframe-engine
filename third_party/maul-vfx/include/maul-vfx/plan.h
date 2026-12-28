@@ -430,6 +430,10 @@ extern "C"
         float friction;
         float lifeLoss;
         float restSpeed;
+        // The drag a second along a surface of a particle lying on it, which
+        // takes its friction's share each 1/60 s; INFINITY for a friction
+        // of 1, which holds it.
+        float slideDrag;
         bool killOnCollision;
         // Its depth image as resolved for the step (not enabled when it
         // does not collide with one or the instance has none).
@@ -1162,6 +1166,16 @@ extern "C"
                                                                    mvfxInstanceId instance,
                                                                    int32_t emitter,
                                                                    mvfxEmitterPlan* planOut);
+
+    /// Returns how many covers an effect has, whether or not an emitter is in
+    /// them.
+    ///
+    /// @param context  The context.
+    /// @param effect   The effect.
+    /// @return The count; 0 for a NULL context or an effect that is gone.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MVFX_API int32_t mvfxEffect_GetCoverCount(const mvfxContext* context, mvfxEffectId effect);
 
     /// Returns a cover of a planned instance as the context's last step
     /// left it to be worked out: the last step's of a frame of several, and

@@ -108,6 +108,24 @@ static void Advect(float* const velocity[3], const mvfxGasLattice* l, int32_t ax
     mvfxRunTasks(tasks, AdvectRows, pass.m[1] * pass.m[2], ROW_RANGE, &pass);
 }
 
+// A corrected value held to the range of the points its plain one was
+// sampled from: past an end it falls back from there to the plain value,
+// all the way once it is past by the range's width, so a value at an end
+// does not jump by a unit in the last place. The range itself still changes
+// where the traced place crosses a point.
+static float HoldToRange(float sharp, float plain, const float range[2])
+{
+    bool below = sharp < range[0];
+    float past = below ? range[0] - sharp : sharp - range[1];
+    if (past <= 0.0f)
+    {
+        return sharp;
+    }
+    float end = below ? range[0] : range[1];
+    float width = range[1] - range[0];
+    return past < width ? end + (plain - end) * (past / width) : plain;
+}
+
 static void CorrectRows(int32_t start, int32_t end, void* context)
 {
     const CarryPass* pass = context;
@@ -125,15 +143,15 @@ static void CorrectRows(int32_t start, int32_t end, void* context)
             float range[2];
             float plain = mvfxGasSampleRange(pass->from, pass->l, pass->axis, back, range);
             float sharp = plain + 0.5f * (pass->from[i] - pass->work[i]);
-            pass->to[i] = pass->keep * (sharp >= range[0] && sharp <= range[1] ? sharp : plain);
+            pass->to[i] = pass->keep * HoldToRange(sharp, plain, range);
         }
     }
 }
 
 // MacCormack's correction of an array carried semi-Lagrangian into to,
 // its trace forward from there in work: half the error taken back, the
-// plain value kept where the result leaves the points sampled from; each
-// value times keep.
+// result held to the range of the points sampled from; each value times
+// keep.
 static void Correct(float* const velocity[3], const mvfxGasLattice* l, int32_t axis,
                     const float* from, float* to, const float* work, float keep,
                     const mvfxTasks* tasks)

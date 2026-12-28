@@ -3,6 +3,7 @@
 
 #include "integrate.h"
 
+#include "bounce.h"
 #include "collide.h"
 #include "direction.h"
 #include "effect.h"
@@ -16,43 +17,6 @@
 #include "water_couple.h"
 
 #include <math.h>
-
-// Below this k h, the series: their first terms dropped are below 2^-40
-// of the sum.
-#define SERIES_LIMIT 0.25
-
-mvfxDragFactors mvfxDragFactorsOf(double drag, double seconds)
-{
-    double x = drag * seconds;
-    double decay = 0.0;
-    double phi1 = 0.0;
-    double phi2 = 0.0;
-    if (x < SERIES_LIMIT)
-    {
-        // phi_n(x) = sum over j of (-x)^j / (j + n)!, eight terms.
-        double term1 = 1.0;
-        double term2 = 0.5;
-        for (int32_t j = 0; j < 8; ++j)
-        {
-            phi1 += term1;
-            phi2 += term2;
-            term1 *= -x / (double)(j + 2);
-            term2 *= -x / (double)(j + 3);
-        }
-        decay = 1.0 - x * phi1;
-    }
-    else
-    {
-        decay = mvfxExpDouble(-x);
-        phi1 = (1.0 - decay) / x;
-        phi2 = (1.0 - phi1) / x;
-    }
-    return (mvfxDragFactors){
-        .decay = (float)decay,
-        .carry = (float)(seconds * phi1),
-        .push = (float)(seconds * seconds * phi2),
-    };
-}
 
 // The emitter's gravity in the space its particles are stored in, with
 // the instance's transform at the step's start.
@@ -220,6 +184,7 @@ typedef struct Range
     mvfxDragFactors wet;
     const mvfxResolvedVelocityModules* modules;
     float limitDecay;
+    mvfxSurface surface;
     const uint32_t* birthLow;
     const uint32_t* birthHigh;
     const float* inverseLife;
@@ -337,31 +302,24 @@ typedef struct Reach
 // after its contacts, its count of them, and the life a contact takes;
 // whether a contact kills it. Where its run's reach is given, the
 // particle is tried against those colliders first: no contact there is no
-// contact at all, and a contact is found again against them all, so the
-// contacts are the same.
-MVFX_NODISCARD static bool Collide(const Range* r, int32_t i, const float start[3], float place[3],
-                                   const Reach* reach)
+// contact at all, and one with a contact is followed against them all, so
+// the contacts are the same.
+MVFX_NODISCARD static bool Collide(const Range* r, int32_t i, const mvfxFlight* flight,
+                                   const float start[3], float place[3], const Reach* reach)
 {
     const mvfxCollision* collision = &r->compiled->collision;
     const mvfxEmitterState* state = &r->instance->emitters[r->emitter];
     float velocity[3] = {r->v[0][i], r->v[1][i], r->v[2][i]};
-    float restSpeed = collision->restSpeed * r->modules->sigma;
     mvfxResolvedCollider plane;
     mvfxOwnColliders own =
         mvfxOwnCollidersOf(r->instance, r->emitter, i, r->modules->sigma, &plane);
     mvfxContact first = {0};
     int32_t contacts = 0;
-    if (reach != nullptr)
+    if (reach == nullptr || reach->count == state->colliderCount ||
+        mvfxFirstContact(reach->colliders, reach->count, &own, start, place, &first))
     {
-        float tried[3] = {place[0], place[1], place[2]};
-        float turned[3] = {velocity[0], velocity[1], velocity[2]};
-        contacts = mvfxCollide(reach->colliders, reach->count, &own, collision, restSpeed, start,
-                               tried, turned, &first);
-    }
-    if (reach == nullptr || contacts > 0)
-    {
-        contacts = mvfxCollide(state->colliders, state->colliderCount, &own, collision, restSpeed,
-                               start, place, velocity, &first);
+        contacts = mvfxFollowFlight(state->colliders, state->colliderCount, &own, &r->surface,
+                                    flight, start, place, velocity, &first);
     }
     if (state->hasDepth && collision->killOutsideView && !mvfxDepthSees(&state->depth, place))
     {
@@ -467,11 +425,12 @@ static void MoveParticle(const Range* r, int32_t i)
         touch = mvfxWaterDrag(r->water, start, acceleration, &wind);
     }
     float drag = r->compiled->drag + wind;
+    double slowed = (double)drag;
     mvfxDragFactors f = r->shared;
     if (r->dragScales != nullptr)
     {
-        f = mvfxDragFactorsOf(ParticleDrag(r->compiled, r->dragScales[i]) + (double)wind,
-                              r->seconds);
+        slowed = ParticleDrag(r->compiled, r->dragScales[i]) + (double)wind;
+        f = mvfxDragFactorsOf(slowed, r->seconds);
     }
     else if (drag == r->wetDrag)
     {
@@ -495,10 +454,17 @@ static void MoveParticle(const Range* r, int32_t i)
     MoveLinear(r->p, r->v, i, acceleration, f);
     float place[3] = {r->p[0][i], r->p[1][i], r->p[2][i]};
     mvfxMoveByModules(r->modules, age, r->seconds, start, place);
+    mvfxFlight flight = {.drag = slowed, .seconds = r->seconds};
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        flight.velocity[k] = velocity[k];
+        flight.acceleration[k] = acceleration[k];
+        flight.moved[k] = place[k] - r->p[k][i];
+    }
     // Rigid particles meet the colliders at their shapes' surfaces, in their
     // own solve.
     bool collisionKills = r->compiled->collision.enable && !r->compiled->rigid.enable &&
-                          Collide(r, i, start, place, nullptr);
+                          Collide(r, i, &flight, start, place, nullptr);
     for (int32_t k = 0; k < 3; ++k)
     {
         r->p[k][i] = place[k];
@@ -595,6 +561,100 @@ MVFX_NODISCARD static bool HasNoOwnColliders(const Range* r)
            !r->instance->emitters[r->emitter].hasDepth;
 }
 
+// Whether a contact of a range's particles only counts: it takes no life,
+// kills none and is written as no event.
+MVFX_NODISCARD static bool ContactsOnlyCount(const Range* r)
+{
+    const mvfxCollision* collision = &r->compiled->collision;
+    return collision->lifeLoss == 0.0f && !collision->killOnCollision &&
+           (r->compiled->events & mvfx_eventMaskCollision) == 0u &&
+           !r->instance->emitters[r->emitter].holdingContacts;
+}
+
+// Whether the lying particles of a run are worth a loop of their own: one
+// plane alone in its reach, contacts that only count, and a quarter of the
+// run or more meeting it, since fewer cost less one by one.
+MVFX_NODISCARD static bool MayLieTogether(const Range* r, const Reach* reach, int32_t count,
+                                          const uint8_t marks[PLAIN_RUN])
+{
+    int32_t met = 0;
+    for (int32_t j = 0; j < count; ++j)
+    {
+        met += marks[j];
+    }
+    return count > 1 && 4 * met >= count && reach->count == 1 &&
+           reach->colliders[0].kind == mvfx_colliderPlane && ContactsOnlyCount(r);
+}
+
+// Whether the ways of a run's marked particles, from its starts to its
+// places, keep clear of every collider but one.
+MVFX_NODISCARD static bool ReachOne(const Range* r, const mvfxRun* run,
+                                    const uint8_t marks[PLAIN_RUN])
+{
+    const mvfxEmitterState* state = &r->instance->emitters[r->emitter];
+    if (state->colliderCount == 1)
+    {
+        return true;
+    }
+    float lo[3] = {INFINITY, INFINITY, INFINITY};
+    float hi[3] = {-INFINITY, -INFINITY, -INFINITY};
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        for (int32_t j = 0; j < run->count; ++j)
+        {
+            float a = marks[j] != 0 ? fminf(run->starts[k][j], run->places[k][j]) : INFINITY;
+            float b = marks[j] != 0 ? fmaxf(run->starts[k][j], run->places[k][j]) : -INFINITY;
+            lo[k] = a < lo[k] ? a : lo[k];
+            hi[k] = b > hi[k] ? b : hi[k];
+        }
+    }
+    mvfxResolvedCollider near[2 * MVFX_MAX_COLLIDERS];
+    return lo[0] <= hi[0] &&
+           mvfxReachable(state->colliders, state->colliderCount, lo, hi, near) == 1;
+}
+
+// Moves those of a run, from its starts and speeds, that lie on the plane in
+// its reach, as Collide moves them, and takes their marks: none where another
+// collider is in reach of their ways on it.
+static void MoveLying(const Range* r, const float starts[3][PLAIN_RUN],
+                      const float speeds[3][PLAIN_RUN], int32_t at, int32_t count,
+                      const Reach* reach, uint8_t marks[PLAIN_RUN])
+{
+    if (!MayLieTogether(r, reach, count, marks))
+    {
+        return;
+    }
+    float places[3][PLAIN_RUN];
+    float velocities[3][PLAIN_RUN];
+    uint8_t lying[PLAIN_RUN];
+    const mvfxRun run = {.count = count,
+                         .starts = {starts[0], starts[1], starts[2]},
+                         .speeds = {speeds[0], speeds[1], speeds[2]},
+                         .ends = {r->p[0] + at, r->p[1] + at, r->p[2] + at},
+                         .places = {places[0], places[1], places[2]},
+                         .velocities = {velocities[0], velocities[1], velocities[2]}};
+    mvfxLieOnPlane(&reach->colliders[0], &r->surface, r->gravity, &run, lying);
+    if (!ReachOne(r, &run, lying))
+    {
+        return;
+    }
+    uint32_t* collisions = mvfxAttributeArray(r->instance, r->emitter, mvfx_attributeCollisions);
+    for (int32_t j = 0; j < count; ++j)
+    {
+        if (lying[j] == 0)
+        {
+            continue;
+        }
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            r->p[k][at + j] = places[k][j];
+            r->v[k][at + j] = velocities[k][j];
+        }
+        collisions[at + j] += collisions[at + j] < UINT32_MAX ? 1u : 0u;
+        marks[j] = 0;
+    }
+}
+
 // MovePlain a run at a time, then each particle's contacts from where it
 // started, as MoveParticle makes them: its kill mark set where one kills.
 // Each run's segments are tested against its colliders together first,
@@ -603,6 +663,7 @@ MVFX_NODISCARD static bool HasNoOwnColliders(const Range* r)
 static void MovePlainColliding(const Range* r, int32_t first, int32_t end)
 {
     float starts[3][PLAIN_RUN];
+    float speeds[3][PLAIN_RUN];
     for (int32_t at = first; at < end; at += PLAIN_RUN)
     {
         int32_t stop = end - at < PLAIN_RUN ? end : at + PLAIN_RUN;
@@ -611,6 +672,7 @@ static void MovePlainColliding(const Range* r, int32_t first, int32_t end)
             for (int32_t i = at; i < stop; ++i)
             {
                 starts[k][i - at] = r->p[k][i];
+                speeds[k][i - at] = r->v[k][i];
             }
         }
         MovePlain(r, at, stop, false);
@@ -623,11 +685,12 @@ static void MovePlainColliding(const Range* r, int32_t first, int32_t end)
             const float* const from[3] = {starts[0], starts[1], starts[2]};
             const float* const to[3] = {r->p[0] + at, r->p[1] + at, r->p[2] + at};
             mvfxMayMeet(reach.colliders, reach.count, from, to, stop - at, marks);
+            MoveLying(r, starts, speeds, at, stop - at, &reach, marks);
         }
         for (int32_t i = at; i < stop; ++i)
         {
-            // A segment no collider may meet has no contact: its particle
-            // is as the move left it.
+            // A segment no collider may meet has no contact, and one that
+            // lies is moved: its particle is as it was left.
             if (lanes && marks[i - at] == 0)
             {
                 HoldSpeed(r, i);
@@ -635,7 +698,12 @@ static void MovePlainColliding(const Range* r, int32_t first, int32_t end)
             }
             const float start[3] = {starts[0][i - at], starts[1][i - at], starts[2][i - at]};
             float place[3] = {r->p[0][i], r->p[1][i], r->p[2][i]};
-            bool kills = Collide(r, i, start, place, &reach);
+            const mvfxFlight flight = {
+                .velocity = {speeds[0][i - at], speeds[1][i - at], speeds[2][i - at]},
+                .acceleration = {r->gravity[0], r->gravity[1], r->gravity[2]},
+                .drag = (double)r->sharedDrag,
+                .seconds = r->seconds};
+            bool kills = Collide(r, i, &flight, start, place, &reach);
             for (int32_t k = 0; k < 3; ++k)
             {
                 r->p[k][i] = place[k];
@@ -688,6 +756,14 @@ static void IntegrateSpan(mvfxInstance* instance, int32_t emitter, int32_t first
     float winds = SharedWind(r.forces, compiled->forceCount);
     r.wetDrag = r.water != nullptr ? compiled->drag + (winds + compiled->water.drag) : -1.0f;
     r.wet = r.water != nullptr ? mvfxDragFactorsOf((double)r.wetDrag, seconds) : r.shared;
+    r.surface = (mvfxSurface){.response = &compiled->collision,
+                              .slideDrag = compiled->slideDrag,
+                              .restSpeed = compiled->collision.restSpeed * r.modules->sigma,
+                              .lyingDrag = -1.0};
+    if (Collides(&r) && end - first > 1)
+    {
+        mvfxShareLying(&r.surface, (double)r.sharedDrag, seconds);
+    }
     r.limitDecay = mvfxDragFactorsOf((double)compiled->velocityModules.limitDampen, seconds).decay;
     if (IsPlain(&r) && Collides(&r))
     {

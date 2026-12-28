@@ -7,6 +7,7 @@
 #include "context.h"
 #include "cover.h"
 #include "cover_step.h"
+#include "effect_api.h"
 #include "fpenv.h"
 #include "instance.h"
 #include "instance_api.h"
@@ -177,6 +178,12 @@ mvfxResult mvfxInstance_ReadCover(const mvfxContext* context, mvfxInstanceId ins
         mvfxInstance_ReadCoverWork(context, instance, cover, read, valuesOut, bytes);
     mvfxFloatEnvLeave(env);
     return result;
+}
+
+int32_t mvfxEffect_GetCoverCount(const mvfxContext* context, mvfxEffectId effect)
+{
+    const mvfxEffect* live = context != nullptr ? mvfxContextEffect(context, effect) : nullptr;
+    return live != nullptr ? live->coverCount : 0;
 }
 
 static MVFX_NOINLINE mvfxResult mvfxInstance_GetCoverPlanWork(const mvfxContext* context,

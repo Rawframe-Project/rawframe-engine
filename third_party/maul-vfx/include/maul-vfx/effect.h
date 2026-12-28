@@ -320,8 +320,8 @@ extern "C"
     } mvfxForce;
 
     // How an emitter's particles move: each step moves them exactly under
-    // their gravity and drag (an exponential integrator), whatever the
-    // steps' lengths, with the forces that vary held for the step.
+    // their gravity and drag (an exponential integrator), whatever its
+    // length, with the forces that vary held for the step.
     typedef struct mvfxMotion
     {
         // A constant acceleration, each component finite and at most

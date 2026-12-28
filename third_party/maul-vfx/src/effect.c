@@ -8,6 +8,7 @@
 #include "effect.h"
 
 #include "allocator.h"
+#include "bounce.h"
 #include "collide.h"
 #include "defaults.h"
 #include "effect_gas.h"
@@ -264,6 +265,18 @@ static void CompilePairForce(const mvfxPairForceDef* pair, mvfxTableSpace* space
     }
 }
 
+// Compiles an emitter's collision and its colliders into out.
+static void CompileCollision(const mvfxEmitterDef* def, mvfxCompiledEmitter* out)
+{
+    out->collision = def->collision;
+    out->slideDrag = mvfxSlideDrag(def->collision.friction);
+    out->colliderCount = def->colliderCount;
+    for (int32_t c = 0; c < def->colliderCount; ++c)
+    {
+        out->colliders[c] = mvfxCompileCollider(&def->colliders[c]);
+    }
+}
+
 // Compiles an emitter's initial values into out, its tables into space.
 static void CompileValues(const mvfxEmitterDef* def, mvfxTableSpace* space,
                           mvfxCompiledEmitter* out)
@@ -294,12 +307,7 @@ static void CompileValues(const mvfxEmitterDef* def, mvfxTableSpace* space,
         out->boundsMax[k] = def->boundsMax[k];
     }
     out->eventCapacity = def->events != 0 ? def->eventCapacity : 0;
-    out->collision = def->collision;
-    out->colliderCount = def->colliderCount;
-    for (int32_t c = 0; c < def->colliderCount; ++c)
-    {
-        out->colliders[c] = mvfxCompileCollider(&def->colliders[c]);
-    }
+    CompileCollision(def, out);
     out->hostModuleCount = def->hostModuleCount;
     for (int32_t m = 0; m < def->hostModuleCount; ++m)
     {

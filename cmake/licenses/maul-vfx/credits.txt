@@ -1,8 +1,4 @@
-Maul VFX follows these publications too, for whose code no license text was found:
+Maul VFX follows this publication too, for whose code no license text was found:
 
-The nearest points of segments, triangles and tetrahedra: Christer Ericson, "Real-Time Collision Detection",
-Morgan Kaufmann, 2005, sections 5.1.2, 5.1.5, 5.1.6 and 5.1.9.
-Points in a tetrahedron: C. Rocchini and P. Cignoni, "Generating Random Points in a Tetrahedron", Journal of
-Graphics Tools 5(4), 2000.
 The hash pcg4d: Mark Jarzynski and Marc Olano, "Hash Functions for GPU Rendering", Journal of Computer Graphics
 Techniques 9(3), 2020.

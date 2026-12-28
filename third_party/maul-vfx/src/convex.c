@@ -11,6 +11,10 @@
 
 #define MOST_STEPS MVFX_CONVEX_STEPS
 
+// The square of a height's share of its way below which a corner is on a
+// face's plane.
+#define FLAT 1e-24
+
 // The most vertices and faces EPA's polytope grows to.
 #define EPA_VERTICES MVFX_EPA_POINTS
 #define EPA_FACES    MVFX_EPA_FACES
@@ -176,85 +180,6 @@ static void Keep(Simplex* s, const int32_t* keep, const double* weight, int32_t 
     s->count = n;
 }
 
-// The nearest point to the origin of segment i j (Ericson 5.1.2), kept.
-static void Segment(Simplex* s, int32_t i, int32_t j)
-{
-    double ab[3];
-    Sub(s->p[j].w, s->p[i].w, ab);
-    double length = Dot(ab, ab);
-    double t = length > 0.0 ? -Dot(s->p[i].w, ab) / length : 0.0;
-    const int32_t both[2] = {i, j};
-    if (t <= 0.0)
-    {
-        Keep(s, &both[0], (const double[]){1.0}, 1);
-    }
-    else if (t >= 1.0)
-    {
-        Keep(s, &both[1], (const double[]){1.0}, 1);
-    }
-    else
-    {
-        Keep(s, both, (const double[]){1.0 - t, t}, 2);
-    }
-}
-
-// The nearest point to the origin of triangle i j k by its regions
-// (Ericson 5.1.5), kept.
-static void Triangle(Simplex* s, int32_t i, int32_t j, int32_t k)
-{
-    const double* a = s->p[i].w;
-    const double* b = s->p[j].w;
-    const double* c = s->p[k].w;
-    double ab[3];
-    double ac[3];
-    Sub(b, a, ab);
-    Sub(c, a, ac);
-    double d1 = -Dot(ab, a);
-    double d2 = -Dot(ac, a);
-    double d3 = -Dot(ab, b);
-    double d4 = -Dot(ac, b);
-    double d5 = -Dot(ab, c);
-    double d6 = -Dot(ac, c);
-    double vc = d1 * d4 - d3 * d2;
-    double vb = d5 * d2 - d1 * d6;
-    double va = d3 * d6 - d5 * d4;
-    if (d1 <= 0.0 && d2 <= 0.0)
-    {
-        Keep(s, &i, (const double[]){1.0}, 1);
-    }
-    else if (d3 >= 0.0 && d4 <= d3)
-    {
-        Keep(s, &j, (const double[]){1.0}, 1);
-    }
-    else if (d6 >= 0.0 && d5 <= d6)
-    {
-        Keep(s, &k, (const double[]){1.0}, 1);
-    }
-    else if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
-    {
-        Segment(s, i, j);
-    }
-    else if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
-    {
-        Segment(s, i, k);
-    }
-    else if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0)
-    {
-        Segment(s, j, k);
-    }
-    else if (!(va + vb + vc > 0.0))
-    {
-        // No area: an edge stands for it.
-        Segment(s, i, j);
-    }
-    else
-    {
-        double sum = va + vb + vc;
-        const int32_t all[3] = {i, j, k};
-        Keep(s, all, (const double[]){va / sum, vb / sum, vc / sum}, 3);
-    }
-}
-
 // The weighted point of the simplex.
 static void PointOf(const Simplex* s, double v[3])
 {
@@ -268,67 +193,146 @@ static void PointOf(const Simplex* s, double v[3])
     }
 }
 
-// The nearest point to the origin of the tetrahedron (Ericson 5.1.6):
-// of each face the origin is beyond, the nearest's, kept; false when the
-// origin is inside.
-MVFX_NODISCARD static bool Tetrahedron(Simplex* s)
+// A point of a simplex's edge or face: the corners it is made of, their
+// weights and its square distance from the origin.
+typedef struct Spot
 {
-    static const int32_t faces[4][4] = {{0, 1, 2, 3}, {0, 2, 3, 1}, {0, 3, 1, 2}, {1, 3, 2, 0}};
-    Simplex best = *s;
-    double nearest = (double)INFINITY;
-    for (int32_t f = 0; f < 4; ++f)
+    int32_t corners[3];
+    double weights[3];
+    int32_t count;
+    double square;
+} Spot;
+
+// The point nearest the origin of segment i j: where the origin falls on
+// their line, held to it; an end alone where it weighs all.
+static void Segment(const Simplex* s, int32_t i, int32_t j, Spot* out)
+{
+    const double* a = s->p[i].w;
+    double way[3];
+    Sub(s->p[j].w, a, way);
+    double square = Dot(way, way);
+    double t = square > 0.0 ? fmin(fmax(-Dot(a, way) / square, 0.0), 1.0) : 0.0;
+    const double at[3] = {a[0] + t * way[0], a[1] + t * way[1], a[2] + t * way[2]};
+    bool end = t == 0.0 || t == 1.0;
+    out->corners[0] = t < 1.0 ? i : j;
+    out->corners[1] = j;
+    out->weights[0] = end ? 1.0 : 1.0 - t;
+    out->weights[1] = t;
+    out->count = end ? 1 : 2;
+    out->square = Dot(at, at);
+}
+
+// The point nearest the origin of triangle i j k. The origin's foot on its
+// plane parts it into three triangles, one on each edge; their signed areas
+// weigh the corners across from those edges. All above 0, the foot is
+// inside and is the point. Else the point is on an edge the foot is not
+// within, the nearest of theirs; on any of the three where the triangle has
+// no area.
+static void Triangle(const Simplex* s, int32_t i, int32_t j, int32_t k, Spot* out)
+{
+    const int32_t corners[3] = {i, j, k};
+    const double* p[3] = {s->p[i].w, s->p[j].w, s->p[k].w};
+    double edges[3][3];
+    double n[3];
+    for (int32_t c = 0; c < 3; ++c)
     {
-        const double* a = s->p[faces[f][0]].w;
-        double ab[3];
-        double ac[3];
-        double ad[3];
-        double n[3];
-        Sub(s->p[faces[f][1]].w, a, ab);
-        Sub(s->p[faces[f][2]].w, a, ac);
-        Sub(s->p[faces[f][3]].w, a, ad);
-        Cross(ab, ac, n);
-        double origin = -Dot(a, n);
-        double other = Dot(ad, n);
-        // Beyond the face: the origin and the fourth point on its two
-        // sides (or a flat tetrahedron).
-        if (origin * other <= 0.0)
+        // The edge across from corner c.
+        Sub(p[(c + 2) % 3], p[(c + 1) % 3], edges[c]);
+    }
+    Cross(edges[0], edges[1], n);
+    double areas[3];
+    for (int32_t c = 0; c < 3; ++c)
+    {
+        double across[3];
+        Cross(p[(c + 1) % 3], edges[c], across);
+        areas[c] = Dot(n, across);
+    }
+    if (areas[0] > 0.0 && areas[1] > 0.0 && areas[2] > 0.0)
+    {
+        double whole = areas[0] + areas[1] + areas[2];
+        double height = Dot(n, p[0]);
+        for (int32_t c = 0; c < 3; ++c)
         {
-            Simplex face = *s;
-            Triangle(&face, faces[f][0], faces[f][1], faces[f][2]);
-            double v[3];
-            PointOf(&face, v);
-            double distance = Dot(v, v);
-            if (distance < nearest)
-            {
-                nearest = distance;
-                best = face;
-            }
+            out->corners[c] = corners[c];
+            out->weights[c] = areas[c] / whole;
+        }
+        out->count = 3;
+        out->square = height * height / Dot(n, n);
+        return;
+    }
+    out->square = (double)INFINITY;
+    for (int32_t c = 0; c < 3; ++c)
+    {
+        Spot on;
+        if (areas[c] > 0.0)
+        {
+            continue;
+        }
+        Segment(s, corners[(c + 1) % 3], corners[(c + 2) % 3], &on);
+        if (on.square < out->square)
+        {
+            *out = on;
         }
     }
-    if (nearest == (double)INFINITY)
+}
+
+// The point nearest the origin of the tetrahedron: the nearest of those of
+// the faces that part the origin from the corner they leave out, or have
+// either on their plane; false when none does, the origin inside.
+MVFX_NODISCARD static bool Tetrahedron(const Simplex* s, Spot* best)
+{
+    best->square = (double)INFINITY;
+    for (int32_t out = 0; out < 4; ++out)
     {
-        return false;
+        const int32_t face[3] = {out == 0 ? 1 : 0, out < 2 ? 2 : 1, out < 3 ? 3 : 2};
+        const double* corner = s->p[face[0]].w;
+        double u[3];
+        double v[3];
+        double left[3];
+        double n[3];
+        Sub(s->p[face[1]].w, corner, u);
+        Sub(s->p[face[2]].w, corner, v);
+        Sub(s->p[out].w, corner, left);
+        Cross(u, v, n);
+        // The heights over the face of the corner left out and the origin.
+        // The corner's within rounding of 0 has no side.
+        double height = Dot(n, left);
+        bool flat = height * height <= FLAT * Dot(n, n) * Dot(left, left);
+        if (!flat && height * -Dot(n, corner) > 0.0)
+        {
+            continue;
+        }
+        Spot on;
+        Triangle(s, face[0], face[1], face[2], &on);
+        if (on.square < best->square)
+        {
+            *best = on;
+        }
     }
-    *s = best;
-    return true;
+    return best->square < (double)INFINITY;
 }
 
 // The simplex's nearest point to the origin, the simplex cut to the
 // points that weigh in it; false when it holds the origin.
 MVFX_NODISCARD static bool Nearest(Simplex* s, double v[3])
 {
+    Spot spot = {.weights = {1.0}, .count = 1};
     bool apart = true;
     if (s->count == 2)
     {
-        Segment(s, 0, 1);
+        Segment(s, 0, 1, &spot);
     }
     else if (s->count == 3)
     {
-        Triangle(s, 0, 1, 2);
+        Triangle(s, 0, 1, 2, &spot);
     }
     else if (s->count == 4)
     {
-        apart = Tetrahedron(s);
+        apart = Tetrahedron(s, &spot);
+    }
+    if (apart)
+    {
+        Keep(s, spot.corners, spot.weights, spot.count);
     }
     PointOf(s, v);
     return apart;
@@ -382,9 +386,9 @@ MVFX_NODISCARD static bool Gjk(const mvfxPolytope* a, const mvfxPolytope* b, Sim
         }
         // No nearer than before: as near as rounding allows (a simplex
         // can otherwise cycle between faces about as near, to the cap).
-        // Further, the simplex before stands: a triangle of no area (its
-        // points in line to rounding) keeps one of its regions, which may
-        // be a corner far from the origin, though its edge held it near.
+        // Further, the simplex before stands: where a triangle has hardly
+        // an area (its points in line to rounding), rounding decides its
+        // nearest point, which may lie farther off than its edge's.
         if (Dot(v, v) > vv)
         {
             *s = before;

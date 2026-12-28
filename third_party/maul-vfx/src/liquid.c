@@ -17,6 +17,7 @@
 
 #include "liquid.h"
 
+#include "bounce.h"
 #include "collide.h"
 #include "integrate.h"
 #include "neighbor.h"
@@ -202,7 +203,6 @@ static void Slide(mvfxInstance* instance, int32_t emitter, const Liquid* l, floa
 {
     const mvfxEmitterState* state = &instance->emitters[emitter];
     bool collides = instance->effect->emitters[emitter].collision.enable;
-    const mvfxCollision slide = {.enable = true};
     for (int32_t i = 0; i < l->count; ++i)
     {
         const float start[3] = {l->x[0][i], l->x[1][i], l->x[2][i]};
@@ -211,10 +211,7 @@ static void Slide(mvfxInstance* instance, int32_t emitter, const Liquid* l, floa
         {
             mvfxResolvedCollider plane;
             mvfxOwnColliders own = mvfxOwnCollidersOf(instance, emitter, i, sigma, &plane);
-            float way[3] = {place[0] - start[0], place[1] - start[1], place[2] - start[2]};
-            mvfxContact first;
-            (void)mvfxCollide(state->colliders, state->colliderCount, &own, &slide, 0.0f, start,
-                              place, way, &first);
+            mvfxSlideAlong(state->colliders, state->colliderCount, &own, start, place);
         }
         for (int32_t k = 0; k < 3; ++k)
         {

@@ -85,7 +85,7 @@ extern "C"
         mvfxLifeCurve radialSpeed;
         // Whether speed is limited: the speed above speedLimit (from 0) is
         // lost as 1 - e^(-limitDampen t), limitDampen above 0 and at most
-        // MVFX_MAX_DRAG a second, so the limit holds whatever the steps.
+        // MVFX_MAX_DRAG a second, t the step's length.
         bool limitSpeed;
         mvfxLifeCurve speedLimit;
         float limitDampen;
@@ -572,8 +572,13 @@ extern "C"
         // the instance's when hostColliders is set).
         bool enable;
         bool hostColliders;
-        // The share of the speed into a surface it bounces back with, and the
-        // share of the speed along it a collision takes, each 0 to 1.
+        // The share of the speed into a surface it bounces back with, at the
+        // time of the touch, and the share of the speed along it a
+        // collision takes, each 0 to 1. One that lies on the surface loses
+        // friction's share each 1/60 s, whatever the steps, and a bounce no
+        // more than lying as long would: under a pull along a slope it
+        // slides at a steady speed, and rests with a friction of 1 or a
+        // restSpeed over what the pull gives it.
         float restitution;
         float friction;
         // The share of its life left a collision takes, 0 to 1 (1 kills).
@@ -581,7 +586,10 @@ extern "C"
         // Whether a collision kills it.
         bool killOnCollision;
         // Below this speed after a collision it stops where it hit, from 0 to
-        // MVFX_MAX_EXTENT.
+        // MVFX_MAX_EXTENT; what the pull along the surface adds in 1/60 s
+        // counts with it, so a slope or a wind strong enough moves it again.
+        // On level ground none is needed: bounces that end within a step
+        // leave it lying.
         float restSpeed;
         // Its radius, from 0 to MVFX_MAX_EXTENT: colliders grow by it (a
         // box's corners stay square).

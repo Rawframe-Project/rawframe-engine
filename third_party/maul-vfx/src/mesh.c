@@ -3,8 +3,8 @@
 //
 // Meshes: their block, edges, normals, running sums, and sampling. A
 // triangle's point is Osada, Funkhouser, Chazelle and Dobkin's (2002); a
-// tetrahedron's is Rocchini and Cignoni's folding of a cube (2000): both
-// uniform, with a fixed count of draws.
+// tetrahedron's corners weigh as the four pieces three draws cut a length
+// into: both uniform, with a fixed count of draws.
 
 #include "mesh.h"
 
@@ -435,29 +435,18 @@ static void SampleTetrahedron(const mvfxMesh* mesh, mvfxWords4 words, float posi
 {
     int32_t t = Choose(mesh->tetrahedronSums, mesh->tetrahedronCount, UnitDouble(words.x, words.y));
     mvfxWords4 more = mvfxPcg4dMix(words);
-    float s = mvfxUnitFloat(words.z);
-    float u = mvfxUnitFloat(words.w);
-    float w = mvfxUnitFloat(more.x);
-    // Rocchini and Cignoni: fold the unit cube into the corner tetrahedron
-    // s + u + w <= 1, keeping the density uniform.
-    if (s + u > 1.0f)
-    {
-        s = 1.0f - s;
-        u = 1.0f - u;
-    }
-    if (u + w > 1.0f)
-    {
-        float swap = w;
-        w = 1.0f - s - u;
-        u = 1.0f - swap;
-    }
-    else if (s + u + w > 1.0f)
-    {
-        float swap = w;
-        w = s + u + w - 1.0f;
-        s = 1.0f - u - swap;
-    }
-    float weights[4] = {1.0f - s - u - w, s, u, w};
+    // Three draws cut the length from 0 to 1 into four pieces, whose
+    // lengths are uniform over all that add up to 1: the corners' weights.
+    // The draws are multiples of 2^-24, so each piece is exact.
+    float a = mvfxUnitFloat(words.z);
+    float b = mvfxUnitFloat(words.w);
+    float c = mvfxUnitFloat(more.x);
+    float low = fminf(a, b);
+    float high = fmaxf(a, b);
+    float middle = fmaxf(low, fminf(high, c));
+    low = fminf(low, c);
+    high = fmaxf(high, c);
+    float weights[4] = {low, middle - low, high - middle, 1.0f - high};
     Blend(mesh->positions, &mesh->tetrahedra[4 * t], weights, 4, position);
     mvfxRandomDirection(more.y, more.z, normal);
 }

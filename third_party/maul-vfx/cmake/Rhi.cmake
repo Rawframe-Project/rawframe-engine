@@ -6,8 +6,8 @@
 # gives for maul-rhi-VERSION.tar.gz: a tag can move, an archive of that
 # digest cannot. A move of the pin sets both.
 
-set(MAUL_VFX_RHI_VERSION 0.47.0)
-set(MAUL_VFX_RHI_SHA256 d9724eeeefee7e565612074ecaea1e4a75ce9d9ed5e722a4a803184208d13478)
+set(MAUL_VFX_RHI_VERSION 0.51.2)
+set(MAUL_VFX_RHI_SHA256 16a9b6176aed163448b89a4a1d0e4ea8b42f4f3b249565a1f9e19a1016a8fd5e)
 find_package(maul-rhi ${MAUL_VFX_RHI_VERSION} QUIET)
 if(NOT maul-rhi_FOUND)
     set(MAUL_RHI_BUILD_TESTS OFF)
@@ -17,10 +17,13 @@ if(NOT maul-rhi_FOUND)
     # The part's tests run on its test driver as well as on a device.
     set(MAUL_RHI_TEST_DRIVER ${MAUL_VFX_BUILD_TESTS})
     include(FetchContent)
+    # Its files get the time they are unpacked at. With the archive's own,
+    # which may lie before the last build, a move of the pin leaves the old
+    # release's objects in a build tree that is kept.
     FetchContent_Declare(maul-rhi
         URL "https://github.com/Rawframe-Project/maul-rhi/releases/download/v${MAUL_VFX_RHI_VERSION}/maul-rhi-${MAUL_VFX_RHI_VERSION}.tar.gz"
         URL_HASH SHA256=${MAUL_VFX_RHI_SHA256}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
     FetchContent_MakeAvailable(maul-rhi)
 endif()
 
@@ -42,7 +45,15 @@ target_include_directories(maul-vfx-rhi PUBLIC
 # The kernel containers are committed as bytes, FOLDER/NAME.container
 # (tools/gen_kernels.py), and the build writes each into the C array
 # kernels/NAME_container.h under MVFX_KERNEL_HEADERS, which the sources
-# include. The target TARGET writes a folder's arrays.
+# include. The target TARGET writes a folder's arrays. clang-tidy reads the
+# code and runs nothing, so its trees set MAUL_VFX_KERNEL_BYTES and get the
+# first bytes alone: over all 70 MB of rows it took many minutes.
+set(MAUL_VFX_KERNEL_BYTES "" CACHE STRING
+    "The most bytes of each kernel to write, for a build that is read and never run")
+mark_as_advanced(MAUL_VFX_KERNEL_BYTES)
+if(MAUL_VFX_KERNEL_BYTES)
+    message(STATUS "Kernels cut to ${MAUL_VFX_KERNEL_BYTES} bytes each: no GPU object can be made")
+endif()
 set(MVFX_KERNEL_HEADERS "${PROJECT_BINARY_DIR}/mvfx-kernels")
 function(mvfx_kernel_containers target folder)
     file(GLOB containers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${folder}/*.container")
@@ -52,7 +63,8 @@ function(mvfx_kernel_containers target folder)
         set(header "${MVFX_KERNEL_HEADERS}/kernels/${name}_container.h")
         add_custom_command(OUTPUT "${header}"
             COMMAND "${CMAKE_COMMAND}" -DNAME=${name} -DFOLDER=${folder} "-DIN=${container}"
-                    "-DOUT=${header}" -P "${PROJECT_SOURCE_DIR}/cmake/KernelContainer.cmake"
+                    "-DOUT=${header}" "-DMOST=${MAUL_VFX_KERNEL_BYTES}"
+                    -P "${PROJECT_SOURCE_DIR}/cmake/KernelContainer.cmake"
             DEPENDS "${container}" "${PROJECT_SOURCE_DIR}/cmake/KernelContainer.cmake"
             COMMENT "Writing kernels/${name}_container.h"
             VERBATIM)

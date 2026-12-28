@@ -15,21 +15,9 @@
 #define MAUL_VFX_SRC_INTEGRATE_H
 
 #include "collide.h"
+#include "drag.h"
 #include "force.h"
 #include "instance.h"
-
-// The factors drag gives a span: how much velocity is left (e), how far
-// a velocity carries (h phi1) and how far an acceleration pushes
-// (h^2 phi2).
-typedef struct mvfxDragFactors
-{
-    float decay;
-    float carry;
-    float push;
-} mvfxDragFactors;
-
-// The factors of drag k a second over a span of seconds, in binary64.
-mvfxDragFactors mvfxDragFactorsOf(double drag, double seconds);
 
 // Resolves the emitter's forces, kill rules and velocity modules for the
 // step, from the instance's transform at its start.

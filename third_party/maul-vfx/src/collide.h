@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // Collision with primitives and grids: the checks, the compiled and
-// resolved colliders, and the response along a particle's step: the
-// segment's first contact, a bounce with restitution and friction, the
-// rest of the step reflected likewise, up to four contacts a step.
+// resolved colliders, and a segment's first contact with them. What a
+// particle does there is bounce.h's.
 
 #ifndef MAUL_VFX_SRC_COLLIDE_H
 #define MAUL_VFX_SRC_COLLIDE_H
@@ -15,9 +14,6 @@ struct mvfxGrid;
 struct mvfxResolvedDepth;
 
 #include "maul-vfx/effect.h"
-
-// The most contacts a particle's step is followed through.
-#define MVFX_MAX_CONTACTS 4
 
 // A collider as a step takes it, in the particles' space, grown by the
 // particle's radius.
@@ -112,6 +108,12 @@ typedef struct mvfxOwnColliders
     const struct mvfxResolvedDepth* depth;
 } mvfxOwnColliders;
 
+// The segment from s to e's earliest contact with any of the colliders, or
+// the particle's own: false without one.
+MVFX_NODISCARD bool mvfxFirstContact(const mvfxResolvedCollider* colliders, int32_t count,
+                                     const mvfxOwnColliders* own, const float s[3],
+                                     const float e[3], mvfxContact* best);
+
 // Copies to out those colliders a segment within the box from lo to hi
 // may meet: all but the planes the box lies in front of and the outside
 // spheres it keeps clear of, each by a margin past rounding, so a segment
@@ -127,13 +129,5 @@ int32_t mvfxReachable(const mvfxResolvedCollider* colliders, int32_t count, cons
 // own; the tests run a collider at a time over the segments.
 void mvfxMayMeet(const mvfxResolvedCollider* colliders, int32_t count, const float* const starts[3],
                  const float* const ends[3], int32_t n, uint8_t* marks);
-
-// Collides a particle that went from start to place over a step and ends
-// it with velocity, with the colliders and its own: place and velocity
-// become what the contacts make them, and first the first contact's.
-// Returns the contacts.
-int32_t mvfxCollide(const mvfxResolvedCollider* colliders, int32_t count,
-                    const mvfxOwnColliders* own, const mvfxCollision* response, float restSpeed,
-                    const float start[3], float place[3], float velocity[3], mvfxContact* first);
 
 #endif

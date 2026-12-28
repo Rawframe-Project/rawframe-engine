@@ -30,27 +30,23 @@ static inline uint16_t mvfxHalfFromFloat(float value)
         // 65520 and above round past the largest half, 65504.
         return (uint16_t)(sign | 0x7C00u);
     }
-    if (magnitude >= 0x38800000u)
-    {
-        // A normal half: rebias the exponent (127 to 15) and round the 13
-        // mantissa bits that go, ties to even. A carry out of the mantissa
-        // moves into the exponent, which is the right result.
-        uint32_t rebased = magnitude - 0x38000000u;
-        uint32_t odd = (rebased >> 13u) & 1u;
-        return (uint16_t)(sign | ((rebased + 0x0FFFu + odd) >> 13u));
-    }
     if (magnitude < 0x33000000u)
     {
         // Below half of the smallest subnormal half, 2^-25: zero.
         return (uint16_t)sign;
     }
-    // A subnormal half: the mantissa with its implicit bit, shifted to
-    // units of 2^-24, rounded to nearest with ties to even.
-    uint32_t exponent = magnitude >> 23u;
-    uint32_t mantissa = (magnitude & 0x007FFFFFu) | 0x00800000u;
-    uint32_t shift = 126u - exponent;
-    uint32_t kept = mantissa >> shift;
-    uint32_t rest = mantissa & ((1u << shift) - 1u);
+    // From 2^-14 a normal half: the exponent's bias goes from 127 to 15 and
+    // the mantissa from 23 bits to 10. Below it a subnormal one: the
+    // mantissa with its implicit bit, in units of 2^-24.
+    bool normal = magnitude >= 0x38800000u;
+    uint32_t whole =
+        normal ? magnitude - ((127u - 15u) << 23u) : (magnitude & 0x007FFFFFu) | 0x00800000u;
+    uint32_t shift = normal ? 23u - 10u : 126u - (magnitude >> 23u);
+    // The bits that go, against half of the last that stays: to the nearest,
+    // a tie to the even one. A carry out of the mantissa raises the
+    // exponent, as it should.
+    uint32_t kept = whole >> shift;
+    uint32_t rest = whole & ((1u << shift) - 1u);
     uint32_t halfway = 1u << (shift - 1u);
     if (rest > halfway || (rest == halfway && (kept & 1u) != 0))
     {
