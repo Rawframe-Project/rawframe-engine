@@ -80,6 +80,7 @@ import ast
 import concurrent.futures
 import contextlib
 import ctypes
+import functools
 import glob
 import hashlib
 import importlib.util
@@ -187,10 +188,14 @@ def dxcFlags(root):
 SHAPELESS = ("fetch_shader_tools.py", "gen_web_glue.py")
 
 
+# What `build` reaches that says when a tool runs, and shapes no container.
+WHEN = ("JOBS", "RUNNING", "beside")
+
+
 def cookOf(root):
     """The code of root's gen_shaders.py that shapes a container: `build` and
-    every definition it reaches, with the pinned Slang's version. Without
-    its comments, whose change makes no other container."""
+    every definition it reaches but those of WHEN, with the pinned Slang's
+    version. Without its comments, whose change makes no other container."""
     with open(os.path.join(root, "tools", "gen_shaders.py"), encoding="utf-8") as file:
         text = file.read()
     defined = {}
@@ -202,7 +207,7 @@ def cookOf(root):
     reached, left = set(), ["build", "SLANG_VERSION"]
     while left:
         name = left.pop()
-        if name in defined and name not in reached:
+        if name in defined and name not in reached and name not in WHEN:
             reached.add(name)
             left += [each.id for each in ast.walk(defined[name]) if isinstance(each, ast.Name)]
     lines = text.splitlines()
@@ -514,8 +519,14 @@ def endWithParent():
     threading.Thread(target=watch, daemon=True).start()
 
 
+# How many tools run at once in all, whoever asks for them.
+JOBS = max(1, int(os.environ.get("JOBS") or min(8, os.cpu_count() or 1)))
+RUNNING = threading.BoundedSemaphore(JOBS)
+
+
 def run(*command, cwd=None):
-    result = subprocess.run(command, capture_output=True, text=True, cwd=cwd)
+    with RUNNING:
+        result = subprocess.run(command, capture_output=True, text=True, cwd=cwd)
     if result.returncode != 0:
         sys.exit(f"{command[0]} failed:\n{result.stdout}{result.stderr}")
 
@@ -859,6 +870,14 @@ def readAlone(listed, known):
             sys.exit(f"gen_shaders: Slang read {path}, which no digest of the sources holds")
 
 
+def beside(*steps):
+    """What each step gives, in their order: steps that do not hang on one
+    another, begun together. The first that fails ends the cook once all have
+    ended."""
+    with concurrent.futures.ThreadPoolExecutor(len(steps)) as pool:
+        return [each.result() for each in [pool.submit(step) for step in steps]]
+
+
 def build(work, shaders, name, material=None):
     linked = os.path.join(work, f"{name}.spv")
     source = os.path.join(shaders, f"{name}.slang")
@@ -887,23 +906,25 @@ def build(work, shaders, name, material=None):
         sources = [moduleOf(shaders, module) for module in (name, *LINKED[name])]
         if material is not None:
             sources[1] = material
-        modules = []
         known = withImports(ROOT, SHARED, shaders, sources, [])
-        for each in sources:
-            compiled = os.path.join(work, os.path.splitext(os.path.basename(each))[0] + ".slang-module")
-            run(SLANGC, each, *quiet, "-o", compiled, "-depfile", listed)
-            readAlone(listed, known)
-            modules.append(os.path.basename(compiled))
+
+        def module(each):
+            compiled = os.path.splitext(os.path.join(work, os.path.basename(each)))[0] + ".slang-module"
+            run(SLANGC, each, *quiet, "-o", compiled, "-depfile", compiled + ".dep")
+            readAlone(compiled + ".dep", known)
+            return os.path.basename(compiled)
+
+        modules = beside(*(functools.partial(module, each) for each in sources))
         with open(os.path.join(shaders, f"{name}.json"), encoding="utf-8") as told:
             entries = json.load(told)["entries"]
         named = [part for entry in entries for part in ("-entry", entry["name"], "-stage", entry["stage"])]
         inputs = (modules[0], *named, *modules[1:])
-    run(SLANGC, *inputs, *quiet, "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-o", linked,
-        *(() if name in LINKED else ("-depfile", listed)), cwd=work)
+    wgsl = os.path.join(work, f"{name}.wgsl")
+    beside(lambda: run(SLANGC, *inputs, *quiet, "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name",
+                       "-o", linked, *(() if name in LINKED else ("-depfile", listed)), cwd=work),
+           lambda: run(SLANGC, *inputs, *quiet, "-target", "wgsl", "-o", wgsl, cwd=work))
     if name not in LINKED:
         readAlone(listed, withImports(ROOT, SHARED, shaders, [source], []))
-    wgsl = os.path.join(work, f"{name}.wgsl")
-    run(SLANGC, *inputs, *quiet, "-target", "wgsl", "-o", wgsl, cwd=work)
     # Slang ends the WGSL's lines as its host does: written again with
     # LF alone, a cook on Windows makes the bytes a cook elsewhere makes.
     with open(wgsl, encoding="utf-8") as file:
@@ -924,35 +945,41 @@ def build(work, shaders, name, material=None):
     if wrong:
         sys.exit("\n".join(f"gen_shaders: {name}.json: {each}" for each in wrong))
     metal = os.path.join(work, f"{name}_metal")
-    # -B, here and below: Maul RHI's tools import its container writer, and
-    # no bytecode cache is written into the vendored tree.
-    run(sys.executable, "-B", METAL, linked, reflection, metal)
     dxil = os.path.join(work, f"{name}_dxil")
-    run(sys.executable, "-B", DXIL, linked, reflection, dxil)
-    if name in DRAWN_WITH:
-        checkDrawnWith(dxil, name)
-    made = {}
-    # Every container carries WGSL, which Maul RHI's writer asks of one
-    # using no heap, beside what its own driver reads.
-    for suffix, options in (("", ()), (".metal", ("--msl", metal)), (".d3d12", ("--dxil", dxil))):
+
+    # -B, here and below: Maul RHI's tools import its container writer, and
+    # no bytecode cache is written into the vendored tree. Every container
+    # carries WGSL, which Maul RHI's writer asks of one using no heap, beside
+    # what its own driver reads.
+    def written(suffix, *options):
         container = os.path.join(work, f"{name}{suffix}.mrsc")
         run(sys.executable, "-B", WRITER, *options, linked, wgsl, reflection, container)
         with open(container, "rb") as file:
-            made[suffix] = file.read()
-    return made
+            return suffix, file.read()
+
+    def forMetal():
+        run(sys.executable, "-B", METAL, linked, reflection, metal)
+        return written(".metal", "--msl", metal)
+
+    def forDirect3D():
+        run(sys.executable, "-B", DXIL, linked, reflection, dxil)
+        if name in DRAWN_WITH:
+            checkDrawnWith(dxil, name)
+        return written(".d3d12", "--dxil", dxil)
+
+    return dict(beside(lambda: written(""), forMetal, forDirect3D))
 
 
 def sideBySide(asked):
     """The name and what `build` makes of each (shaders, name, material) asked
-    for, in their order, as many at once as JOBS says, or eight. Each has a
+    for, in their order, as many at once as tools may run. Each has a
     folder of its own, since two may compile modules of the same names. The
     first that fails ends the cook, and none begins after it."""
     def built(each):
         with tempfile.TemporaryDirectory() as work:
             return each[1], build(work, *each)
 
-    jobs = int(os.environ.get("JOBS") or min(8, os.cpu_count() or 1))
-    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         yield from pool.map(built, asked)
 
 

@@ -16,10 +16,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -207,6 +210,9 @@ public:
     Building& operator=(const Building&) = delete;
     ~Building() {
         child_.reset();
+        if (building_ != nullptr) {
+            building_->fetch_sub(1);
+        }
         if (!work_.empty()) {
             clearAll(work_);
         }
@@ -222,11 +228,14 @@ public:
             std::ofstream written{work_ / "program.json", std::ios::binary};
             written << generated.bindings;
         }
+        building_ = tools.building;
+        const std::size_t kBefore = building_->fetch_add(1);
         auto child = process::Child::start(process::ChildSettings{
             .program = tools.python,
             .arguments = {tools.generator.string(), "--material", (work_ / "program.slang").string(), work_.string()},
             .output = work_ / "toolchain.log",
-            .stopsWithThis = true});
+            .stopsWithThis = true,
+            .given = {{"JOBS", std::to_string(std::max<std::size_t>(1, tools.atOnce / (kBefore + 1)))}}});
         if (!child.has_value()) {
             return toolFailed("the shader toolchain did not start: " + std::string{child.error().description()});
         }
@@ -265,6 +274,7 @@ public:
     }
 
 private:
+    std::shared_ptr<std::atomic<std::size_t>> building_;
     std::filesystem::path work_;
     std::optional<base::FileLock> held_;
     std::optional<process::Child> child_;

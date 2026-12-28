@@ -9,8 +9,11 @@
 #include "rawframe/base/sha256.h"
 #include "rawframe/cook/cook.h"
 
+#include <atomic>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace rawframe::cook {
@@ -37,6 +40,11 @@ struct ShaderTools {
     /// Build a program once and not twice (`CookRequest::once`): it is kept as
     /// such, and a cook that asks for two builds it once more and compares.
     bool once = false;
+    /// How many compilers may run at once, shared by the programs being built:
+    /// one alone has them all, and the next to begin fewer, one at the least.
+    std::size_t atOnce = 8;
+    /// How many are being built now, by all that hold these tools.
+    std::shared_ptr<std::atomic<std::size_t>> building = std::make_shared<std::atomic<std::size_t>>(0);
 };
 
 /// Without the toolchain, a graph the blob cannot fold is refused
