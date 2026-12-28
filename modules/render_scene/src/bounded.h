@@ -84,6 +84,9 @@ struct Bounded {
 struct GroundCut {
     std::vector<Chunked> chunks;
     std::vector<Bounded> packs;
+    /// All of the ground, without the skirts the chunks hang round themselves,
+    /// and with no mesh: a run for each of its materials, which draws nothing.
+    Bounded whole;
     std::uint32_t columns = 0;
     std::uint32_t rows = 0;
     float cell = 1;
@@ -99,10 +102,6 @@ struct GroundCut {
 
 /// `made` bounded, its runs joined.
 [[nodiscard]] Bounded bounded(std::shared_ptr<const mesh::Mesh> made);
-
-/// All of a ground's `packs`, of which there is one at least, with no mesh of
-/// its own.
-[[nodiscard]] Bounded around(std::span<const Bounded> packs);
 
 /// `chunk` added to the end of `pack`, the scene's mesh `mesh`, and what
 /// draws it from there.

@@ -3,6 +3,7 @@
 // sees in it.
 
 #include "rawframe/light_volume/volume.h"
+#include "rawframe/terrain/ground.h"
 #include "rawframe/test/test.h"
 #include "scene_rig.h"
 
@@ -25,6 +26,7 @@ constexpr std::uint64_t kSheet = 0x5E;
 constexpr std::uint64_t kFilm = 0xF1;
 constexpr std::uint64_t kRoom = 0xA0;
 constexpr std::uint64_t kPieced = 0x1E;
+constexpr std::uint64_t kFloor = 0xF7;
 
 /// A square a meter a side, flat, about its middle.
 std::shared_ptr<const mesh::Mesh> sheet() {
@@ -50,6 +52,17 @@ std::shared_ptr<const mesh::Mesh> pieced() {
     return std::make_shared<const mesh::Mesh>(std::move(made));
 }
 
+/// A flat ground of 32 cells a side, each a meter, of one clear layer.
+std::shared_ptr<const terrain::Ground> flat() {
+    terrain::Ground made;
+    made.terrain.columns = 33;
+    made.terrain.rows = 33;
+    made.terrain.heights.assign(std::size_t{33} * 33, 0);
+    made.terrain.layers.push_back({.name = "ice", .material = kFilm});
+    made.terrain.weights.assign(std::size_t{33} * 33, 255);
+    return std::make_shared<const terrain::Ground>(std::move(made));
+}
+
 /// A room of its own four meters wide each way, one place in each corner.
 std::shared_ptr<const light_volume::Volume> room() {
     return std::make_shared<const light_volume::Volume>(
@@ -71,7 +84,8 @@ struct Water : Rig {
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
                                 .meshes = {{.id = kSheet, .mesh = sheet()},
                                            {.id = kRock, .mesh = rock()},
-                                           {.id = kPieced, .mesh = pieced()}},
+                                           {.id = kPieced, .mesh = pieced()},
+                                           {.id = kFloor, .ground = flat()}},
                                 .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
     }
 
@@ -282,6 +296,16 @@ RAWFRAME_TEST(AViewsMirrorIsTheSurfaceThatFillsMostOfIt) {
     static_cast<void>(dull.lay({}, 100, {.resolution = 0.5F}, kRock));
     const SceneFrame& kDull = dull.frame(across());
     RAWFRAME_EXPECT(!kDull.mirror.has_value() && kDull.mirrorsBent == 1);
+}
+
+RAWFRAME_TEST(AFlatGroundMirrorsInItsOwnPlaneAsAnyFlatModel) {
+    // The skirts its chunks hang below it are none of it, and it is seen through
+    // where all its layers are.
+    Water rig;
+    static_cast<void>(rig.lay({.x = -16, .y = 2, .z = -16}, 1, {.resolution = 0.5F}, kFloor));
+    const SceneFrame& kFrame = rig.frame({.eye = {0, 10, 20}, .pitch = -0.5F, .fovY = 1, .aspect = 1});
+    RAWFRAME_EXPECT(kFrame.mirrorsBent == 0 && kFrame.mirror.has_value());
+    RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirror->pane && std::abs(kFrame.mirror->offset - 8) < 1e-4F);
 }
 
 RAWFRAME_TEST(APaneGoesBeforeALargerMirrorAndEachComesAndGoesByAndBy) {

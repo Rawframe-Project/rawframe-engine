@@ -1321,7 +1321,7 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         for (Chunked& chunk : chunks) {
             chunk.mesh = ids.at(chunk.mesh);
         }
-        state->meshes.at(kMesh.id) = around(cut->packs);
+        state->meshes.at(kMesh.id) = cut->whole;
         state->meshes.at(kMesh.id).chunks = std::move(chunks);
         const auto kHold = [&state](const std::shared_ptr<const texture::Texture>& picture) {
             const std::uint64_t kId = kFirstGroundTexture + state->groundTextures.size();
