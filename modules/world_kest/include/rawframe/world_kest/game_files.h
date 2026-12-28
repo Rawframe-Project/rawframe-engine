@@ -375,8 +375,8 @@ public:
     [[nodiscard]] const std::vector<content::PinnedResourceRef>& meshResources() const noexcept {
         return meshResources_;
     }
-    /// Whether they can be read again as they were: not from content that is
-    /// followed as it changes, where a newer revision may have taken the place.
+    /// Whether they can be read again as they were: not from content that
+    /// may change meanwhile (`GameContent::followed`).
     [[nodiscard]] bool meshesReadable() const noexcept {
         return meshesReadable_;
     }

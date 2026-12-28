@@ -86,7 +86,7 @@ public:
     [[nodiscard]] bool followed() const noexcept override {
         return followed_;
     }
-    /// Said before anything is read, by who will `refresh`.
+    /// Said before anything is read, where the output is cooked into meanwhile.
     void follow() noexcept {
         followed_ = true;
     }

@@ -15,6 +15,10 @@ namespace rawframe::game_content {
 ///                          objects it names
 ///   content.reload_every   every this many Host iterations, publish a
 ///                          changed manifest as the next catalog (0: never)
+///   content.recooked       whether somebody cooks into `content.root` while
+///                          this runs, followed or not: what an old revision's
+///                          file may be needed for again is kept in memory
+///                          (false; `content.reload_every` implies it)
 ///   content.composition    a Composition instead: its
 ///                          CompositionRecord's file
 ///   content.library        where its Builds are, `builds/<root>/`, and its

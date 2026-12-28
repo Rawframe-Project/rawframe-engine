@@ -330,33 +330,35 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     composition.stop();
     frames = nullptr;
 
-    // Where the content is followed as it changes, the revision that is drawn may
-    // be gone when it is needed again: it stays.
+    // Where the output is cooked into meanwhile, the revision that is drawn may be
+    // gone when it is needed again: it stays, whether or not the new one is followed.
     std::filesystem::remove_all(kBase / "content");
     RAWFRAME_EXPECT(
         cook::cookSources(cook::CookRequest{.sources = kPlaza, .output = kBase / "content", .importers = kImporters})
             .has_value());
-    const auto kFollowing = composition::Configuration::parse(kText + "content.reload_every = 1\n");
-    RAWFRAME_EXPECT(kFollowing.has_value());
-    composition::Composition following{*kPlan,
-                                       composition::HostServices{.clock = &clock,
-                                                                 .scope = &root,
-                                                                 .cpu = &test::cpuExecutor(),
-                                                                 .blockingIo = &test::blockingIoExecutor(),
-                                                                 .configuration = &*kFollowing,
-                                                                 .lent = kLending}};
-    RAWFRAME_EXPECT(following.start().has_value() && frames != nullptr);
-    if (frames != nullptr) {
-        for (int tries = 0; tries < 30 && frames->queued() == nullptr; ++tries) {
-            clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
-            iterate(following, iteration++, clock.now());
+    for (const char* const kSetting : {"content.reload_every = 1\n", "content.recooked = true\n"}) {
+        const auto kFollowing = composition::Configuration::parse(kText + kSetting);
+        RAWFRAME_EXPECT(kFollowing.has_value());
+        composition::Composition following{*kPlan,
+                                           composition::HostServices{.clock = &clock,
+                                                                     .scope = &root,
+                                                                     .cpu = &test::cpuExecutor(),
+                                                                     .blockingIo = &test::blockingIoExecutor(),
+                                                                     .configuration = &*kFollowing,
+                                                                     .lent = kLending}};
+        RAWFRAME_EXPECT(following.start().has_value() && frames != nullptr);
+        if (frames != nullptr) {
+            for (int tries = 0; tries < 30 && frames->queued() == nullptr; ++tries) {
+                clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+                iterate(following, iteration++, clock.now());
+            }
+            RAWFRAME_EXPECT(frames->queued() != nullptr && frames->mesh(kMesh) != nullptr);
+            frames->sent(kMesh);
+            RAWFRAME_EXPECT(frames->mesh(kMesh) != nullptr);
         }
-        RAWFRAME_EXPECT(frames->queued() != nullptr && frames->mesh(kMesh) != nullptr);
-        frames->sent(kMesh);
-        RAWFRAME_EXPECT(frames->mesh(kMesh) != nullptr);
+        following.stop();
+        frames = nullptr;
     }
-    following.stop();
-    frames = nullptr;
     std::filesystem::remove_all(kBase);
 }
 
