@@ -758,6 +758,27 @@ static void at_frame(const Walk *walk, Where into, uint32_t slot) {
              slot);
 }
 
+// How many slots in a row are copied as one, where a line of C for each would
+// do the same. The host's compiler reads every line: a table of 32,768 values
+// took clang a minute. A copy costs the program nothing from here on, by the
+// processor's cycles with gcc 14 and clang 20: straight from where the values
+// are to where they go from 256, and by way of the operands from 4,096. Under
+// that a line each is faster, since the compiler sees through the operands.
+#define STRAIGHT_COPY 256u
+#define LONG_RUN 4096u
+
+// Whether the slots from `slot` on lie side by side in one array of the C.
+static bool side_by_side(const Walk *walk, uint32_t slot, uint32_t count) {
+    for (uint32_t k = 0; k < count; k++) {
+        if (is_float(walk, slot + k) ||
+            (walk->slot_modes != NULL &&
+             walk->slot_modes[slot + k] != walk->slot_modes[slot])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // One scalar moved between memory and slots: the same switch the machine runs
 // over a piece, written out at the width the piece is, which a C compiler
 // turns into one load or one store.
@@ -1209,6 +1230,66 @@ static const char *narrow_c(uint16_t scalar) {
     }
 }
 
+// Writes `many` of the body's constants as a table ahead of it, `kr_` with the
+// body's number and the operation's.
+static bool write_table(Walk *walk, uint32_t first, uint32_t many,
+                        uint32_t index) {
+    KestEmitC *c = walk->c;
+    const KestIrBody *body = walk->body;
+    // A walk that is written twice has its table from the second time.
+    if (walk->sure) {
+        return true;
+    }
+    Text *out = &walk->into->ahead;
+    say(c, out, "static const KV kr_%u_%u[] = {\n", c->count - 1, index);
+    for (uint32_t k = 0; k < many; k++) {
+        KestValue value = body->constants[first + k];
+        uint8_t class = body->constant_classes[first + k];
+        if (class == KEST_CONST_TEXT) {
+            if (k + 1 >= many ||
+                body->constant_classes[first + k + 1] != KEST_CONST_INT) {
+                cannot(walk, "a piece of text with no length beside it");
+                return false;
+            }
+            int64_t wide = body->constants[first + k + 1].integer;
+            if (value.text == NULL || wide < 0) {
+                cannot(walk, "a piece of text that is nowhere");
+                return false;
+            }
+            say(c, out, "    { .text = \"");
+            for (int64_t byte = 0; byte < wide; byte++) {
+                say(c, out, "\\x%02x",
+                    (unsigned)(unsigned char)value.text[byte]);
+            }
+            say(c, out, "\" },\n");
+            continue;
+        }
+        if (class == KEST_CONST_FLOAT) {
+            // The bits trick the single values use cannot be written into an
+            // initialiser, and an infinity has no literal, so a run holding
+            // one is a run this leaves alone.
+            if (value.real != value.real || value.real - value.real != 0.0) {
+                cannot(walk, "a number with no spelling in C");
+                return false;
+            }
+            char number[64];
+            kest_real_write(number, sizeof(number), 'a', -1, value.real);
+            say(c, out, "    { .real = %s },\n", number);
+            continue;
+        }
+        // A function value is which function it is, the number the machine
+        // calls through as well.
+        if (class != KEST_CONST_INT && class != KEST_CONST_FN) {
+            cannot(walk, "a value this backend has no spelling for");
+            return false;
+        }
+        say(c, out, "    { .integer = (int64_t)UINT64_C(0x%016llx) },\n",
+            (unsigned long long)(uint64_t)value.integer);
+    }
+    say(c, out, "};\n");
+    return true;
+}
+
 // A run of constants written into the program, read at an index worked out
 // while it runs: a table of tiers, a curve, a list of names. The machine
 // keeps them in the chunk and reads them at the index; this writes them out
@@ -1225,53 +1306,9 @@ static void write_const_at(Walk *walk, const KestIrOp *op, uint32_t index) {
         cannot(walk, "a run of values the body has not got");
         return;
     }
-    Text *out = &walk->into->ahead;
-    say(c, out, "static const KV kr_%u_%u[] = {\n", c->count - 1, index);
-    for (uint32_t k = 0; k < many; k++) {
-        KestValue value = body->constants[first + k];
-        uint8_t class = body->constant_classes[first + k];
-        if (class == KEST_CONST_TEXT) {
-            if (k + 1 >= many ||
-                body->constant_classes[first + k + 1] != KEST_CONST_INT) {
-                cannot(walk, "a piece of text with no length beside it");
-                return;
-            }
-            int64_t wide = body->constants[first + k + 1].integer;
-            if (value.text == NULL || wide < 0) {
-                cannot(walk, "a piece of text that is nowhere");
-                return;
-            }
-            say(c, out, "    { .text = \"");
-            for (int64_t byte = 0; byte < wide; byte++) {
-                say(c, out, "\\x%02x",
-                    (unsigned)(unsigned char)value.text[byte]);
-            }
-            say(c, out, "\" },\n");
-            continue;
-        }
-        if (class == KEST_CONST_FLOAT) {
-            // The bits trick the single values use cannot be written into an
-            // initialiser, and an infinity has no literal, so a run holding
-            // one is a run this leaves alone.
-            if (value.real != value.real || value.real - value.real != 0.0) {
-                cannot(walk, "a number with no spelling in C");
-                return;
-            }
-            char number[64];
-            kest_real_write(number, sizeof(number), 'a', -1, value.real);
-            say(c, out, "    { .real = %s },\n", number);
-            continue;
-        }
-        // A function value is which function it is, the number the machine
-        // calls through as well.
-        if (class != KEST_CONST_INT && class != KEST_CONST_FN) {
-            cannot(walk, "a value this backend has no spelling for");
-            return;
-        }
-        say(c, out, "    { .integer = (int64_t)UINT64_C(0x%016llx) },\n",
-            (unsigned long long)(uint64_t)value.integer);
+    if (!write_table(walk, first, many, index)) {
+        return;
     }
-    say(c, out, "};\n");
     Where held;
     at_stack(walk, held, walk->stack - 1);
     say(c, &walk->into->wrote,
@@ -1279,7 +1316,13 @@ static void write_const_at(Walk *walk, const KestIrOp *op, uint32_t index) {
         "        if (!kest_run_at(rt, which, %u, %u)) {\n"
         "            return false;\n        }\n",
         held, count, op->span.offset);
-    for (uint32_t k = 0; k < stride; k++) {
+    if (stride >= LONG_RUN) {
+        at_stack(walk, held, walk->stack - 1);
+        say(c, &walk->into->wrote,
+            "        memcpy(&%s, &kr_%u_%u[which * %u], %u * sizeof(KV));\n",
+            held, c->count - 1, index, stride, stride);
+    }
+    for (uint32_t k = 0; k < stride && stride < LONG_RUN; k++) {
         Where into;
         at_stack(walk, into, walk->stack - 1 + k);
         say(c, &walk->into->wrote, "        %s = kr_%u_%u[which * %u + %u];\n",
@@ -1288,12 +1331,36 @@ static void write_const_at(Walk *walk, const KestIrOp *op, uint32_t index) {
     say(c, &walk->into->wrote, "    }\n");
 }
 
-static void write_const(Walk *walk, const KestIrOp *op) {
+// Whether a table can hold these: an infinity and what is not a number have no
+// spelling in an initialiser.
+static bool fits_a_table(const KestIrBody *body, uint32_t first,
+                         uint32_t count) {
+    for (uint32_t k = 0; k < count; k++) {
+        double real = body->constants[first + k].real;
+        if (body->constant_classes[first + k] == KEST_CONST_FLOAT &&
+            real - real != 0.0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void write_const(Walk *walk, const KestIrOp *op, uint32_t index) {
     const KestIrBody *body = walk->body;
     uint32_t first = op->imm[0];
     uint32_t count = op->imm[1];
     if ((size_t)first + count > body->constant_count) {
         cannot(walk, "a value the body has not got");
+        return;
+    }
+    if (count >= LONG_RUN && fits_a_table(body, first, count)) {
+        if (write_table(walk, first, count, index)) {
+            Where into;
+            at_stack(walk, into, walk->stack);
+            say(walk->c, &walk->into->wrote,
+                "    memcpy(&%s, kr_%u_%u, sizeof kr_%u_%u);\n", into,
+                walk->c->count - 1, index, walk->c->count - 1, index);
+        }
         return;
     }
     for (uint32_t k = 0; k < count; k++) {
@@ -1989,7 +2056,7 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
     Where third;
     switch ((KestIrKind)op->kind) {
     case KEST_IR_CONST:
-        write_const(walk, op);
+        write_const(walk, op, index);
         break;
     case KEST_IR_CONST_AT:
         // The index is read away and the run it names is left where it was,
@@ -2048,7 +2115,15 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                 "        if (!kest_run_at(rt, which, %u, %u)) {\n"
                 "            return false;\n        }\n",
                 first, (unsigned)place->count, op->span.offset);
-            for (uint16_t k = 0; k < place->slots; k++) {
+            if (place->slots >= LONG_RUN) {
+                say(c, out,
+                    "        memcpy(&%s, &f[%u + which * %u], "
+                    "%u * sizeof(KV));\n",
+                    first, (unsigned)place->slot, (unsigned)place->stride,
+                    (unsigned)place->slots);
+            }
+            for (uint16_t k = 0; k < place->slots && place->slots < LONG_RUN;
+                 k++) {
                 at_stack(walk, first, base + k);
                 say(c, out, "        %s = f[%u + which * %u];\n", first,
                     (unsigned)place->slot + k, (unsigned)place->stride);
@@ -2058,6 +2133,14 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         }
         if (place->kind != KEST_IR_PLACE_SLOT) {
             cannot(walk, "a place that is not a run of the frame");
+            break;
+        }
+        if (place->slots >= LONG_RUN &&
+            side_by_side(walk, place->slot, place->slots)) {
+            at_stack(walk, first, base);
+            at_frame(walk, second, place->slot);
+            say(c, out, "    memcpy(&%s, &%s, %u * sizeof(KV));\n", first,
+                second, (unsigned)place->slots);
             break;
         }
         for (uint16_t k = 0; k < place->slots; k++) {
@@ -2096,7 +2179,16 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                 "        if (!kest_run_at(rt, which, %u, %u)) {\n"
                 "            return false;\n        }\n",
                 first, (unsigned)place->count, op->span.offset);
-            for (uint16_t k = 0; k < place->slots; k++) {
+            if (place->slots >= LONG_RUN) {
+                at_stack(walk, second, base + 1);
+                say(c, out,
+                    "        memcpy(&f[%u + which * %u], &%s, "
+                    "%u * sizeof(KV));\n",
+                    (unsigned)place->slot, (unsigned)place->stride, second,
+                    (unsigned)place->slots);
+            }
+            for (uint16_t k = 0; k < place->slots && place->slots < LONG_RUN;
+                 k++) {
                 at_stack(walk, second, base + 1 + k);
                 say(c, out, "        f[%u + which * %u] = %s;\n",
                     (unsigned)place->slot + k, (unsigned)place->stride, second);
@@ -2110,6 +2202,14 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         }
         if (place->slots != reads) {
             cannot(walk, "a write of a different width than what it writes");
+            break;
+        }
+        if (place->slots >= LONG_RUN &&
+            side_by_side(walk, place->slot, place->slots)) {
+            at_frame(walk, first, place->slot);
+            at_stack(walk, second, base);
+            say(c, out, "    memcpy(&%s, &%s, %u * sizeof(KV));\n", first,
+                second, (unsigned)place->slots);
             break;
         }
         for (uint16_t k = 0; k < place->slots; k++) {
@@ -3587,7 +3687,12 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
             cannot(walk, "giving back something other than what it gives");
             break;
         }
-        for (uint32_t k = 0; k < count; k++) {
+        if (count >= LONG_RUN) {
+            at_stack(walk, first, base);
+            say(c, out, "    memcpy(out, &%s, %u * sizeof(KV));\n", first,
+                count);
+        }
+        for (uint32_t k = 0; k < count && count < LONG_RUN; k++) {
             at_stack(walk, first, base + k);
             say(c, out, "    out[%u] = %s;\n", k, first);
         }
@@ -3867,6 +3972,54 @@ static void write_sure(Walk *walk, uint32_t head) {
     say(walk->c, out, "    goto L%u;\n    }\n", last + 1);
 }
 
+// Writes a run of values that is put away as soon as it is there as one copy
+// from where it is to where it goes, and answers whether it did. The next
+// operation is written with it then.
+static bool write_straight(Walk *walk, uint32_t at, uint32_t to) {
+    const KestIrBody *body = walk->body;
+    const KestIrOp *op = &body->ops[at];
+    if (at + 1 >= to || !walk->known[at + 1] || walk->landed[at + 1] ||
+        walk->in_memory || body->ops[at + 1].kind != KEST_IR_PUT) {
+        return false;
+    }
+    const KestIrPlace *into = &body->places[body->ops[at + 1].place];
+    if (into->kind != KEST_IR_PLACE_SLOT || into->slots < STRAIGHT_COPY ||
+        !side_by_side(walk, into->slot, into->slots)) {
+        return false;
+    }
+    Where there;
+    at_frame(walk, there, into->slot);
+    if (op->kind == KEST_IR_CONST) {
+        uint32_t first = op->imm[0];
+        if (op->imm[1] != into->slots ||
+            (size_t)first + into->slots > body->constant_count ||
+            !fits_a_table(body, first, into->slots)) {
+            return false;
+        }
+        if (write_table(walk, first, into->slots, at)) {
+            say(walk->c, &walk->into->wrote,
+                "    memcpy(&%s, kr_%u_%u, sizeof kr_%u_%u);\n", there,
+                walk->c->count - 1, at, walk->c->count - 1, at);
+        }
+        return true;
+    }
+    if (op->kind != KEST_IR_LOAD) {
+        return false;
+    }
+    const KestIrPlace *from = &body->places[op->place];
+    if (from->kind != KEST_IR_PLACE_SLOT || from->slots != into->slots ||
+        !side_by_side(walk, from->slot, from->slots)) {
+        return false;
+    }
+    // A value put where it is already is a copy onto itself.
+    Where here;
+    at_frame(walk, here, from->slot);
+    say(walk->c, &walk->into->wrote,
+        "    memmove(&%s, &%s, %u * sizeof(KV));\n", there, here,
+        (unsigned)into->slots);
+    return true;
+}
+
 // The operations from one to another, each as the C it does, with what one
 // leaves on the machine's stack kept for the next.
 static void write_ops(Walk *walk, uint32_t from, uint32_t to) {
@@ -3903,6 +4056,13 @@ static void write_ops(Walk *walk, uint32_t from, uint32_t to) {
                 walk->clean_to);
         }
         walk->at = i;
+        if (write_straight(walk, i, to)) {
+            if (walk->clean_to > first) {
+                walk->clean_to = first;
+            }
+            i++;
+            continue;
+        }
         write_op(walk, i, &body->ops[i]);
         for (uint32_t k = first;
              walk->in_memory && k < walk->stack && k <= walk->deepest; k++) {
