@@ -29,6 +29,12 @@ concurrency:
 
 permissions: {}
 
+# A fetch that goes silent for a minute ends, and the checkout tries it
+# again: git by itself waits for ever, and a job with it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 defaults:
   run:
     shell: bash
@@ -223,7 +229,9 @@ jobs:
       contents: read
     env:
       CCACHE_DIR: /home/runner/ccache
-      CCACHE_MAXSIZE: 1G
+      # A tree's objects take some 100 MB. What is over, older objects fill to
+      # the last byte and ride along from run to run.
+      CCACHE_MAXSIZE: 300M
       # What a debugger alone reads would fill the cache four times over
       # (cmake/rawframe.cmake).
       RAWFRAME_LINE_TABLES: 1
