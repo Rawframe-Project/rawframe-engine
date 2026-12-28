@@ -331,9 +331,11 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
         std::puts("skip: no shader toolchain");
         return;
     }
+    // Side by side: each of the five programs takes the toolchain ten seconds
+    // or more, and is built twice.
     const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(kTools)};
-    const auto kReport =
-        cookSources(CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled});
+    const auto kReport = cookSources(
+        CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled, .atOnce = 4});
     RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty() && kReport->variants == 6);
     if (kReport.has_value() && !kReport->failures.empty()) {
         std::printf("%s\n", std::string{kReport->failures[0].description()}.c_str());

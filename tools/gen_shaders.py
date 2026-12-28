@@ -77,6 +77,7 @@
 #        tools/gen_shaders.py --fetch-sdk <directory>
 
 import ast
+import concurrent.futures
 import contextlib
 import ctypes
 import glob
@@ -464,6 +465,7 @@ def endWithParent():
         return
     ended = threading.Event()
     running = []
+    starting = threading.Lock()
     system = job = None
     if os.name == "nt":
         system = ctypes.WinDLL("kernel32")
@@ -484,7 +486,8 @@ def endWithParent():
             super().__init__(*given, **named)
             if job is not None:
                 system.AssignProcessToJobObject(job, ctypes.c_void_p(int(self._handle)))
-            running[:] = [each for each in running if each.returncode is None] + [self]
+            with starting:
+                running[:] = [each for each in running if each.returncode is None] + [self]
 
     def watch():
         if job is not None:
@@ -1020,9 +1023,15 @@ def main():
         if driveOf(ROOT) != driveOf(slangc):
             sys.exit(besideSlang(slangc, os.path.abspath(sys.argv[2]), sys.argv[3]))
         shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
-        with tempfile.TemporaryDirectory() as work:
-            for name in LINKED:
-                for suffix, data in build(work, shaders, name, os.path.abspath(sys.argv[2])).items():
+
+        def linkedWith(name):
+            # Both compile modules of the same names, so each in a folder of its own.
+            with tempfile.TemporaryDirectory() as work:
+                return build(work, shaders, name, os.path.abspath(sys.argv[2]))
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            for name, made in zip(LINKED, pool.map(linkedWith, LINKED)):
+                for suffix, data in made.items():
                     with open(os.path.join(sys.argv[3], f"{name}{suffix}.mrsc"), "wb") as file:
                         file.write(data)
         writeProgramScene(sys.argv[3])

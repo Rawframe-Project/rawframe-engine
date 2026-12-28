@@ -10,6 +10,9 @@ rawframe_importer_digests(TARGET rawframe_cook)
 
 rawframe_module_tests(NAME cook SOURCES tests/blockout_test.cpp tests/cook_test.cpp tests/cover_test.cpp tests/light_volume_test.cpp tests/font_test.cpp tests/material_test.cpp tests/scatter_test.cpp tests/sequence_test.cpp tests/vfx_test.cpp tests/terrain_test.cpp tests/texture_test.cpp tests/tilemap_test.cpp)
 if(TARGET rawframe_cook_tests)
+    # The longest by far, for the shader toolchain: begun first, and with room
+    # for the programs it builds side by side.
+    set_tests_properties(cook PROPERTIES COST 200 PROCESSORS 4)
     target_compile_definitions(rawframe_cook_tests PRIVATE
         RAWFRAME_COOK_DATA="${RAWFRAME_TEST_FILES}/modules/audio_import/tests/data/"
         RAWFRAME_SAMPLE_GAMES="${RAWFRAME_TEST_FILES}/games/"
