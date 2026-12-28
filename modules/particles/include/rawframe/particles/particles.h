@@ -154,7 +154,8 @@ using Documents = std::map<std::uint64_t, std::shared_ptr<const vfx::Vfx>>;
 /// 1.25 times its edge, and its own radius in the body's, two of 127ths; how
 /// deep in it the sun and the sky above are hidden
 /// from it, as optical depths (halves), the sun by a finer or a coarser map,
-/// the third, whose other is nought, and all nought for an unlit one; and its
+/// the third, whose other is nought, both where the body casts no shadow, and
+/// all nought for an unlit one; and its
 /// turn about the eye's way (radians, a half).
 struct ParticleRecord {
     std::array<float, 3> place{};
