@@ -705,11 +705,10 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         }
     }
     // The game's own pictures may be dark where its loading is light.
-    if (loadingColor_ && loadingSeen_ && !covering_.covers()) {
+    if (loadingColor_ && covering_.told() && !covering_.covers()) {
         loadingColor_ = false;
         static_cast<void>(windows.requestBackground(window_, 0));
     }
-    loadingSeen_ = loadingSeen_ || covering_.covers();
     // Where the pointer is once the game is no longer covered.
     if (!covering_.covers() && pointerCovered_.has_value()) {
         injected_.push_front(*std::exchange(pointerCovered_, std::nullopt));

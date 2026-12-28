@@ -20,6 +20,11 @@ public:
 
     void tell(bool covers) noexcept {
         covers_.store(covers, std::memory_order_release);
+        told_.store(true, std::memory_order_release);
+    }
+    /// Whether anything told it yet, that it covers or that it does not.
+    [[nodiscard]] bool told() const noexcept {
+        return told_.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool covers() const noexcept {
         return covers_.load(std::memory_order_acquire);
@@ -27,6 +32,7 @@ public:
 
 private:
     std::atomic<bool> covers_{false};
+    std::atomic<bool> told_{false};
 };
 
 inline constexpr composition::Capability<Covering> kCovering{"rawframe.view.covering"};

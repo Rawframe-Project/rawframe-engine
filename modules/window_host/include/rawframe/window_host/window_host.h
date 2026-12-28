@@ -133,10 +133,9 @@ private:
     /// where the pointer went meanwhile. What a player lets go of still arrives.
     view::Covering covering_;
     view::PreferredLocales locales_;
-    /// Whether the window still has the color of the game's loading, and whether
-    /// that was seen to cover it: its end takes the color away.
+    /// Whether the window still has the color of the game's loading, which goes
+    /// once that covers it no more, or says that it never will.
     bool loadingColor_ = false;
-    bool loadingSeen_ = false;
     world_kest::LoadingPlace loading_;
     std::optional<window::Event> pointerCovered_;
     /// Whether the sticks and triggers are to be read again: what was held was
