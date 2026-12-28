@@ -757,18 +757,22 @@ public:
         if (!kSeconds.has_value()) {
             return;
         }
-        if (suspended_) {
+        const bool kLost = output_ != nullptr && output_->state() == audio::OutputState::Lost;
+        if (suspended_ || kLost) {
             // The World runs on unheard: its mix is rendered here
             // and let go, so what it plays ends as it would have, and no
             // command waits in the mixer's queue to sound all at once when
-            // the program comes back.
+            // the program or its device comes back.
             const std::uint32_t kRate = sink_ != nullptr ? sink_->rate() : output_->rate();
             owed_ += *kSeconds * kRate;
             const auto kFrames = static_cast<std::size_t>(owed_);
             owed_ -= static_cast<double>(kFrames);
             rendered_.resize(kFrames * 2);
-            hearing_.mixer->render(rendered_);
-            return;
+            if (suspended_) {
+                hearing_.mixer->render(rendered_);
+                return;
+            }
+            output_->renderLost(*hearing_.mixer, rendered_);
         }
         if (sink_ != nullptr) {
             // What the frame's time holds, as far as the sink has room; a
@@ -785,7 +789,6 @@ public:
         }
         peak_ = std::max(
             {peak_, hearing_.mixer->meter(hearing_.master).peakLeft, hearing_.mixer->meter(hearing_.master).peakRight});
-        const bool kLost = output_ != nullptr && output_->state() == audio::OutputState::Lost;
         if (!kLost) {
             // A device found again: a later loss is told again.
             lostReported_ = false;

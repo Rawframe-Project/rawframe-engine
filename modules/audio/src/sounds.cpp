@@ -78,8 +78,8 @@ constexpr float kYieldSeconds = 0.05F;
 /// once than are kept free, in seconds of the mixer's clock.
 constexpr float kLongestWait = 0.1F;
 
-/// How long the mixer renders nothing before what is held is let go, in seconds: its
-/// device is lost, and sounds held till one is back would all begin at once.
+/// How long the mixer renders nothing before what is held is let go, in seconds: who
+/// plays it takes nothing, and sounds held till then would all begin at once.
 constexpr float kStandsStill = 1.0F;
 
 /// One instance, as the owner keeps it.

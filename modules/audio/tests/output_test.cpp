@@ -9,8 +9,11 @@
 #include "rawframe/test/test.h"
 
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::audio;
@@ -150,6 +153,35 @@ RAWFRAME_TEST(AnOutputFollowsTheDefaultDeviceAtItsOwnRate) {
     RAWFRAME_EXPECT(await([&] {
         return output->statistics().callbacks > kBack + 2;
     }));
+    output->stop();
+}
+
+RAWFRAME_TEST(ASoundGoesOnAndEndsWhileNoDeviceIsThere) {
+    auto output = *Output::open({.backend = OutputBackend::Null, .periodFrames = 128});
+    auto mixer = *Mixer::create(layout(), {.rate = output->rate()});
+    RAWFRAME_EXPECT(output->start(*mixer).has_value());
+    std::vector<float> unheard(512);
+    RAWFRAME_EXPECT(!output->renderLost(*mixer, unheard));
+    const std::uint32_t kSeconds = 3 * output->rate();
+    const auto kSound = mixer->play(constant(0.5F, kSeconds, output->rate()), {});
+    RAWFRAME_EXPECT(kSound.has_value());
+    if (!kSound.has_value()) {
+        return;
+    }
+    const std::string kOnly = output->device();
+    RAWFRAME_EXPECT(output->unplug(kOnly).has_value());
+    output->follow();
+    RAWFRAME_EXPECT(output->state() == OutputState::Lost);
+    // Its three seconds, and what is left of a block.
+    for (std::uint32_t block = 0; block < (kSeconds / 256) + 2; ++block) {
+        RAWFRAME_EXPECT(output->renderLost(*mixer, unheard));
+    }
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(*kSound) == PlaybackState::Finished);
+    // One plugged in takes the mixer over.
+    RAWFRAME_EXPECT(output->plug("headphones", "Headphones").has_value());
+    output->follow();
+    RAWFRAME_EXPECT(output->state() == OutputState::Rendering && !output->renderLost(*mixer, unheard));
     output->stop();
 }
 

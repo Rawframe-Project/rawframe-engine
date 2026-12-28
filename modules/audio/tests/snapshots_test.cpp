@@ -168,7 +168,7 @@ RAWFRAME_TEST(SnapshotsMoveTheMixOverTheirTimeTheLastOnTop) {
     RAWFRAME_EXPECT(snapshots.weight("paused") == 0.0F && near(snapshots.busVolume(1), -6));
 }
 
-RAWFRAME_TEST(AWriteTheFullQueueDroppedGoesAgain) {
+RAWFRAME_TEST(AWriteThatFindsTheQueueFullIsHeardOnceThereIsRoom) {
     const auto kLayoutRead = readLayout(kLayout);
     RAWFRAME_EXPECT(kLayoutRead.has_value());
     if (!kLayoutRead.has_value()) {
@@ -184,15 +184,15 @@ RAWFRAME_TEST(AWriteTheFullQueueDroppedGoesAgain) {
     Snapshots snapshots{*kLayoutRead};
     RAWFRAME_EXPECT((*mixer)->play(constant(0.5F, 48'000), {.bus = 1}).has_value());
     (*mixer)->setBusVolume(2, 0);
-    // Paused at once: its music fader and filter both dropped.
+    // Paused at once: its music fader and filter both wait.
     RAWFRAME_EXPECT(snapshots.activate("paused", 0));
     snapshots.update(0.01F, **mixer);
     const std::uint64_t kDropped = (*mixer)->statistics().queueFull;
     RAWFRAME_EXPECT(kDropped == 2);
-    // Once a render took the queue, the next update writes both again,
-    // and the music plays at paused's -20 dB.
+    // Once a render took the queue, they go, and the music plays at paused's
+    // -20 dB.
     render(**mixer, 256);
-    snapshots.update(0.01F, **mixer);
+    (*mixer)->collect();
     RAWFRAME_EXPECT((*mixer)->statistics().queueFull == kDropped);
     render(**mixer, 256);
     render(**mixer, 256);

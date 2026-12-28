@@ -688,6 +688,31 @@ RAWFRAME_TEST(VoicesAndTheQueueAreFinite) {
                     !mixer->play(std::shared_ptr<const Clip>{}, {}).has_value());
 }
 
+RAWFRAME_TEST(WhatFindsTheQueueFullIsDoneOnceThereIsRoom) {
+    auto mixer = *Mixer::create(layout(), {.commandQueue = 4});
+    const auto kEndless = mixer->play(constant(0.5F, 100), {.bus = kMusic, .loop = true});
+    const auto kOther = mixer->play(constant(0.5F, 100), {.bus = kMusic, .loop = true});
+    RAWFRAME_EXPECT(kEndless.has_value() && kOther.has_value());
+    if (!kEndless.has_value() || !kOther.has_value()) {
+        return;
+    }
+    // Nobody takes them for a while: the last volume counts, however many there were.
+    for (int change = 0; change < 1000; ++change) {
+        mixer->setVolume(*kOther, -40);
+    }
+    mixer->setVolume(*kOther, -20);
+    mixer->setBusMuted(kEchoes, true);
+    mixer->stop(*kEndless);
+    RAWFRAME_EXPECT(!mixer->play(constant(0.5F, 100), {.bus = kMusic}).has_value());
+    for (int block = 0; block < 8; ++block) {
+        static_cast<void>(render(*mixer, 256));
+        mixer->collect();
+    }
+    RAWFRAME_EXPECT(mixer->state(*kEndless) == PlaybackState::Finished);
+    RAWFRAME_EXPECT(mixer->state(*kOther) == PlaybackState::Playing);
+    RAWFRAME_EXPECT(near(mixer->meter(kMusic).peakLeft, 0.05F / std::numbers::sqrt2_v<float>));
+}
+
 // The mixer's owner and its mix thread, where there are threads.
 #if RAWFRAME_THREADS
 RAWFRAME_TEST(TheMixThreadRendersWhileTheOwnerPlays) {

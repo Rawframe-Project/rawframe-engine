@@ -10,6 +10,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <deque>
 #include <iterator>
 #include <limits>
 #include <maul-audio/binaural.h>
@@ -262,6 +263,8 @@ struct Mixer::State {
     Layout layout;
     std::vector<std::size_t> order;
     Ring<Command> commands;
+    /// The owner's: commands that found the queue full, in the order they are sent in.
+    std::deque<Command> owed;
     Ring<Finished> finished;
     MixerStatistics statistics;
     // The owner's.
@@ -372,12 +375,35 @@ struct Mixer::State {
         return true;
     }
 
-    [[nodiscard]] bool send(const Command& command) {
-        if (!commands.push(command)) {
-            ++statistics.queueFull;
+    /// Gives the mix thread a command; false for a play that finds the queue full.
+    /// Any other waits then until there is room, in the place of one that waits
+    /// already to set the same: what was asked for last is what counts.
+    bool send(const Command& command) {
+        sendOwed();
+        if (owed.empty() && commands.push(command)) {
+            return true;
+        }
+        ++statistics.queueFull;
+        if (command.kind == Command::Kind::Play) {
             return false;
         }
+        const auto kSame = std::ranges::find_if(owed, [&command](const Command& other) {
+            return other.kind == command.kind && other.voice == command.voice && other.bus == command.bus &&
+                   other.effect == command.effect && other.band == command.band && other.parameter == command.parameter;
+        });
+        if (kSame != owed.end()) {
+            *kSame = command;
+        } else {
+            owed.push_back(command);
+        }
         return true;
+    }
+
+    /// Gives it those that wait, as far as there is room.
+    void sendOwed() {
+        while (!owed.empty() && commands.push(owed.front())) {
+            owed.pop_front();
+        }
     }
 
     /// A frame asked for, counted late when the mixer has rendered it.
@@ -1048,78 +1074,78 @@ void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
     if (slot->state == PlaybackState::Stopping && !kSooner) {
         return;
     }
-    if (state.send(Command{.kind = Command::Kind::Stop,
-                           .voice = playback.voice,
-                           .generation = playback.generation,
-                           .value = kFrames,
-                           .at = state.scheduled(at)})) {
-        slot->state = PlaybackState::Stopping;
-        slot->stopAt = at > state.clock.load(std::memory_order_acquire) ? at : 0;
-        slot->fadeFrames = kFrames;
-    }
+    state.send(Command{.kind = Command::Kind::Stop,
+                       .voice = playback.voice,
+                       .generation = playback.generation,
+                       .value = kFrames,
+                       .at = state.scheduled(at)});
+    slot->state = PlaybackState::Stopping;
+    slot->stopAt = at > state.clock.load(std::memory_order_acquire) ? at : 0;
+    slot->fadeFrames = kFrames;
 }
 
 void Mixer::setVolume(Playback playback, float decibels) {
     State& state = *state_;
     if (state.slotOf(playback) != nullptr && isLevel(decibels)) {
-        static_cast<void>(state.send(Command{.kind = Command::Kind::Volume,
-                                             .voice = playback.voice,
-                                             .generation = playback.generation,
-                                             .value = gainOf(decibels)}));
+        state.send(Command{.kind = Command::Kind::Volume,
+                           .voice = playback.voice,
+                           .generation = playback.generation,
+                           .value = gainOf(decibels)});
     }
 }
 
 void Mixer::setPitch(Playback playback, float pitch) {
     State& state = *state_;
     if (state.slotOf(playback) != nullptr && pitch > 0 && std::isfinite(pitch)) {
-        static_cast<void>(state.send(Command{
-            .kind = Command::Kind::Pitch, .voice = playback.voice, .generation = playback.generation, .value = pitch}));
+        state.send(Command{
+            .kind = Command::Kind::Pitch, .voice = playback.voice, .generation = playback.generation, .value = pitch});
     }
 }
 
 void Mixer::setPan(Playback playback, float pan) {
     State& state = *state_;
     if (state.slotOf(playback) != nullptr && std::isfinite(pan)) {
-        static_cast<void>(state.send(Command{.kind = Command::Kind::Pan,
-                                             .voice = playback.voice,
-                                             .generation = playback.generation,
-                                             .pan = std::clamp(pan, -1.0F, 1.0F)}));
+        state.send(Command{.kind = Command::Kind::Pan,
+                           .voice = playback.voice,
+                           .generation = playback.generation,
+                           .pan = std::clamp(pan, -1.0F, 1.0F)});
     }
 }
 
 void Mixer::setAirDistance(Playback playback, float meters) {
     State& state = *state_;
     if (state.slotOf(playback) != nullptr && std::isfinite(meters) && meters >= 0) {
-        static_cast<void>(state.send(Command{
-            .kind = Command::Kind::Air, .voice = playback.voice, .generation = playback.generation, .air = meters}));
+        state.send(Command{
+            .kind = Command::Kind::Air, .voice = playback.voice, .generation = playback.generation, .air = meters});
     }
 }
 
 void Mixer::setOcclusion(Playback playback, Occlusion occlusion) {
     State& state = *state_;
     if (state.slotOf(playback) != nullptr && validOcclusion(occlusion)) {
-        static_cast<void>(state.send(Command{.kind = Command::Kind::Occlusion,
-                                             .voice = playback.voice,
-                                             .generation = playback.generation,
-                                             .occlusion = occlusion}));
+        state.send(Command{.kind = Command::Kind::Occlusion,
+                           .voice = playback.voice,
+                           .generation = playback.generation,
+                           .occlusion = occlusion});
     }
 }
 
 void Mixer::setPlace(Playback playback, Place place) {
     State& state = *state_;
     if (state.slotOf(playback) != nullptr && finitePlace(place)) {
-        static_cast<void>(state.send(Command{.kind = Command::Kind::Place,
-                                             .voice = playback.voice,
-                                             .generation = playback.generation,
-                                             .place = place,
-                                             .placed = true}));
+        state.send(Command{.kind = Command::Kind::Place,
+                           .voice = playback.voice,
+                           .generation = playback.generation,
+                           .place = place,
+                           .placed = true});
     }
 }
 
 void Mixer::setBinaural(bool binaural) {
     State& state = *state_;
     const bool kBinaural = binaural && !state.binaurals.empty();
-    if (kBinaural != state.binauralOwner && state.send(Command{.kind = Command::Kind::Binaural, .placed = kBinaural})) {
+    if (kBinaural != state.binauralOwner) {
+        state.send(Command{.kind = Command::Kind::Binaural, .placed = kBinaural});
         state.binauralOwner = kBinaural;
     }
 }
@@ -1133,9 +1159,9 @@ void Mixer::setBusVolume(std::size_t bus, float decibels) {
     if (bus < state.layout.buses.size() && isLevel(decibels)) {
         state.busDecibels[bus] = decibels;
         const float kRole = state.roleDecibels[static_cast<std::size_t>(state.layout.buses[bus].role)];
-        static_cast<void>(state.send(Command{.kind = Command::Kind::BusVolume,
-                                             .bus = static_cast<std::uint32_t>(bus),
-                                             .value = gainOf(decibels + kRole)}));
+        state.send(Command{.kind = Command::Kind::BusVolume,
+                           .bus = static_cast<std::uint32_t>(bus),
+                           .value = gainOf(decibels + kRole)});
     }
 }
 
@@ -1148,9 +1174,9 @@ void Mixer::setRoleVolume(Role role, float decibels) {
     state.roleDecibels[kRole] = std::clamp(decibels, kQuietestRole, kLoudestRole);
     for (std::size_t bus = 0; bus < state.layout.buses.size(); ++bus) {
         if (state.layout.buses[bus].role == role) {
-            static_cast<void>(state.send(Command{.kind = Command::Kind::BusVolume,
-                                                 .bus = static_cast<std::uint32_t>(bus),
-                                                 .value = gainOf(state.busDecibels[bus] + state.roleDecibels[kRole])}));
+            state.send(Command{.kind = Command::Kind::BusVolume,
+                               .bus = static_cast<std::uint32_t>(bus),
+                               .value = gainOf(state.busDecibels[bus] + state.roleDecibels[kRole])});
         }
     }
 }
@@ -1158,8 +1184,8 @@ void Mixer::setRoleVolume(Role role, float decibels) {
 void Mixer::setBusMuted(std::size_t bus, bool muted) {
     State& state = *state_;
     if (bus < state.layout.buses.size()) {
-        static_cast<void>(state.send(Command{
-            .kind = Command::Kind::BusMuted, .bus = static_cast<std::uint32_t>(bus), .value = muted ? 1.0F : 0.0F}));
+        state.send(Command{
+            .kind = Command::Kind::BusMuted, .bus = static_cast<std::uint32_t>(bus), .value = muted ? 1.0F : 0.0F});
     }
 }
 
@@ -1192,22 +1218,18 @@ result::Status Mixer::setEffectParameter(
         (written.dynamics.processor == Processor::Limiter || written.dynamics.processor == Processor::Gate)) {
         return kRefuse("a limiter and a gate have no ratio");
     }
-    if (!state.send(Command{.kind = Command::Kind::EffectParameter,
-                            .bus = static_cast<std::uint32_t>(bus),
-                            .value = value,
-                            .effect = static_cast<std::uint32_t>(effect),
-                            .band = static_cast<std::uint32_t>(kBand ? band : 0),
-                            .parameter = parameter})) {
-        return result::fail(result::ErrorClass::ResourceExhausted,
-                            kAudioDomain,
-                            code(AudioError::QueueFull),
-                            "the mix thread's command queue is full");
-    }
+    state.send(Command{.kind = Command::Kind::EffectParameter,
+                       .bus = static_cast<std::uint32_t>(bus),
+                       .value = value,
+                       .effect = static_cast<std::uint32_t>(effect),
+                       .band = static_cast<std::uint32_t>(kBand ? band : 0),
+                       .parameter = parameter});
     return {};
 }
 
 void Mixer::collect() {
     State& state = *state_;
+    state.sendOwed();
     Finished done;
     while (state.finished.pop(done)) {
         Slot& slot = state.slots[done.voice];
