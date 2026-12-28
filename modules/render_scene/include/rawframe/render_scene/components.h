@@ -322,6 +322,18 @@ struct ReflectionProbe {
     std::uint64_t environment = 0;
 };
 
+/// `rawframe.model.Walls` as C++ reads it, beside a probe: whether no lamp shines
+/// through its box's sides.
+struct Walls {
+    bool closed = false;
+};
+
+/// `rawframe.model.Crossing` as C++ reads it, beside a lamp: whether it shines
+/// through the sides of closed boxes, as one in a window.
+struct Crossing {
+    bool crosses = false;
+};
+
 /// `rawframe.model.Cover` as C++ reads it.
 struct Cover {
     std::uint64_t cover = 0;

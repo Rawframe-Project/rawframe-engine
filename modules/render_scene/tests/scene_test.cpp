@@ -14,6 +14,7 @@
 
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
+#include "rawframe/render_scene/game_scene.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/test/test.h"
 #include "scene_rig.h"
@@ -520,6 +521,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        beams: [model.Beam], fogs: [model.Fog],\n"
         "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
         "        reaches: [model.SunShadows], nexts: [model.Coming], kinds: [model.Casting],\n"
+        "        walls: [model.Walls], crossings: [model.Crossing],\n"
         "        heaps: [model.Clouds], stars: [model.Stars], rooms: [model.LocalExposure]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
@@ -540,6 +542,8 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "component 7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lens rawframe.model.Camera\n"
         "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b20 shown.next rawframe.model.Coming\n"
         "component 0e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.kind rawframe.model.Casting\n"
+        "component 1e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.walls rawframe.model.Walls\n"
+        "component 2e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b19 shown.crossing rawframe.model.Crossing\n"
         "component bc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.meter rawframe.model.AutoExposure\n"
         "component cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.grade rawframe.model.Grading\n"
         "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.hidden "
@@ -572,6 +576,8 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         kLoaded->probes == (std::vector<schema::ComponentTypeId>{kProbeId}) &&
         kLoaded->comings == (std::vector<schema::ComponentTypeId>{kComingId}) &&
         kLoaded->castings == (std::vector<schema::ComponentTypeId>{kCastingId}) &&
+        kLoaded->walls == (std::vector<schema::ComponentTypeId>{kWallsId}) &&
+        kLoaded->crossings == (std::vector<schema::ComponentTypeId>{kCrossingId}) &&
         kLoaded->autoExposure == schema::ComponentTypeId::fromText("bc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->grading == schema::ComponentTypeId::fromText("cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->occlusion == schema::ComponentTypeId::fromText("ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&

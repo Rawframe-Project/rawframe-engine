@@ -302,7 +302,7 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
             made.emplace_back(ProbeBlock{.place = {kProbe.position[0], kProbe.position[1], kProbe.position[2], -1},
                                          .extent = {kProbe.half[0], kProbe.half[1], kProbe.half[2], 0},
                                          .turn = kProbe.turn,
-                                         .light = {shown[at].intensity, 0, 0, 0}});
+                                         .light = {shown[at].intensity, 0, 0, static_cast<float>(kProbe.room)}});
         const auto kLearned = learned_.find(shown[at].picture);
         if (kLearned == learned_.end()) {
             continue;

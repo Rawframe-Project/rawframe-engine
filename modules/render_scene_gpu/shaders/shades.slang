@@ -11,6 +11,7 @@
 // went. In the last channel stands how far ahead of the eye the place lies,
 // nought where there is none.
 
+import air;
 import lamps;
 import screen;
 
@@ -22,7 +23,8 @@ struct Shades
     float4 clusterDepth;
     float4 forward;
     // The frame's place in the noise; how much of the shades is new; and how far
-    // those before may lie past what is found about their place now.
+    // those before may lie past what is found about their place now; and whether
+    // the frame has closed rooms.
     float4 state;
 }
 
@@ -39,6 +41,8 @@ struct Shades
 [[vk::binding(8, 0)]] Texture2D found;
 [[vk::binding(9, 0)]] Texture2D kept;
 [[vk::binding(10, 0)]] Texture2D went;
+// The frame's probes, as the models' pass has them (scene.slang).
+[[vk::binding(11, 0)]] StructuredBuffer<uint4> rooms;
 
 static const float kTurn = 6.2831853;
 static const int kLooks = 5;
@@ -231,6 +235,41 @@ float leftNear(float3 placed, float3 toward, float near, float noise)
     return 1.0;
 }
 
+// The closed rooms `placed` stands in, as the models' pass has it (scene.slang): a
+// lamp whose light is not there is not to be drawn by lot either.
+Standing standingOf(uint4 range, float3 placed, float3 normal)
+{
+    Standing standing = inTheOpen();
+    if (shades.state.w < 0.5)
+    {
+        return standing;
+    }
+    const uint firstProbe = range.x + range.y + range.z;
+    for (uint each = firstProbe; each < firstProbe + range.w && standing.open > 0.0; ++each)
+    {
+        const uint named = indices[each];
+        if (named < kClosedProbe)
+        {
+            continue;
+        }
+        const uint first = (named & ~(kClosedProbe | kWholeProbe)) * 17u;
+        const uint room = uint(asfloat(rooms[first + 3u].w));
+        if ((named & kWholeProbe) != 0u)
+        {
+            standsWhole(standing, room);
+            continue;
+        }
+        const float4 turn = asfloat(rooms[first + 2u]);
+        standsIn(standing,
+                 room,
+                 asfloat(rooms[first + 1u].xyz),
+                 unturned(turn, placed - asfloat(rooms[first].xyz)),
+                 unturned(turn, normal));
+    }
+    settle(standing);
+    return standing;
+}
+
 [shader("fragment")]
 float4 find(Bare bare) : SV_Target0
 {
@@ -259,6 +298,7 @@ float4 find(Bare bare) : SV_Target0
     uint2 drawn = uint2(0u);
     float3 gives[2] = {float3(0.0), float3(0.0)};
     float2 weighs = float2(0.0);
+    const Standing standing = standingOf(range, placed, normal);
     for (uint each = range.x; each < range.x + range.y; ++each)
     {
         const uint index = indices[each];
@@ -266,7 +306,8 @@ float4 find(Bare bare) : SV_Target0
         const float3 toLight = light.placeRange.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        const float3 given = light.intensity.rgb * falloffOf(light, toward, square) * max(dot(normal, toward), 0.0);
+        const float3 given = light.intensity.rgb * shinesInto(light, standing) * falloffOf(light, toward, square) *
+                             max(dot(normal, toward), 0.0);
         const float weighed = dot(given, float3(0.2126, 0.7152, 0.0722));
         if (light.shadow.z > 0.0 && light.shadow.y > 0.5 && weighed > 0.0)
         {

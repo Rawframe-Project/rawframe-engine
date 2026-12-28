@@ -330,6 +330,8 @@ struct LightInstance {
     world::EntityHandle entity;
     bool spot = false;
     SpotLight light;
+    /// Its entity's `rawframe.model.Crossing`.
+    bool crosses = false;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
 };
@@ -349,6 +351,8 @@ struct ProbeInstance {
     /// The light volume its entity has beside it, or alone, where the probe
     /// is none; nought for none.
     std::uint64_t volume = 0;
+    /// Its entity's `rawframe.model.Walls`.
+    bool closed = false;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
 };
@@ -393,6 +397,9 @@ struct SceneProbe {
     /// whose picture changes shows the last until the new one is there; nought
     /// for one that nothing tells apart.
     std::uint64_t entity = 0;
+    /// Its number among the World's closed rooms, whose sides no lamp shines
+    /// through but one that crosses; nought for an open one.
+    std::uint32_t room = 0;
 
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;
 };
@@ -428,6 +435,11 @@ struct SceneLight {
     /// for a spot, six for a point; none without shadows.
     std::uint32_t shadowSlot = 0;
     std::uint32_t shadowSlots = 0;
+    /// The closed room it stands in (`SceneProbe::room`), which is all it lights;
+    /// nought for one that stands in none and lights none. One that crosses lights
+    /// what it reaches.
+    std::uint32_t room = 0;
+    bool crosses = false;
 
     friend bool operator==(const SceneLight&, const SceneLight&) = default;
 };
@@ -479,6 +491,12 @@ struct SceneLightShadows {
     friend bool operator==(const SceneLightShadows&, const SceneLightShadows&) = default;
 };
 
+/// What a cluster says of a reflection probe it names, beside its place: that its
+/// room is closed, and that the room holds the whole cluster and no closed one a
+/// point takes before it holds any of it.
+inline constexpr std::uint32_t kClosedProbe = 1U << 31U;
+inline constexpr std::uint32_t kWholeProbe = 1U << 30U;
+
 /// The one clustered structure for the view: screen tiles by
 /// exponential depth slices, each cluster naming the lights that reach it.
 /// Built by the view stage; a device reads a cluster's lights by where a
@@ -497,7 +515,8 @@ struct SceneClusters {
     /// from the eye.
     std::vector<std::uint32_t> ranges;
     /// Lights by their place in the frame's lights, decals by theirs in
-    /// the frame's decals, and probes by theirs in the frame's probes.
+    /// the frame's decals, and probes by theirs in the frame's probes, with
+    /// `kClosedProbe` and `kWholeProbe`.
     std::vector<std::uint32_t> indices;
 
     friend bool operator==(const SceneClusters&, const SceneClusters&) = default;
@@ -1177,6 +1196,10 @@ struct SceneSettings {
     /// The game's components of `rawframe.model.Casting`'s type: an entity's
     /// models cast as the first it has says.
     std::vector<schema::ComponentTypeId> castings;
+    /// Those of `rawframe.model.Walls`'s type, for a probe's entity, and of
+    /// `rawframe.model.Crossing`'s, for a lamp's.
+    std::vector<schema::ComponentTypeId> walls;
+    std::vector<schema::ComponentTypeId> crossings;
     /// The game's components of `rawframe.model.Tracked`'s type: an
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
@@ -1419,73 +1442,5 @@ private:
     explicit Scene(std::unique_ptr<State> state) noexcept;
     std::unique_ptr<State> state_;
 };
-
-/// A game's scene, declared: its model components, its camera
-/// components (a player's and its views'), its sun and sky
-/// components, if it has them, and its meshes.
-struct GameScene {
-    std::vector<schema::ComponentTypeId> models;
-    std::vector<schema::ComponentTypeId> placements;
-    std::vector<schema::ComponentTypeId> castings;
-    std::vector<schema::ComponentTypeId> tracking;
-    std::vector<schema::ComponentTypeId> cameras;
-    /// The views into render textures.
-    std::optional<schema::ComponentTypeId> view;
-    std::optional<schema::ComponentTypeId> autoExposure;
-    std::optional<schema::ComponentTypeId> grading;
-    std::optional<schema::ComponentTypeId> occlusion;
-    std::optional<schema::ComponentTypeId> bloom;
-    std::optional<schema::ComponentTypeId> localExposure;
-    std::optional<schema::ComponentTypeId> reflections;
-    std::optional<schema::ComponentTypeId> motionBlur;
-    std::optional<schema::ComponentTypeId> depthOfField;
-    std::optional<schema::ComponentTypeId> contactShadows;
-    std::optional<schema::ComponentTypeId> clearance;
-    std::optional<schema::ComponentTypeId> sun;
-    std::optional<schema::ComponentTypeId> sky;
-    std::optional<schema::ComponentTypeId> skyLight;
-    std::optional<schema::ComponentTypeId> skyChange;
-    std::optional<schema::ComponentTypeId> sunDisc;
-    std::optional<schema::ComponentTypeId> sunShadows;
-    std::optional<schema::ComponentTypeId> stars;
-    std::optional<schema::ComponentTypeId> clouds;
-    std::optional<schema::ComponentTypeId> fog;
-    std::optional<schema::ComponentTypeId> wind;
-    std::optional<schema::ComponentTypeId> mirror;
-    std::vector<schema::ComponentTypeId> windSources;
-    std::vector<schema::ComponentTypeId> points;
-    std::vector<schema::ComponentTypeId> spots;
-    std::vector<schema::ComponentTypeId> probes;
-    /// The views to come.
-    std::vector<schema::ComponentTypeId> comings;
-    std::vector<schema::ComponentTypeId> decals;
-    /// A camera's post processes, in the game's order.
-    std::vector<schema::ComponentTypeId> postProcesses;
-    /// The particle emitters, trails, and beams.
-    std::vector<schema::ComponentTypeId> emitters;
-    std::vector<schema::ComponentTypeId> trails;
-    std::vector<schema::ComponentTypeId> beams;
-    /// The visual effects' components and documents.
-    std::vector<schema::ComponentTypeId> effects;
-    particles::Documents documents;
-    std::vector<schema::ComponentTypeId> covers;
-    std::vector<SceneCoverDocument> coverDocuments;
-    std::vector<std::pair<std::string, schema::ComponentTypeId>> splines;
-    std::vector<schema::ComponentTypeId> splinePoints;
-    std::vector<schema::ComponentTypeId> stands;
-    std::vector<SceneStandDocument> standDocuments;
-    std::vector<schema::ComponentTypeId> volumes;
-    std::vector<SceneVolumeDocument> volumeDocuments;
-    std::vector<SceneMesh> meshes;
-};
-
-/// Finds the game's components of `rawframe.model`'s types, whose layouts
-/// in `program` must be what this module reads, and its meshes. Refuses
-/// (`NoModels`) a game with no model component, and (`BadComponents`) one
-/// with two cameras, auto-exposures, gradings, ambient occlusions, blooms,
-/// local exposures, screen-space reflections, motion blurs, depths of field, contact
-/// shadows, suns, or skies.
-[[nodiscard]] result::Result<GameScene>
-loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, const execution::Helpers& helpers = {});
 
 } // namespace rawframe::render_scene

@@ -711,7 +711,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
-        now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
+        now.block.mode = {static_cast<float>(frame->mode), 0, 0, hasClosedRooms(*frame) ? 1.0F : 0.0F};
         const bool kLackedBefore = unfinished;
         RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty() || probeAtlas->expects(), Effect::Probes));
         // A frame that shows no room is whole without.

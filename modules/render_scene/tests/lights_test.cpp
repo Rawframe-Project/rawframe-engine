@@ -342,6 +342,105 @@ RAWFRAME_TEST(PointAndSpotLightsLightInCandelaAndNameTheirClusters) {
     }
 }
 
+RAWFRAME_TEST(ALampIsOfTheClosedRoomItStandsIn) {
+    Rig rig;
+    Rig* into = &rig;
+    const auto kPlace =
+        [&into](auto what, schema::ComponentTypeId as, auto says, schema::ComponentTypeId by, double x, double z) {
+            const world::EntityHandle kEntity = *into->world.create();
+            RAWFRAME_EXPECT(into->world.insertErased(kEntity, *into->schema->find(as), &what).has_value());
+            RAWFRAME_EXPECT(into->world.insertErased(kEntity, *into->schema->find(by), &says).has_value());
+            RAWFRAME_EXPECT(into->world
+                                .insert(kEntity,
+                                        *into->schema->key<physics3d::Pose3D>(),
+                                        physics3d::Pose3D{.x = x, .z = z, .qw = 1})
+                                .has_value());
+        };
+    const auto kRoom = [&kPlace](double x, double z, float half, bool closed) {
+        kPlace(ReflectionProbe{.halfX = half, .halfY = half, .halfZ = half, .intensity = 1, .environment = 0xe1},
+               kProbeId,
+               Walls{.closed = closed},
+               kWallsId,
+               x,
+               z);
+    };
+    const auto kLamp = [&kPlace](double x, double z, bool crosses) {
+        kPlace(PointLight{.lumens = 800, .range = 100, .color = 0xFFFFFFFF},
+               kPointId,
+               Crossing{.crosses = crosses},
+               kCrossingId,
+               x,
+               z);
+    };
+    // An open room, two closed ones side by side ahead, and one behind the eye.
+    kRoom(0, -12, 11, false);
+    kRoom(-5, -12, 5, true);
+    kRoom(5, -12, 5, true);
+    kRoom(0, 60, 3, true);
+    kLamp(-5, -12, false);
+    kLamp(5, -12, false);
+    kLamp(5, -12, true);
+    kLamp(13, -12, false);
+    // Of a room the view sees nothing of, though it would reach it; the second
+    // shines out by a window.
+    kLamp(0, 60, false);
+    kLamp(0, 60, true);
+    const SceneFrame& kFrame = rig.frame({.fovY = 1, .aspect = 1});
+    RAWFRAME_EXPECT(kFrame.probes.size() == 3 && kFrame.lights3d.size() == 5 && kFrame.lightsCulled == 1);
+    if (kFrame.probes.size() != 3 || kFrame.lights3d.size() != 5) {
+        return;
+    }
+    const auto kIn = [&kFrame](std::size_t lamp, std::size_t probe) {
+        return kFrame.lights3d[lamp].room == kFrame.probes[probe].room &&
+               kFrame.lights3d[lamp].position[0] == kFrame.probes[probe].position[0];
+    };
+    RAWFRAME_EXPECT(kFrame.probes[0].room != 0 && kFrame.probes[1].room != 0 && kFrame.probes[2].room == 0 &&
+                    kFrame.probes[0].room != kFrame.probes[1].room);
+    RAWFRAME_EXPECT((kIn(0, 0) && kIn(1, 1)) || (kIn(0, 1) && kIn(1, 0)));
+    RAWFRAME_EXPECT(kFrame.lights3d[2].room == 0 && kFrame.lights3d[2].crosses && kFrame.lights3d[3].room == 0 &&
+                    !kFrame.lights3d[3].crosses && kFrame.lights3d[4].crosses);
+    // Each reaches everywhere, and is named where its light may come alone.
+    const auto kClusterAt = [&kFrame](float x, float ahead) {
+        const SceneClusters& kClusters = kFrame.clusters;
+        const auto kColumn = static_cast<std::size_t>(((x / ahead / std::tan(0.5F)) + 1) / 2 * 16);
+        const auto kSlice =
+            static_cast<std::size_t>(std::log(ahead / kClusters.near) * 24 / std::log(kClusters.far / kClusters.near));
+        return ((((kSlice * 9) + 4) * 16) + kColumn) * 4;
+    };
+    const auto kNamedAt = [&](float x, float ahead) {
+        const SceneClusters& kClusters = kFrame.clusters;
+        const std::size_t kAt = kClusterAt(x, ahead);
+        const auto kFirst = kClusters.indices.begin() + kClusters.ranges[kAt];
+        return std::vector<std::uint32_t>{kFirst, kFirst + kClusters.ranges[kAt + 1]};
+    };
+    RAWFRAME_EXPECT(kFrame.clusters.tilesX == 16 && kFrame.clusters.tilesY == 9 && kFrame.clusters.slices == 24);
+    RAWFRAME_EXPECT((kNamedAt(-5, 12) == std::vector<std::uint32_t>{0, 2, 4}));
+    RAWFRAME_EXPECT((kNamedAt(5, 12) == std::vector<std::uint32_t>{1, 2, 4}));
+    RAWFRAME_EXPECT((kNamedAt(0, 30) == std::vector<std::uint32_t>{2, 3, 4}));
+    // So is a closed room: in the clusters it has a part of, and whole in one that
+    // it holds, for a point there needs no look at its walls.
+    const auto kRoomsAt = [&](float x, float ahead) {
+        const std::size_t kAt = kClusterAt(x, ahead);
+        const std::vector<std::uint32_t>& ranges = kFrame.clusters.ranges;
+        const auto kFirst = kFrame.clusters.indices.begin() + ranges[kAt] + ranges[kAt + 1] + ranges[kAt + 2];
+        return std::vector<std::uint32_t>{kFirst, kFirst + ranges[kAt + 3]};
+    };
+    RAWFRAME_EXPECT((kRoomsAt(-5, 12) == std::vector<std::uint32_t>{0 | kClosedProbe | kWholeProbe, 2}));
+    RAWFRAME_EXPECT((kRoomsAt(0, 12) == std::vector<std::uint32_t>{0 | kClosedProbe, 1 | kClosedProbe, 2}));
+    // Past the most probes a view holds, the farthest is not told to a surface:
+    // it is open to its lamps too, or they would light nothing.
+    Rig few{{.maximumProbes = 1}};
+    into = &few;
+    kRoom(0, -12, 5, true);
+    kRoom(0, -40, 5, true);
+    kLamp(0, -12, false);
+    kLamp(0, -40, false);
+    const SceneFrame& kFew = few.frame({.fovY = 1, .aspect = 1});
+    RAWFRAME_EXPECT(kFew.probes.size() == 1 && kFew.probesOverLimit == 1 && kFew.lights3d.size() == 2 &&
+                    kFew.probes[0].room != 0 && kFew.lights3d[0].room == kFew.probes[0].room &&
+                    kFew.lights3d[1].room == 0);
+}
+
 RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
     const auto kPlace = [](Rig& rig, auto light, schema::ComponentTypeId as, physics3d::Pose3D pose) {
         const world::EntityHandle kEntity = *rig.world.create();

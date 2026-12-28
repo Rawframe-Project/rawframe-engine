@@ -12,6 +12,7 @@
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/render_scene/frames.h"
+#include "rawframe/render_scene/game_scene.h"
 #include "rawframe/render_scene/registrar.h"
 #include "rawframe/render_scene/render_scale.h"
 #include "rawframe/render_scene/scene.h"
@@ -232,6 +233,8 @@ public:
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
                                   .castings = std::move(game->castings),
+                                  .walls = std::move(game->walls),
+                                  .crossings = std::move(game->crossings),
                                   .tracking = std::move(game->tracking),
                                   .sun = game->sun,
                                   .sky = game->sky,
@@ -636,6 +639,10 @@ public:
 
     std::optional<std::uint64_t> reading() const noexcept override {
         return pictures_.reading();
+    }
+
+    std::span<const LightInstance> lamps() const noexcept override {
+        return scene_ != nullptr ? scene_->extractedLights() : std::span<const LightInstance>{};
     }
 
     std::span<const ProbeInstance> probes() const noexcept override {

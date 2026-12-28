@@ -164,6 +164,7 @@ void clusterLights(SceneFrame& frame,
                    const std::array<Vector, 3>& axes,
                    const ViewShape& view,
                    const SceneLimits& limits,
+                   std::span<const ClosedRoom> rooms,
                    std::vector<ShadowAsker>& shadowed,
                    std::vector<ClusterName>& named) {
     const bool sees = view.sees;
@@ -195,7 +196,8 @@ void clusterLights(SceneFrame& frame,
                                static_cast<float>(instance->position[1] - camera.eye[1]),
                                static_cast<float>(instance->position[2] - camera.eye[2])};
         const float kRange = kLight.range;
-        if (outsideView(axes, view, kPlace, kRange)) {
+        const ClosedRoom* const kRoom = instance->crosses ? nullptr : roomAt(rooms, kPlace);
+        if (outsideView(axes, view, kPlace, kRange) || (kRoom != nullptr && kRoom->unseen)) {
             ++frame.lightsCulled;
             continue;
         }
@@ -213,7 +215,9 @@ void clusterLights(SceneFrame& frame,
                         .intensity = {kColor[0] * kCandela, kColor[1] * kCandela, kColor[2] * kCandela},
                         .spot = instance->spot,
                         .radius = std::isfinite(kLight.radius) ? std::clamp(kLight.radius, 0.0F, kRange / 2) : 0.0F,
-                        .shine = std::isfinite(kLight.drawn) ? 1 - std::clamp(kLight.drawn, 0.0F, 1.0F) : 1.0F};
+                        .shine = std::isfinite(kLight.drawn) ? 1 - std::clamp(kLight.drawn, 0.0F, 1.0F) : 1.0F,
+                        .room = kRoom != nullptr ? kRoom->probe.room : 0,
+                        .crosses = instance->crosses};
         if (std::ranges::any_of(instance->rotation, [](float value) {
                 return value != 0;
             })) {

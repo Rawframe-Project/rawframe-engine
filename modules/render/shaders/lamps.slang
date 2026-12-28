@@ -6,7 +6,8 @@ module lamps;
 
 // A point or spot light: its place relative to the eye and its
 // range; its intensity in candela, and whether it is a spot; the way a spot
-// shines; the cosines of its cone's inner and outer edges; and its first
+// shines; the cosines of its cone's inner and outer edges, the closed room it
+// stands in, nought for none, and whether it shines through their sides; and its first
 // square of the shadows' atlas and how many, none without shadows, the radius
 // of what burns, nought for a point, and how much of its mirror image is its own.
 public struct Light
@@ -58,6 +59,123 @@ public float falloffOf(Light light, float3 toward, float square)
         falloff *= cone * cone;
     }
     return falloff;
+}
+
+// The closed rooms a place stands in: two at the most, how much of it is in
+// each, and how much in none.
+public struct Standing
+{
+    public uint2 rooms;
+    public float2 shares;
+    public float open;
+    // What `standsIn` holds back until `settle`.
+    uint2 after;
+    float2 most;
+}
+
+// What a cluster says of a probe it names, beside its place: that its room is
+// closed, and that the room holds all there (render_scene's kClosedProbe,
+// kWholeProbe).
+public static const uint kClosedProbe = 0x80000000u;
+public static const uint kWholeProbe = 0x40000000u;
+
+public Standing inTheOpen()
+{
+    Standing standing;
+    standing.rooms = uint2(0u);
+    standing.shares = float2(0.0);
+    standing.open = 1.0;
+    standing.after = uint2(0u);
+    standing.most = float2(0.0);
+    return standing;
+}
+
+// Gives the closed `room` as much of what is left, `most` at the most.
+void take(inout Standing standing, uint room, float most)
+{
+    const float share = min(most, standing.open);
+    standing.open -= share;
+    if (standing.rooms.x == 0u || standing.rooms.x == room)
+    {
+        standing.rooms.x = room;
+        standing.shares.x += share;
+    }
+    else if (standing.rooms.y == 0u || standing.rooms.y == room)
+    {
+        standing.rooms.y = room;
+        standing.shares.y += share;
+    }
+}
+
+// Adds the closed `room` to them, `extent` its half sides, for the place `at` from
+// its middle along its axes on a surface that faces `normal`. What lies in the box
+// is in it, whatever it faces; and so is a surface a hand's breadth before which
+// one is in it: the inner face of a wall, though the box ends a little before the
+// wall. The outer face is in neither way.
+//
+// The rooms come in the order a point takes them. A box takes at once what it holds
+// that looks out of it: of two rooms that touch, a thing by the wall between them is
+// in its own, and not in the one it faces. The rest is given out by `settle`, once all
+// have come, so that a box within another has what it holds.
+public void standsIn(inout Standing standing, uint room, float3 extent, float3 at, float3 normal)
+{
+    const float3 within = extent - abs(at);
+    const float3 before = extent - abs(at + 0.15 * normal);
+    const float holds = saturate(min(min(within.x, within.y), within.z) / 0.05);
+    const float faces = saturate(min(min(before.x, before.y), before.z) / 0.05 + 0.5);
+    const float own = holds * (1.0 - faces);
+    const float rest = max(holds, faces) - own;
+    if (own > 0.0)
+    {
+        take(standing, room, own);
+    }
+    if (rest > 0.0)
+    {
+        if (standing.after.x == 0u)
+        {
+            standing.after.x = room;
+            standing.most.x = rest;
+        }
+        else if (standing.after.y == 0u)
+        {
+            standing.after.y = room;
+            standing.most.y = rest;
+        }
+    }
+}
+
+// All of it in the closed `room`.
+public void standsWhole(inout Standing standing, uint room)
+{
+    take(standing, room, 1.0);
+}
+
+public void settle(inout Standing standing)
+{
+    if (standing.after.x != 0u)
+    {
+        take(standing, standing.after.x, standing.most.x);
+        if (standing.after.y != 0u)
+        {
+            take(standing, standing.after.y, standing.most.y);
+        }
+    }
+}
+
+// How much of what stands so is in the closed `room`.
+public float shareOf(Standing standing, uint room)
+{
+    const float2 shares = float2(room == standing.rooms.x ? standing.shares.x : 0.0,
+                                 room == standing.rooms.y ? standing.shares.y : 0.0);
+    return shares.x + shares.y;
+}
+
+// How much of `light` may reach what stands so: of a lamp in a closed room what
+// is in there, and of one in none what is in none.
+public float shinesInto(Light light, Standing standing)
+{
+    const uint room = uint(light.cone.z);
+    return light.cone.w > 0.5 ? 1.0 : room == 0u ? standing.open : shareOf(standing, room);
 }
 
 // Which of a point light's six squares holds what lies `from` it: +X, -X, +Y,

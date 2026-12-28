@@ -313,7 +313,7 @@ std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame) {
              .direction = light.spot
                               ? std::array<float, 4>{light.direction[0], light.direction[1], light.direction[2], 0}
                               : kTurn,
-             .cone = {light.cosInner, light.cosOuter, 0, 0},
+             .cone = {light.cosInner, light.cosOuter, static_cast<float>(light.room), light.crosses ? 1.0F : 0.0F},
              .shadow = {static_cast<float>(light.shadowSlot),
                         static_cast<float>(light.shadowSlots),
                         light.radius,
@@ -323,6 +323,12 @@ std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame) {
         made.emplace_back();
     }
     return made;
+}
+
+bool hasClosedRooms(const render_scene::SceneFrame& frame) noexcept {
+    return std::ranges::any_of(frame.probes, [](const render_scene::SceneProbe& probe) {
+        return probe.room != 0;
+    });
 }
 
 std::vector<SlotBlock> slotsOf(const render_scene::SceneFrame& frame) {

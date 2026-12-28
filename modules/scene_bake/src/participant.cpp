@@ -27,7 +27,14 @@ namespace {
 
 constexpr diagnostics::EventIdentity kBaked{"bake", "probe_baked"};
 constexpr diagnostics::EventIdentity kNotBaked{"bake", "probe_not_baked"};
+constexpr diagnostics::EventIdentity kStrays{"bake", "lamp_strays"};
+constexpr diagnostics::EventIdentity kLampsNotAsked{"bake", "lamps_not_asked"};
 constexpr diagnostics::EventIdentity kSummary{"bake", "bake_summary"};
+/// The most lamps asked whether a closed box parts them from what they light:
+/// each is seen from six ways.
+constexpr std::size_t kMostLamps = 128;
+/// The least share of a lamp's light worth a word.
+constexpr double kStraysAtAll = 0.01;
 constexpr std::string_view kMaybe[] = {
     render_scene::kSceneFrames.name, render_scene_gpu::kSceneCaptures.name, world_kest::kGameFiles.name};
 
@@ -42,6 +49,7 @@ std::unexpected<result::Error> badConfiguration(std::string_view why) {
 /// A probe to bake: where its box's middle is and how the box is turned, the
 /// rooms it stands in, its own among them, and the texture its picture is.
 struct Wanted {
+    world::EntityHandle entity;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
     std::vector<BakedRoom> rooms;
@@ -125,6 +133,9 @@ public:
         // more of them late, as a loaded machine's does.
         if (!next()) {
             if (held_) {
+                if (askingLamp(hostFrame)) {
+                    return;
+                }
                 held_ = false;
                 scene_->hold(false);
                 return;
@@ -137,55 +148,14 @@ public:
             scene_->hold(true);
         }
         Wanted& probe = wanted_[at_];
-        if (pending_) {
-            auto light = captures_->captured();
-            if (light.has_value() && !light->has_value()) {
-                return;
-            }
-            pending_ = false;
-            if (!light.has_value()) {
-                // No picture is better than one with something missing.
-                missed(probe, light.error().description());
-                return;
-            }
-            faces_[face_].light = std::move(**light);
-            if (++face_ == faces_.size()) {
-                write(probe);
-            }
-            return;
+        std::optional<std::uint64_t> lacking;
+        const result::Result<bool> kWhole = seenFrom(probe.position, probe.rotation, hostFrame, lacking);
+        if (!kWhole.has_value()) {
+            // No picture is better than one with something missing.
+            missed(probe, kWhole.error().description(), lacking);
+        } else if (*kWhole) {
+            write(probe);
         }
-        const float kAspect = static_cast<float>(scene_->width()) / static_cast<float>(std::max(scene_->height(), 1U));
-        const render_scene::SceneCamera kCamera = faceCameras(probe.position, kAspect, exposure_)[face_];
-        const render_scene::SceneFrame* queued = scene_->queueFrom(kCamera);
-        if (queued == nullptr) {
-            return;
-        }
-        // A texture still being read would be missing without a word.
-        if (const std::optional<std::uint64_t> kReading = scene_->reading(); kReading.has_value()) {
-            readingSince_ = readingSince_.value_or(hostFrame.now);
-            if (hostFrame.now - *readingSince_ >= render_scene_gpu::kMostCaptureWait) {
-                missed(
-                    probe, "a texture was still being read after the longest wait: the probe is not baked", kReading);
-                readingSince_.reset();
-            }
-            return;
-        }
-        readingSince_.reset();
-        render_scene::SceneFrame frame = *queued;
-        render_scene::asReflected(frame);
-        // What the turn before saw, as bright as it was: the picture is of
-        // the light there is now, which nothing dims.
-        render_scene_gpu::CapturePictures pictures;
-        for (std::size_t at = 0; at < frame.probes.size(); ++at) {
-            const auto kSeen = std::ranges::find(wanted_, queued->probes[at].environment, &Wanted::environment);
-            if (kSeen != wanted_.end() && kSeen->shown != nullptr) {
-                frame.probes[at].environment = identityOf(kSeen->environment, changes_);
-                frame.probes[at].intensity = 1;
-                pictures[frame.probes[at].environment] = kSeen->shown;
-            }
-        }
-        faces_[face_] = BakedFace{.view = along(frame.view, probe.rotation), .projection = frame.projection};
-        pending_ = captures_->capture(std::move(frame), std::move(pictures));
     }
 
     void stop() noexcept override {
@@ -203,7 +173,9 @@ public:
                       diagnostics::field("baked", static_cast<std::uint64_t>(wanted_.size()) - missed_ - kUnfinished),
                       diagnostics::field("notBaked", missed_ + undeclared_),
                       diagnostics::field("unfinished", kUnfinished),
-                      diagnostics::field("bounces", bounces_)});
+                      diagnostics::field("bounces", bounces_),
+                      diagnostics::field("lampsAsked", lampsAsked_),
+                      diagnostics::field("lampsStraying", lampsStraying_)});
         // A client that never saw its World has no probes either.
         if (listed_.empty() || missed_ + undeclared_ + kUnfinished > 0) {
             context_->reportUndone(listed_.empty() ? "no_probe_seen" : "not_baked");
@@ -211,6 +183,69 @@ public:
     }
 
 private:
+    /// Takes the scene six ways from `eye` into `faces_`, a step each call:
+    /// whether all six are there now. What went wrong is the error, and the
+    /// texture it was for is `lacking`.
+    result::Result<bool> seenFrom(const std::array<double, 3>& eye,
+                                  const std::array<float, 4>& rotation,
+                                  const composition::HostFrame& hostFrame,
+                                  std::optional<std::uint64_t>& lacking) {
+        if (pending_) {
+            auto light = captures_->captured();
+            if (light.has_value() && !light->has_value()) {
+                return false;
+            }
+            pending_ = false;
+            if (!light.has_value()) {
+                face_ = 0;
+                return std::unexpected<result::Error>{std::move(light.error())};
+            }
+            faces_[face_].light = std::move(**light);
+            if (++face_ == faces_.size()) {
+                face_ = 0;
+                return true;
+            }
+            return false;
+        }
+        const float kAspect = static_cast<float>(scene_->width()) / static_cast<float>(std::max(scene_->height(), 1U));
+        const render_scene::SceneCamera kCamera = faceCameras(eye, kAspect, exposure_)[face_];
+        const render_scene::SceneFrame* queued = scene_->queueFrom(kCamera);
+        if (queued == nullptr) {
+            return false;
+        }
+        // A texture still being read would be missing without a word.
+        if (const std::optional<std::uint64_t> kReading = scene_->reading(); kReading.has_value()) {
+            readingSince_ = readingSince_.value_or(hostFrame.now);
+            if (hostFrame.now - *readingSince_ >= render_scene_gpu::kMostCaptureWait) {
+                readingSince_.reset();
+                face_ = 0;
+                lacking = kReading;
+                return result::fail(result::ErrorClass::Unavailable,
+                                    composition::kCompositionDomain,
+                                    code(composition::CompositionError::Stopped),
+                                    "a texture was still being read after the longest wait");
+            }
+            return false;
+        }
+        readingSince_.reset();
+        render_scene::SceneFrame frame = *queued;
+        render_scene::asReflected(frame);
+        // What the turn before saw, as bright as it was: the picture is of
+        // the light there is now, which nothing dims.
+        render_scene_gpu::CapturePictures pictures;
+        for (std::size_t at = 0; at < frame.probes.size(); ++at) {
+            const auto kSeen = std::ranges::find(wanted_, queued->probes[at].environment, &Wanted::environment);
+            if (kSeen != wanted_.end() && kSeen->shown != nullptr) {
+                frame.probes[at].environment = identityOf(kSeen->environment, changes_);
+                frame.probes[at].intensity = 1;
+                pictures[frame.probes[at].environment] = kSeen->shown;
+            }
+        }
+        faces_[face_] = BakedFace{.view = along(frame.view, rotation), .projection = frame.projection};
+        pending_ = captures_->capture(std::move(frame), std::move(pictures));
+        return false;
+    }
+
     /// The probe to take next is `at_`: the first with the fewest turns. None
     /// once each has had all of them. As a turn begins, what the one before
     /// saw is what the probes show.
@@ -227,6 +262,60 @@ private:
             }
         }
         at_ = static_cast<std::size_t>(kLeast - wanted_.begin());
+        return true;
+    }
+
+    /// Whether a lamp that a closed box parts from what it would light is being
+    /// asked for, once the pictures are taken: one whose light goes past the
+    /// box's sides is told, since there it is not drawn. A lamp that cannot be
+    /// asked spoils no picture.
+    [[nodiscard]] bool askingLamp(const composition::HostFrame& hostFrame) {
+        if (!parted_.has_value()) {
+            parted_ = partedLamps(scene_->lamps(), scene_->probes());
+            // A room that stands in many places is asked in one, as it is baked.
+            std::erase_if(*parted_, [this](const PartedLamp& each) {
+                return !std::ranges::contains(wanted_, each.room.entity, &Wanted::entity);
+            });
+            if (parted_->size() > kMostLamps) {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kLampsNotAsked,
+                             "too many lamps by closed boxes: whether the last ones stray is not known",
+                             {diagnostics::field("lamps", static_cast<std::uint64_t>(parted_->size())),
+                              diagnostics::field("asked", static_cast<std::uint64_t>(kMostLamps))});
+                parted_->resize(kMostLamps);
+            }
+        }
+        if (parted_->empty()) {
+            return false;
+        }
+        const PartedLamp& kLamp = parted_->back();
+        std::optional<std::uint64_t> lacking;
+        const result::Result<bool> kWhole = seenFrom(kLamp.lamp.position, {0, 0, 0, 1}, hostFrame, lacking);
+        if (kWhole.has_value() && !*kWhole) {
+            return true;
+        }
+        if (!kWhole.has_value()) {
+            emitter_.log(diagnostics::Severity::Warning, kLampsNotAsked, kWhole.error().description(), {});
+        } else {
+            ++lampsAsked_;
+            const double kShare = strayingShare(kLamp, faces_);
+            if (kShare >= kStraysAtAll) {
+                ++lampsStraying_;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kStrays,
+                             kLamp.within
+                                 ? "a lamp in a closed box would light what lies outside it, through an opening "
+                                   "or past a wall: it `crosses`, or the light ends at the box"
+                                 : "a lamp outside a closed box would light what lies in it, through an opening "
+                                   "or past a wall: it `crosses`, or the light ends at the box",
+                             {diagnostics::field("texture", graph::nodeIdText(kLamp.room.probe.environment)),
+                              diagnostics::field("x", kLamp.lamp.position[0]),
+                              diagnostics::field("y", kLamp.lamp.position[1]),
+                              diagnostics::field("z", kLamp.lamp.position[2]),
+                              diagnostics::field("share", kShare)});
+            }
+        }
+        parted_->pop_back();
         return true;
     }
 
@@ -248,7 +337,8 @@ private:
                              {diagnostics::field("texture", graph::nodeIdText(kId))});
                 continue;
             }
-            wanted_.push_back(Wanted{.position = kProbe.position,
+            wanted_.push_back(Wanted{.entity = kProbe.entity,
+                                     .position = kProbe.position,
                                      .rotation = kProbe.rotation,
                                      .rooms = roomsAbout(scene_->probes(), kProbe),
                                      .environment = kId,
@@ -341,6 +431,10 @@ private:
     std::uint64_t bounces_ = 4;
     std::uint64_t missed_ = 0;
     std::uint64_t undeclared_ = 0;
+    /// The lamps still to ask, once they are listed; and what came of the others.
+    std::optional<std::vector<PartedLamp>> parted_;
+    std::uint64_t lampsAsked_ = 0;
+    std::uint64_t lampsStraying_ = 0;
     /// Since when a texture being read has held the next side up.
     std::optional<execution::MonotonicInstant> readingSince_;
     composition::ParticipantContext* context_ = nullptr;

@@ -5,6 +5,7 @@
 // post processes, and its eye where its pose places it.
 
 #include "clearance.h"
+#include "rawframe/render_scene/game_scene.h"
 #include "rawframe/render_scene/scene.h"
 
 #include <optional>

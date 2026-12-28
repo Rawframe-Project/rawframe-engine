@@ -112,6 +112,9 @@ struct Scene::State {
     /// The game's placements, how its models cast, and its tracking.
     std::vector<schema::ComponentRuntimeId> placements;
     std::vector<schema::ComponentRuntimeId> castings;
+    /// What says that a probe's box is closed, and that a lamp crosses.
+    std::vector<schema::ComponentRuntimeId> walls;
+    std::vector<schema::ComponentRuntimeId> crossings;
     std::vector<schema::ComponentRuntimeId> tracking;
     std::map<std::uint64_t, Bounded> meshes;
     /// The grounds' textures, each by its place from the first identity.
@@ -186,6 +189,8 @@ struct Scene::State {
     std::vector<std::size_t> namedAt;
     /// What the clusters name this frame.
     std::vector<ClusterName> named;
+    /// The closed rooms of the open frame, those its view does not see too.
+    std::vector<ClosedRoom> rooms;
     /// The models near enough to cast into the sun's cascades.
     std::vector<ShadowCandidate> sunCandidates;
     /// The boxes about the translucent models in view, of no cascade yet: the

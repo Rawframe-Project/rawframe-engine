@@ -2,6 +2,7 @@
 
 #include "clusters.h"
 #include "pieces.h"
+#include "probes.h"
 #include "rawframe/render_scene/scene.h"
 #include "space.h"
 
@@ -70,14 +71,16 @@ struct ShadowAsker {
 /// The view stage's lights: each punctual light that
 /// lights something and reaches the view, in the order of its entity, into
 /// `frame.lights3d`, and into `named` for every cluster its sphere may
-/// reach; the rest counted. `shadowed` says which kept light asks for
-/// shadows, with the squares it had when it was last said.
+/// reach; the rest counted. One in a room of `rooms` lights that alone, and is
+/// not kept where the view sees none of it. `shadowed` says which kept light
+/// asks for shadows, with the squares it had when it was last said.
 void clusterLights(SceneFrame& frame,
                    std::span<const LightInstance> punctual,
                    const SceneCamera& camera,
                    const std::array<Vector, 3>& axes,
                    const ViewShape& view,
                    const SceneLimits& limits,
+                   std::span<const ClosedRoom> rooms,
                    std::vector<ShadowAsker>& shadowed,
                    std::vector<ClusterName>& named);
 

@@ -728,23 +728,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         mirrorsAskedIn.clear();
         shadowedAlone = false;
     }
-    // The lights and the decals in one clustered structure.
+    // The probes, the lights and the decals in one clustered structure: first the
+    // rooms, since a lamp is of the one it stands in.
     named.clear();
-    clusterLights(frame,
-                  punctual,
-                  camera,
-                  {kRight, kUp, kForward},
-                  {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
-                  settings.limits,
-                  shadowed,
-                  named);
-    clusterDecals(frame,
-                  decals,
-                  camera,
-                  {kRight, kUp, kForward},
-                  {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
-                  settings.limits,
-                  named);
     clusterProbes(frame,
                   probes,
                   volumes,
@@ -752,8 +738,27 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   {kRight, kUp, kForward},
                   {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
                   settings.limits,
-                  named);
+                  named,
+                  rooms);
     nameComingRooms(frame, probes, comings, kAspect, kNear);
+    clusterLights(frame,
+                  punctual,
+                  camera,
+                  {kRight, kUp, kForward},
+                  {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
+                  settings.limits,
+                  rooms,
+                  shadowed,
+                  named);
+    partRooms(
+        frame, rooms, {kRight, kUp, kForward}, {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear}, named);
+    clusterDecals(frame,
+                  decals,
+                  camera,
+                  {kRight, kUp, kForward},
+                  {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
+                  settings.limits,
+                  named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
     playParticles(camera, eyes);
@@ -1200,6 +1205,8 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     };
     RAWFRAME_TRY(kFound(settings.placements, sizeof(Placed), state->placements));
     RAWFRAME_TRY(kFound(settings.castings, sizeof(Casting), state->castings));
+    RAWFRAME_TRY(kFound(settings.walls, sizeof(Walls), state->walls));
+    RAWFRAME_TRY(kFound(settings.crossings, sizeof(Crossing), state->crossings));
     RAWFRAME_TRY(kFound(settings.tracking, sizeof(Tracked), state->tracking));
     if (settings.sun.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sun, kQueryOf(*settings.sun, sizeof(Sun)));

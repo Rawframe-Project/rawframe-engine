@@ -11,6 +11,7 @@
 #include <cstring>
 #include <numbers>
 #include <optional>
+#include <span>
 
 namespace rawframe::render_scene {
 
@@ -70,6 +71,20 @@ void extractRibbons(world::World& world,
             }
         });
     }
+}
+
+/// What the first component of `components` that `entity` has says; no without one.
+template <typename Component>
+bool says(const world::World& world,
+          world::EntityHandle entity,
+          std::span<const schema::ComponentRuntimeId> components,
+          bool Component::* what) {
+    for (const schema::ComponentRuntimeId kEach : components) {
+        if (const auto* found = static_cast<const Component*>(world.getErased(entity, kEach))) {
+            return found->*what;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -314,6 +329,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                         instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
                     }
                 }
+                instance.crosses = says(world, instance.entity, state.crossings, &Crossing::crosses);
                 state.punctual.push_back(instance);
             }
         });
@@ -332,6 +348,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                         instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
                     }
                 }
+                instance.closed = says(world, instance.entity, state.walls, &Walls::closed);
                 state.probes.push_back(instance);
             }
         });
@@ -357,6 +374,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                         instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
                     }
                 }
+                instance.closed = says(world, instance.entity, state.walls, &Walls::closed);
                 state.probes.push_back(instance);
             }
         });

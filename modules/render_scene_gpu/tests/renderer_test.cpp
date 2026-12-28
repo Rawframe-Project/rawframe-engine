@@ -407,6 +407,47 @@ RAWFRAME_TEST(LampsSharingAClusterEachLightWithTheirOwnColor) {
     const auto kRight = at(*kLamps, 44, 39);
     std::printf("left %d %d %d, right %d %d %d\n", kLeft[0], kLeft[1], kLeft[2], kRight[0], kRight[1], kRight[2]);
     RAWFRAME_EXPECT(kLeft[0] > 60 && kLeft[0] > 2 * kLeft[2] && kRight[2] > 60 && kRight[2] > 2 * kRight[0]);
+
+    // Either alone reaches the whole floor now. With a closed room about the left
+    // one, each keeps to its side of the room's; one that crosses lights both.
+    frame.probes = {{.position = {-3, -1, -8}, .half = {3, 1, 6}, .room = 1}};
+    frame.clusters.ranges = {0, 1, 0, 1};
+    frame.clusters.indices = {0, render_scene::kClosedProbe};
+    const auto kSides = [&](float x, std::uint32_t room, bool crosses) {
+        frame.lights3d = {{.position = {x, -1, -8}, .range = 30, .intensity = {40, 40, 40}, .room = room}};
+        frame.lights3d[0].crosses = crosses;
+        const auto kPixels = drawn(**framer, **made, frame, [](std::uint64_t id) {
+            return render_scene::engineMesh(id);
+        });
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? std::array{at(*kPixels, 20, 39)[0], at(*kPixels, 44, 39)[0]}
+                                   : std::array<int, 2>{};
+    };
+    const auto kWithin = kSides(-3, 1, false);
+    const auto kBeside = kSides(3, 0, false);
+    const auto kWithinCrosses = kSides(-3, 1, true);
+    const auto kBesideCrosses = kSides(3, 0, true);
+    std::printf(
+        "the room's own lamp %d in it, %d beside it, crossing %d; the other %d in it, %d beside it, crossing %d\n",
+        kWithin[0],
+        kWithin[1],
+        kWithinCrosses[1],
+        kBeside[0],
+        kBeside[1],
+        kBesideCrosses[0]);
+    RAWFRAME_EXPECT(kWithin[0] > 60 && kWithin[1] == 0 && kWithinCrosses[1] > 40);
+    RAWFRAME_EXPECT(kBeside[1] > 60 && kBeside[0] == 0 && kBesideCrosses[0] > 40);
+    // What stands in the room is in it though it faces out of it close by: the floor
+    // ten centimeters beneath the top of one is lit by that one's own lamp.
+    frame.probes[0].position[1] = -2.85F;
+    const auto kFacingOut = kSides(-3, 1, false);
+    // Another closed room above it, which it faces and which counts first, changes nothing.
+    frame.probes = {{.position = {-3, -0.85F, -8}, .half = {3, 1, 6}, .room = 2}, frame.probes[0]};
+    frame.clusters.ranges = {0, 1, 0, 2};
+    frame.clusters.indices = {0, render_scene::kClosedProbe, render_scene::kClosedProbe | 1U};
+    const auto kFacingAnother = kSides(-3, 1, false);
+    std::printf("facing out of its room: %d, into another: %d\n", kFacingOut[0], kFacingAnother[0]);
+    RAWFRAME_EXPECT(kFacingOut[0] > 60 && kFacingAnother[0] == kFacingOut[0]);
 }
 
 RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
