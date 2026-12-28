@@ -199,8 +199,8 @@ struct GroundCut;
 [[nodiscard]] result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground,
                                                                      const execution::Helpers& helpers = {});
 
-/// A mesh models may name; the ground it was made from too where it is a
-/// terrain, which is then drawn in chunks, each culled alone and in the
+/// A mesh models may name; the ground in its place where it is a terrain,
+/// which is then drawn in chunks, each culled alone and in the
 /// coarsest of its levels that is within a pixel of the ground. `cut` is
 /// that ground's; without one the scene cuts its own.
 struct SceneMesh {

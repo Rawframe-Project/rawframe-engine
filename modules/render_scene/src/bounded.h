@@ -58,6 +58,7 @@ levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius
 
 /// A mesh with the sphere around it, in its own space.
 struct Bounded {
+    /// None for a ground, which is drawn by its chunks alone.
     std::shared_ptr<const mesh::Mesh> mesh;
     Vector center{};
     float radius = 0;
@@ -83,6 +84,9 @@ struct Bounded {
 struct GroundCut {
     std::vector<Chunked> chunks;
     std::vector<Bounded> packs;
+    /// All of the ground, without the skirts the chunks hang round themselves,
+    /// and with no mesh: a run for each of its materials, which draws nothing.
+    Bounded whole;
     std::uint32_t columns = 0;
     std::uint32_t rows = 0;
     float cell = 1;

@@ -345,16 +345,15 @@ constexpr std::size_t kDecodedTogether = 32ULL << 20U;
 /// The mesh `read` holds, for the caller to name; where `solid` says so only
 /// what is solid of it.
 result::Result<physics3d::BodyMesh> decodedMesh(const content::VerifiedContent& read, bool solid) {
-    // A terrain is kept as the ground it is too: a body collides with
-    // that, and what is drawn is made of it.
+    // A terrain is kept as the ground it is: a body collides with that, and a
+    // scene cuts what it draws from it.
     physics3d::BodyMesh made;
     if (read.descriptor().representation.text() == terrain::kGroundRepresentation) {
         RAWFRAME_TRY_ASSIGN(terrain::Ground kept, terrain::decode(read.bytes()));
         made.ground = std::make_shared<const terrain::Ground>(std::move(kept));
     }
-    if (made.ground == nullptr || !solid) {
-        RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded,
-                            made.ground != nullptr ? terrain::meshOf(*made.ground) : mesh::decode(read.bytes()));
+    if (made.ground == nullptr) {
+        RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded, mesh::decode(read.bytes()));
         made.mesh = std::make_shared<const mesh::Mesh>(std::move(decoded));
     }
     return solid ? physics3d::BodyMesh{.solid = physics3d::solidOf(made)} : made;

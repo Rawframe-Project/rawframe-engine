@@ -47,11 +47,7 @@ std::size_t trianglesOf(const SceneFrame& frame) {
 RAWFRAME_TEST(ATerrainIsDrawnInChunksByHowFarTheyAre) {
     Rig rig;
     const auto kGround = hills();
-    rig.scene = *Scene::create(*rig.schema,
-                               {.models = {kModelId},
-                                .meshes = {{.id = kLand,
-                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
-                                            .ground = kGround}}});
+    rig.scene = *Scene::create(*rig.schema, {.models = {kModelId}, .meshes = {{.id = kLand, .ground = kGround}}});
     rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
     // From above its middle, looking straight down: every chunk, none of
     // them the whole ground's mesh, each within a mesh the scene gives.
@@ -104,11 +100,7 @@ RAWFRAME_TEST(ATerrainCastsWithoutItsSkirts) {
     Rig rig;
     const auto kGround = hills();
     rig.scene = *Scene::create(*rig.schema,
-                               {.models = {kModelId},
-                                .sun = kSunId,
-                                .meshes = {{.id = kLand,
-                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
-                                            .ground = kGround}}});
+                               {.models = {kModelId}, .sun = kSunId, .meshes = {{.id = kLand, .ground = kGround}}});
     rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
     const SceneFrame& kFrame = rig.frame({.eye = {0, 20, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1});
     RAWFRAME_EXPECT(!kFrame.shadows.casters.empty() && !kFrame.draws.empty());
@@ -138,12 +130,8 @@ RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
         made.terrain.weights.insert(made.terrain.weights.end(), {255, 0, 0, 0, 0});
     }
     const auto kGround = std::make_shared<const terrain::Ground>(std::move(made));
-    rig.scene = *Scene::create(*rig.schema,
-                               {.models = {kModelId},
-                                .castings = {kCastingId},
-                                .meshes = {{.id = kLand,
-                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
-                                            .ground = kGround}}});
+    rig.scene = *Scene::create(
+        *rig.schema, {.models = {kModelId}, .castings = {kCastingId}, .meshes = {{.id = kLand, .ground = kGround}}});
     const world::EntityHandle kShown = rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = 1000, .y = 3, .z = -96});
     rig.spawn(Model{.mesh = kLand, .scaleY = 2}, physics3d::Pose3D{});
     const auto kOfKind = [&](std::uint32_t kind) {
@@ -203,13 +191,12 @@ RAWFRAME_TEST(WhatStandsAboutARoomIsItsSkyline) {
     wires.parts.push_back({.firstIndex = 0, .indexCount = 12});
     constexpr std::uint64_t kWires = 0x1C;
     Rig rig;
-    rig.scene = *Scene::create(
-        *rig.schema,
-        {.models = {kModelId},
-         .probes = {kProbeId},
-         .meshes = {
-             {.id = kLand, .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)), .ground = kGround},
-             {.id = kWires, .mesh = std::make_shared<const mesh::Mesh>(std::move(wires))}}});
+    rig.scene =
+        *Scene::create(*rig.schema,
+                       {.models = {kModelId},
+                        .probes = {kProbeId},
+                        .meshes = {{.id = kLand, .ground = kGround},
+                                   {.id = kWires, .mesh = std::make_shared<const mesh::Mesh>(std::move(wires))}}});
     rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
     rig.spawn(Model{.mesh = kBox, .scaleX = 4, .scaleY = 12, .scaleZ = 4}, physics3d::Pose3D{.x = 34, .y = 12});
     rig.spawn(Model{.mesh = kWires}, physics3d::Pose3D{.y = 8, .z = 10});

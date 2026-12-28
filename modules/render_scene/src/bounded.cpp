@@ -91,6 +91,37 @@ float fillsOf(const mesh::Mesh& mesh, const Round& round) {
     return kBox > 0 ? static_cast<float>(std::min(shown / kBox, 1.0)) : 1.0F;
 }
 
+/// `GroundCut::whole` of `chunks`.
+Bounded wholeOf(std::span<const terrain::Chunk> chunks) {
+    Bounded made;
+    bool any = false;
+    for (const terrain::Chunk& kChunk : chunks) {
+        const terrain::ChunkLevel& kGround = kChunk.levels.front();
+        for (const mesh::ShapePart& kPart :
+             std::span{kChunk.mesh.parts}.subspan(kGround.firstPart, kGround.groundCount)) {
+            if (std::ranges::find(made.runs, kPart.material, &Run::material) == made.runs.end()) {
+                made.runs.push_back({.material = kPart.material});
+            }
+            for (const std::uint32_t kIndex :
+                 std::span{kChunk.mesh.indices}.subspan(kPart.firstIndex, kPart.indexCount)) {
+                const mesh::Vector3& kAt = kChunk.mesh.positions[kIndex];
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    made.low[axis] = any ? std::min(made.low[axis], kAt[axis]) : kAt[axis];
+                    made.high[axis] = any ? std::max(made.high[axis], kAt[axis]) : kAt[axis];
+                }
+                any = true;
+            }
+        }
+    }
+    float across = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        made.center[axis] = (made.low[axis] + made.high[axis]) / 2;
+        across += (made.high[axis] - made.low[axis]) * (made.high[axis] - made.low[axis]);
+    }
+    made.radius = std::sqrt(across) / 2;
+    return made;
+}
+
 } // namespace
 
 std::vector<Run> runsOf(const mesh::Mesh& mesh) {
@@ -182,6 +213,7 @@ result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& gr
         cut->packs[at] = bounded(std::make_shared<const mesh::Mesh>(std::move(cooked)));
         return {};
     }));
+    cut->whole = wholeOf(made);
     cut->columns = pictures.columns;
     cut->rows = pictures.rows;
     cut->cell = pictures.cell;
