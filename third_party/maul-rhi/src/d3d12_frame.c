@@ -20,6 +20,7 @@
 #include "d3d12_lanes.h"
 #include "d3d12_record.h"
 #include "d3d12_refusal.h"
+#include "d3d12_wait.h"
 #include "invariant.h"
 
 #include "generated/d3d12_expand.h"
@@ -69,13 +70,11 @@ static ID3D12Resource* MakeMapped(ID3D12Device* device, D3D12_HEAP_TYPE type, ui
 }
 
 static ID3D12DescriptorHeap* MakeHeap(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type,
-                                      uint32_t count, bool visible, mrhiDeviceRefusal* refusal)
+                                      uint32_t count, mrhiDeviceRefusal* refusal)
 {
     const D3D12_DESCRIPTOR_HEAP_DESC desc = {
         .Type = type,
         .NumDescriptors = count,
-        .Flags =
-            visible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
     };
     ID3D12DescriptorHeap* heap = nullptr;
     return mrhiD3d12Took(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
@@ -83,22 +82,6 @@ static ID3D12DescriptorHeap* MakeHeap(ID3D12Device* device, D3D12_DESCRIPTOR_HEA
                          refusal, mrhi_refusedDescriptors, count)
                ? heap
                : nullptr;
-}
-
-// The descriptors a shader-visible heap of total leaves its ring past
-// count regions of each: 0 when they fill it.
-static uint32_t RingRoom(uint32_t total, uint32_t count, uint32_t each)
-{
-    uint64_t regions = (uint64_t)count * each;
-    return regions < total ? total - (uint32_t)regions : 0;
-}
-
-bool mrhiD3d12HeapsFit(uint32_t count, uint32_t entries, uint32_t samplers)
-{
-    return RingRoom(D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1, count, entries) >=
-               MRHI_D3D12_RING_FLOOR &&
-           RingRoom(D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE, count, samplers) >=
-               MRHI_D3D12_RING_FLOOR;
 }
 
 // The lists a lane of a slot takes: one a batch, and each native pass
@@ -114,15 +97,6 @@ static uint32_t RecordsOf(const mrhiDeviceBudgets* limits)
 {
     uint32_t records = limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand);
     return records > 0 ? records : 1;
-}
-
-// The sampler descriptors a slot's ring takes, past count heaps of samplers
-// each.
-static uint32_t SamplerLimit(const mrhiDeviceBudgets* limits, uint32_t count, uint32_t samplers)
-{
-    uint32_t records = RecordsOf(limits);
-    uint32_t room = RingRoom(D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE, count, samplers);
-    return records < room ? records : room;
 }
 
 mrhiD3d12FrameRoom mrhiD3d12PlanFrames(mrhiLayout* layout, const mrhiDeviceBudgets* limits,
@@ -166,12 +140,38 @@ mrhiD3d12FrameRoom mrhiD3d12PlanFrames(mrhiLayout* layout, const mrhiDeviceBudge
     room.retireCapacity = retirees < UINT32_MAX ? (uint32_t)retirees : UINT32_MAX;
     room.retirees = mrhiLayoutAdd(layout, room.retireCapacity, sizeof(mrhiD3d12Retiree),
                                   alignof(mrhiD3d12Retiree));
-    // For the largest ring, of a device without heaps.
-    uint32_t samplers = SamplerLimit(limits, 0, 0);
+    // For the most there are, on a device without heaps.
+    uint32_t samplers = mrhiD3d12VisibleSamplers(0);
     room.samplerNumbers = mrhiLayoutAdd(layout, samplers, sizeof(uint64_t), alignof(uint64_t));
     room.samplerPlaces = mrhiLayoutAdd(layout, mrhiD3d12SamplerPlaces(samplers),
                                        sizeof(mrhiD3d12SamplerRun), alignof(mrhiD3d12SamplerRun));
     return room;
+}
+
+// Sets up what the visible heaps are made with. Each binding of a table is a
+// record of the frame's commands, and takes one descriptor at most, as each
+// clear does, the library's of new buffers among them, and the first draw of
+// the frame whose arguments a kernel reads from a buffer.
+static void LayVisible(mrhiD3d12Frames* frames, unsigned char* block,
+                       const mrhiD3d12FrameRoom* room, const mrhiDeviceBudgets* limits)
+{
+    uint32_t records = RecordsOf(limits);
+    mrhiD3d12Visible* visible = &frames->visible;
+    visible->viewRegions = frames->heapCount * frames->heapEntries;
+    visible->samplerRegions = frames->heapCount * frames->heapSamplers;
+    visible->views = (mrhiD3d12ViewRing){
+        .places.capacity = mrhiD3d12VisibleViews(
+            ((uint64_t)records + limits->frameResources) * MRHI_D3D12_FRAMES, visible->viewRegions),
+        .oldest = 1,
+    };
+    visible->samplers.capacity = mrhiD3d12VisibleSamplers(visible->samplerRegions);
+    visible->samplerRuns = (mrhiD3d12SamplerRuns){
+        .numbers = (uint64_t*)(block + room->samplerNumbers),
+        .places = (mrhiD3d12SamplerRun*)(block + room->samplerPlaces),
+        .placeCount = mrhiD3d12SamplerPlaces(visible->samplers.capacity),
+        .capacity = visible->samplers.capacity,
+    };
+    mrhiD3d12ForgetSamplers(&visible->samplerRuns);
 }
 
 void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
@@ -186,24 +186,9 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
     // target at most.
     frames->targetLimit = room->targetLimit;
     frames->depthLimit = limits->framePasses;
-    // Each binding of a table is a record of the frame's commands, and
-    // takes one descriptor at most, as each clear does, the library's of
-    // new buffers among them, and the first draw of the frame whose
-    // arguments a kernel reads from a buffer; a slot's rings take what its
-    // shader-visible heaps hold past the program's heaps at most.
     uint32_t records = RecordsOf(limits);
     frames->clearLimit = room->clearLimit;
-    uint32_t views = RingRoom(D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1,
-                              frames->heapCount, frames->heapEntries);
-    uint64_t viewRecords = (uint64_t)records + limits->frameResources;
-    frames->viewLimit = viewRecords < views ? (uint32_t)viewRecords : views;
-    frames->samplerLimit = SamplerLimit(limits, frames->heapCount, frames->heapSamplers);
-    frames->samplerRuns = (mrhiD3d12SamplerRuns){
-        .numbers = (uint64_t*)(block + room->samplerNumbers),
-        .places = (mrhiD3d12SamplerRun*)(block + room->samplerPlaces),
-        .placeCount = mrhiD3d12SamplerPlaces(frames->samplerLimit),
-        .capacity = frames->samplerLimit,
-    };
+    LayVisible(frames, block, room, limits);
     // Each indirect draw or dispatch is a record, larger than the
     // arguments it copies or guards; each counted draw expanded takes an
     // indexed draw's arguments and the vertex information. The buffer is
@@ -291,22 +276,16 @@ MRHI_NODISCARD static bool OpenSlot(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot
     }
     // One view past each ring, which every clear of a new texture takes.
     slot->targetHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, frames->targetLimit + 1, false, refusal);
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, frames->targetLimit + 1, refusal);
     slot->depthHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, frames->depthLimit + 1, false, refusal);
-    slot->viewHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                 frames->heapCount * frames->heapEntries + frames->viewLimit, true, refusal);
-    slot->samplerHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
-                 frames->heapCount * frames->heapSamplers + frames->samplerLimit, true, refusal);
-    slot->clearHeap = MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, frames->clearLimit,
-                               false, refusal);
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, frames->depthLimit + 1, refusal);
+    slot->clearHeap =
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, frames->clearLimit, refusal);
     slot->staging = MakeMapped(device, D3D12_HEAP_TYPE_UPLOAD,
                                frames->placesAt + frames->placeLimit * sizeof(uint32_t),
                                &slot->stagingBytes, refusal);
-    return slot->targetHeap != nullptr && slot->depthHeap != nullptr && slot->viewHeap != nullptr &&
-           slot->samplerHeap != nullptr && slot->clearHeap != nullptr && slot->staging != nullptr;
+    return slot->targetHeap != nullptr && slot->depthHeap != nullptr &&
+           slot->clearHeap != nullptr && slot->staging != nullptr;
 }
 
 // The command signature of an indirect draw or dispatch reading its
@@ -421,12 +400,16 @@ mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refus
     {
         mrhiRefusePart(refusal, mrhi_refusedQueue, 0, HRESULT_FROM_WIN32(GetLastError()));
     }
+    frames->visible.views.fence = frames->fence;
+    frames->visible.views.event = frames->event;
     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {0};
     frames->placing =
         SUCCEEDED(ID3D12Device_CheckFeatureSupport(frames->device, D3D12_FEATURE_D3D12_OPTIONS,
                                                    &options, sizeof(options))) &&
         options.ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2;
-    bool made = frames->event != nullptr && OpenShared(frames, refusal);
+    bool made = frames->event != nullptr &&
+                mrhiD3d12OpenVisible(&frames->visible, frames->device, refusal) &&
+                OpenShared(frames, refusal);
     for (uint32_t i = 0; i < frames->slotCount && made; ++i)
     {
         made = OpenSlot(frames, &frames->slots[i], refusal);
@@ -474,29 +457,6 @@ void mrhiD3d12RetireLater(mrhiD3d12Frames* frames, mrhiD3d12Kind kind, uint64_t 
     ++frames->retireCount;
 }
 
-// Waits, without end, until a fence reaches a value or the device is
-// removed, which takes it past every value. The event is the device's one,
-// so a wait that ran out of time earlier may wake this one before its own
-// value: the fence is asked again. A fence that takes no wait is one of a
-// device that is gone.
-static void WaitOn(mrhiD3d12Frames* frames, ID3D12Fence* fence, uint64_t value)
-{
-    while (ID3D12Fence_GetCompletedValue(fence) < value)
-    {
-        (void)ResetEvent(frames->event);
-        if (FAILED(ID3D12Fence_SetEventOnCompletion(fence, value, frames->event)))
-        {
-            return;
-        }
-        (void)WaitForSingleObject(frames->event, INFINITE);
-    }
-}
-
-static void WaitFor(mrhiD3d12Frames* frames, uint64_t serial)
-{
-    WaitOn(frames, frames->fence, serial);
-}
-
 // After a frame failed with some of its work queued, which no serial
 // counts: waits for each queue to finish what it holds, so that the
 // slot's lists, allocators and transients are not released under it.
@@ -517,7 +477,7 @@ static void Drain(mrhiD3d12Frames* frames)
     {
         if (signalled[lane])
         {
-            WaitOn(frames, lanes->fences[lane], lanes->values[lane]);
+            (void)mrhiD3d12Await(lanes->fences[lane], lanes->values[lane], frames->event);
         }
     }
 }
@@ -531,16 +491,16 @@ static void Drop(void* object)
     }
 }
 
-void mrhiD3d12WaitIdle(mrhiD3d12Frames* frames)
+bool mrhiD3d12WaitIdle(mrhiD3d12Frames* frames)
 {
-    WaitFor(frames, frames->submitted);
+    return mrhiD3d12Await(frames->fence, frames->submitted, frames->event);
 }
 
 void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
 {
     if (frames->fence != nullptr && frames->event != nullptr)
     {
-        WaitFor(frames, frames->submitted);
+        (void)mrhiD3d12WaitIdle(frames);
     }
     RetireUpTo(frames, UINT64_MAX);
     for (uint32_t i = 0; i < frames->slotCount; ++i)
@@ -551,8 +511,6 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
         Drop(slot->staging);
         Drop(slot->targetHeap);
         Drop(slot->depthHeap);
-        Drop(slot->viewHeap);
-        Drop(slot->samplerHeap);
         Drop(slot->clearHeap);
         for (int lane = 0; lane < mrhiD3d12LaneCount; ++lane)
         {
@@ -575,6 +533,7 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
     {
         Drop(frames->signatures[i]);
     }
+    mrhiD3d12CloseVisible(&frames->visible);
     Drop(frames->expand.state);
     Drop(frames->expand.root);
     Drop(frames->guard.state);
@@ -653,24 +612,6 @@ static mrhiD3d12Ring RingOf(ID3D12Device* device, ID3D12DescriptorHeap* heap,
     };
 }
 
-// A slot's shader-visible ring, after the regions of the program's
-// heaps.
-static mrhiD3d12GpuRing GpuRingOf(ID3D12Device* device, ID3D12DescriptorHeap* heap,
-                                  D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t regions,
-                                  uint32_t capacity)
-{
-    mrhiD3d12GpuRing ring = {
-        .heap = heap,
-        .step = ID3D12Device_GetDescriptorHandleIncrementSize(device, type),
-        .capacity = capacity,
-    };
-    (void)ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(heap, &ring.cpu);
-    (void)ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap, &ring.gpu);
-    ring.cpu.ptr += (SIZE_T)ring.step * regions;
-    ring.gpu.ptr += (UINT64)ring.step * regions;
-    return ring;
-}
-
 // Places a native pass on the direct lane: its textures moved into
 // their accesses' states, the part recorded so far closed and queued
 // with the program's list, and the next part begun. Each list runs in
@@ -692,6 +633,7 @@ static void RunNative(mrhiD3d12Frames* frames, const mrhiDriverPass* pass)
 static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrhiDriverFrame* frame)
 {
     mrhiD3d12Recorder* recorder = &frames->recorder;
+    mrhiD3d12Visible* visible = &frames->visible;
     *recorder = (mrhiD3d12Recorder){
         .device = frames->device,
         .objects = frames->objects,
@@ -705,13 +647,11 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
                           frames->targetLimit),
         .depths = RingOf(frames->device, slot->depthHeap, D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
                          frames->depthLimit),
-        .views = GpuRingOf(frames->device, slot->viewHeap, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                           frames->heapCount * frames->heapEntries, frames->viewLimit),
+        .views = &visible->views,
         .clears = RingOf(frames->device, slot->clearHeap, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                          frames->clearLimit),
-        .samplers = GpuRingOf(frames->device, slot->samplerHeap, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
-                              frames->heapCount * frames->heapSamplers, frames->samplerLimit),
-        .samplerRuns = &frames->samplerRuns,
+        .samplers = &visible->samplers,
+        .samplerRuns = &visible->samplerRuns,
         .heapEntries = frames->heapEntries,
         .heapSamplers = frames->heapSamplers,
         .readbacks = slot->readbacks,
@@ -730,9 +670,9 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .placeLimit = frames->placeLimit,
         .status = mrhi_success,
     };
-    mrhiD3d12BeginSamplers(&frames->samplerRuns);
     mrhiD3d12Lanes* lanes = &frames->lanes;
-    mrhiD3d12BeginLanes(lanes, &slot->lanes, slot->viewHeap, slot->samplerHeap, frames->submitted);
+    mrhiD3d12BeginLanes(lanes, &slot->lanes, visible->views.places.heap, visible->samplers.heap,
+                        frames->submitted);
     for (uint32_t i = 0; i < frame->passCount && recorder->status == mrhi_success; ++i)
     {
         const mrhiDriverPass* pass = &frame->passes[i];
@@ -812,6 +752,22 @@ static void NoteUsed(const mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     }
 }
 
+// Takes the frame's objects and records it, with the budget it ran out of
+// in budgetOut: success, mrhi_errorCapacity or mrhi_errorDeviceLost.
+static mrhiResult TakeAndRecord(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
+                                const mrhiDriverFrame* frame, mrhiDiagnosticCode* budgetOut)
+{
+    if (!TakeObjects(frames, slot, frame))
+    {
+        bool removed = Removed(frames);
+        *budgetOut = removed ? 0 : mrhi_diagnosticSubmitMemory;
+        return removed ? mrhi_errorDeviceLost : mrhi_errorCapacity;
+    }
+    mrhiResult status = Record(frames, slot, frame);
+    *budgetOut = status == mrhi_errorCapacity ? frames->recorder.budget : 0;
+    return status;
+}
+
 mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame, uint64_t tag,
                            mrhiDiagnosticCode* budgetOut)
 {
@@ -821,19 +777,26 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     }
     mrhiD3d12Slot* slot = &frames->slots[frames->submitted % frames->slotCount];
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
-    if (!TakeObjects(frames, slot, frame))
-    {
-        mrhiD3d12DropTransients(&slot->transients);
-        bool removed = Removed(frames);
-        *budgetOut = removed ? 0 : mrhi_diagnosticSubmitMemory;
-        return removed ? mrhi_errorDeviceLost : mrhi_errorCapacity;
-    }
     if (frame->stagingBytes > 0)
     {
         MRHI_ASSERT(frame->stagingBytes <= frames->uploadBytes);
         memcpy(slot->stagingBytes, frame->staging, frame->stagingBytes);
     }
-    mrhiResult status = Record(frames, slot, frame);
+    // A frame that finds too few places left in the visible heaps, which it
+    // shares with those before it, waits until no frame reads them and is
+    // recorded again into the emptied heaps.
+    mrhiD3d12Visible* visible = &frames->visible;
+    mrhiD3d12BeginViews(&visible->views, frames->submitted + 1);
+    bool shared = mrhiD3d12Shared(visible);
+    frames->recorder.placesFull = false;
+    mrhiResult status = TakeAndRecord(frames, slot, frame, budgetOut);
+    if (status == mrhi_errorCapacity && shared && frames->recorder.placesFull &&
+        mrhiD3d12WaitIdle(frames))
+    {
+        mrhiD3d12DropTransients(&slot->transients);
+        mrhiD3d12EmptyVisible(visible);
+        status = TakeAndRecord(frames, slot, frame, budgetOut);
+    }
     // A frame recorded whole may be queued in part when it fails after.
     bool queued = status == mrhi_success;
     if (status == mrhi_success)
@@ -864,11 +827,11 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
             (void)Removed(frames);
             frames->lost = true;
         }
-        *budgetOut = status == mrhi_errorCapacity ? frames->recorder.budget : 0;
         return status;
     }
     mrhiD3d12NoteTransients(&slot->transients, frames->table);
     NoteUsed(frames, frame);
+    mrhiD3d12EndViews(&visible->views);
     ++frames->submitted;
     slot->serial = frames->submitted;
     slot->tag = tag;

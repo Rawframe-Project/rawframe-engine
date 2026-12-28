@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// A D3D12 frame's sampler tables (d3d12_samplers.h). A list sees 2,048
-// samplers at most, and a frame that goes from material to material and
-// back names the same few tables again and again, so each is written once.
+// The sampler tables of a D3D12 device's frames (d3d12_samplers.h). A list
+// sees 2,048 samplers at most, and frames that go from material to material
+// and back name the same few tables again and again, so each is written once
+// and stays for the frames after.
 // A table is found by a hash and then compared in full: two tables may
 // share a hash, and a draw must never read another's samplers. The ring
 // itself is what they are compared with, by the numbers of what it holds.
@@ -25,7 +26,7 @@ uint32_t mrhiD3d12SamplerPlaces(uint32_t capacity)
     return count;
 }
 
-void mrhiD3d12BeginSamplers(mrhiD3d12SamplerRuns* runs)
+void mrhiD3d12ForgetSamplers(mrhiD3d12SamplerRuns* runs)
 {
     memset(runs->places, 0, runs->placeCount * sizeof(*runs->places));
     runs->taken = 0;

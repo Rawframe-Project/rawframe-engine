@@ -13041,7 +13041,7 @@
           "kind": "function",
           "name": "device_submit_frame",
           "object": "device",
-          "doc": "Submits the open frame to the GPU, compiling it first if it is not, and closes it. Its token is answered by one mrhi_deviceFrameDone record.",
+          "doc": "Submits the open frame to the GPU, compiling it first if it is not, and closes it. Its token is answered by one mrhi_deviceFrameDone record. The call does not wait for the GPU, but on Direct3D 12 where the frames still running leave too few descriptors for this one's tables: it then waits until enough of them have finished.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success` with the token; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorState` for a device without an open frame, or a pass begun and not ended, the frame staying open; `mrhi_errorUnsupported` when compiling finds a declared texture its format cannot take, the frame staying open; `mrhi_errorCapacity` when the device's queue has no room for the answer, or a pass's commands did not fit the frame's, the frame staying open to be dropped, or when the driver runs out of what it submits the frame with, which a diagnostic names, the frame closing; `mrhi_errorPlatform` when the driver fails, the frame closing, or when compiling meets a memory alignment of zero or not a power of two from the driver, the frame staying open; `mrhi_errorBusy` for a call from inside the device's allocator."
@@ -23574,7 +23574,7 @@
           "kind": "function",
           "name": "device_get_d3d12_device",
           "object": "device",
-          "doc": "Reads a D3D12 device's native objects, borrowed for the device's life with no reference added: what an upscaler's context is made from (the FidelityFX SDK's backend, XeSS's xessD3D12CreateContext).",
+          "doc": "Reads a D3D12 device's native objects, borrowed for the device's life with no reference added: what an upscaler's context is made from (the FidelityFX SDK's backend, XeSS's xessD3D12CreateContext). A program that has the queue wait for a fence of its own signals that fence from another thread or before its next mrhiDevice_SubmitFrame, which may wait for the frames before it.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorUnsupported` where the device's driver is not D3D12; `mrhi_errorInvalid` for a NULL argument."
@@ -24199,5 +24199,5 @@
       ]
     }
   ],
-  "contract_version": 65
+  "contract_version": 66
 }

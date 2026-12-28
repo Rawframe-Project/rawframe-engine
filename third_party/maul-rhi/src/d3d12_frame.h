@@ -20,6 +20,7 @@
 #include "d3d12_state.h"
 #include "d3d12_swapchain.h"
 #include "d3d12_transient.h"
+#include "d3d12_visible.h"
 
 #include "maul-rhi/device.h"
 
@@ -45,10 +46,6 @@ typedef struct mrhiD3d12Slot
     uint8_t* stagingBytes;
     ID3D12DescriptorHeap* targetHeap;
     ID3D12DescriptorHeap* depthHeap;
-    // The shader-visible heaps its bindings take, after the program's
-    // heaps' regions.
-    ID3D12DescriptorHeap* viewHeap;
-    ID3D12DescriptorHeap* samplerHeap;
     // The CPU-only views of the buffers its clears zero.
     ID3D12DescriptorHeap* clearHeap;
     // Where indirect draws setting the vertex information copy their
@@ -75,19 +72,16 @@ typedef struct mrhiD3d12Frames
     uint32_t slotCount;
     // The frame being recorded's objects, by frame slot less one.
     mrhiD3d12Object* table;
+    // The heaps its bindings take their descriptors from.
+    mrhiD3d12Visible visible;
     // The program's heaps: how many, and each one's resource and sampler
-    // descriptors, the regions at the front of every slot's
-    // shader-visible heaps; set before the frames are laid out.
+    // descriptors; set before the frames are laid out.
     uint32_t heapCount;
     uint32_t heapEntries;
     uint32_t heapSamplers;
     uint32_t resourceLimit;
     uint32_t targetLimit;
     uint32_t depthLimit;
-    uint32_t viewLimit;
-    uint32_t samplerLimit;
-    // The sampler tables of the frame being recorded.
-    mrhiD3d12SamplerRuns samplerRuns;
     uint32_t clearLimit;
     uint32_t readbackLimit;
     uint64_t uploadBytes;
@@ -156,14 +150,6 @@ typedef struct mrhiD3d12FrameRoom
     uint32_t clearLimit;
 } mrhiD3d12FrameRoom;
 
-// The descriptors of each kind a slot's rings keep at least beside the
-// program's heaps.
-#define MRHI_D3D12_RING_FLOOR 64
-
-// Whether count heaps of entries and samplers each leave every slot's
-// rings their floor.
-MRHI_NODISCARD bool mrhiD3d12HeapsFit(uint32_t count, uint32_t entries, uint32_t samplers);
-
 // Adds the tables a device's budgets need to its layout, and sets them
 // up in its block.
 mrhiD3d12FrameRoom mrhiD3d12PlanFrames(mrhiLayout* layout, const mrhiDeviceBudgets* limits,
@@ -172,9 +158,10 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
                         const mrhiD3d12FrameRoom* room, const mrhiDeviceBudgets* limits,
                         uint32_t slots);
 
-// Makes the compute and copy queues, the fences, each slot's
-// allocators, first lists, staging and descriptor heaps, and the
-// readback buffer: success, or mrhi_errorCapacity when D3D12 makes one
+// Makes the compute and copy queues, the fences, the visible descriptor
+// heaps, smaller where D3D12 refuses them, each slot's allocators, first
+// lists, staging and other descriptor heaps, and the readback buffer:
+// success, or mrhi_errorCapacity when D3D12 makes one
 // of them not.
 mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refusal);
 
@@ -193,8 +180,9 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
 // the objects they retire gone; or reports the device's loss with tag 0.
 size_t mrhiD3d12PollFrames(mrhiD3d12Frames* frames, mrhiDriverEvent* events, size_t capacity);
 
-// Waits for every frame submitted to finish, or the device to be lost.
-void mrhiD3d12WaitIdle(mrhiD3d12Frames* frames);
+// Waits for every frame submitted to finish, or the device to be lost: false
+// where no wait can be set down, as on a device that is gone.
+MRHI_NODISCARD bool mrhiD3d12WaitIdle(mrhiD3d12Frames* frames);
 
 // Waits up to timeoutNs for a running frame: whether it finished.
 MRHI_NODISCARD bool mrhiD3d12WaitFrame(mrhiD3d12Frames* frames, uint64_t tag, uint64_t timeoutNs);

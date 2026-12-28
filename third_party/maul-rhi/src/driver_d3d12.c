@@ -29,6 +29,7 @@
 #include "allocator.h"
 #include "d3d12_device.h"
 #include "d3d12_surface.h"
+#include "d3d12_visible.h"
 #include "format_caps.h"
 #include "invariant.h"
 #include "version_text.h"

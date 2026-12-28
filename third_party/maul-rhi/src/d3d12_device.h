@@ -9,13 +9,10 @@
 #include "d3d12_api.h"
 #include "driver.h"
 
-// The frames a device lets run at once.
-#define MRHI_D3D12_FRAMES 3
-
 // Makes a device driver around a D3D12 device, which it takes, with the
 // driver's entry points and the factory its swapchains come from, which
 // it holds: success, mrhi_errorUnsupported when its heaps leave the
-// frames' descriptor rings less than their floor, mrhi_errorCapacity
+// frames fewer descriptors than their floor, mrhi_errorCapacity
 // when the allocator fails, or mrhi_errorPlatform when D3D12 makes no
 // queue. The device is released
 // on failure.

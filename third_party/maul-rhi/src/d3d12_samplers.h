@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The sampler tables a D3D12 frame has written to its shader-visible heap,
+// The sampler tables D3D12 frames have written to the shader-visible heap,
 // which later tables of the same samplers take again. Included by the
 // driver's files only.
 
@@ -36,8 +36,8 @@ typedef struct mrhiD3d12SamplerRuns
 // The places of a ring of that many descriptors.
 uint32_t mrhiD3d12SamplerPlaces(uint32_t capacity);
 
-// Begins a frame, whose ring holds nothing.
-void mrhiD3d12BeginSamplers(mrhiD3d12SamplerRuns* runs);
+// Forgets every table: the ring holds nothing, and no frame reads it.
+void mrhiD3d12ForgetSamplers(mrhiD3d12SamplerRuns* runs);
 
 // What became of a table.
 typedef enum mrhiD3d12Samplers

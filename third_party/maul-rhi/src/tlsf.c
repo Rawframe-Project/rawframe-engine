@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2006-2016, Matt Conte (TLSF)
 //
 // TLSF over offsets (tlsf.h). A size's class is its power of two, the
 // first level, and one of MRHI_TLSF_SECOND equal steps within it, the
@@ -7,6 +8,17 @@
 // search rounds the size up to the next class boundary, so that every
 // range in the class found fits, and takes the first non-empty class at
 // or above it from the two bitmaps.
+//
+// Altered from Matt Conte's TLSF (https://github.com/mattconte/tlsf),
+// which is written from Miguel Masmano's documentation.
+// Theirs: the steps of a size's class (Classify), of the search through
+// the bitmaps (FindFitting), of a list and its bits (Insert, Remove), of
+// trimming a range at both ends (SplitFront, mrhiTlsfAllocate), and of
+// merging a freed one with its neighbours (Absorb, mrhiTlsfFree).
+// Ours: the nodes outside the memory and their links, a pool of many
+// blocks, the search for an aligned range (FindFree), what happens with no
+// node left, and the assertions.
+// Their license is in LICENSES/BSD-3-Clause-tlsf.txt.
 
 #include "tlsf.h"
 

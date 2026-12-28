@@ -13,6 +13,7 @@
 #include "d3d12_pipeline.h"
 #include "d3d12_resource.h"
 #include "d3d12_samplers.h"
+#include "d3d12_visible.h"
 #include "driver.h"
 
 #include "maul-rhi/shader.h"
@@ -108,19 +109,6 @@ typedef struct mrhiD3d12Ring
     uint32_t taken;
 } mrhiD3d12Ring;
 
-// A shader-visible descriptor ring of a frame slot: its heap, the heap's
-// starts on the CPU and the GPU, its step, the descriptors it holds and
-// those taken.
-typedef struct mrhiD3d12GpuRing
-{
-    ID3D12DescriptorHeap* heap;
-    D3D12_CPU_DESCRIPTOR_HANDLE cpu;
-    D3D12_GPU_DESCRIPTOR_HANDLE gpu;
-    UINT step;
-    uint32_t capacity;
-    uint32_t taken;
-} mrhiD3d12GpuRing;
-
 // A buffer the bound tables use, by frame slot plus one, and the state
 // the use needs.
 typedef struct mrhiD3d12Bound
@@ -197,8 +185,9 @@ typedef struct mrhiD3d12Recorder
     ID3D12Resource* readback;
     mrhiD3d12Ring targets;
     mrhiD3d12Ring depths;
-    mrhiD3d12GpuRing views;
-    mrhiD3d12GpuRing samplers;
+    // The places its tables take in the visible heaps.
+    mrhiD3d12ViewRing* views;
+    const mrhiD3d12Places* samplers;
     // Each program heap's resource and sampler descriptors, and the
     // regions of the pass's heap, which heap tables point at.
     uint32_t heapEntries;
@@ -235,9 +224,10 @@ typedef struct mrhiD3d12Recorder
     // each that the pass itself has set.
     mrhiD3d12Table lastTables[2][MRHI_D3D12_TABLES];
     uint32_t tablesSet[2];
-    // The sampler tables the frame wrote to its ring, which count what the
-    // ring has given.
+    // The sampler tables written, and whether one of the frame's tables of
+    // either kind found too few places left.
     mrhiD3d12SamplerRuns* samplerRuns;
+    bool placesFull;
     // The vertex buffers the pass has set, in vertexSlots slots from the
     // first, which go to the list at the next draw since their strides are
     // the pipeline's; those the list has, with their strides; and the

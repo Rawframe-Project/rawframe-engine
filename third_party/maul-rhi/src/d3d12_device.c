@@ -7,7 +7,7 @@
 // (d3d12_frame.c), its heaps (d3d12_heap.c) and its present times
 // (d3d12_timing.c). A destroyed
 // object, pipeline or heap waits until no frame can name it. A device
-// whose heaps would leave the frames' descriptor rings too little is
+// whose heaps would leave the frames too few descriptors is
 // refused. A window holds one swapchain at a time, so configuring a
 // surface again and unconfiguring it wait for the frames to finish and
 // release the swapchain at once.
@@ -145,7 +145,7 @@ static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfa
     // and a failure leaves swapchainOut 0, the old one retired.
     if (oldSwapchain != 0)
     {
-        mrhiD3d12WaitIdle(&device->frames);
+        (void)mrhiD3d12WaitIdle(&device->frames);
         mrhiD3d12EndTiming(&device->timing, oldSwapchain);
         mrhiD3d12ReleaseSwapchain(&device->swapchains, oldSwapchain);
     }
@@ -155,7 +155,7 @@ static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfa
 static void UnconfigureSurface(void* self, uint64_t swapchain)
 {
     D3d12Device* device = self;
-    mrhiD3d12WaitIdle(&device->frames);
+    (void)mrhiD3d12WaitIdle(&device->frames);
     mrhiD3d12EndTiming(&device->timing, swapchain);
     mrhiD3d12ReleaseSwapchain(&device->swapchains, swapchain);
 }
