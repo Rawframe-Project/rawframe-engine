@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <string_view>
@@ -1136,6 +1137,66 @@ RAWFRAME_TEST(AttachedEntitiesFollowTheirParentsInChains) {
     // The hand is turned a half turn about y in all: its rotation is y's.
     RAWFRAME_EXPECT(std::abs(std::abs(kHandPose.qy) - 1) < 0.02);
     RAWFRAME_EXPECT(scene.physics->statistics().attachmentsRefused == 0);
+}
+
+namespace {
+
+/// Gameplay that runs what a test gives it, once, before the step.
+class Once final : public world::System {
+public:
+    explicit Once(std::function<void(world::SystemContext&)> what) : what_(std::move(what)) {
+    }
+    result::Status run(world::SystemContext& context) noexcept override {
+        if (what_) {
+            std::exchange(what_, nullptr)(context);
+        }
+        return {};
+    }
+
+private:
+    std::function<void(world::SystemContext&)> what_;
+};
+
+} // namespace
+
+RAWFRAME_TEST(WhoIsLetOutOrChangesSeatsIsThereInThatTick) {
+    Scene scene{{.gravityY = 0}};
+    const auto kAttach = *scene.schema->key<Attach3D>();
+    const world::EntityHandle kTrain = scene.body(kCrate, {.qw = 1}, {.x = 6});
+    // Two are let out and put elsewhere, by either way of letting out; one is
+    // let out where the train is; one goes to another seat; one stays.
+    const world::EntityHandle kOff = attached(scene, {.parent = kTrain, .z = 1});
+    const world::EntityHandle kNamed = attached(scene, {.parent = kTrain, .z = 2});
+    const world::EntityHandle kHere = attached(scene, {.parent = kTrain, .z = 3});
+    const world::EntityHandle kOther = attached(scene, {.parent = kTrain, .z = 4});
+    const world::EntityHandle kStays = attached(scene, {.parent = kTrain, .z = 5});
+    // A lamp in the hand of the first.
+    const world::EntityHandle kLamp = attached(scene, {.parent = kOff, .y = 1});
+    scene.run(60);
+
+    Once leaves{[&](world::SystemContext& context) {
+        scene.pose(kOff) = {.x = 100, .qw = 1};
+        scene.pose(kNamed) = {.x = 200, .qw = 1};
+        RAWFRAME_EXPECT(context.commands.remove(kOff, kAttach).has_value() &&
+                        context.commands.insert(kNamed, kAttach, Attach3D{.parent = kNamed}).has_value() &&
+                        context.commands.remove(kHere, kAttach).has_value() &&
+                        context.commands.insert(kOther, kAttach, Attach3D{.parent = kTrain, .z = -4}).has_value());
+    }};
+    constexpr std::array<std::string_view, 1> kBefore = {kStepSystem};
+    std::vector<world::SystemDeclaration> systems;
+    RAWFRAME_EXPECT(scene.physics->declareSystems(*scene.schema, systems).has_value());
+    systems.push_back({.identity = "game.leaves", .before = kBefore, .system = &leaves});
+    scene.schedule.emplace(*world::Schedule::compile(systems, *scene.schema));
+    scene.run(1);
+    const double kAt = scene.pose(kTrain).x;
+    RAWFRAME_EXPECT(scene.pose(kOff).x == 100 && scene.pose(kNamed).x == 200 && scene.pose(kLamp).x == 100);
+    RAWFRAME_EXPECT(scene.pose(kHere).x == kAt && scene.pose(kHere).z == 3);
+    RAWFRAME_EXPECT(scene.pose(kOther).x == kAt && scene.pose(kOther).z == -4);
+    RAWFRAME_EXPECT(scene.pose(kStays).x == kAt && scene.pose(kStays).z == 5);
+    // And there they stay, but for who still rides.
+    scene.run(1);
+    RAWFRAME_EXPECT(scene.pose(kTrain).x > kAt && scene.pose(kOther).x == scene.pose(kTrain).x);
+    RAWFRAME_EXPECT(scene.pose(kOff).x == 100 && scene.pose(kNamed).x == 200 && scene.pose(kHere).x == kAt);
 }
 
 RAWFRAME_TEST(AnAttachmentThatCannotFollowStaysWhereItIs) {

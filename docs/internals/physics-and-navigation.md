@@ -26,6 +26,8 @@ One system per World, `rawframe.physics2d.step` or `rawframe.physics3d.step`, st
 5. Contacts are written from the step's contact and overlap streams, and every body's pose and velocity are written back where the step changed them, so replication lets those of a body at rest sleep.
 6. Attached entities are put at their parent's pose and offset, parents before children.
 
+A rider is let out, or given another seat, by a command, which holds only after the tick's barrier. So the tick is settled after it, before anything is replicated (`physics::Attachments`): one who was let out is where gameplay put them in that tick, or where the step left them if it put them nowhere, one with another seat is in it, and what hangs on either goes along. Nobody else is touched.
+
 The 2D step takes ticks of one microsecond to ten seconds, the lengths Maul2D steps; at any other tick rate it fails before it changes anything. A kinematic target too far to reach within Maul2D's speed limit in one tick is cleared and not carried out, and the statistics count only the targets carried out.
 
 The Host's CPU workers help with a step, up to four of them (`physics::StepWorkers`, over the libraries' task hooks), and give the bits one thread gives: the libraries' parallel phases write only what is their own. The stepping thread does what no worker has begun, so workers that are busy elsewhere never keep it. Under 96 awake bodies in 3D and 320 in 2D the step asks for no helpers, since waking them takes longer than they save; a predicting client's World has none.

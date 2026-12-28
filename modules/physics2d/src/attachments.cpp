@@ -1,9 +1,8 @@
-#include "attachments.h"
+// Where what is attached is, from its parent.
 
-#include "rawframe/physics/attached.h"
+#include "rawframe/physics2d/components.h"
 
 #include <cmath>
-#include <utility>
 
 namespace rawframe::physics2d {
 
@@ -33,45 +32,6 @@ Pose2D placed(const Pose2D& parent, const Attach2D& attach) noexcept {
                   .y = parent.y + (kParent.s * attach.x) + (kParent.c * attach.y),
                   .c = static_cast<float>((kParent.c * kOwn.c) - (kParent.s * kOwn.s)),
                   .s = static_cast<float>((kParent.s * kOwn.c) + (kParent.c * kOwn.s))};
-}
-
-result::Result<Attachments> Attachments::resolve(const schema::SchemaRegistry& registry) {
-    Attachments made;
-    RAWFRAME_TRY_ASSIGN(made.query_, (world::Query<world::Read<Attach2D>, world::Change<Pose2D>>::resolve(registry)));
-    RAWFRAME_TRY_ASSIGN(made.pose_, registry.find(Pose2D::kComponentTypeId));
-    RAWFRAME_TRY_ASSIGN(made.body_, registry.find(Body2D::kComponentTypeId));
-    return made;
-}
-
-void Attachments::follow(world::World& world, std::uint64_t& refused) {
-    rows_.clear();
-    query_->forEach(world, [this](world::EntityHandle entity, const Attach2D& attach, world::Cell<Pose2D> pose) {
-        rows_.push_back(Row{.entity = entity, .attach = &attach, .pose = pose});
-    });
-    physics::parentsFirst(rows_, [](const Row& row) {
-        return row.attach->parent;
-    });
-    std::set<world::EntityHandle> refusedNow;
-    // Parents read through a const World: a read hands nothing out to be
-    // written, so what replication let sleep stays asleep.
-    const world::World& kReading = std::as_const(world);
-    for (const Row& row : rows_) {
-        if (row.attach->parent == row.entity) {
-            continue;
-        }
-        const auto* const kParent = row.attach->parent.isNull()
-                                        ? nullptr
-                                        : static_cast<const Pose2D*>(kReading.getErased(row.attach->parent, pose_));
-        if (row.depth == physics::kAttachedInARing || kParent == nullptr ||
-            kReading.getErased(row.entity, body_) != nullptr) {
-            refusedNow.insert(row.entity);
-            refused += refused_.contains(row.entity) ? 0U : 1U;
-            continue;
-        }
-        // One whose parent rests is not written, and stays asleep.
-        row.pose.set(placed(*kParent, *row.attach));
-    }
-    refused_ = std::move(refusedNow);
 }
 
 } // namespace rawframe::physics2d
