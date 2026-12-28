@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2025 Erin Catto (Box3D)
 //
 // Integration: the mover list, velocities and poses.
+//
+// Altered from Box3D's solver.c.
+// Theirs: how forces, gravity and damping go into a velocity.
+// Ours: the turn, wind, water, locks and what is held within limits.
+// Their license is in LICENSES/MIT-box3d.txt.
 
 #include "integrate.h"
 
@@ -14,10 +20,35 @@
 #include <float.h>
 #include <math.h>
 
-// The mover list: awake dynamics and kinematics in ascending slot order,
-// the bodies the substep loops touch. Kinematic targets turn into the
-// velocities that land them this step. Returns the mover count.
-int32_t m3BuildMovers(m3World* world, int32_t* movers, float dt)
+void m3TurnTargets(m3World* world, float dt)
+{
+    float servoInvDt = 1.0f / dt;
+    m3Bodies* bodies = &world->bodies;
+    for (int32_t i = 0; i < bodies->bodyPool.maxIndex; ++i)
+    {
+        if (bodies->bodyPool.alive[i] == 0 || bodies->bodyEnabled[i] == 0 ||
+            bodies->types[i] != (uint8_t)m3_kinematicBody || bodies->bodyHasTarget[i] == 0)
+        {
+            continue;
+        }
+        const m3Transform* now = &bodies->transforms[i];
+        const m3Transform* want = &bodies->bodyTarget[i];
+        bodies->linearVelocities[i] = (m3Vec3){(float)(want->p.x - now->p.x) * servoInvDt,
+                                               (float)(want->p.y - now->p.y) * servoInvDt,
+                                               (float)(want->p.z - now->p.z) * servoInvDt};
+        m3Quat dq = m3MulQuat(want->q, (m3Quat){-now->q.x, -now->q.y, -now->q.z, now->q.w});
+        if (dq.w < 0.0f)
+        {
+            dq = (m3Quat){-dq.x, -dq.y, -dq.z, -dq.w};
+        }
+        bodies->angularVelocities[i] = m3MulSV3(2.0f * servoInvDt, (m3Vec3){dq.x, dq.y, dq.z});
+        bodies->bodyHasTarget[i] = 0;
+    }
+}
+
+// The mover list: awake dynamics and kinematics in ascending slot order, the
+// bodies the substep loops touch. Returns the mover count.
+int32_t m3BuildMovers(const m3World* world, int32_t* movers)
 {
     int32_t maxBody = world->bodies.bodyPool.maxIndex;
     int32_t moverCount = 0;
@@ -34,28 +65,7 @@ int32_t m3BuildMovers(m3World* world, int32_t* movers, float dt)
             movers[moverCount] = i;
             moverCount += 1;
         }
-        // A kinematic body with a target gets the velocities that land
-        // it there this step, and the target is spent.
-        if (type == (uint8_t)m3_kinematicBody && world->bodies.bodyHasTarget[i] != 0)
-        {
-            float servoInvDt = 1.0f / dt;
-            const m3Transform* now = &world->bodies.transforms[i];
-            const m3Transform* want = &world->bodies.bodyTarget[i];
-            world->bodies.linearVelocities[i] =
-                (m3Vec3){(float)(want->p.x - now->p.x) * servoInvDt,
-                         (float)(want->p.y - now->p.y) * servoInvDt,
-                         (float)(want->p.z - now->p.z) * servoInvDt};
-            m3Quat dq = m3MulQuat(want->q, (m3Quat){-now->q.x, -now->q.y, -now->q.z, now->q.w});
-            if (dq.w < 0.0f)
-            {
-                dq = (m3Quat){-dq.x, -dq.y, -dq.z, -dq.w};
-            }
-            world->bodies.angularVelocities[i] =
-                m3MulSV3(2.0f * servoInvDt, (m3Vec3){dq.x, dq.y, dq.z});
-            world->bodies.bodyHasTarget[i] = 0;
-        }
     }
-
     return moverCount;
 }
 
@@ -370,4 +380,22 @@ void m3IntegratePositions(m3World* world, const int32_t* movers, int32_t begin, 
     }
     TurnBatched(world, &batches[0], deltaRot, h);
     TurnBatched(world, &batches[1], deltaRot, h);
+}
+
+void m3NudgeBody(m3World* world, int32_t i, m3Vec3 way, m3Vec3 turn, m3Vec3* deltaPos,
+                 m3Quat* deltaRot)
+{
+    HoldLocks(world, i);
+    uint8_t locks = world->bodies.bodyLocks[i];
+    m3Vec3 to = {(locks & 1u) != 0 ? 0.0f : way.x, (locks & 2u) != 0 ? 0.0f : way.y,
+                 (locks & 4u) != 0 ? 0.0f : way.z};
+    m3Vec3 by = {(locks & 8u) != 0 ? 0.0f : turn.x, (locks & 16u) != 0 ? 0.0f : turn.y,
+                 (locks & 32u) != 0 ? 0.0f : turn.z};
+    const m3Transform* xf = &world->bodies.transforms[i];
+    m3Vec3 rlc = m3RotateVec3(xf->q, world->bodies.localCenters[i]);
+    m3Pos3 center = {xf->p.x + (double)(rlc.x + to.x), xf->p.y + (double)(rlc.y + to.y),
+                     xf->p.z + (double)(rlc.z + to.z)};
+    PlaceBody(world, i, center, m3IntegrateRotation(xf->q, by));
+    *deltaPos = m3Add3(*deltaPos, to);
+    *deltaRot = m3IntegrateRotation(*deltaRot, by);
 }

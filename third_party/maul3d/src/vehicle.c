@@ -159,6 +159,7 @@ static void InitWheel(m3World* world, int32_t k, const m3WheelDef* wd)
     v->vehWheelCompression[k] = 0.0f;
     v->vehWheelContact[k] = 0;
     v->vehWheelSpin[k] = 0.0f;
+    v->vehWheelLon[k] = 0.0f;
 }
 
 int32_t m3CreateVehicleInternal(m3World* world, const m3VehicleDef* def)
@@ -231,6 +232,7 @@ void m3DestroyVehicleInternal(m3World* world, int32_t slot)
         world->vehicles.vehWheelCompression[k] = 0.0f;
         world->vehicles.vehWheelContact[k] = 0;
         world->vehicles.vehWheelSpin[k] = 0.0f;
+        world->vehicles.vehWheelLon[k] = 0.0f;
     }
     ResetDrivetrain(world, slot);
     m3IdPoolFree(&world->vehicles.vehPool, slot);
@@ -264,6 +266,33 @@ static void HoldInCircle(float* lon, float* lat, float budget)
         *lon *= scale;
         *lat *= scale;
     }
+}
+
+// What a differential that is not open holds the driven wheels to: the mean of
+// their speeds over the ground one step ago, one pass and one step of lag like
+// the engine's own wheel reading. A wheel in the air turns with the others and
+// says nothing about the speed of the car. False when there is nothing to hold
+// them to: no such differential, or none of them was on the ground.
+M3_NODISCARD static bool DrivenMean(const m3World* world, int32_t slot, float* mean)
+{
+    const m3Vehicles* v = &world->vehicles;
+    if (v->vehDtActive[slot] == 0 || v->vehDtDiffMode[slot] == m3_differentialOpen)
+    {
+        return false;
+    }
+    float sum = 0.0f;
+    int32_t seen = 0;
+    int32_t first = slot * M3_MAX_VEHICLE_WHEELS;
+    for (int32_t k = first; k < first + v->vehWheelCount[slot]; ++k)
+    {
+        if ((v->vehWheelFlags[k] & 2u) != 0 && v->vehWheelContact[k] != 0)
+        {
+            sum += v->vehWheelLon[k];
+            seen += 1;
+        }
+    }
+    *mean = seen > 0 ? sum / (float)seen : 0.0f;
+    return seen > 0;
 }
 
 // The suspension pass: velocity impulses on the chassis, before the
@@ -429,28 +458,8 @@ void m3VehicleApplySuspension(m3World* world, float dt)
             }
         }
 
-        // Differentials: the driven mean of the LAST step's
-        // contact speeds, one pass and one step of lag like the
-        // engine's own wheel reading.
         float dtMeanLon = 0.0f;
-        if (world->vehicles.vehDtActive[slot] != 0 &&
-            world->vehicles.vehDtDiffMode[slot] != m3_differentialOpen)
-        {
-            int32_t drivenSeen = 0;
-            for (int32_t w = 0; w < world->vehicles.vehWheelCount[slot]; ++w)
-            {
-                int32_t k = slot * M3_MAX_VEHICLE_WHEELS + w;
-                if ((world->vehicles.vehWheelFlags[k] & 2u) != 0)
-                {
-                    dtMeanLon += world->vehicles.vehWheelLon[k];
-                    drivenSeen += 1;
-                }
-            }
-            if (drivenSeen > 0)
-            {
-                dtMeanLon /= (float)drivenSeen;
-            }
-        }
+        bool coupled = DrivenMean(world, slot, &dtMeanLon);
 
         for (int32_t w = 0; w < world->vehicles.vehWheelCount[slot]; ++w)
         {
@@ -586,7 +595,7 @@ void m3VehicleApplySuspension(m3World* world, float dt)
                     if (world->vehicles.vehDtActive[slot] != 0)
                     {
                         float driveForce = dtForce;
-                        if (world->vehicles.vehDtDiffMode[slot] != m3_differentialOpen)
+                        if (coupled)
                         {
                             float coupling = world->vehicles.vehDtDiffCouple[slot] *
                                              (dtMeanLon - world->vehicles.vehWheelLon[k]);

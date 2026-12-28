@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2025 Erin Catto (Box3D)
 //
 // The world: SoA body state in persistent arrays (every one of them a
 // future M3_BLOCK in the snapshot walker), the id pool behind body
 // handles, the per-step scratch stack, and the journal cursor. No
 // pointers inside persistent state; slots cross-reference by index.
+//
+// Altered from Box3D's types.h.
+// Theirs: what a manifold and its points hold, and a hull's half edges.
+// Ours: all else.
+// Their license is in LICENSES/MIT-box3d.txt.
 
 #ifndef MAUL3D_SRC_WORLD_INTERNAL_H
 #define MAUL3D_SRC_WORLD_INTERNAL_H
@@ -51,7 +57,7 @@ static inline int32_t m3CellFromF(float f, float nanPark)
 // integration order, constants). It is part of the snapshot config hash,
 // so a snapshot from another behavior revision is refused instead of
 // silently diverging.
-#define M3_SOLVER_REV 50
+#define M3_SOLVER_REV 52
 
 // Def cookies: a def that did not come from its m3Default*Def factory
 // is rejected loudly (the Maul2D pattern).
@@ -63,6 +69,11 @@ static inline int32_t m3CellFromF(float f, float nanPark)
 // Fat AABB margin: pairs exist slightly before touch so speculative
 // contacts have something to work with.
 #define M3_AABB_MARGIN (4.0f * 0.005f)
+
+// How far apart two bodies may be that a contact holds because they meet
+// within the step (contact_meet.c). The broadphase reaches as far along the
+// way of a moving hull.
+#define M3_MEET_REACH 0.25f
 
 // Hard ceiling on substeps per step, enforced at the public wall
 // and the replay wall alike: far above any legitimate use,
@@ -428,7 +439,8 @@ int32_t m3MeshBvhScratchBytes(int32_t count);
 // Builds over count bounds (1 to M3_MAX_MESH_TRIANGLES) into storage the
 // caller owns, allocating nothing: bvh->nodes holds 2 * count nodes,
 // bvh->order count entries, and scratch m3MeshBvhScratchBytes(count)
-// bytes.
+// bytes. The build keeps its own copy of the bounds there, count los and then
+// count his from the start, so a caller may write them there itself.
 void m3MeshBvhBuildIn(m3MeshBvh* bvh, void* scratch, const m3Vec3* los, const m3Vec3* his,
                       int32_t count);
 

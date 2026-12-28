@@ -48,9 +48,10 @@ extern "C"
     /// slots; the worker-twin gate proves it on every commit. Leave
     /// both hooks null for serial execution. A range can run the
     /// narrow phase, whose deepest calls, a height field's and a voxel
-    /// chunk's pairs, keep under 48 KiB on the stack in an optimized
-    /// build and under 56 KiB in one without optimization: give the
-    /// threads that run ranges at least 64 KiB of stack. The solver's
+    /// chunk's pairs, keep under 56 KiB on the stack on x86-64, in a
+    /// build with optimization and in one without: give the threads
+    /// that run ranges at least 64 KiB of stack there, and the thread
+    /// that calls the library at least 128 KiB. The solver's
     /// substeps are one task whose ranges join in working through its
     /// stages in order; a range may spin while other ranges finish a
     /// stage, but never waits for a range that has not started, so any
@@ -178,8 +179,8 @@ extern "C"
     /// cookie, its version and the rest of its fields. A def whose step
     /// scratch, sized at its capacities, would pass 2 GiB is refused before
     /// anything is allocated; when the allocator refuses, nothing is left
-    /// allocated. The world takes the scratch a step needs here, about 936
-    /// bytes per pair of pairCapacity, 163 per body and 1,861 per joint on a
+    /// allocated. The world takes the scratch a step needs here, about 1,014
+    /// bytes per pair of pairCapacity, 301 per body and 1,883 per joint on a
     /// 64-bit target (m3MemoryUsage.scratchCapacity), so no step asks the
     /// allocator. *worldOut is null on any failure. No world exists yet, so
     /// no refusal counts misuse.

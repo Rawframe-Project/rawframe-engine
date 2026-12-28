@@ -12,6 +12,7 @@
 #include "journal.h"
 #include "misuse.h"
 #include "softbody.h"
+#include "softbody_edges.h"
 #include "world_internal.h"
 
 #include <math.h>
@@ -294,9 +295,12 @@ int32_t m3CreateSoftBodyInternal(m3World* world, const m3SoftBodyDef* def)
     }
     AddLatticeEdges(world, slot, nx, ny, nz, def->spacing);
     sb->softBendStart[slot] = sb->softEdgeCount[slot];
+    bool solid = nx > 1 && ny > 1 && nz > 1;
+    m3LaySoftEdges(world, slot, 0, sb->softEdgeCount[slot], solid);
     if (def->bendCompliance > 0.0f)
     {
         AddBendTethers(world, slot, nx, ny, nz, def->spacing);
+        m3LaySoftEdges(world, slot, sb->softBendStart[slot], sb->softEdgeCount[slot], solid);
     }
     return slot;
 }
@@ -507,6 +511,7 @@ int32_t m3CreateTetSoftBodyInternal(m3World* world, const m3SoftBodyDef* def, co
         return M3_CREATE_LIMIT;
     }
     sb->softBendStart[slot] = sb->softEdgeCount[slot];
+    m3LaySoftEdges(world, slot, 0, sb->softEdgeCount[slot], true);
     sb->softTetCount[slot] = tetCount;
     for (int32_t t = 0; t < tetCount; ++t)
     {

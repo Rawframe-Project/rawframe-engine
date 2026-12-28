@@ -350,5 +350,5 @@ RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
     std::printf("character digest %016llx\n", static_cast<unsigned long long>(digest));
-    RAWFRAME_EXPECT(digest == 0xb1ca3e0940c613d0ULL);
+    RAWFRAME_EXPECT(digest == 0x014dd2b7a18e74f6ULL);
 }

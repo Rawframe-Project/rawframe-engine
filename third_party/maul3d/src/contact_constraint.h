@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2025 Erin Catto (Box3D)
 //
 // The contact constraint data the solver builds and the lane kernel runs
 // on: points, constraints, the graph coloring and a step's plan.
+//
+// Altered from Box3D's contact_solver.h.
+// Theirs: what a constraint and its points hold.
+// Ours: the blocks, the plan and the coloring.
+// Their license is in LICENSES/MIT-box3d.txt.
 
 #ifndef MAUL3D_SRC_CONTACT_CONSTRAINT_H
 #define MAUL3D_SRC_CONTACT_CONSTRAINT_H
@@ -53,6 +59,8 @@ typedef struct m3ContactConstraint
     float frictionImpulse1;
     float frictionImpulse2;
     float twistMass;
+    float pressMass; // of the row its points share while it lands, else zero
+    float share;     // one part in the number of its points
     float twistImpulse;
     float tangentVelocity1; // conveyor target along t1 and t2
     float tangentVelocity2;

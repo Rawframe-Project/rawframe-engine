@@ -56,8 +56,9 @@ m3DistanceProxy m3MakeShapeProxy(const m3World* world, int32_t shape, m3Vec3 scr
 // the edge pairs that form Minkowski faces, then face clipping or the
 // edge closest-point contact. B is given in A's frame; the manifold is
 // in A's frame with the A-to-B normal, at most four points spread over
-// the patch.
-m3Manifold m3CollideHulls(const m3HullData* hullA, const m3HullData* hullB, m3Quat q, m3Vec3 p);
+// the patch, none further apart than the reach.
+m3Manifold m3CollideHulls(const m3HullData* hullA, const m3HullData* hullB, m3Quat q, m3Vec3 p,
+                          float reach);
 
 // Pure collide kernels (world-independent, tested in isolation).
 // Normals point from A to B. d is the center offset B minus A in
@@ -67,5 +68,16 @@ m3Manifold m3CollideSpheres(m3Vec3 d, float radiusA, float radiusB);
 // Plane (A) versus sphere (B): dist is the signed distance of the
 // sphere center above the plane, computed in double by the caller.
 m3Manifold m3CollidePlaneSphere(m3Vec3 planeNormal, float dist, float radius);
+
+// Whether a manifold holds nothing past its points, whose count is in range: no
+// point, and without any point no friction. Its normal may be left from before.
+M3_NODISCARD static inline bool m3PastPointsClear(const m3Manifold* m)
+{
+    static const m3ManifoldPoint none[M3_MANIFOLD_MAX_POINTS];
+    int32_t past = M3_MANIFOLD_MAX_POINTS - m->pointCount;
+    return memcmp(&m->points[m->pointCount], none, (size_t)past * sizeof(none[0])) == 0 &&
+           (m->pointCount > 0 || (m3UnusedV3(m->frictionImpulse) && m3UnusedF(m->twistImpulse) &&
+                                  m3UnusedV3(m->rollingImpulse)));
+}
 
 #endif // MAUL3D_SRC_MANIFOLD_H
