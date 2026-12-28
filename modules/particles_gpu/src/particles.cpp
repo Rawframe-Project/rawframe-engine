@@ -123,8 +123,10 @@ struct Drawn {
     std::uint32_t corners = 6;
     /// Whether it is lit by how thick all that are so together are.
     bool hazy = false;
-    /// Whether it is a part of a body that the sun shines on.
+    /// Whether it is a part of a body that the sun shines on; and whether it lies in
+    /// the shade of one, that may be out of the view.
     bool sunned = false;
+    bool shaded = false;
     /// Whether it is put together with all of its body, in any order; and its
     /// body's channel.
     bool weighed = false;
@@ -357,6 +359,7 @@ struct Particles::State {
                 .corners = emitter.streak > 0 ? kStreakCorners : 6,
                 .hazy = kHazy,
                 .sunned = kHazy && emitter.sun.width > 0,
+                .shaded = emitter.surface && emitter.sun.width > 0,
                 .weighed = particles::gathers(emitter),
                 .channel = emitter.channel % particles::kBodyChannels};
     }
@@ -559,6 +562,13 @@ struct Particles::State {
         }
     }
 
+    /// Whether what is drawn asks how deep in a body it lies toward the sun.
+    [[nodiscard]] bool sunShows() const noexcept {
+        return std::ranges::any_of(drawing, [](const Drawn& each) {
+            return each.sunned || each.shaded;
+        });
+    }
+
     void declareEmitters(const particles::Frame& frame, const Fitting& fits) {
         // Where each of the frame's emitters is among the drawn.
         std::vector<std::optional<std::uint32_t>> places(frame.emitters.size());
@@ -568,7 +578,8 @@ struct Particles::State {
             // Each waits for what it is drawn with alone: its blend's
             // pipeline, its noise if it wears, its light's if it is lit.
             if (!pipelines.particles.at(static_cast<std::size_t>(materials[placeOf(emitter.material)].blend)) ||
-                (emitter.wear.has_value() && !wearing) || (emitter.lit && !emitter.surface && !pipelines.light)) {
+                (emitter.wear.has_value() && !wearing) ||
+                (emitter.lit && (!emitter.surface || emitter.sun.width > 0) && !pipelines.light)) {
                 waits = true;
                 continue;
             }
@@ -601,7 +612,7 @@ struct Particles::State {
             // Nothing drawn has a turn: a frame that no player made.
             drawing.clear();
         }
-        const bool kSunned = std::ranges::any_of(drawing, &Drawn::sunned);
+        const bool kSunned = sunShows();
         apart = 0;
         // In any order, so those of a material are drawn together.
         std::vector<std::size_t> shades(kSunned ? frame.unseen.size() : 0);
@@ -1018,7 +1029,7 @@ struct Particles::State {
         mrhiResourceId& ends = sunBodies[0];
         mrhiResourceId& quarters = sunBodies[1];
         const bool kHazy = std::ranges::any_of(drawing, &Drawn::hazy);
-        const bool kSunned = std::ranges::any_of(drawing, &Drawn::sunned);
+        const bool kSunned = sunShows();
         const auto kSides = [](const std::array<std::uint32_t, 2>& cells) {
             return std::array<std::uint32_t, 2>{kThickBodies * cells[0], kThickBodies * cells[1]};
         };
@@ -1118,7 +1129,7 @@ struct Particles::State {
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, pass); kOutcome != mrhi_success) {
             return failed("the particles' light could not begin", kOutcome);
         }
-        if (std::ranges::any_of(together, wanted)) {
+        if (std::ranges::any_of(together, wanted) || (wanted == &Together::sunned && !shading.empty())) {
             if (const mrhiResult kOutcome = goOn(pass, pipeline, true); kOutcome != mrhi_success) {
                 return failed("the particles' light has no pipeline", kOutcome);
             }

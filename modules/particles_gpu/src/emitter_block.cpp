@@ -6,6 +6,8 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
     const particles::WearDraw kWear = emitter.wear.value_or(particles::WearDraw{});
     // Light falls on no streak, nor does the air eat one: it is a picture.
     const bool kSmoke = emitter.streak <= 0 && ((emitter.lit && !emitter.surface) || emitter.wear.has_value());
+    // A leaf that the air does not eat takes its place for how thick the smoke is.
+    const float kAfter = emitter.surface && !emitter.wear.has_value() ? emitter.thickness : kWear.wear.after;
     return EmitterBlock{
         .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.drag},
         .shown = {emitter.streak,
@@ -13,7 +15,7 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
                   static_cast<float>(emitter.columns),
                   static_cast<float>(emitter.rows)},
         .lit = {emitter.lit ? 1.0F : 0.0F,
-                kWear.wear.after,
+                kAfter,
                 static_cast<float>(emitter.channel),
                 emitter.surface ? 1.0F + emitter.subsurfaceWeight : 0.0F},
         .wear = {kWear.wear.from,

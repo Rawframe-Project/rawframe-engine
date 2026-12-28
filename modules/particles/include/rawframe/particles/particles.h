@@ -237,7 +237,7 @@ struct EmitterDraw {
     /// The share of the light on such a surface that comes out behind it.
     float subsurfaceWeight = 0;
     /// How thick a whole puff of it is, in free paths of light, where it is no
-    /// picture (`vfx::Emitter::thickness`).
+    /// picture (`vfx::Emitter::thickness`); a surface's body's, on the mean.
     float thickness = vfx::kUsualPuff;
     /// Which of `kBodyChannels` its body's thickness is told apart in: the
     /// same for as long as the body is lit, and shared by two only where more
@@ -484,7 +484,7 @@ private:
 /// whose particles make one body of all an effect has of them and are lit by
 /// where each stands in it; a haze that hides nothing and only shines, lit as
 /// one but no part of what its body hides; or a surface, a leaf's or a stone's,
-/// each lit as if it were alone and no part of any body.
+/// each no part of any body, that takes the shade of its effect's haze.
 enum class Falls : std::uint8_t {
     Nothing,
     Haze,

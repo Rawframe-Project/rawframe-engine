@@ -14,12 +14,15 @@ namespace rawframe::particles {
 
 /// What of an effect depends on the view it is in: whether its particles
 /// come in the order a view that looks some way draws them in; and which of
-/// its emitters light falls on, a bit each, whose particles then hide the
-/// sun and the sky from one another. The ways to those are the parameters
-/// past the document's own (`coversParameterOf`).
+/// its emitters are lit as a haze is, a bit each, whose particles then hide
+/// the sun and the sky from one another; and which hide nothing, some of those
+/// and the surfaces beside them, that take the sky's shade alone. The ways to
+/// the sun and the sky are the parameters past the document's own
+/// (`coversParameterOf`).
 struct Seen {
     bool sorted = false;
     std::uint64_t lit = 0;
+    std::uint64_t clear = 0;
 
     friend auto operator<=>(const Seen&, const Seen&) = default;
 };

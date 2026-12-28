@@ -1024,28 +1024,36 @@ RAWFRAME_TEST(ABodyIsWholeToTheSunWhateverTheEyeSees) {
     RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.frame.emitters[0].sun == SunSquare{});
 }
 
-RAWFRAME_TEST(ASurfaceIsNoPartOfAnyBody) {
+RAWFRAME_TEST(ASurfaceTakesABodysShadeAndIsNoPartOfIt) {
     vfx::Emitter leaves = steam();
     leaves.name = "leaves";
     leaves.material = 6;
-    leaves.shape.at = {2, 0, 0};
-    const auto kPlayed = [](std::vector<vfx::Emitter> emitters) {
+    leaves.shape.at = {0.25F, -1, 0};
+    vfx::Emitter thin = steam();
+    thin.thickness = 2;
+    const auto kPlayed = [](std::vector<vfx::Emitter> emitters, Falls first = Falls::Haze, bool leavesAlone = false) {
         Rig rig{effectOf(std::move(emitters))};
         static_cast<void>(rig.place(-5));
         rig.materials = {{6, 1}};
         rig.viewer.sun = Vector{1, 0, 0};
-        rig.viewer.lit = [](std::uint32_t material) {
-            return material == 1 ? Falls::Surface : Falls::Haze;
+        rig.viewer.lit = [first](std::uint32_t material) {
+            return material == 1 ? Falls::Surface : first;
         };
+        if (leavesAlone) {
+            rig.viewer.sees = [](const Vector& middle, float) {
+                return middle[0] > 0.2F;
+            };
+        }
         static_cast<void>(rig.run(12, 0.125F));
         return rig;
     };
-    const Rig kAlone = kPlayed({steam()});
-    const Rig kAmong = kPlayed({steam(), leaves});
-    // The steam knows nothing of the leaves between it and the sun, and they
-    // nothing of it or of one another.
+    const Rig kAlone = kPlayed({thin});
+    const Rig kAmong = kPlayed({thin, leaves});
+    // The steam knows nothing of the leaves between it and the sun. They read what
+    // it hides of the sky from them, and its picture toward the sun.
     std::vector<ParticleRecord> hazy;
     std::size_t leafy = 0;
+    std::size_t shaded = 0;
     for (const EmitterDraw& kDraw : kAmong.frame.emitters) {
         RAWFRAME_EXPECT(kDraw.lit && kDraw.surface == (kDraw.material == 1));
         for (const ParticleRecord& kRecord : std::span{kAmong.frame.records}.subspan(kDraw.first, kDraw.count)) {
@@ -1054,11 +1062,35 @@ RAWFRAME_TEST(ASurfaceIsNoPartOfAnyBody) {
                 continue;
             }
             ++leafy;
-            RAWFRAME_EXPECT(kRecord.body == ParticleRecord{}.body && kRecord.cover == ParticleRecord{}.cover);
+            shaded += kRecord.cover[1] != 0 ? 1 : 0;
+            RAWFRAME_EXPECT(kRecord.body == ParticleRecord{}.body);
         }
+        RAWFRAME_EXPECT(kDraw.thickness == 2 && kDraw.channel == kAmong.frame.emitters[0].channel &&
+                        kDraw.sun.width > 0 && kDraw.sun == kAlone.frame.emitters[0].sun);
     }
-    RAWFRAME_EXPECT(leafy > 60 && hazy == kAlone.frame.records);
+    std::printf("%zu of %zu leaves are in the steam's shade\n", shaded, leafy);
+    RAWFRAME_EXPECT(leafy > 60 && shaded > 10 && hazy == kAlone.frame.records);
     RAWFRAME_EXPECT(kAmong.frame.shadowCells == kAlone.frame.shadowCells && !kAlone.frame.shadowCells.empty());
+    // The steam out of the view, it shades them all the same.
+    const Rig kUnder = kPlayed({thin, leaves}, Falls::Haze, true);
+    RAWFRAME_EXPECT(kUnder.frame.emitters.size() == 1 && kUnder.frame.unseen.size() == 1);
+    RAWFRAME_EXPECT(kUnder.frame.emitters[0].surface && kUnder.frame.emitters[0].sun.width > 0 &&
+                    kUnder.frame.emitters[0].sun == kUnder.frame.unseen.at(0).sun);
+    // Much fine dust among it changes little of how thick it is on the mean.
+    vfx::Emitter dust = steam();
+    dust.name = "dust";
+    dust.rate = 200;
+    dust.size = {.minimum = 0.05F, .maximum = 0.05F, .parameter = std::nullopt};
+    dust.thickness = 0.5F;
+    const Rig kDusty = kPlayed({thin, leaves, dust});
+    for (const EmitterDraw& kDraw : kDusty.frame.emitters) {
+        RAWFRAME_EXPECT(!kDraw.surface || (kDraw.thickness > 1.95F && kDraw.thickness < 2));
+    }
+    // What only shines shades nothing.
+    const Rig kShining = kPlayed({steam(), leaves}, Falls::Glow);
+    RAWFRAME_EXPECT(std::ranges::all_of(kShining.frame.records, [](const ParticleRecord& record) {
+        return record.cover[1] == 0;
+    }));
 }
 
 RAWFRAME_TEST(ABodyKeepsItsChannelWhileItIsLit) {

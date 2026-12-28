@@ -28,6 +28,41 @@ bool isHaze(const EmitterDraw& draw) noexcept {
     return draw.lit && !draw.surface && draw.streak <= 0;
 }
 
+/// Tells each surface how thick the smoke of its body is, on the mean of all that it
+/// hides: a puff counts by its opacity and its area, so that much fine dust among few
+/// large puffs changes little.
+void tellSurfaces(const Frame& frame, std::span<Placed> drawn) {
+    struct Smoke {
+        double thick = 0;
+        double hides = 0;
+    };
+    std::map<std::uint64_t, Smoke> bodies;
+    for (const Placed& kEach : drawn) {
+        // One with wear has a thickness of its own.
+        if (kEach.draw.surface && !kEach.draw.wear.has_value()) {
+            bodies.try_emplace(kEach.body);
+        }
+    }
+    for (const Placed& kEach : drawn) {
+        const auto kFound = bodies.find(kEach.body);
+        if (kFound == bodies.end() || !isHaze(kEach.draw) || kEach.draw.glows) {
+            continue;
+        }
+        for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(kEach.draw.first, kEach.draw.count)) {
+            const double kHides =
+                std::clamp(double{kRecord.color[3]}, 0.0, 1.0) * double{kRecord.size} * double{kRecord.size};
+            kFound->second.thick += kHides * kEach.draw.thickness;
+            kFound->second.hides += kHides;
+        }
+    }
+    for (Placed& each : drawn) {
+        if (const auto kFound = bodies.find(each.body);
+            kFound != bodies.end() && each.draw.surface && !each.draw.wear.has_value() && kFound->second.hides > 0) {
+            each.draw.thickness = static_cast<float>(kFound->second.thick / kFound->second.hides);
+        }
+    }
+}
+
 } // namespace
 
 std::span<const Field> emitterFields() noexcept {
@@ -246,6 +281,12 @@ void Particles::giveChannels(std::span<Placed> drawn) {
         have.at(kFewest) += kNew ? 1 : 0;
         each.draw.channel = kFound->second;
     }
+    // A surface reads its body's.
+    for (Placed& each : drawn) {
+        if (const auto kFound = kept.find(each.body); each.draw.surface && kFound != kept.end()) {
+            each.draw.channel = kFound->second;
+        }
+    }
     channels_ = std::move(kept);
 }
 
@@ -324,7 +365,8 @@ void Particles::faceSun(const Frame& frame, std::span<Placed> drawn, const Viewe
             }
         }
         for (Placed& each : drawn) {
-            if (each.draw.channel == channel && isHaze(each.draw)) {
+            const bool kShaded = each.draw.surface && channels_.contains(each.body);
+            if (each.draw.channel == channel && (kShaded || isHaze(each.draw))) {
                 each.draw.sun = square;
             }
         }
@@ -534,10 +576,12 @@ void Particles::update(Frame& frame,
     // What is out of the view matters to what lies in its shade alone.
     std::erase_if(drawn, [&drawn](const Placed& each) {
         return each.unseen && !(isHaze(each.draw) && std::ranges::any_of(drawn, [&each](const Placed& other) {
-                                    return other.body == each.body && !other.unseen && isHaze(other.draw);
+                                    return other.body == each.body && !other.unseen &&
+                                           (isHaze(other.draw) || other.draw.surface);
                                 }));
     });
     giveChannels(drawn);
+    tellSurfaces(frame, drawn);
     faceSun(frame, drawn, viewer);
     std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);
     for (const Placed& kEach : drawn) {

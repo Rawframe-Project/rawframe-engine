@@ -187,7 +187,10 @@ Seen Particles::Playback::seenOf(const vfx::Vfx& document) const {
             const Falls kFalls = viewer_->lit(kMaterial != materials_->end() ? kMaterial->second : 0);
             const bool kHaze = kFalls == Falls::Haze || kFalls == Falls::Glow;
             seen.lit |= std::uint64_t{kHaze ? 1U : 0U} << at;
+            seen.clear |= std::uint64_t{kFalls == Falls::Surface || kFalls == Falls::Glow ? 1U : 0U} << at;
         }
+        // Without a haze there is nothing to shade a surface.
+        seen.clear = seen.lit != 0 ? seen.clear : 0;
     }
     return seen;
 }
@@ -659,11 +662,12 @@ void Particles::Playback::draw(Frame& frame,
         return (stage.effect->first.second.lit >> emitter & 1U) != 0;
     };
     for (const Kept& kKept : kept) {
-        // Of a lit body that reaches the view all is written: what of it does
-        // not still shades the rest.
+        // Of a lit body that reaches the view, or a leaf in its shade, all is
+        // written: what of it does not still shades the rest.
         const bool kBody = std::ranges::any_of(kKept.player->stages, [&](const Stage& stage) {
             for (std::size_t at = 0; at < stage.effect->first.first->emitters.size(); ++at) {
-                const std::optional<Lies> kThere = kLit(stage, at) ? kLies(stage, at) : std::nullopt;
+                const bool kTakes = kLit(stage, at) || (stage.effect->first.second.clear >> at & 1U) != 0;
+                const std::optional<Lies> kThere = kTakes ? kLies(stage, at) : std::nullopt;
                 if (kThere.has_value() && kThere->seen) {
                     return true;
                 }
