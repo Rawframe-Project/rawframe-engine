@@ -150,14 +150,18 @@ RAWFRAME_TEST(StatePayloadsCarryRecordsForTheTable) {
         encodeStateHeader(writer, {.serverTick = 1000, .consumedInputTick = 998, .playerWhole = true, .recordCount = 2})
             .has_value());
     RAWFRAME_EXPECT(
-        encodeStateRecordHead(writer, {.entity = NetEntityId{1}, .component = 0, .gone = true}, 2).has_value());
-    RAWFRAME_EXPECT(encodeStateRecordHead(writer, {.entity = NetEntityId{2}, .component = 2}, 0).has_value());
+        encodeStateRecordHead(writer, {.entity = NetEntityId{1}, .component = 0, .says = Says::Gone}, 2).has_value());
+    RAWFRAME_EXPECT(
+        encodeStateRecordHead(writer, {.entity = NetEntityId{3}, .component = 1, .says = Says::Hangs}, 2).has_value());
+    RAWFRAME_EXPECT(encodeStateRecordHead(writer, {.entity = NetEntityId{2}, .component = 3}, 0).has_value());
     network::Reader reader{writer.written()};
     const auto kHeader = decodeStateHeader(reader);
     RAWFRAME_EXPECT(kHeader.has_value() && kHeader->serverTick == 1000 && kHeader->playerWhole &&
                     kHeader->recordCount == 2);
     const auto kGone = decodeStateRecordHead(reader, 2);
-    RAWFRAME_EXPECT(kGone.has_value() && kGone->component == 0 && kGone->gone);
+    RAWFRAME_EXPECT(kGone.has_value() && kGone->component == 0 && kGone->says == Says::Gone);
+    const auto kHangs = decodeStateRecordHead(reader, 2);
+    RAWFRAME_EXPECT(kHangs.has_value() && kHangs->component == 1 && kHangs->says == Says::Hangs);
     RAWFRAME_EXPECT(failedWith(decodeStateRecordHead(reader, 1), ReplicationError::UnknownComponent));
     // A count that the rest could not hold is refused before any record.
     std::array<std::byte, 16> lying{};

@@ -4,6 +4,7 @@
 #include "rawframe/network/admission.h"
 #include "rawframe/schema/component.h"
 #include "rawframe/world_replication/codec.h"
+#include "rawframe/world_replication/fastening.h"
 #include "rawframe/world_replication/messages.h"
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/prediction.h"
@@ -104,6 +105,11 @@ public:
     /// none of what it replicates says so.
     [[nodiscard]] virtual std::optional<PlaceSettings> place() const {
         return std::nullopt;
+    }
+    /// The kinds of attachment among what the game replicates: none where it
+    /// replicates none, or not the pose beside it.
+    [[nodiscard]] virtual std::vector<Fastening> fastenings() const {
+        return {};
     }
     /// The game's districts streamed as units, alive while the plan
     /// is; none for a game without them.

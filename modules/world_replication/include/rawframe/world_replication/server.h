@@ -12,6 +12,7 @@
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_replication/codec.h"
+#include "rawframe/world_replication/fastening.h"
 #include "rawframe/world_replication/messages.h"
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/records.h"
@@ -189,6 +190,10 @@ struct ServerReplicationSettings {
     /// sends them out of the budget above, in the order of the longest wait.
     std::size_t joinBytesPerTick = 0;
     std::optional<PlaceSettings> place;
+    /// The kinds of attachment among what replicates. A pose that is, bit for
+    /// bit, the one its attachment gives is not sent: the client, which must
+    /// have the same here, works it out.
+    std::vector<Fastening> fastenings;
     /// What a player of whoever runs this server puts before their ticket, and
     /// the bytes such a connection is sent per publish in place of the above:
     /// what it takes crosses no network. Only who made the server can know it,

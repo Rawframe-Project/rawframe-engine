@@ -58,6 +58,15 @@ Getting into or out of something that moves, the player goes between the two mom
 - **What rides has no body.** The server leaves one with a `Body3D` to the physics. A client knows of the body only if `rawframe.physics3d.body` is on the `replicate` line too, and else shows it in the seat.
 - **A shot from a moving seat starts ahead of the camera.** The server casts from where the shooter is now, and the camera is where the train was shown: at 18 m/s a meter or two apart. See [Shooting what you saw](#shooting-what-you-saw).
 
+## What hangs on something else
+
+The parts of a train, the lamps on a coach, the hat on a head: attach them with the same `Attach3D` or `Attach2D`, rather than write each one's pose in a system of your own. With the pose and the attachment both on the `replicate` line, the server sends the pose of the carrier alone, and each client works out those of all that hangs on it, where the server has them to the last bit. A train of seven vehicles and 253 parts takes 17 KB a second so, and would take some 600 KB otherwise, ten times what a player is sent by default.
+
+- **Chains cost nothing more:** a lamp on a coach on a train, up to 32 links.
+- **A pose that a system of yours writes over the attachment's** is sent like any other, for as long as it is another. So is that of a part whose carrier a player is not told of.
+- **An attachment that changes** is sent each time it does. A wheel turned by its attachment in every tick is; turn it on the client, by how far the train went.
+- **The player's own pose** is always sent, since it is predicted.
+
 ## Shooting what you saw
 
 With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent. It is not so yet for a shooter who rides in something fast: the others are taken back to the moment seen, and the shooter's own seat is not ([#1228](https://github.com/Rawframe-Project/rawframe-engine/issues/1228)). An opponent that respawned or went through a portal is hit where the shooter still saw it, if the game says its jumps as above. A server makes up for at most 250 ms of a player's lag so (`replication.compensated_lag_ms`).

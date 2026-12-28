@@ -125,13 +125,24 @@ struct StateHeader {
 [[nodiscard]] result::Status encodeStateHeader(network::Writer& writer, const StateHeader& header);
 [[nodiscard]] result::Result<StateHeader> decodeStateHeader(network::Reader& reader);
 
-/// Each state record: which entity, which row of the replication table, then
-/// the component's value in its codec's wire form.
+/// What a state record says of a component.
+enum class Says : std::uint8_t {
+    /// Its value, which follows in its codec's wire form.
+    Value,
+    /// The entity has it no more. Nothing follows.
+    Gone,
+    /// Of a pose: its value, which follows, and from now on where the entity's
+    /// attachment has it, which the client works out (fastening.h) until a
+    /// record says otherwise.
+    Hangs,
+};
+
+/// Each state record: which entity, which row of the replication table, and
+/// what it says of it.
 struct StateRecordHead {
     NetEntityId entity;
     std::uint64_t component = 0;
-    /// The entity has the component no more, and no value follows.
-    bool gone = false;
+    Says says = Says::Value;
 };
 
 [[nodiscard]] result::Status

@@ -1,6 +1,7 @@
 #include "rawframe/world_replication/client.h"
 
 #include "changed_rows.h"
+#include "hanging.h"
 #include "interpolation.h"
 #include "prediction.h"
 #include "rawframe/network/close.h"
@@ -38,8 +39,7 @@ struct Staged {
     world::EntityHandle entity;
     std::size_t component = 0;
     std::size_t offset = 0;
-    /// Whether it says that the component is gone, with no value.
-    bool gone = false;
+    Says says = Says::Value;
 };
 
 /// Entities by the IDs this client mirrors them under.
@@ -83,6 +83,9 @@ struct ReplicationClient::State {
     std::optional<Interpolation> interpolation;
     std::optional<TickBlend> tickBlend;
     ShownInstead instead;
+    /// What hangs on what, and the poses that follow from it.
+    Hangers hangers;
+    std::vector<Hangers::Shown> shown;
     /// Table indices of the neighborhood components, and scratch.
     std::vector<std::size_t> neighborhood;
     std::vector<NeighborValue> neighborValues;
@@ -234,6 +237,7 @@ struct ReplicationClient::State {
                 }
                 at = session.mirrored.erase(at);
             }
+            hangers.retire(kRun.first.value, kEnd);
             // IDs are never reused in an epoch, so nothing late can reach a
             // replacement; what is kept of the retired ones can go.
             session.appliedAt.erase(session.appliedAt.lower_bound({kRun.first.value, 0}),
@@ -293,6 +297,7 @@ struct ReplicationClient::State {
             tickBlend->reset();
         }
         session = Session{};
+        hangers.reset();
     }
 
     /// The session is over. The ticks it reached are still read.
@@ -500,8 +505,11 @@ struct ReplicationClient::State {
             }
             const ComponentCodec& codec = settings.table.components[kHead->component];
             const std::size_t kOffset = staging.size();
-            staging.resize(kOffset + (kHead->gone ? 0 : codec.size));
-            if (!kHead->gone && !codec.decode(reader, staging.data() + kOffset, &names).has_value()) {
+            const bool kValued = kHead->says != Says::Gone;
+            staging.resize(kOffset + (kValued ? codec.size : 0));
+            // Only a pose hangs.
+            if ((kHead->says == Says::Hangs && !hangers.poses(kHead->component)) ||
+                (kValued && !codec.decode(reader, staging.data() + kOffset, &names).has_value())) {
                 ++statistics.datagramsRefused;
                 return;
             }
@@ -520,7 +528,7 @@ struct ReplicationClient::State {
                                     // Checked against the table as it was read.
                                     .component = static_cast<std::size_t>(kHead->component),
                                     .offset = kOffset,
-                                    .gone = kHead->gone});
+                                    .says = kHead->says});
         }
         if (reader.remaining() != 0) {
             ++statistics.datagramsRefused;
@@ -549,28 +557,23 @@ struct ReplicationClient::State {
             session.appliedAt[{record.net, record.component}] = kHeader->serverTick;
             ++statistics.recordsApplied;
             const std::optional<std::span<const std::byte>> kStaged = valueOf(record);
-            if (interpolation && interpolation->interpolates(record.component) && record.net != session.ownedNet) {
-                // Shown when the moment shown reaches it.
-                interpolation->sample(record.net, record.component, kHeader->serverTick, kStaged);
+            if (hangers.attaches(record.component)) {
+                const world::EntityHandle kCarrier =
+                    kStaged.has_value() ? hangers.carrierOf(record.component, kStaged->data()) : world::EntityHandle{};
+                hangers.attached(record.net, record.component, kHeader->serverTick, kStaged, netOf(kCarrier));
+            } else if (hangers.poses(record.component)) {
+                hangers.posed(record.net, record.component, kHeader->serverTick, record.says, kStaged);
                 continue;
             }
-            if (tickBlend && tickBlend->blends(record.component) &&
-                !(record.net == session.ownedNet && predictedIndex[record.component].has_value())) {
-                // Shown a tick late, once the pump ends.
-                tickBlend->sample(record.net, record.component, kHeader->serverTick, kStaged, TickBlend::Kind::Heard);
-                continue;
+            take(record.net, record.entity, record.component, kHeader->serverTick, kStaged);
+        }
+        shown.clear();
+        hangers.settle(session.ownedNet, shown);
+        for (const Hangers::Shown& each : shown) {
+            if (const auto kMirror = session.mirrored.find(each.net); kMirror != session.mirrored.end()) {
+                take(each.net, kMirror->second, each.component, each.tick, each.value);
             }
-            const schema::ComponentRuntimeId kId = table[record.component];
-            if (record.gone) {
-                takeOff(*world, record.entity, kId);
-                continue;
-            }
-            void* const kValue = world->writeErased(record.entity, kId);
-            if (kValue != nullptr) {
-                std::memcpy(kValue, staging.data() + record.offset, settings.table.components[record.component].size);
-            } else {
-                static_cast<void>(world->insertErased(record.entity, kId, staging.data() + record.offset));
-            }
+            statistics.posesWorkedOut += each.workedOut ? 1 : 0;
         }
         session.serverTick = std::max(session.serverTick, kHeader->serverTick);
         session.stateSequence = std::max(session.stateSequence, event.sequence);
@@ -581,12 +584,50 @@ struct ReplicationClient::State {
         }
     }
 
+    /// The ID this client mirrors an entity under, or nought.
+    [[nodiscard]] std::uint32_t netOf(world::EntityHandle entity) const noexcept {
+        return !entity.isNull() && entity.slot < session.netAt.size() && session.netAt[entity.slot].first == entity
+                   ? session.netAt[entity.slot].second
+                   : 0;
+    }
+
+    /// Takes what an entity's component is from `tick` on, none where it is gone,
+    /// to be shown in its time.
+    void take(std::uint32_t net,
+              world::EntityHandle entity,
+              std::size_t component,
+              std::uint64_t tick,
+              std::optional<std::span<const std::byte>> value) {
+        if (interpolation && interpolation->interpolates(component) && net != session.ownedNet) {
+            // Shown when the moment shown reaches it.
+            interpolation->sample(net, component, tick, value);
+            return;
+        }
+        if (tickBlend && tickBlend->blends(component) &&
+            !(net == session.ownedNet && predictedIndex[component].has_value())) {
+            // Shown a tick late, once the pump ends.
+            tickBlend->sample(net, component, tick, value, TickBlend::Kind::Heard);
+            return;
+        }
+        const schema::ComponentRuntimeId kId = table[component];
+        if (!value.has_value()) {
+            takeOff(*world, entity, kId);
+            return;
+        }
+        if (void* const kValue = world->writeErased(entity, kId); kValue != nullptr) {
+            std::memcpy(kValue, value->data(), value->size());
+        } else {
+            scratch.assign(value->begin(), value->end());
+            static_cast<void>(world->insertErased(entity, kId, scratch.data()));
+        }
+    }
+
     /// What a staged record says: the value in memory layout, or none where the
     /// component is gone.
     [[nodiscard]] std::optional<std::span<const std::byte>> valueOf(const Staged& record) const noexcept {
-        return record.gone ? std::nullopt
-                           : std::optional{std::span<const std::byte>{staging}.subspan(
-                                 record.offset, settings.table.components[record.component].size)};
+        return record.says == Says::Gone ? std::nullopt
+                                         : std::optional{std::span<const std::byte>{staging}.subspan(
+                                               record.offset, settings.table.components[record.component].size)};
     }
 
     /// Hands the server's values for the player's predicted components, as
@@ -770,6 +811,7 @@ ReplicationClient::create(network::Sessions& sessions, world::World& world, Clie
         }
         state->table.push_back(kId);
     }
+    RAWFRAME_TRY(state->hangers.prepare(settings.fastenings, settings.table.components));
     if (settings.input && !settings.input->valid()) {
         return refuse(
             result::ErrorClass::InvalidArgument, ReplicationError::FieldUnsupported, "an invalid input codec");

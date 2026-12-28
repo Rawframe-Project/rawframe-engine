@@ -392,7 +392,8 @@ public:
                         .tickBlend = tickBlend,
                         .messages = bot.messages.get(),
                         .messageDeliveries = {plan_->messageDeliveries().begin(), plan_->messageDeliveries().end()},
-                        .commandDeliveries = {plan_->commandDeliveries().begin(), plan_->commandDeliveries().end()}}));
+                        .commandDeliveries = {plan_->commandDeliveries().begin(), plan_->commandDeliveries().end()},
+                        .fastenings = plan_->fastenings()}));
             if (plan_->input()) {
                 bot.input.assign(plan_->input()->size, std::byte{0});
             }

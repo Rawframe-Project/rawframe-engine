@@ -199,6 +199,7 @@ public:
                     .joinBytesPerTick =
                         static_cast<std::size_t>((kJoins * kRate.seconds + kRate.ticks - 1) / kRate.ticks),
                     .place = plan->place(),
+                    .fastenings = plan->fastenings(),
                     .ownTicket = own_,
                     .ownStateBytesPerPublish = kOwnPerPublish,
                     .mappingBytesPerPublish = static_cast<std::size_t>(kMappingBytes),

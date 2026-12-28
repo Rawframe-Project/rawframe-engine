@@ -975,6 +975,12 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     }
     peer.lookedAt = publishes;
     unsettling.clear();
+    // One that answers for nothing new for so long has what it was never sent
+    // out of the budget, until it does: else who leaves out answers on purpose
+    // would be sent a join without end.
+    peer.joinHeardAt = peer.joining ? peer.joinHeardAt.value_or(tick.value) : tick.value;
+    const bool kJoins =
+        settings.joinBytesPerTick > 0 && tick.value - *peer.joinHeardAt < Behind::kOverSeconds * ticksASecond(peer);
     peer.joining = false;
     const auto kLook = [&](world::EntityHandle entity, Mapping& held) {
         // A retiring mapping is sent nothing more.
@@ -1007,6 +1013,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             group.bytes += candidate.bytes;
             candidates.push_back(candidate);
         };
+        const std::optional<Hanging> kHangs = fastened.empty() || kPlayer ? std::nullopt : hangs(peer, entity, held);
         const auto [kFrom, kTo] = kept.valuesOf(entity);
         for (std::size_t kIndex = kFrom; kIndex != kTo; ++kIndex) {
             const KeptValues::Value& value = kept[kIndex];
@@ -1028,8 +1035,14 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 network::Writer writer{std::span{named}.subspan(kNamedAt)};
                 static_cast<void>(codec.encode(value.source, writer, &kNames));
             }
+            const bool kPoseHangs = kHangs.has_value() && kHangs->pose == value.component;
+            if (kPoseHangs && kHangs->left) {
+                ++statistics.recordsHeld;
+                continue;
+            }
+            const Says kSays = value.gone ? Says::Gone : kPoseHangs ? Says::Hangs : Says::Value;
             const std::span<const std::byte> kValue = kValueOf(kIndex, kNamedAt);
-            if (replica.held(kValue, value.gone)) {
+            if (replica.held(kValue, kSays)) {
                 ++statistics.recordsHeld;
                 continue;
             }
@@ -1044,15 +1057,16 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             // at, and corrects.
             const bool kOnceMore = kPlayer && foretold[value.component] != 0 && replica.sentAt == replica.changedAt;
             const std::uint64_t kRests = !kPlayer ? kWait : kOnceMore ? 1 : settings.resendAfter;
-            const Candidate kCandidate{
-                .priority = replica.priority + (kPlayer ? kOwnedPriority : 1),
-                .present = kIndex,
-                .named = kNamedAt,
-                .bytes = recordBytes(
-                    held.id, value.component + (value.gone ? settings.table.components.size() : 0), value.length),
-                .mapping = &held};
-            if (replica.sent && !replica.lost && tick.value - replica.sentAt < kRests &&
-                replica.same(kValue, value.gone)) {
+            const Candidate kCandidate{.priority = replica.priority + (kPlayer ? kOwnedPriority : 1),
+                                       .present = kIndex,
+                                       .named = kNamedAt,
+                                       .bytes = recordBytes(held.id,
+                                                            value.component + (settings.table.components.size() *
+                                                                               static_cast<std::size_t>(kSays)),
+                                                            kValue.size()),
+                                       .mapping = &held,
+                                       .says = kSays};
+            if (replica.sent && !replica.lost && tick.value - replica.sentAt < kRests && replica.same(kValue, kSays)) {
                 if (withJumps[value.component] != 0) {
                     resting.push_back(kCandidate);
                 }
@@ -1083,7 +1097,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 std::ranges::sort(kIts, kFirst);
             }
             tieJumps(kIts, std::min(kRoom - kStateHeaderRoom, peer.stateBytesPerPublish - kStateHeaderRoom));
-            if (unsent && !held.arrived && !kPlayer && settings.joinBytesPerTick > 0) {
+            if (unsent && !held.arrived && !kPlayer && kJoins) {
                 held.apart = held.apart.has_value() ? held.apart : apartOf(entity, peer.player);
                 group.apart = *held.apart;
                 unsentFor = std::max(unsentFor, kIts.front().priority);
@@ -1318,15 +1332,19 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         Replica& replica = candidate.mapping->replicas[value.component];
         const std::span<const std::byte> kValue = kValueOf(candidate.present, candidate.named);
         [[maybe_unused]] const bool kWritten =
-            encodeStateRecordHead(recordWriter,
-                                  {.entity = candidate.mapping->id, .component = value.component, .gone = value.gone},
-                                  settings.table.components.size())
+            encodeStateRecordHead(
+                recordWriter,
+                {.entity = candidate.mapping->id, .component = value.component, .says = candidate.says},
+                settings.table.components.size())
                 .has_value() &&
             recordWriter.bytes(kValue).has_value();
         RAWFRAME_ASSERT(kWritten, "a record laid out for a datagram finds its room there");
-        if (!replica.sent || !replica.same(kValue, value.gone)) {
+        if (!replica.sent || !replica.same(kValue, candidate.says)) {
             replica.lastSent.assign(kValue);
-            replica.gone = value.gone;
+            if (candidate.says == Says::Hangs && replica.says != Says::Hangs) {
+                replica.hangsSince = tick.value;
+            }
+            replica.says = candidate.says;
             replica.changedAt = tick.value;
             replica.sent = true;
         } else if (value.entity != peer.player || foretold[value.component] == 0 ||
@@ -1334,6 +1352,9 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             ++statistics.recordsResent;
             ++peer.recordsResent;
             replica.resentAt = tick.value;
+        }
+        if (!fastened.empty()) {
+            noteCarrier(peer, *candidate.mapping, value, tick);
         }
         replica.sentAt = tick.value;
         replica.lost = false;
@@ -1392,84 +1413,6 @@ double ReplicationServer::State::apartOf(world::EntityHandle entity, world::Enti
         sum += ((*kAt)[axis] - kFrom[axis]) * ((*kAt)[axis] - kFrom[axis]);
     }
     return std::isfinite(sum) ? sum : std::numeric_limits<double>::max();
-}
-
-std::size_t ReplicationServer::State::joinRoom(const Peer& peer, std::uint64_t waited) const noexcept {
-    if (peer.own || peer.sent.size() >= kSentWindow) {
-        return 0;
-    }
-    const std::size_t kLeft = peer.joinWindow - std::min(peer.joinWindow, peer.unanswered);
-    // One more than what may be begun already, so the largest value goes too.
-    const std::size_t kDatagram = peer.accept.maximumDatagram + kStateHeaderRoom;
-    // Where what it is sent of the play fills its window, or the others take
-    // all there is, a datagram after each second of waiting, so nothing waits
-    // for good.
-    const std::uint64_t kSecond = std::max<std::uint64_t>(ticksASecond(peer) / settings.statePeriod, 1);
-    const std::size_t kLeast = waited > 0 && waited % kSecond == 0 ? kDatagram : 0;
-    const std::size_t kShare = joinLeft > 0 ? std::max(static_cast<std::size_t>(joinLeft), kDatagram) : 0;
-    return std::max(std::min(kLeft, kShare), kLeast);
-}
-
-void ReplicationServer::State::noteWaiting(Peer& peer, world::TickIndex tick, std::size_t allowed, bool deferred) {
-    // What was never sent is not late: the client shows none of it as it was.
-    const auto kLate = [&](const Candidate& each) {
-        const KeptValues::Value& value = kept[each.present];
-        const Replica& replica = each.mapping->replicas[value.component];
-        return replica.sent && value.entity != peer.player ? replica.priority : 0;
-    };
-    std::uint64_t longest = 0;
-    std::size_t unsent = 0;
-    // Where all of it went nothing waits.
-    if (deferred) {
-        for (const Candidate& each : candidates) {
-            longest = std::max<std::uint64_t>(longest, kLate(each));
-            unsent += each.mapping->arrived ? 0 : each.bytes;
-        }
-    }
-    peer.waitsTicks = longest * settings.statePeriod;
-    const std::uint64_t kSecond =
-        std::max<std::uint64_t>(peer.accept.tickRateTicks / std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1), 1);
-    Behind& behind = peer.behind;
-    behind.began = behind.began.value_or(tick.value);
-    behind.whole = behind.whole || (!peer.joining && peer.mapped.size() > 0 && peer.unacknowledged.empty()) ||
-                   tick.value - *behind.began >= Behind::kOverSeconds * kSecond;
-    if (!behind.whole && !behind.toldJoining && unsent > 0 && fallenBehind.size() < 64 &&
-        tick.value - *behind.began >= Behind::kLongJoinSeconds * kSecond) {
-        behind.toldJoining = true;
-        fallenBehind.push_back({.connection = peer.connection,
-                                .waited = tick.value - *behind.began,
-                                .waitingBytes = unsent,
-                                .publishBytes = allowed,
-                                .unanswered = allowed < peer.stateBytesPerPublish,
-                                .joining = true});
-    }
-    // Where a budget holds what changes, a value waits for a publish or two and
-    // seldom for four. A quarter of a second is longer than a client shows
-    // others behind.
-    const bool kIsLate = behind.whole && longest > 4 && peer.waitsTicks * 4 >= kSecond;
-    if (fallenBehind.size() >= 64 || !behind.notes(kIsLate, allowed < peer.stateBytesPerPublish, tick.value, kSecond)) {
-        return;
-    }
-    FallenBehind fallen{.connection = peer.connection,
-                        .waited = peer.waitsTicks,
-                        .publishBytes = allowed,
-                        .unanswered = behind.narrowed * 2 > behind.publishes};
-    std::vector<std::size_t> bytes(settings.table.components.size());
-    for (const Candidate& each : candidates) {
-        if (kLate(each) > 0) {
-            bytes[kept[each.present].component] += each.bytes;
-            fallen.waitingBytes += each.bytes;
-        }
-    }
-    for (std::size_t component = 0; component < bytes.size(); ++component) {
-        if (bytes[component] > 0) {
-            fallen.most.push_back(
-                {.component = settings.table.components[component].component, .bytes = bytes[component]});
-        }
-    }
-    std::ranges::stable_sort(fallen.most, std::ranges::greater{}, &FallenBehind::Part::bytes);
-    fallen.most.resize(std::min<std::size_t>(fallen.most.size(), 3));
-    fallenBehind.push_back(std::move(fallen));
 }
 
 } // namespace rawframe::world_replication

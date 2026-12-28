@@ -222,6 +222,9 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
                 ++statistics.recordsResentNeedlessly;
                 ++peer.recordsResentNeedlessly;
             }
+            if (!kReplica->acknowledgedAt.has_value()) {
+                peer.joinHeardAt = pumpTick;
+            }
             kReplica->acknowledgedAt = std::max(kReplica->acknowledgedAt.value_or(0), sent->tick);
         }
     }
@@ -716,6 +719,21 @@ result::Status ReplicationServer::declareSystems(const schema::SchemaRegistry& r
             state.inputWrites.push_back(kSeen);
         }
     }
+    state.fastened.clear();
+    for (const Fastening& rule : state.settings.fastenings) {
+        const auto& kCodecs = state.settings.table.components;
+        const auto kAttachment = std::ranges::find(kCodecs, rule.attachment, &ComponentCodec::component);
+        const auto kPose = std::ranges::find(kCodecs, rule.pose, &ComponentCodec::component);
+        if (kAttachment == kCodecs.end() || kPose == kCodecs.end() || kPose->namesEntities() ||
+            !kAttachment->namesEntities()) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          ReplicationError::FieldUnsupported,
+                          "an attachment that names what it hangs on, and its pose, both replicate");
+        }
+        state.fastened.push_back({.attachment = static_cast<std::size_t>(kAttachment - kCodecs.begin()),
+                                  .pose = static_cast<std::size_t>(kPose - kCodecs.begin()),
+                                  .rule = rule});
+    }
     state.reads = state.table;
     if (state.settings.interest) {
         const InterestSettings& interest = *state.settings.interest;
@@ -927,7 +945,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
                         capacityBytes(state.entering) + capacityBytes(state.heldMark) +
                         capacityBytes(state.candidates) + capacityBytes(state.records) + capacityBytes(state.datagram) +
                         capacityBytes(state.frame) + capacityBytes(state.inDatagram) + capacityBytes(state.looking) +
-                        capacityBytes(state.unsettling) + capacityBytes(state.comings);
+                        capacityBytes(state.unsettling) + capacityBytes(state.comings) + capacityBytes(state.fit);
     for (const ChangedRows& kRows : state.rows) {
         bytes += kRows.heldBytes();
     }

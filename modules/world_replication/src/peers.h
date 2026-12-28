@@ -70,8 +70,10 @@ private:
 struct Replica {
     HeldBytes lastSent;
     bool sent = false;
-    /// Whether it was last sent that the entity has the component no more.
-    bool gone = false;
+    /// What was last said of it, and of a pose that hangs, from which tick on
+    /// every record said so.
+    Says says = Says::Value;
+    std::uint64_t hangsSince = 0;
     std::uint64_t changedAt = 0;
     std::uint64_t sentAt = 0;
     /// When it was last sent again for want of an answer, and not because a
@@ -83,13 +85,12 @@ struct Replica {
     /// Grows every tick the value needs sending and is not sent.
     std::uint64_t priority = 0;
 
-    /// Whether what was last sent is `value`, or with `isGone` that there is
-    /// none.
-    [[nodiscard]] bool same(std::span<const std::byte> value, bool isGone) const noexcept {
-        return gone == isGone && sameBytes(lastSent.bytes(), value);
+    /// Whether what was last sent says the same, with `value` for a value.
+    [[nodiscard]] bool same(std::span<const std::byte> value, Says now) const noexcept {
+        return says == now && sameBytes(lastSent.bytes(), value);
     }
-    [[nodiscard]] bool held(std::span<const std::byte> value, bool isGone) const noexcept {
-        return sent && acknowledgedAt.has_value() && *acknowledgedAt >= changedAt && same(value, isGone);
+    [[nodiscard]] bool held(std::span<const std::byte> value, Says now) const noexcept {
+        return sent && acknowledgedAt.has_value() && *acknowledgedAt >= changedAt && same(value, now);
     }
 };
 
@@ -109,6 +110,10 @@ struct Mapping {
     /// Whether the client answered for a value of every component the entity
     /// had: until then it is a join's, and goes beside the budget.
     bool arrived = false;
+    /// What the last attachment sent names to the client, null for none, and
+    /// the first tick from which on every one sent names it.
+    world::EntityHandle carrier;
+    std::uint64_t carrierSince = 0;
     /// By replication table index.
     std::vector<Replica> replicas;
 };
@@ -405,6 +410,9 @@ struct Peer {
     /// last to be sent any of them beside its budget.
     bool joining = true;
     std::uint64_t joinedAt = 0;
+    /// The tick in which it last answered for a value it had none of, or in
+    /// which nothing of its join was left.
+    std::optional<std::uint64_t> joinHeardAt;
     std::size_t joinWindow = kJoinWindow;
     std::uint64_t narrowedAt = 0;
     /// The ticks its answers take, smoothed, and how much they vary, as TCP

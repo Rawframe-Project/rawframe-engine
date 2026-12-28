@@ -66,6 +66,27 @@ namespace rawframe::world_kest {
 
 namespace {
 
+/// How what hangs by an `Attach` finds its `Pose`: as the physics places it.
+template <typename Attach, typename Pose> [[nodiscard]] world_replication::Fastening fasteningOf() noexcept {
+    return {.attachment = Attach::kComponentTypeId,
+            .pose = Pose::kComponentTypeId,
+            .carrierOf =
+                [](const std::byte* attachment) noexcept {
+                    Attach attach;
+                    std::memcpy(&attach, attachment, sizeof attach);
+                    return attach.parent;
+                },
+            .place =
+                [](const std::byte* carrier, const std::byte* attachment, std::byte* pose) noexcept {
+                    Attach attach;
+                    Pose parent;
+                    std::memcpy(&attach, attachment, sizeof attach);
+                    std::memcpy(&parent, carrier, sizeof parent);
+                    const Pose kPlaced = placed(parent, attach);
+                    std::memcpy(pose, &kPlaced, sizeof kPlaced);
+                }};
+}
+
 constexpr std::string_view kIdentity = "rawframe.world_kest.game";
 constexpr std::string_view kNeeds[] = {world_runtime::kSimulation.name, kGameFiles.name};
 constexpr std::string_view kProvides[] = {world_replication::kReplicationPlan.name,
@@ -720,6 +741,20 @@ public:
             }
         }
         return std::nullopt;
+    }
+    std::vector<world_replication::Fastening> fastenings() const override {
+        std::vector<world_replication::Fastening> kinds;
+        for (const world_replication::Fastening& kKind : {fasteningOf<physics3d::Attach3D, physics3d::Pose3D>(),
+                                                          fasteningOf<physics2d::Attach2D, physics2d::Pose2D>()}) {
+            const auto kReplicates = [&](schema::ComponentTypeId component) {
+                return std::ranges::contains(
+                    table().components, component, &world_replication::ComponentCodec::component);
+            };
+            if (kReplicates(kKind.attachment) && kReplicates(kKind.pose)) {
+                kinds.push_back(kKind);
+            }
+        }
+        return kinds;
     }
     const world_replication::StreamedUnits* streamedUnits() const noexcept override {
         return &districts_;
