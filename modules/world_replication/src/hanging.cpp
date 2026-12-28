@@ -143,7 +143,8 @@ void Hangers::attached(std::uint32_t net,
                        std::size_t component,
                        std::uint64_t tick,
                        std::optional<std::span<const std::byte>> value,
-                       std::uint32_t carrier) {
+                       std::uint32_t carrier,
+                       std::uint64_t waited) {
     const std::uint32_t kKind = roles_[component].attachmentOf;
     Known& known = due({kKind, net});
     if (known.carrier != carrier) {
@@ -154,6 +155,7 @@ void Hangers::attached(std::uint32_t net,
         }
     }
     known.attachedAt = tick;
+    known.attachedWaited = waited;
     known.attachment.clear();
     if (value.has_value()) {
         known.attachment.assign(value->begin(), value->end());
@@ -164,11 +166,13 @@ void Hangers::posed(std::uint32_t net,
                     std::size_t component,
                     std::uint64_t tick,
                     Says says,
-                    std::optional<std::span<const std::byte>> value) {
+                    std::optional<std::span<const std::byte>> value,
+                    std::uint64_t waited) {
     Known& known = due({roles_[component].poseOf, net});
     known.spoken = turn_;
     known.says = says;
     known.toldAt = tick;
+    known.toldWaited = waited;
     known.told.clear();
     if (value.has_value()) {
         known.told.assign(value->begin(), value->end());
@@ -236,9 +240,12 @@ void Hangers::settle(std::uint32_t except, std::vector<Shown>& into) {
                 placed_.assign(kKind.poseSize, std::byte{});
                 kKind.rule.place(kCarrier->second.pose.data(), known.attachment.data(), placed_.data());
                 known.at = kPlacedAt;
+                known.waited = std::max(kCarrier->second.at == kPlacedAt ? kCarrier->second.waited : 0,
+                                        known.attachedAt == kPlacedAt ? known.attachedWaited : 0);
             } else if (kPlaceable || known.spoken == turn_) {
                 placed_ = known.told;
                 known.at = known.toldAt;
+                known.waited = known.toldWaited;
             } else {
                 // Its carrier is gone: it stays where it was until the server
                 // says more.
@@ -254,6 +261,7 @@ void Hangers::settle(std::uint32_t except, std::vector<Shown>& into) {
                  .component = kKind.pose,
                  .tick = known.shownFor,
                  .value = known.pose.empty() ? std::nullopt : std::optional{std::span<const std::byte>{known.pose}},
+                 .waited = known.shownFor == known.at ? known.waited : 0,
                  .workedOut = kPlacedAt > known.toldAt});
         }
     }

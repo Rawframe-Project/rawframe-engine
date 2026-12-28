@@ -44,19 +44,22 @@ public:
     }
 
     /// An attachment came with the state of `tick`, or with no value is gone;
-    /// `carrier` is the ID of what it names, nought for none.
+    /// `carrier` is the ID of what it names, nought for none. `waited` here and
+    /// below is as the record says.
     void attached(std::uint32_t net,
                   std::size_t component,
                   std::uint64_t tick,
                   std::optional<std::span<const std::byte>> value,
-                  std::uint32_t carrier);
+                  std::uint32_t carrier,
+                  std::uint64_t waited);
     /// The server spoke of a pose in the state of `tick`: its value, or none
     /// where it is gone. `settle` says what is shown of it.
     void posed(std::uint32_t net,
                std::size_t component,
                std::uint64_t tick,
                Says says,
-               std::optional<std::span<const std::byte>> value);
+               std::optional<std::span<const std::byte>> value,
+               std::uint64_t waited);
     /// The IDs from `first` to before `end` are no one's any more.
     void retire(std::uint32_t first, std::uint64_t end);
     void reset() noexcept;
@@ -69,6 +72,8 @@ public:
         std::uint64_t tick = 0;
         /// In memory layout, valid until the next call; none where it is gone.
         std::optional<std::span<const std::byte>> value;
+        /// As the record says that it follows from.
+        std::uint64_t waited = 0;
         /// Placed by its carrier's pose, and not what the server said.
         bool workedOut = false;
     };
@@ -105,13 +110,16 @@ private:
         std::vector<std::byte> attachment;
         std::uint32_t carrier = 0;
         std::uint64_t attachedAt = 0;
+        std::uint64_t attachedWaited = 0;
         /// What the server said last of the pose, in the state of which tick.
         Says says = Says::Gone;
         std::vector<std::byte> told;
         std::uint64_t toldAt = 0;
+        std::uint64_t toldWaited = 0;
         /// What the pose is, empty where it is gone, and as of which tick.
         std::vector<std::byte> pose;
         std::uint64_t at = 0;
+        std::uint64_t waited = 0;
         /// The latest tick one was shown for.
         std::uint64_t shownFor = 0;
         /// The turns it was last found due in, spoken of, and settled.

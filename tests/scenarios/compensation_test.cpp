@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 using namespace rawframe;
@@ -52,6 +54,31 @@ ComponentCodec jumpsCodec() {
     return {.component = world::Jumps::kComponentTypeId,
             .size = sizeof(world::Jumps),
             .fields = {{offsetof(world::Jumps, count), WireKind::U32}}};
+}
+
+ComponentCodec attachCodec() {
+    return {.component = physics2d::Attach2D::kComponentTypeId,
+            .size = sizeof(physics2d::Attach2D),
+            .fields = {{offsetof(physics2d::Attach2D, parent), WireKind::Entity},
+                       {offsetof(physics2d::Attach2D, x), WireKind::F32},
+                       {offsetof(physics2d::Attach2D, y), WireKind::F32}}};
+}
+
+/// What is attached is where the physics would put it, unturned.
+world_replication::Fastening fastening() {
+    return {.attachment = physics2d::Attach2D::kComponentTypeId,
+            .pose = Pose2D::kComponentTypeId,
+            .carrierOf =
+                [](const std::byte* attachment) noexcept {
+                    return reinterpret_cast<const physics2d::Attach2D*>(attachment)->parent;
+                },
+            .place =
+                [](const std::byte* carrier, const std::byte* attachment, std::byte* pose) noexcept {
+                    const auto* const kAt = reinterpret_cast<const Pose2D*>(carrier);
+                    const auto* const kSeat = reinterpret_cast<const physics2d::Attach2D*>(attachment);
+                    const Pose2D kPlaced{.x = kAt->x + kSeat->x, .y = kAt->y + kSeat->y, .c = kAt->c, .s = kAt->s};
+                    std::memcpy(pose, &kPlaced, sizeof kPlaced);
+                }};
 }
 
 ComponentCodec aimCodec() {
@@ -206,6 +233,8 @@ struct Played {
     Shots shots;
     physics2d::Physics2DStatistics physics;
     world_replication::ServerReplicationStatistics replication;
+    /// Poses the client had by that of what they are attached to.
+    std::uint64_t workedOut = 0;
 };
 
 /// What a play is about.
@@ -221,6 +250,8 @@ struct Play {
     std::uint32_t behind = 6;
     /// Others that move too, high above, where a publish holds three of them.
     int crowd = 0;
+    /// The target is attached to another that goes as it does, below it.
+    bool attached = false;
     /// Ticks further ahead than it is asked that it names its commands once.
     std::uint64_t ahead = 0;
 };
@@ -261,6 +292,18 @@ Played play(const Play& about) {
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<physics2d::Contact2D>(), {}).has_value());
     world::Jumps jumps;
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<world::Jumps>(), jumps).has_value());
+    if (about.attached) {
+        const world::EntityHandle kBelow = *server.create();
+        RAWFRAME_EXPECT(
+            server.insert(kBelow, *kSchema->key<Body2D>(), Body2D{*server.get(kTarget, *kSchema->key<Body2D>())})
+                .has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<Pose2D>(), Pose2D{.x = -6, .y = -3}).has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<physics2d::Velocity2D>(), {.x = 4}).has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<physics2d::Impulse2D>(), {}).has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<physics2d::Contact2D>(), {}).has_value());
+        RAWFRAME_EXPECT(
+            server.insert(kTarget, *kSchema->key<physics2d::Attach2D>(), {.parent = kBelow, .y = 3}).has_value());
+    }
     std::vector<world::EntityHandle> crowd(static_cast<std::size_t>(about.crowd));
     for (world::EntityHandle& each : crowd) {
         each = *server.create();
@@ -271,12 +314,13 @@ Played play(const Play& about) {
         *serverTransport, clock, {.profile = kSessions, .expected = compatibility(), .seed = 1});
     RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
     world_replication::ServerReplicationSettings settings{
-        .table = {.components = {poseCodec(), jumpsCodec()}},
+        .table = {.components = {poseCodec(), jumpsCodec(), attachCodec()}},
         .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId},
         .playerComponents = {Aim::kComponentTypeId, Perception::kComponentTypeId},
         .input = aimCodec(),
         .perception = true,
-        .statePeriod = about.statePeriod};
+        .statePeriod = about.statePeriod,
+        .fastenings = {fastening()}};
     if (about.crowd > 0) {
         settings.stateBytesPerPublish = 110;
     }
@@ -310,13 +354,14 @@ Played play(const Play& about) {
     auto client = *world_replication::ReplicationClient::create(
         *clientSessions,
         mirror,
-        {.table = {.components = {poseCodec(), jumpsCodec()}},
+        {.table = {.components = {poseCodec(), jumpsCodec(), attachCodec()}},
          .input = aimCodec(),
          .perception = true,
-         .interpolation = world_replication::InterpolationSettings{
-             .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId},
-             .clock = &clock,
-             .delay = about.behind}});
+         .interpolation = world_replication::InterpolationSettings{.interpolated = {Pose2D::kComponentTypeId,
+                                                                                    world::Jumps::kComponentTypeId},
+                                                                   .clock = &clock,
+                                                                   .delay = about.behind},
+         .fastenings = {fastening()}});
     RAWFRAME_EXPECT(
         client
             ->connect({"server"},
@@ -350,12 +395,15 @@ Played play(const Play& about) {
         Aim aim{.x = 1};
         if (!unseen) {
             shown.forEach(mirror, [&aim](world::EntityHandle, const Pose2D& pose) {
-                aim.x = pose.y < 90 ? pose.x : aim.x;
+                aim.x = std::abs(pose.y) < 1 ? pose.x : aim.x;
             });
         }
         RAWFRAME_EXPECT(client->submitInput(std::as_bytes(std::span{&aim, 1})).has_value());
     }
-    return Played{.shots = shoot.counted, .physics = physics->statistics(), .replication = replication->statistics()};
+    return Played{.shots = shoot.counted,
+                  .physics = physics->statistics(),
+                  .replication = replication->statistics(),
+                  .workedOut = client->statistics().posesWorkedOut};
 }
 
 } // namespace
@@ -382,17 +430,26 @@ RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
 
 RAWFRAME_TEST(AShotHitsWhatIsShownFurtherBehindThanTheOthers) {
     // Among so many that its states come some ten ticks apart, the target is
-    // shown that much further behind, and hit there.
-    const Played kPlayed = play({.latencyMilliseconds = 10, .crowd = 20});
-    std::printf("in a crowd: %d shots, %d to the centimeter, at most %.1f ticks back\n",
-                kPlayed.shots.shots,
-                kPlayed.shots.exact,
-                kPlayed.shots.back);
-    RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
-    RAWFRAME_EXPECT(kPlayed.shots.back > 15);
-    // Yet no further than the six ticks others are shown behind and 250 ms.
-    const Played kFar = play({.crowd = 40});
-    std::printf("and far away in a larger one: at most %.1f ticks back\n", kFar.shots.back);
+    // shown that much further behind, and hit there; also where its pose is left
+    // to the client, which has it by that of what it is attached to, and with one
+    // datagram in twenty lost.
+    for (const auto& [kAttached, kLoss, kCrowd] : {std::tuple{false, 0U, 20}, {true, 0U, 20}, {false, 50'000U, 12}}) {
+        const Played kPlayed =
+            play({.lossPerMillion = kLoss, .latencyMilliseconds = 10, .crowd = kCrowd, .attached = kAttached});
+        std::printf(
+            "in a crowd, attached %d, %u lost of a million: %d shots, %d to the centimeter, at most %.1f back\n",
+            kAttached ? 1 : 0,
+            kLoss,
+            kPlayed.shots.shots,
+            kPlayed.shots.exact,
+            kPlayed.shots.back);
+        RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
+        RAWFRAME_EXPECT(kPlayed.shots.back > 13 && (kPlayed.workedOut > 0) == kAttached);
+    }
+    // Yet no further than the six ticks others are shown behind and 250 ms, also
+    // for one that answers for few states, or says so.
+    const Played kFar = play({.lossPerMillion = 500'000, .crowd = 40});
+    std::printf("and far away in a larger one, half of it lost: at most %.1f ticks back\n", kFar.shots.back);
     RAWFRAME_EXPECT(kFar.shots.back > 20 && kFar.shots.back < 21.01);
 }
 

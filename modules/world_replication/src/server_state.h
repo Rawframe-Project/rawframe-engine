@@ -305,7 +305,7 @@ struct ReplicationServer::State {
     void onStateAck(Peer& peer, const network::SessionEvent& event);
     /// Counts a remembered datagram as lost: its values may go again, and it
     /// no longer fills the connection's window. A late answer still counts.
-    static void lose(Peer& peer, SentState& sent);
+    void lose(Peer& peer, SentState& sent) const;
     /// The state bytes the connection may be sent this publish: its budget,
     /// or what is left of its window, but always a datagram's worth, so a
     /// client that answers nothing for a while still has its player's state

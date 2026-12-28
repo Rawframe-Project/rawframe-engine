@@ -1,5 +1,6 @@
 #include "rawframe/world_replication/server.h"
 
+#include "hanging.h"
 #include "rawframe/base/secret.h"
 #include "rawframe/schema/stable_id.h"
 #include "rawframe/world/jumps.h"
@@ -111,15 +112,18 @@ void ReplicationServer::State::onFrame(world::World& world, Peer& peer, const ne
 
 namespace {
 
-Replica* replicaOf(Peer& peer, std::uint32_t id, std::uint32_t component) {
+Mapping* mappingOf(Peer& peer, std::uint32_t id) {
     const auto kEntity = peer.byNetEntity.find(id);
-    Mapping* const kMapping = kEntity == peer.byNetEntity.end() ? nullptr : peer.mapped.find(kEntity->second);
-    return kMapping == nullptr || component >= kMapping->replicas.size() ? nullptr : &kMapping->replicas[component];
+    return kEntity == peer.byNetEntity.end() ? nullptr : peer.mapped.find(kEntity->second);
+}
+
+Replica* replicaOf(Mapping* mapping, std::uint32_t component) {
+    return mapping == nullptr || component >= mapping->replicas.size() ? nullptr : &mapping->replicas[component];
 }
 
 } // namespace
 
-void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
+void ReplicationServer::State::lose(Peer& peer, SentState& sent) const {
     if (sent.acknowledged || sent.lost) {
         return;
     }
@@ -131,10 +135,14 @@ void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
         peer.narrowedAt = peer.sent.back().tick + 1;
     }
     for (const auto& [id, component] : sent.records) {
+        Mapping* const kMapping = mappingOf(peer, id);
         // One sent again since is under way in a newer datagram.
-        if (Replica* const kReplica = replicaOf(peer, id, component);
+        if (Replica* const kReplica = replicaOf(kMapping, component);
             kReplica != nullptr && kReplica->sentAt == sent.tick) {
             kReplica->lost = true;
+        }
+        if (kMapping != nullptr && withJumps[component] != 0) {
+            kMapping->late.lost(sent.tick, true);
         }
     }
 }
@@ -211,9 +219,13 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             peer.answered(sent->tick, pumpTick);
         }
         for (const auto& [id, component] : sent->records) {
-            Replica* const kReplica = replicaOf(peer, id, component);
+            Mapping* const kMapping = mappingOf(peer, id);
+            Replica* const kReplica = replicaOf(kMapping, component);
             if (kReplica == nullptr) {
                 continue;
+            }
+            if (sent->lost && withJumps[component] != 0) {
+                kMapping->late.lost(sent->tick, false);
             }
             // The answer came after all, to a value given up on and sent
             // again since.
@@ -938,8 +950,18 @@ std::optional<StatesSeen> ReplicationServer::lateStatesSeen(const Perception& se
     const auto kFound = std::ranges::find_if(state.peers, [&](const auto& each) {
         return each.second.viewer == seen.viewer;
     });
-    const Mapping* const kMapping = kFound != state.peers.end() ? kFound->second.mapped.find(entity) : nullptr;
-    if (kMapping == nullptr || kMapping->late.empty()) {
+    const Mapping* shown = kFound != state.peers.end() ? kFound->second.mapped.find(entity) : nullptr;
+    // What hangs on another is shown where that one is, at its moment.
+    for (std::size_t link = 0; link < kMostLinks && shown != nullptr; ++link) {
+        const Mapping* const kCarrier = shown->carrier.isNull() || shown->carrierSince > seen.baseTick
+                                            ? nullptr
+                                            : kFound->second.mapped.find(shown->carrier);
+        if (kCarrier == nullptr) {
+            break;
+        }
+        shown = kCarrier;
+    }
+    if (shown == nullptr || shown->late.empty()) {
         return std::nullopt;
     }
     const std::uint32_t kBehind = state.settings.perceptionBehind;
@@ -947,12 +969,17 @@ std::optional<StatesSeen> ReplicationServer::lateStatesSeen(const Perception& se
     // As far back as the longest link is made up for, and not further.
     const double kLeast =
         std::max(static_cast<double>(state.pumpTick) - kBehind - state.mostLagOf(kFound->second), 0.0);
-    const double kAt = std::max(kMapping->late.momentOf(kSeen, kBehind), std::min(kLeast, kSeen));
-    if (const auto kLate = kMapping->late.at(kAt); kLate.has_value()) {
-        const double kFrom = LateStates::setsOut(kLate->tick, kLate->waited, kBehind);
-        const double kAlong = std::max(kAt - kFrom, 0.0) / (static_cast<double>(kLate->tick) - kFrom);
-        return StatesSeen{.from = kLate->tick - kLate->waited,
-                          .ticks = static_cast<std::uint32_t>(kLate->waited),
+    const double kAt = std::max(shown->late.momentOf(kSeen, kBehind), std::min(kLeast, kSeen));
+    if (const auto kWay = shown->late.wayAt(kAt, kBehind); kWay.has_value()) {
+        // Nor to where it stood longer ago than that, waiting for a state: which
+        // of them never came is the client's own word.
+        const auto kTicks = static_cast<double>(kWay->to - kWay->from);
+        const double kAlong = std::max(kWay->along, (kLeast - static_cast<double>(kWay->from)) / kTicks);
+        if (kAlong >= 1) {
+            return StatesSeen{.from = kWay->to, .ticks = 1};
+        }
+        return StatesSeen{.from = kWay->from,
+                          .ticks = static_cast<std::uint32_t>(kWay->to - kWay->from),
                           .fraction = static_cast<std::uint16_t>(kAlong * 65536)};
     }
     if (kAt == kSeen) {

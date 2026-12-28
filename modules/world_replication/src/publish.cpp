@@ -1367,12 +1367,12 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         if (!fastened.empty()) {
             noteCarrier(peer, *candidate.mapping, value, tick);
         }
-        replica.sentAt = tick.value;
+        const std::uint64_t kSentBefore = std::exchange(replica.sentAt, tick.value);
         replica.lost = false;
         replica.priority = 0;
         replica.waitsSince.reset();
         if (settings.perception && candidate.waited > 0) {
-            candidate.mapping->late.tell(tick.value, candidate.waited, settings.perceptionBehind);
+            candidate.mapping->late.tell(tick.value, candidate.waited, settings.perceptionBehind, kSentBefore);
         }
         candidate.mapping->firstSent = candidate.mapping->firstSent.value_or(tick.value);
         inDatagram.emplace_back(candidate.mapping->id.value, static_cast<std::uint32_t>(value.component));

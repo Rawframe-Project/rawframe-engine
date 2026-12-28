@@ -562,9 +562,10 @@ struct ReplicationClient::State {
             if (hangers.attaches(record.component)) {
                 const world::EntityHandle kCarrier =
                     kStaged.has_value() ? hangers.carrierOf(record.component, kStaged->data()) : world::EntityHandle{};
-                hangers.attached(record.net, record.component, kHeader->serverTick, kStaged, netOf(kCarrier));
+                hangers.attached(
+                    record.net, record.component, kHeader->serverTick, kStaged, netOf(kCarrier), record.waited);
             } else if (hangers.poses(record.component)) {
-                hangers.posed(record.net, record.component, kHeader->serverTick, record.says, kStaged);
+                hangers.posed(record.net, record.component, kHeader->serverTick, record.says, kStaged, record.waited);
                 continue;
             }
             take(record.net, record.entity, record.component, kHeader->serverTick, kStaged, record.waited);
@@ -573,7 +574,7 @@ struct ReplicationClient::State {
         hangers.settle(session.ownedNet, shown);
         for (const Hangers::Shown& each : shown) {
             if (const auto kMirror = session.mirrored.find(each.net); kMirror != session.mirrored.end()) {
-                take(each.net, kMirror->second, each.component, each.tick, each.value);
+                take(each.net, kMirror->second, each.component, each.tick, each.value, each.waited);
             }
             statistics.posesWorkedOut += each.workedOut ? 1 : 0;
         }
