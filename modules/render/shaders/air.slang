@@ -23,16 +23,13 @@ public float3 unturned(float4 turn, float3 toward)
 // The most rooms a way is looked at in.
 static const uint kMostRooms = 32u;
 
-// The most stretches of a way that rooms of their own light take, the nearest
-// where there are more. Rooms in a row of one light take one together.
-static const uint kMostStretches = 6u;
-
-// A room of the World, a box: where the eye is in it, along its axes, and its
-// row; its half sides, and how much light a way sees more or less at the most
-// where it and those before it had the air of the rooms they stand in; how it is
-// turned (a quaternion); and the light the air in it scatters. The rooms come in
-// the order a place takes them, and those that follow one another with one light
-// are a row.
+// A room of the World, a box: where the eye is in it, along its axes; its half
+// sides, and how much light a way sees more or less at the most where it and those
+// before it had the air of the rooms they stand in; how it is turned (a
+// quaternion); and the light the air in it scatters. The rooms come in the order a
+// place takes them. Which of those before it take its air is in the fourth of
+// `eye`, a bit for each of the first sixteen, and in that of `light` for the rest,
+// whose last says that some of those share air among them.
 public struct Room
 {
     public float4 eye;
@@ -56,9 +53,8 @@ public struct Air
     // and one over the meters each thins to 1/e across, nought for one
     // that never does.
     public float4 layers;
-    // Where the eye is above their height, in meters; how many rooms there
-    // are; and which holds the eye, the first where several do, counted from
-    // one, nought for none.
+    // Where the eye is above their height, in meters; and how many rooms there
+    // are.
     public float4 eye;
     public Room rooms[kMostRooms];
     // The ball round each room: its middle relative to the eye, and its
@@ -163,43 +159,81 @@ float2 through(Room room, float3 eye, float3 toward, float far)
     return float2(max(max(first.x, max(first.y, first.z)), 0.0), min(min(last.x, min(last.y, last.z)), far));
 }
 
-// The same light as `airAdded`'s, for a way that ends in the room the eye is in,
-// as most from inside one do: a box holds all between two places in it. Of the
-// rooms that come before that one, and have the air where they share it, the way
-// may go through one; the `first` looked at is the first one not passed over.
-// False for any other way, which has to be sorted.
-bool airWithin(Air air, float3 toward, float far, float passes, uint first, out float3 added)
+// Where a way of `far` meters along `toward` goes into the room `each` and out of
+// it: out no later than in where it passes by. A `bent` way is from `start`.
+float2 partOf<let bent : bool>(Air air, uint each, float3 start, float3 toward, float far)
 {
-    added = float3(0.0);
-    const uint own = uint(air.eye.z);
-    if (own <= first)
+    // Most ways pass most rooms by: past the ball round one, no more of it is looked
+    // at.
+    const float4 ball = air.balls[each];
+    float3 middle = ball.xyz;
+    float3 eye = air.rooms[each].eye.xyz;
+    if (bent)
     {
-        return false;
+        middle -= start;
+        eye += unturned(air.rooms[each].turn, start);
     }
-    const Room room = air.rooms[own - 1u];
-    if (any(abs(room.eye.xyz + unturned(room.turn, toward) * far) > room.extent.xyz))
+    const float3 past = middle - toward * clamp(dot(middle, toward), 0.0, far);
+    if (dot(past, past) > ball.w)
     {
-        return false;
+        return float2(0.0);
     }
-    added = room.light.rgb * (1.0 - passes);
-    bool met = false;
-    for (uint before = first; before + 1u < own; ++before)
+    return through(air.rooms[each], eye, toward, far);
+}
+
+// How much of the light from `at` meters along the way arrives, of `far` meters
+// past which `passes` does.
+float airPassesAt<let bent : bool>(Air air, float3 start, float3 toward, float at, float far, float passes)
+{
+    if (at <= 0.0)
     {
-        const float2 part = through(air.rooms[before], air.rooms[before].eye.xyz, toward, far);
-        if (!(part.y > part.x))
+        return 1.0;
+    }
+    return at < far ? max(airPassesFrom<bent>(air, start, toward * at), passes) : passes;
+}
+
+// Which rooms take air from one, and in the last bit whether some of those share
+// air among them.
+uint takersOf(Room room)
+{
+    return uint(room.eye.w) | (uint(room.light.w) << 16u);
+}
+
+// How much of the light of the way's `part` the rooms `before` leave there, which
+// share air among them. Each step goes on past those that have the air there, or to
+// the next of them; one that is behind or passed by is not asked again.
+float airPastOthers<let bent : bool>(
+    Air air, uint before, float3 start, float3 toward, float2 part, float far, float passes)
+{
+    float own = 0.0;
+    float from = part.x;
+    for (uint step = 0u; step <= 2u * kMostRooms && from < part.y; ++step)
+    {
+        float next = part.y;
+        bool taken = false;
+        for (uint left = before; left != 0u; left &= left - 1u)
         {
-            continue;
+            const float2 other = partOf<bent>(air, firstbitlow(left), start, toward, far);
+            if (other.y > max(other.x, from) && other.x > from)
+            {
+                next = min(next, other.x);
+                continue;
+            }
+            before &= ~(left & (0u - left));
+            if (other.y > max(other.x, from))
+            {
+                from = other.y;
+                taken = true;
+            }
         }
-        if (met)
+        if (!taken)
         {
-            return false;
+            own += airPassesAt<bent>(air, start, toward, from, far, passes) -
+                   airPassesAt<bent>(air, start, toward, next, far, passes);
+            from = next;
         }
-        met = true;
-        const float into = airPassesFrom<false>(air, float3(0.0), toward * part.x);
-        const float outOf = airPassesFrom<false>(air, float3(0.0), toward * part.y);
-        added += (air.rooms[before].light.rgb - room.light.rgb) * max(into - outOf, 0.0);
     }
-    return true;
+    return own;
 }
 
 // The light the air adds along `toward` as far as `far` meters, past which
@@ -221,103 +255,43 @@ float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far
     {
         ++first;
     }
-    float3 within;
-    if (!bent && airWithin(air, toward, far, passes, first, within))
-    {
-        return within;
-    }
-    // Where the way enters and leaves each stretch, and the room it is of.
-    float2 stretches[kMostStretches];
-    uint of[kMostStretches];
-    uint count = 0u;
+    float3 added = float3(0.0);
+    float outside = 1.0 - passes;
     for (uint each = first; each < rooms; ++each)
     {
-        // Most ways pass most rooms by: past the ball round one, no more of it
-        // is looked at.
-        const float4 ball = air.balls[each];
-        float3 middle = ball.xyz;
-        float3 eye = air.rooms[each].eye.xyz;
-        if (bent)
-        {
-            middle -= start;
-            eye += unturned(air.rooms[each].turn, start);
-        }
-        const float3 past = middle - toward * clamp(dot(middle, toward), 0.0, far);
-        if (dot(past, past) > ball.w)
+        const float2 part = partOf<bent>(air, each, start, toward, far);
+        if (!(part.y > part.x))
         {
             continue;
         }
-        const float2 part = through(air.rooms[each], eye, toward, far);
-        const float enters = part.x;
-        const float leaves = part.y;
-        if (!(leaves > enters))
+        const Room room = air.rooms[each];
+        const uint bits = takersOf(room);
+        uint before = ((bits & 0x7fffffffu) >> first) << first;
+        // Those that share air among them, which leave the rest between them.
+        uint tangled = 0u;
+        for (uint left = (bits & 0x80000000u) != 0u ? before : 0u; left != 0u; left &= left - 1u)
         {
-            continue;
+            const uint shared = takersOf(air.rooms[firstbitlow(left)]) & before;
+            tangled |= shared != 0u ? shared | (left & (0u - left)) : 0u;
         }
-        uint at = 0u;
-        while (at < count && (air.rooms[of[at]].eye.w != air.rooms[each].eye.w || enters > stretches[at].y ||
-                              leaves < stretches[at].x))
+        const float into = airPassesAt<bent>(air, start, toward, part.x, far, passes);
+        const float outOf = airPassesAt<bent>(air, start, toward, part.y, far, passes);
+        float own = tangled == 0u ? into - outOf
+                                  : airPastOthers<bent>(air, tangled, start, toward, part, far, passes);
+        // Each of the others takes its own part of it.
+        for (before &= ~tangled; before != 0u; before &= before - 1u)
         {
-            ++at;
-        }
-        if (at < count)
-        {
-            stretches[at] = float2(min(stretches[at].x, enters), max(stretches[at].y, leaves));
-        }
-        else
-        {
-            if (count == kMostStretches)
+            const float2 other = partOf<bent>(air, firstbitlow(before), start, toward, far);
+            if (min(part.y, other.y) > max(part.x, other.x))
             {
-                // The farthest goes, and those after it move up, so they stay
-                // in the order a place takes them.
-                uint last = 0u;
-                for (uint held = 1u; held < kMostStretches; ++held)
-                {
-                    last = stretches[held].x >= stretches[last].x ? held : last;
-                }
-                if (enters >= stretches[last].x)
-                {
-                    continue;
-                }
-                for (uint moved = last + 1u; moved < kMostStretches; ++moved)
-                {
-                    stretches[moved - 1u] = stretches[moved];
-                    of[moved - 1u] = of[moved];
-                }
-                --count;
+                own -= (other.x > part.x ? airPassesAt<bent>(air, start, toward, other.x, far, passes) : into) -
+                       (other.y < part.y ? airPassesAt<bent>(air, start, toward, other.y, far, passes) : outOf);
             }
-            stretches[count] = float2(enters, leaves);
-            of[count] = each;
-            ++count;
         }
+        added += own * room.light.rgb;
+        outside -= own;
     }
-    // From one end of a stretch to the next, each part with the light of the
-    // first that holds it.
-    float3 added = float3(0.0);
-    float before = 1.0;
-    float from = 0.0;
-    for (uint step = 0u; step < 2u * kMostStretches && count > 0u && from < far; ++step)
-    {
-        float next = far;
-        uint holds = kMostStretches;
-        for (uint at = 0u; at < count && holds == kMostStretches; ++at)
-        {
-            if (stretches[at].x > from)
-            {
-                next = min(next, stretches[at].x);
-            }
-            else if (stretches[at].y > from)
-            {
-                next = min(next, stretches[at].y);
-                holds = at;
-            }
-        }
-        const float after = next < far ? clamp(airPassesFrom<bent>(air, start, toward * next), passes, before) : passes;
-        added += (before - after) * (holds < kMostStretches ? air.rooms[of[holds]].light.rgb : open);
-        before = after;
-        from = next;
-    }
-    return added + open * max(before - passes, 0.0);
+    return added + open * max(outside, 0.0);
 }
 
 // How much light nobody sees come or go beside `shown`, which is at `exposure`:

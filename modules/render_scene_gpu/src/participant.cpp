@@ -2,6 +2,7 @@
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/render/air.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/frames.h"
 #include "rawframe/render_scene/still.h"
@@ -41,6 +42,7 @@ constexpr diagnostics::EventIdentity kProgramLate{"scene", "scene_program_late"}
 constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_programs_of_another_scene"};
 constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
 constexpr diagnostics::EventIdentity kMirrorsUnasked{"scene", "scene_mirrors_unasked"};
+constexpr diagnostics::EventIdentity kAirRoomsLeftOut{"scene", "scene_air_rooms_left_out"};
 constexpr diagnostics::EventIdentity kHeldSummary{"scene", "scene_held_summary"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
 constexpr diagnostics::EventIdentity kLandSummary{"scene", "scene_land_summary"};
@@ -726,6 +728,14 @@ private:
                              {diagnostics::field("reason", std::string{kWhy->description()}),
                               diagnostics::field("detail", detail)});
             }
+            if (view.statistics().airRoomsLeftOut > 0 && !airRoomsSaid_) {
+                airRoomsSaid_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kAirRoomsLeftOut,
+                             "too many rooms of a view reach into one another: the haze in some has the light around "
+                             "them",
+                             {diagnostics::field("mostAsked", static_cast<std::uint64_t>(render::kMostAirAsked))});
+            }
         };
         kSay(*renderer_);
         for (const auto* kViews : {&views_, &regions_, &eyes_}) {
@@ -863,6 +873,7 @@ private:
     std::set<std::uint64_t> texturesSaid_;
     bool meshesSaid_ = false;
     bool mirrorsSaid_ = false;
+    bool airRoomsSaid_ = false;
     /// Whether the scene's picture has stood.
     render_scene::Stillness stillness_;
     /// And each render texture's view's.

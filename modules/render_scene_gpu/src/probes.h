@@ -127,8 +127,9 @@ public:
     [[nodiscard]] std::uint64_t blockBytes() const noexcept;
     /// The rooms `air` lies in given to it: the boxes of `frame`'s probes, in
     /// their order, their air lit as their pictures are on the mean, of
-    /// which it gives `albedo` on. None for a frame without air.
-    void giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const;
+    /// which it gives `albedo` on. None for a frame without air. Says how many
+    /// were left out, past what a way through it may ask (`kMostAirAsked`).
+    std::size_t giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const;
     /// The rooms `light` falls in given to it: the boxes of `frame`'s probes
     /// whose light is known, in their order, as a surface in them takes it.
     void giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const;

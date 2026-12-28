@@ -102,6 +102,7 @@ struct SceneRenderer::State {
     mrhiDevice* native = nullptr;
     RendererLimits limits;
     RendererStatistics statistics;
+    std::size_t airRoomsLeftOut = 0;
     /// Its shaders, samplers, and pipelines, shared with the renderers made
     /// to share them.
     std::shared_ptr<Pipelines> pipelines;
@@ -490,7 +491,7 @@ struct SceneRenderer::State {
             places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
         probeAtlas->shareRooms(*frame);
         RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
-        probeAtlas->giveRooms(now.block.air, *frame);
+        airRoomsLeftOut = probeAtlas->giveRooms(now.block.air, *frame);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The mirror's picture, whose levels the bloom's halving makes.
@@ -976,6 +977,7 @@ struct SceneRenderer::State {
             statistics.decalsDrawn += decalAtlas->drawn();
             statistics.framesMultisampled += models->samples() > 1 ? 1 : 0;
             statistics.probesDrawn += probeAtlas->drawn();
+            statistics.airRoomsLeftOut += airRoomsLeftOut;
             statistics.roomsLitByPlace += places->rooms();
             statistics.postProcessesRun += post->run();
             statistics.postProcessesLeftOut += post->leftOut();
