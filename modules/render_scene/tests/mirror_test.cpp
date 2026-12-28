@@ -24,6 +24,7 @@ namespace {
 
 constexpr std::uint64_t kSheet = 0x5E;
 constexpr std::uint64_t kFilm = 0xF1;
+constexpr std::uint64_t kFramed = 0x5F;
 constexpr std::uint64_t kRoom = 0xA0;
 constexpr std::uint64_t kPieced = 0x1E;
 constexpr std::uint64_t kFloor = 0xF7;
@@ -33,6 +34,13 @@ std::shared_ptr<const mesh::Mesh> sheet() {
     mesh::Mesh made{.positions = {{-0.5F, 0, -0.5F}, {0.5F, 0, -0.5F}, {0.5F, 0, 0.5F}, {-0.5F, 0, 0.5F}},
                     .indices = {0, 2, 1, 0, 3, 2}};
     made.parts.push_back({.firstIndex = 0, .indexCount = 6});
+    return std::make_shared<const mesh::Mesh>(std::move(made));
+}
+
+/// The sheet with one half of glass and the other its frame.
+std::shared_ptr<const mesh::Mesh> framed() {
+    mesh::Mesh made = *sheet();
+    made.parts = {{.firstIndex = 0, .indexCount = 3, .material = kFilm}, {.firstIndex = 3, .indexCount = 3}};
     return std::make_shared<const mesh::Mesh>(std::move(made));
 }
 
@@ -84,6 +92,7 @@ struct Water : Rig {
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
                                 .meshes = {{.id = kSheet, .mesh = sheet()},
                                            {.id = kRock, .mesh = rock()},
+                                           {.id = kFramed, .mesh = framed()},
                                            {.id = kPieced, .mesh = pieced()},
                                            {.id = kFloor, .ground = flat()}},
                                 .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
@@ -466,6 +475,31 @@ RAWFRAME_TEST(AnUprightMirrorHasTheSunsShadowsOfWhatIsBehindTheEye) {
     RAWFRAME_EXPECT(kShown.shadows.count == kFrame.shadows.count && kShown.shadows.side == kFrame.shadows.side / 2);
     RAWFRAME_EXPECT(draws(kShown, kBehind) && kCasts(kShown, kBehind) && !draws(kShown, kPast) &&
                     kCasts(kShown, kPast));
+    // One that leaves out what is far off shows the whole of a floor that begins
+    // near it, so its maps reach as far.
+    Mirror near{.resolution = 0.5F, .reach = 4};
+    RAWFRAME_EXPECT(rig.world.insertErased(kGlass, *rig.schema->find(kMirrorId), &near).has_value());
+    const auto kMaps = [&] {
+        const SceneFrame& kNow = rig.frame(kAhead);
+        return kNow.mirror.has_value() && kNow.shadows.count > 1 ? kNow.mirror->frame->shadows.count : 0;
+    };
+    RAWFRAME_EXPECT(kMaps() == kFrame.shadows.count);
+    // A pane shows nothing past its reach and has maps of that and no farther. What
+    // stands beside it there casts from its place toward the sun all the same.
+    Model seen{.mesh = kSheet, .scaleX = 4, .scaleZ = 4, .material = kFilm};
+    RAWFRAME_EXPECT(rig.world.insertErased(kGlass, *rig.schema->find(kModelId), &seen).has_value());
+    const std::size_t kFew = kMaps();
+    RAWFRAME_EXPECT(kFew > 0 && kFew < kFrame.shadows.count);
+    RAWFRAME_EXPECT(kFew > 0 && kShown.shadows.cascades[kFew - 1].far <= 12 && !kCasts(kShown, kBehind) &&
+                    kCasts(kShown, kPast));
+    // Other glass in its plane shows that picture too, that of a window with its
+    // frame as well, so they reach as far as it does.
+    const world::EntityHandle kBeside = rig.spawn({.mesh = kFramed, .scaleX = 60, .scaleZ = 1},
+                                                  physics3d::Pose3D{.z = -3, .qx = 0.70710678F, .qw = 0.70710678F});
+    RAWFRAME_EXPECT(kMaps() > kFew && kShown.shadows.cascades[kShown.shadows.count - 1].far >= 34);
+    RAWFRAME_EXPECT(rig.world.destroy(kBeside).has_value());
+    seen.material = 0;
+    RAWFRAME_EXPECT(rig.world.insertErased(kGlass, *rig.schema->find(kModelId), &seen).has_value());
     // A lamp between the two casts in the glass from the squares it has in the
     // view.
     const world::EntityHandle kLamp = *rig.world.create();

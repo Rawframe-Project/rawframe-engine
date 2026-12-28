@@ -17,7 +17,8 @@ namespace rawframe::render_scene {
 /// Fits `settings.cascades` slices of the view from `near` to the shadows'
 /// distance, split between uniform and logarithmic by its blend, each a
 /// sphere about the view's axis seen from `toSun`, into `shadows`; `axes`
-/// are the view's right, up, and forward, `half` its half vertical angle.
+/// are the view's right, up, and forward, `half` its half vertical angle. None
+/// goes farther than `ahead`, past which the view shows nothing.
 void fitCascades(const ShadowSettings& settings,
                  const Vector& toSun,
                  const SceneCamera& camera,
@@ -25,6 +26,7 @@ void fitCascades(const ShadowSettings& settings,
                  float half,
                  float aspect,
                  float near,
+                 float ahead,
                  SceneShadows& shadows);
 
 /// A part of the World whose shadows a cascade holds: of a view, from one

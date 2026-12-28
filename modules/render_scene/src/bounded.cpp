@@ -153,6 +153,10 @@ Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
                    .runs = std::move(runs)};
 }
 
+float reachOf(const Bounded& mesh, bool posed, float largest) noexcept {
+    return mesh.radius * (posed ? 2.0F : 1.0F) * largest;
+}
+
 Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh) {
     const Round kRound = roundOf(chunk.mesh.positions);
     const auto kFirstVertex = static_cast<std::uint32_t>(pack.positions.size());
