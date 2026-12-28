@@ -3,6 +3,7 @@
 # tools/check.sh needs, so that no test there skips for a missing tool.
 #
 #   tools/setup_ci.sh <part>
+#   tools/setup_ci.sh shaders    only what tools/gen_shaders.py cooks with
 #
 # What is downloaded rather than installed by apt goes under
 # ~/.cache/rawframe and ~/webtest, which CI keeps in caches; each is pinned,
@@ -32,6 +33,7 @@ fetched() {
 packages=(ninja-build ccache clang-20 libclang-rt-20-dev python3-aioquic)
 case "$part" in
 rules) packages=(clang-format-20) ;;
+shaders) packages=(python3) ;;
 *)
     # The window, audio and QUIC libraries, then what the tests run: a
     # software Vulkan and an X server, a headset runtime, and the tools
@@ -81,6 +83,10 @@ slang=$cache/slang-$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shader
 sdk=$cache/vulkan-sdk-$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
 [ -x "$sdk/bin/dxc" ] || fetched timeout -k 10 300 python3 -B tools/gen_shaders.py --fetch-sdk "$sdk"
 
+if [ "$part" = shaders ] && [ -n "${GITHUB_PATH:-}" ]; then
+    echo "$sdk/bin" >>"$GITHUB_PATH"
+    echo "RAWFRAME_SLANGC=$slang/bin/slangc" >>"$GITHUB_ENV"
+fi
 case "$part" in wasm-development | web-budget) ;; *) exit 0 ;; esac
 
 # Node 24: Node 22's V8 crashes in its garbage collector's stack walk on
