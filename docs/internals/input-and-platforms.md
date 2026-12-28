@@ -23,7 +23,7 @@ Tracked hands are a source of their own, both hands' 26 joints in OpenXR's order
 
 The mapper turns control events from paired devices into per-player action state, routed through the contexts each player has active, highest priority first. Press and release edges are accounted once to the simulation tick and once to the frame, so a fast tap is never lost between ticks. The engine's UI navigation actions are a context above every context a game declares; while the UI holds focus their controls are its alone ([ui.md](ui.md#input)).
 
-Local players are slots. Which slot each device plays is an explicit pairing table: a device is paired as it connects, by the client's policy (`input.pairing`), and let go as it goes. Device identity is never player identity. `input.gamepads = false` leaves the machine's gamepads out.
+Local players are slots. Which slot each device plays is an explicit pairing table: a device is paired as it connects, by the client's policy (`input.pairing`), and let go as it goes. Device identity is never player identity. `input.gamepads = false` leaves the machine's gamepads out. Maul Window tells of them whichever window has the focus; the window's host hears their buttons and sticks, and lets them rumble, only while the player is at this game: its window has the focus, or a headset shows it (`HeadsetAway::shown`). iOS and the web always count as such, and `input.gamepads_unfocused` has it so everywhere. A pad stays paired meanwhile.
 
 ## From actions to the server
 

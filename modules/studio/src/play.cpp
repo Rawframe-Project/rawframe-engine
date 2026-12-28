@@ -284,6 +284,7 @@ result::Status Play::launch() {
                          "render.share",
                          "render.frame_rate",
                          "render.frame_transfer_mib",
+                         "input.gamepads_unfocused",
                          "preview.flight",
                          "preview.edited"});
         const std::string kWidth = std::to_string((*settings_.viewport)[0]);
@@ -297,6 +298,8 @@ result::Status Play::launch() {
                      // Edited, its camera flown as an editor's.
                      // and its picture still while time alone moves it.
                      (settings_.edited ? "preview.flight = true\npreview.edited = true\n" : "") +
+                     // A hidden window never has the focus, and a gamepad plays there.
+                     "input.gamepads_unfocused = true\n" +
                      // As many pictures as the device draws, at most the
                      // host's 120 a second: each is read back and streamed,
                      // and a limit of 60 beat against the host's iterations

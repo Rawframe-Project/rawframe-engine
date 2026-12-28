@@ -210,7 +210,7 @@ void Bridge::gamepadAxis(const window::Event& event) {
     }
 }
 
-void Bridge::feel(window::Windows& windows) {
+void Bridge::feel(window::Windows& windows, bool held) {
     // Every device it numbered, a pad gone among them, counted unfelt; a
     // headset's controllers are felt by their own output.
     numbered_.clear();
@@ -224,10 +224,17 @@ void Bridge::feel(window::Windows& windows) {
         const float kFrequency = command.haptic.frequency;
         const float kLow = kFrequency == 0 || kFrequency < kLowMotorHertz ? kAmplitude : 0.0F;
         const float kHigh = kFrequency == 0 || kFrequency >= kLowMotorHertz ? kAmplitude : 0.0F;
-        if (kPad == pads_.end() ||
+        if (!held || kPad == pads_.end() ||
             !windows.rumble(kPad->gamepad, kLow, kHigh, command.haptic.milliseconds).has_value()) {
             ++unfelt_;
         }
+    }
+}
+
+void Bridge::still(window::Windows& windows) {
+    for (const Pad& pad : pads_) {
+        // One gone, or without motors, has none to stop.
+        static_cast<void>(windows.rumble(pad.gamepad, 0, 0, 0));
     }
 }
 

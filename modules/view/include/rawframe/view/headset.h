@@ -99,7 +99,8 @@ inline constexpr composition::Capability<HeadsetHands> kHeadsetHands{"rawframe.v
 /// that runs the Host lends it as `rawframe.view.headset_away`, the XR
 /// module tells it as its session's state changes, and the program counts
 /// its frames suspended while it is, as it does from the platform's
-/// `suspending` until `resumed`. Main thread only.
+/// `suspending` until `resumed`. And whether one shows it to the person, who is
+/// then at this game, whatever window has the focus. Main thread only.
 class HeadsetAway {
 public:
     HeadsetAway() = default;
@@ -107,16 +108,21 @@ public:
     HeadsetAway& operator=(const HeadsetAway&) = delete;
 
     /// The XR module's side.
-    void tell(bool away) noexcept {
+    void tell(bool away, bool shown) noexcept {
         away_ = away;
+        shown_ = shown;
     }
     /// The program's side.
     [[nodiscard]] bool away() const noexcept {
         return away_;
     }
+    [[nodiscard]] bool shown() const noexcept {
+        return shown_;
+    }
 
 private:
     bool away_ = false;
+    bool shown_ = false;
 };
 
 inline constexpr composition::Capability<HeadsetAway> kHeadsetAway{"rawframe.view.headset_away"};

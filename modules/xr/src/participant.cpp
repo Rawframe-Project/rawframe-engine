@@ -502,7 +502,7 @@ private:
         }
         awayTold_ = away;
         if (away_ != nullptr) {
-            away_->tell(away);
+            away_->tell(away, told_ == SessionState::Visible || told_ == SessionState::Focused);
         }
     }
 

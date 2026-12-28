@@ -36,6 +36,15 @@ constexpr ui::AccessPlatform kAppleAccess = ui::AccessPlatform::UiKit;
 constexpr ui::AccessPlatform kAppleAccess = ui::AccessPlatform::AppKit;
 #endif
 
+/// Whether who sees the game is at it, whatever its window says of the focus: iOS
+/// tells of none, and a page's canvas has it only once it is clicked on, while a
+/// page nobody sees runs no frames.
+#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__EMSCRIPTEN__)
+constexpr bool kAlwaysInFront = true;
+#else
+constexpr bool kAlwaysInFront = false;
+#endif
+
 // The most iterations one frame runs to catch up: a window hidden for a
 // while is not replayed in one frame.
 constexpr int kMostIterationsPerFrame = 4;
@@ -539,6 +548,7 @@ result::Status WindowHost::start(window::Windows& windows) {
         // none keeps one lying there from moving them, or a test keeps the
         // pads another program made.
         RAWFRAME_TRY_ASSIGN(gamepads_, kConfiguration->truth("input.gamepads", true));
+        RAWFRAME_TRY_ASSIGN(gamepadsUnfocused_, kConfiguration->truth("input.gamepads_unfocused", false));
         // A game made for touch tried with a mouse.
         RAWFRAME_TRY_ASSIGN(touchFromMouse_, kConfiguration->truth("input.touch_from_mouse", false));
         // A player who plays on the whole screen.
@@ -620,6 +630,9 @@ result::Status WindowHost::start(window::Windows& windows) {
     }
     surfaces_.watch(kWindow);
     window_ = kWindow;
+    if (const auto kState = windows.state(window_); kState.has_value()) {
+        inFront_ = kAlwaysInFront || kState->focused;
+    }
     // Its own icon, where the program has one; a platform that shows
     // none answers so, which changes nothing.
     if (!settings_.icon.empty()) {
@@ -714,6 +727,8 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     if (!covering_.covers() && pointerCovered_.has_value()) {
         injected_.push_front(*std::exchange(pointerCovered_, std::nullopt));
     }
+    // A headset put on or taken off.
+    followGamepads(windows);
     while (!awaitingRead_) {
         // The platform tells a stick or a trigger only as it changes.
         if (axesUntold_ && !covering_.covers()) {
@@ -730,6 +745,10 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         }
         if (!event.has_value()) {
             break;
+        }
+        if (event->window == window_ &&
+            (event->kind == window::EventKind::FocusGained || event->kind == window::EventKind::FocusLost)) {
+            inFront_ = kAlwaysInFront || event->kind == window::EventKind::FocusGained;
         }
         if (aside(windows, *event)) {
             continue;
@@ -756,6 +775,13 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         if (!gamepads_ &&
             (event->kind == window::EventKind::GamepadAdded || event->kind == window::EventKind::GamepadRemoved ||
              event->kind == window::EventKind::GamepadButtonDown || event->kind == window::EventKind::GamepadButtonUp ||
+             event->kind == window::EventKind::GamepadAxisMoved)) {
+            continue;
+        }
+        // The platform tells of them whichever window has the focus: played
+        // without it, a pad would play this game and the one in front.
+        if (!hearsGamepads() &&
+            (event->kind == window::EventKind::GamepadButtonDown || event->kind == window::EventKind::GamepadButtonUp ||
              event->kind == window::EventKind::GamepadAxisMoved)) {
             continue;
         }
@@ -788,9 +814,8 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         bridge_->take(*event);
         // All that was held was let go of, and only a press made anew counts
         // again; a stick or a trigger does as the window has the focus.
-        if (event->kind == window::EventKind::InputStateReset) {
-            const auto kState = windows.state(window_);
-            axesUntold_ = axesUntold_ || (kState.has_value() && kState->focused);
+        if (event->kind == window::EventKind::InputStateReset || event->kind == window::EventKind::FocusLost) {
+            axesUntold_ = axesUntold_ || hearsGamepads();
         } else if (event->kind == window::EventKind::FocusGained) {
             axesUntold_ = true;
         }
@@ -964,8 +989,10 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         }
     }
     followAccess(windows);
-    // What the iterations asked the player's gamepads to feel.
-    bridge_->feel(windows);
+    // What the iterations asked the player's gamepads to feel: nothing while
+    // they play something else.
+    followGamepads(windows);
+    bridge_->feel(windows, hearsGamepads());
     followTextInput(windows);
     followCursor(windows);
 #if RAWFRAME_THREADS
@@ -975,6 +1002,18 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     sleeper_.sleep(execution::MonotonicDuration{kWait.count()});
 #endif
     return window::FrameOutcome::Continue;
+}
+
+void WindowHost::followGamepads(window::Windows& windows) {
+    if (hearsGamepads() == std::exchange(heardGamepads_, hearsGamepads())) {
+        return;
+    }
+    if (heardGamepads_) {
+        axesUntold_ = true;
+    } else {
+        feed_.releaseAll();
+        bridge_->still(windows);
+    }
 }
 
 void WindowHost::followAccess(window::Windows& windows) {

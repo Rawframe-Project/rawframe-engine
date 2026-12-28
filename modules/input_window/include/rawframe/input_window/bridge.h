@@ -36,8 +36,11 @@ public:
     /// Runs the motors of the gamepads the feed's waiting haptic commands
     /// name: an unspecified frequency drives both, one below
     /// `kLowMotorHertz` the heavy one, any other the light one, each at the
-    /// command's amplitude.
-    void feel(window::Windows& windows);
+    /// command's amplitude. Not `held`, as by a player whose window is not in
+    /// front, none is run and the commands go unfelt.
+    void feel(window::Windows& windows, bool held = true);
+    /// Stops the motors that run.
+    void still(window::Windows& windows);
     /// Commands for no gamepad of this window system, or that its gamepad
     /// refused (one without motors).
     [[nodiscard]] std::uint64_t unfelt() const noexcept {
