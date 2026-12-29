@@ -35,7 +35,58 @@ std::vector<std::pair<std::int32_t, std::int32_t>> blocksOf(const Plan& plan, st
     return made;
 }
 
+/// A plan that knows nothing of any before it.
+Plan planned(std::span<const Shown> covers,
+             std::span<const GroundAt> grounds,
+             const View& view,
+             const MaterialPlace& materials,
+             std::uint32_t mostInstances) {
+    BlockGrounds none;
+    return cover_gpu::planned(covers, grounds, view, materials, mostInstances, none);
+}
+
+bool same(const Plan& one, const Plan& other) {
+    const auto kRoom = [](const Plan& plan) {
+        std::vector<std::uint32_t> made{plan.instances};
+        for (const Range& range : plan.ranges) {
+            made.insert(made.end(), {range.first, range.room});
+        }
+        for (const Batch& batch : plan.batches) {
+            made.insert(made.end(), {batch.ground, batch.blocks, batch.growing.what[3]});
+        }
+        return made;
+    };
+    return one.words == other.words && one.leftOut == other.leftOut && kRoom(one) == kRoom(other);
+}
+
 } // namespace
+
+RAWFRAME_TEST(APlanIsTheSameWithWhatThoseBeforeItFound) {
+    const cover::Cover kCover = cover_fixture::field();
+    terrain::Terrain hills = cover_fixture::hills(0, 65, 2, true);
+    const terrain::Terrain kEast = cover_fixture::hills(128, 65, 2, false);
+    std::array<GroundAt, 2> grounds = {GroundAt{.position = {-64, 0, 0}, .terrain = &hills},
+                                       GroundAt{.position = {64, 0, 0}, .terrain = &kEast}};
+    const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}}};
+    BlockGrounds kept;
+    const auto kHolds = [&](double x) {
+        const View kView{.eye = {x, 6, 64}};
+        kept.keep(grounds);
+        const Plan kPlan = cover_gpu::planned(kShown, grounds, kView, {}, 1U << 20U, kept);
+        RAWFRAME_EXPECT(!kPlan.batches.empty() && same(kPlan, planned(kShown, grounds, kView, {}, 1U << 20U)));
+    };
+    // Over the seam and past where the blocks behind give up their places.
+    for (double x = -60; x < 190; x += 9) {
+        kHolds(x);
+    }
+    kHolds(-60);
+    // One that lies elsewhere, and then one that changed after it was let go.
+    grounds[0].position = {-60, 2, 0};
+    kHolds(-60);
+    kept.keep(std::span{grounds}.last(1));
+    std::ranges::fill(hills.heights, 9000);
+    kHolds(-60);
+}
 
 RAWFRAME_TEST(EveryClumpIsInABlockListedAndHasRoom) {
     const cover::Cover kCover = cover_fixture::field();

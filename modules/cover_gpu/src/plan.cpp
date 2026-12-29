@@ -50,15 +50,6 @@ std::uint32_t channelOf(const terrain::Terrain& terrain, std::string_view layer)
     return kFound == terrain.layers.end() ? kNone : static_cast<std::uint32_t>(kFound - terrain.layers.begin());
 }
 
-/// The part of a ground a block lies on: its samples, first and last, along
-/// each axis.
-struct Samples {
-    std::uint32_t left = 0;
-    std::uint32_t right = 0;
-    std::uint32_t top = 0;
-    std::uint32_t bottom = 0;
-};
-
 std::optional<Samples> samplesUnder(const GroundAt& ground, const std::array<double, 2>& corner, double side) {
     const terrain::Terrain& terrain = *ground.terrain;
     const auto kAlong = [&](std::size_t axis,
@@ -78,35 +69,6 @@ std::optional<Samples> samplesUnder(const GroundAt& ground, const std::array<dou
         return std::nullopt;
     }
     return Samples{.left = kAcross->first, .right = kAcross->second, .top = kDown->first, .bottom = kDown->second};
-}
-
-/// The most of a layer at any of the samples, from nought to one.
-float mostOf(const terrain::Terrain& terrain, std::uint32_t layer, const Samples& under) {
-    if (layer == kNone || terrain.weights.empty()) {
-        return 0;
-    }
-    std::uint8_t most = 0;
-    for (std::uint32_t row = under.top; row <= under.bottom; ++row) {
-        for (std::uint32_t column = under.left; column <= under.right; ++column) {
-            most = std::max(
-                most,
-                terrain.weights[(((std::size_t{row} * terrain.columns) + column) * terrain.layers.size()) + layer]);
-        }
-    }
-    return static_cast<float>(most) / 255;
-}
-
-std::pair<double, double> heightsOf(const GroundAt& ground, const Samples& under) {
-    std::int32_t least = std::numeric_limits<std::int32_t>::max();
-    std::int32_t most = std::numeric_limits<std::int32_t>::min();
-    for (std::uint32_t row = under.top; row <= under.bottom; ++row) {
-        for (std::uint32_t column = under.left; column <= under.right; ++column) {
-            const std::int32_t kHeight = ground.terrain->heights[(std::size_t{row} * ground.terrain->columns) + column];
-            least = std::min(least, kHeight);
-            most = std::max(most, kHeight);
-        }
-    }
-    return {ground.position[1] + (least / 1000.0), ground.position[1] + (most / 1000.0)};
 }
 
 /// The holes of the cells the samples lie round: the first cell, how many
@@ -210,6 +172,7 @@ struct Planner {
     std::span<const GroundAt> grounds;
     const View& view;
     const MaterialPlace& materials;
+    BlockGrounds& kept;
     Plan plan;
     /// How near, squared, a block has to be to be taken.
     double cut = std::numeric_limits<double>::infinity();
@@ -331,7 +294,9 @@ struct Planner {
                 }
                 // The block from the eye: its nearest is out of the ring's
                 // reach, or its furthest still all the ring's before it.
-                const auto [kLow, kHigh] = heightsOf(ground, *kUnder);
+                const BlockGrounds::Block kLies = kept.under(ground, kRing.cell, {left, top}, *kUnder);
+                const double kLow = ground.position[1] + (kLies.least / 1000.0);
+                const double kHigh = ground.position[1] + (kLies.most / 1000.0);
                 const std::array<double, 3> kLeast = {
                     kBlock.corner[0] - view.eye[0], kLow - view.eye[1], kBlock.corner[1] - view.eye[2]};
                 const std::array<double, 3> kMost = {
@@ -358,8 +323,11 @@ struct Planner {
                         continue;
                     }
                     for (std::size_t growth = 0; growth < here[kind].channels.size(); ++growth) {
-                        shares[kind] += mostOf(*ground.terrain, here[kind].channels[growth], *kUnder) *
-                                        static_cast<float>(cover.kinds[kind].on[growth].share) * shown.density;
+                        const std::uint32_t kLayer = here[kind].channels[growth];
+                        const float kMostOf =
+                            kLayer < kLies.layers.size() ? static_cast<float>(kLies.layers[kLayer]) / 255 : 0;
+                        shares[kind] +=
+                            kMostOf * static_cast<float>(cover.kinds[kind].on[growth].share) * shown.density;
                     }
                     grows = grows || shares[kind] > 0;
                 }
@@ -485,11 +453,66 @@ double cutFor(std::vector<Found> found, std::uint32_t most) {
 
 } // namespace
 
+void BlockGrounds::keep(std::span<const GroundAt> grounds) {
+    std::erase_if(sheets_, [grounds](const Sheet& sheet) {
+        return std::ranges::none_of(grounds, [&sheet](const GroundAt& each) {
+            return each.terrain == sheet.terrain && each.position == sheet.position;
+        });
+    });
+}
+
+BlockGrounds::Block BlockGrounds::under(const GroundAt& ground,
+                                        double cell,
+                                        const std::array<std::int32_t, 2>& first,
+                                        const Samples& samples) {
+    // Blocks a side, a power of two: a kilometer of a meter's cells. Where a
+    // ring reaches farther, two share a place and each is looked at anew.
+    constexpr std::uint32_t kSide = 32;
+    const terrain::Terrain& terrain = *ground.terrain;
+    const std::size_t kLayers = terrain.weights.empty() ? 0 : terrain.layers.size();
+    auto sheet = std::ranges::find_if(sheets_, [&](const Sheet& each) {
+        return each.terrain == &terrain && each.cell == cell && each.position == ground.position;
+    });
+    if (sheet == sheets_.end()) {
+        sheets_.push_back({.terrain = &terrain,
+                           .position = ground.position,
+                           .cell = cell,
+                           .places = std::vector<Place>(std::size_t{kSide} * kSide),
+                           .layers = std::vector<std::uint8_t>(std::size_t{kSide} * kSide * kLayers)});
+        sheet = sheets_.end() - 1;
+    }
+    const auto kAlong = [](std::int32_t cellAt) {
+        return static_cast<std::uint32_t>(cellAt / cover::kBlock) % kSide;
+    };
+    const std::size_t kAt = (std::size_t{kAlong(first[1])} * kSide) + kAlong(first[0]);
+    Place& place = sheet->places[kAt];
+    const std::span<std::uint8_t> kMost = std::span{sheet->layers}.subspan(kAt * kLayers, kLayers);
+    if (!place.known || place.first != first) {
+        place = {.first = first,
+                 .known = true,
+                 .least = std::numeric_limits<std::int32_t>::max(),
+                 .most = std::numeric_limits<std::int32_t>::min()};
+        std::ranges::fill(kMost, std::uint8_t{0});
+        for (std::uint32_t row = samples.top; row <= samples.bottom; ++row) {
+            for (std::uint32_t column = samples.left; column <= samples.right; ++column) {
+                const std::size_t kSample = (std::size_t{row} * terrain.columns) + column;
+                place.least = std::min(place.least, terrain.heights[kSample]);
+                place.most = std::max(place.most, terrain.heights[kSample]);
+                for (std::size_t layer = 0; layer < kLayers; ++layer) {
+                    kMost[layer] = std::max(kMost[layer], terrain.weights[(kSample * kLayers) + layer]);
+                }
+            }
+        }
+    }
+    return {.least = place.least, .most = place.most, .layers = kMost};
+}
+
 Plan planned(std::span<const Shown> covers,
              std::span<const GroundAt> grounds,
              const View& view,
              const MaterialPlace& materials,
-             std::uint32_t mostInstances) {
+             std::uint32_t mostInstances,
+             BlockGrounds& kept) {
     if (!whole(view.eye)) {
         return {};
     }
@@ -497,6 +520,7 @@ Plan planned(std::span<const Shown> covers,
                     .grounds = grounds,
                     .view = view,
                     .materials = materials,
+                    .kept = kept,
                     .plan = {},
                     .asked = {},
                     .found = {}};
@@ -509,6 +533,7 @@ Plan planned(std::span<const Shown> covers,
                        .grounds = grounds,
                        .view = view,
                        .materials = materials,
+                       .kept = kept,
                        .plan = {},
                        .cut = kCut,
                        .asked = {},

@@ -94,6 +94,11 @@ void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGroun
         grounds_.push_back(kGround);
         grounds.push_back({.position = kGround->position, .terrain = &kGround->ground->terrain});
     }
+    kept_.keep(grounds);
+    held_.clear();
+    for (const render_scene::SceneGround* const kGround : grounds_) {
+        held_.push_back(kGround->ground);
+    }
     std::vector<cover_gpu::Shown> covers;
     // The materials' places, the covers' together: an identity has one.
     std::map<std::uint64_t, std::uint32_t> places;
@@ -109,7 +114,8 @@ void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGroun
             const auto kPlace = places.find(material);
             return kPlace == places.end() ? 0U : kPlace->second;
         },
-        mostClumps);
+        mostClumps,
+        kept_);
     usable_.assign(grounds_.size(), 0);
     for (const cover_gpu::Batch& kBatch : plan_.batches) {
         usable_[kBatch.ground] = 1;

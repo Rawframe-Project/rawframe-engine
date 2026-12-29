@@ -122,12 +122,65 @@ using MaterialPlace = std::function<std::uint32_t(std::uint64_t material)>;
 /// ground each, is beside them, less than four megabytes in the largest frame.
 inline constexpr std::uint32_t kMostBlockWords = 1U << 19U;
 
+/// The part of a terrain a block lies on: its samples, first and last, along
+/// each axis.
+struct Samples {
+    std::uint32_t left = 0;
+    std::uint32_t right = 0;
+    std::uint32_t top = 0;
+    std::uint32_t bottom = 0;
+};
+
+/// What the ground under each block is, kept from one plan to the next, since
+/// no view changes it: how low and high it lies, and the most there is of each
+/// layer. As many blocks as a ring reaches, by their place: one farther on
+/// takes the place of one left behind.
+class BlockGrounds {
+public:
+    struct Block {
+        std::int32_t least = 0;
+        std::int32_t most = 0;
+        /// By the terrain's layers, of 255; empty where it has none.
+        std::span<const std::uint8_t> layers;
+    };
+
+    /// Lets go of every terrain that is not one of `grounds`, at its place. A
+    /// terrain is known by where it lies in memory, so this is due before one
+    /// ends or changes.
+    void keep(std::span<const GroundAt> grounds);
+
+    /// The ground under the block of `cell` cells whose first is `first`, on
+    /// `samples` of `ground`. Good until the next is asked for.
+    [[nodiscard]] Block
+    under(const GroundAt& ground, double cell, const std::array<std::int32_t, 2>& first, const Samples& samples);
+
+private:
+    struct Place {
+        std::array<std::int32_t, 2> first{};
+        bool known = false;
+        std::int32_t least = 0;
+        std::int32_t most = 0;
+    };
+    /// The blocks of one size on one terrain.
+    struct Sheet {
+        const terrain::Terrain* terrain = nullptr;
+        std::array<double, 3> position{};
+        double cell = 0;
+        std::vector<Place> places;
+        std::vector<std::uint8_t> layers;
+    };
+    std::vector<Sheet> sheets_;
+};
+
 /// What `view` grows of `covers` on `grounds`, in at most `mostInstances`
 /// clumps and `kMostBlockWords`: past them, the furthest blocks grow none.
+/// `kept` is what plans before it found of the same terrains; the plan is the
+/// same without.
 [[nodiscard]] Plan planned(std::span<const Shown> covers,
                            std::span<const GroundAt> grounds,
                            const View& view,
                            const MaterialPlace& materials,
-                           std::uint32_t mostInstances);
+                           std::uint32_t mostInstances,
+                           BlockGrounds& kept);
 
 } // namespace rawframe::cover_gpu
