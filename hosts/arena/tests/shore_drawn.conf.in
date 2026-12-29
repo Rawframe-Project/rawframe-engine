@@ -13,9 +13,13 @@ bots.count = 1
 bots.endpoint = arena
 render.device = any
 render.offscreen = true
+# Few frames are looked at, and a machine without a card draws each with its
+# processors, which other tests are waiting for.
+render.frame_rate = 5
 render.tell_frames = 16
-render.width = 640
-render.height = 360
+# A picture of the water costs by the pixel, and nothing here looks at one.
+render.width = 160
+render.height = 90
 scene.shadow_side = 256
 render.read_every = 8
 # What is checked is what is drawn, not how fast a loaded machine ticks.
