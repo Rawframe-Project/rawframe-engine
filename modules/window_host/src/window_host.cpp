@@ -622,6 +622,15 @@ result::Status WindowHost::start(window::Windows& windows) {
             place = window::Position{.x = static_cast<float>(kX), .y = static_cast<float>(kY)};
         }
     }
+    // The UI is read by a screen reader unless `ui.accessibility` says not.
+    if (const composition::Configuration* kConfiguration = request_.configuration) {
+        RAWFRAME_TRY_ASSIGN(accessible_, kConfiguration->truth("ui.accessibility", true));
+    }
+    accessName_ = made.title.empty() ? std::string{"Rawframe"} : made.title;
+    // Windows' readers ask a window for its tree as it shows, and one that has
+    // none then stays silent to them (`readBeforeShown_`).
+    readBeforeShown_ = accessible_ && ui::accessBuilt(ui::AccessPlatform::Uia);
+    const bool kShown = std::exchange(made.visible, made.visible && !readBeforeShown_);
     asked_ = made.size;
     shownMode_ = made.mode;
     RAWFRAME_TRY_ASSIGN(const window::WindowId kWindow, windows.create(made));
@@ -630,6 +639,12 @@ result::Status WindowHost::start(window::Windows& windows) {
     }
     surfaces_.watch(kWindow);
     window_ = kWindow;
+    if (readBeforeShown_) {
+        followAccess(windows);
+        if (kShown) {
+            RAWFRAME_TRY(windows.requestVisible(window_, true));
+        }
+    }
     if (const auto kState = windows.state(window_); kState.has_value()) {
         inFront_ = kAlwaysInFront || kState->focused;
     }
@@ -638,13 +653,8 @@ result::Status WindowHost::start(window::Windows& windows) {
     if (!settings_.icon.empty()) {
         static_cast<void>(windows.requestIcon(window_, settings_.icon));
     }
-    // The UI read by a screen reader where the platform has a bus for it,
-    // AT-SPI's, unless `ui.accessibility` says not; the participant
-    // whose tree is the window's seats it, and says whether it is read.
-    if (const composition::Configuration* kConfiguration = request_.configuration) {
-        RAWFRAME_TRY_ASSIGN(accessible_, kConfiguration->truth("ui.accessibility", true));
-    }
-    accessName_ = made.title.empty() ? std::string{"Rawframe"} : made.title;
+    // Where the platform has a bus for it, AT-SPI's; the participant whose
+    // tree is the window's seats it, and says whether it is read.
     if (accessible_ && ui::accessBuilt(ui::AccessPlatform::Atspi)) {
         accessPlatform_ = ui::AccessPlatform::Atspi;
         RAWFRAME_TRY(access_.open({.platform = ui::AccessPlatform::Atspi, .application = accessName_}));
@@ -1018,8 +1028,9 @@ void WindowHost::followAccess(window::Windows& windows) {
     // A platform whose clients ask for the window's tree (Android, Windows,
     // macOS) is read once one first asks, so nothing is built where no
     // screen reader runs, and again for each view the window shows in,
-    // as Android's changes with the activity.
-    if (accessible_ && accessAsked_) {
+    // as Android's changes with the activity. On Windows a tree of the name
+    // alone stands there from before the window shows until one asks.
+    if (accessible_ && (accessAsked_ || readBeforeShown_)) {
         const auto kHandles = windows.handles(window_);
         const auto kState = windows.state(window_);
         std::optional<ui::AccessSettings> settings;
@@ -1051,9 +1062,10 @@ void WindowHost::followAccess(window::Windows& windows) {
     // Until the player sees the game, how far its loading is is all there is
     // to read, from the first picture on: its UI starts long after that.
     std::optional<ui::AccessWaiting> waiting;
-    if (const auto kState = windows.state(window_); covering_.covers() && kState.has_value()) {
+    if (const auto kState = windows.state(window_);
+        kState.has_value() && (covering_.covers() || (readBeforeShown_ && !accessAsked_))) {
         waiting = ui::AccessWaiting{.name = accessName_,
-                                    .share = covering_.share(),
+                                    .share = covering_.covers() ? std::optional{covering_.share()} : std::nullopt,
                                     .width = kState->size.width,
                                     .height = kState->size.height};
     }

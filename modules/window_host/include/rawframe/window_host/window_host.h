@@ -155,6 +155,9 @@ private:
     /// was made for, and the root last handed to the window.
     bool accessible_ = true;
     bool accessAsked_ = false;
+    /// Whether the window has a tree of its name alone before it shows, for a
+    /// reader that looks then and not again.
+    bool readBeforeShown_ = false;
     /// What a screen reader calls the window's loading.
     std::string accessName_;
     ui::AccessPlatform accessPlatform_ = ui::AccessPlatform::Copy;
