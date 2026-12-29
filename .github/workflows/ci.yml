@@ -11,7 +11,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "37 0 * * *"
+    - cron: "37 15 * * *"
   workflow_dispatch:
     inputs:
       tier:
