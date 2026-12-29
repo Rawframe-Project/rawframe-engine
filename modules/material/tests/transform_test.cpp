@@ -116,5 +116,9 @@ RAWFRAME_TEST(AGraphColoredByItsSpacesIsWrittenAsTheSlangTheScenesTestsDraw) {
     }
     const auto kWritten = generateSlang(*kRead);
     const std::string_view kGolden{reinterpret_cast<const char*>(kSpacedGraph.data()), kSpacedGraph.size()};
-    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source == kGolden);
+    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source == kGolden &&
+                    kWritten->bindings == "[{\"rows\": true}]\n");
+    // Read by the vertex stage alone, they are not handed to the pixels.
+    const auto kLifted = generateSlang(transformed("world", "object", "point", true));
+    RAWFRAME_EXPECT(kLifted.has_value() && kLifted->bindings.empty());
 }

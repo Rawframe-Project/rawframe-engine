@@ -188,6 +188,8 @@ struct Code {
     std::vector<std::pair<std::string, std::string>> inlined;
     /// Which of its mesh's sets of values it reads.
     std::array<bool, 2> values{};
+    /// Whether it reads its model's rows, by a transform from or to its space.
+    bool rows = false;
     std::size_t next = 0;
 };
 
@@ -410,6 +412,7 @@ public:
                                       : kTransform.kind == "vector" ? "kVector"
                                                                     : "kNormal";
             const std::string kSpaces = at_ + ".spaces";
+            code_->rows = code_->rows || kTransform.from == "object" || kTransform.to == "object";
             const std::string kFrame = at_ + ".normal, " + at_ + ".tangent";
             std::string world = kIn;
             if (kTransform.from == "object") {
@@ -487,6 +490,10 @@ public:
 
     [[nodiscard]] const std::array<bool, 2>& values() const noexcept {
         return code_->values;
+    }
+
+    [[nodiscard]] bool rows() const noexcept {
+        return code_->rows;
     }
 
     /// Whether `place` is the model's origin brought to the World.
@@ -714,7 +721,8 @@ struct OwnTable {
 
 OwnTable ownTableOf(std::span<const ProgramTexture> fragment,
                     std::span<const ProgramTexture> vertex,
-                    const std::array<bool, 2>& values) {
+                    const std::array<bool, 2>& values,
+                    bool rows) {
     std::vector<ProgramTexture> all{fragment.begin(), fragment.end()};
     all.insert(all.end(), vertex.begin(), vertex.end());
     const std::vector<TextureSlot> kPlaces = textureSlots(all);
@@ -752,12 +760,15 @@ OwnTable ownTableOf(std::span<const ProgramTexture> fragment,
             kBind(kPlace.slot + 1, R"("kind": "sampler", "sampler": "filtering")");
         }
     }
-    // The vertex stage reads the mesh's values itself.
+    // The vertex stage reads the mesh's values and the model's rows itself.
     for (std::size_t set = 0; set < values.size(); ++set) {
         if (values.at(set)) {
             made.bindings +=
                 (made.bindings.empty() ? "" : ",\n ") + std::string{R"({"values": )"} + std::to_string(set) + "}";
         }
+    }
+    if (rows) {
+        made.bindings += std::string{made.bindings.empty() ? "" : ",\n "} + R"({"rows": true})";
     }
     made.declared += made.declared.empty() ? "" : "\n";
     made.bindings = made.bindings.empty() ? std::string{} : "[" + made.bindings + "]\n";
@@ -877,7 +888,7 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     }
     RAWFRAME_TRY(takeStage(made.textures, writer.textures(), kFragmentTextures));
     RAWFRAME_TRY(takeStage(made.textures, placing.textures(), kVertexTextures));
-    OwnTable table = ownTableOf(writer.textures(), placing.textures(), writer.values());
+    OwnTable table = ownTableOf(writer.textures(), placing.textures(), writer.values(), writer.rows());
     made.bindings = std::move(table.bindings);
     made.source = "// A surface material written by rawframe.material; generated, never edited.\n"
                   "import material;\n\n" +

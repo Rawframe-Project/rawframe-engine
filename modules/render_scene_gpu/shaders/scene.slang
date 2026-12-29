@@ -224,19 +224,25 @@ struct Corner
     [[vk::location(0)]] float3 normal;
     [[vk::location(1)]] float4 color;
     [[vk::location(2)]] float3 placed;
-    [[vk::location(3)]] float3 now;
+    // Where it was on the target the frame before, before the divide. Where it is
+    // now a pixel works out from `placed`.
     [[vk::location(4)]] float3 before;
     // The model's material's place among the frame's materials
-    // (`placeOf`); in the seven bits above which of its pixels a level of a
-    // plant keeps, nought for all (`changedAway`); and in the highest whether
-    // it casts nothing (`kCastsNothing`).
+    // (`placeOf`), and whether the model is mirrored (`kMirrored`); in the seven
+    // bits above which of its pixels a level of a plant keeps, nought for all
+    // (`changedAway`); and in the highest whether it casts nothing
+    // (`kCastsNothing`).
     [[vk::location(5)]] nointerpolation uint material;
     [[vk::location(6)]] float2 uv;
     [[vk::location(7)]] float4 tangent;
-    // The model's rows, which a material's transform reads.
+#if RAWFRAME_ROWS
+    // The model's rows, where the material's transform reads them there: all of a
+    // vertex goes through memory on its way to the pixels, on a phone's GPU and a
+    // Mac's, and these are a third of it.
     [[vk::location(8)]] nointerpolation float4 model0;
     [[vk::location(9)]] nointerpolation float4 model1;
     [[vk::location(10)]] nointerpolation float4 model2;
+#endif
 #if RAWFRAME_VALUES & 1
     // The mesh's values, where the material reads them there.
     [[vk::location(11)]] float4 values0;
@@ -248,7 +254,7 @@ struct Corner
 
 uint placeOf(Corner corner)
 {
-    return corner.material & 0xFFFFFFu;
+    return corner.material & 0x7FFFFFu;
 }
 
 // Which of the pixels are the plant's level's (changedAway).
@@ -256,6 +262,9 @@ uint pixelsOf(Corner corner)
 {
     return (corner.material >> 24u) & 127u;
 }
+
+// Set where the model is mirrored, whose faces wind the other way.
+static const uint kMirrored = 0x800000u;
 
 // Set where the model casts nothing.
 static const uint kCastsNothing = 0x80000000u;
@@ -344,7 +353,6 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     there.spaces.model1 = vertex.previous1;
     there.spaces.model2 = vertex.previous2;
     const float3 was = stillThen + Material.offset(there);
-    corner.now = mul(frame.unjittered, float4(placed, 1.0)).xyw;
     corner.before = mul(frame.previous, float4(was, 1.0)).xyw;
     // A plant that changes its level says in its place's fraction which
     // pixels are this level's (cover_gpu's choose.slang).
@@ -363,9 +371,12 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
                                  dot(vertex.model2.xyz, tangent.xyz));
     const float mirror = dot(vertex.model0.xyz, cross(vertex.model1.xyz, vertex.model2.xyz)) < 0.0 ? -1.0 : 1.0;
     corner.tangent = float4(turned, tangent.w * mirror);
+    corner.material |= mirror < 0.0 ? kMirrored : 0u;
+#if RAWFRAME_ROWS
     corner.model0 = vertex.model0;
     corner.model1 = vertex.model1;
     corner.model2 = vertex.model2;
+#endif
 #if RAWFRAME_VALUES & 1
     corner.values0 = here.values0;
 #endif
@@ -381,9 +392,11 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
 // A point whose inputs are not numbers is dropped; a mesh's never are.
 bool unreadable(Corner corner)
 {
-    float read = corner.normal.x + corner.color.x + corner.placed.x + corner.now.x + corner.before.x +
-                 float(corner.material) + corner.uv.x + corner.tangent.x + corner.model0.x + corner.model1.x +
-                 corner.model2.x;
+    float read = corner.normal.x + corner.color.x + corner.placed.x + corner.before.x +
+                 float(corner.material) + corner.uv.x + corner.tangent.x;
+#if RAWFRAME_ROWS
+    read += corner.model0.x + corner.model1.x + corner.model2.x;
+#endif
 #if RAWFRAME_VALUES & 1
     read += corner.values0.x;
 #endif
@@ -411,7 +424,18 @@ void carry(Corner corner, inout Point point)
 // the other way, so the rasterizer has it wrong there.
 bool frontOf(Corner corner, bool front)
 {
-    return front != (dot(corner.model0.xyz, cross(corner.model1.xyz, corner.model2.xyz)) < 0.0);
+    return front != ((corner.material & kMirrored) != 0u);
+}
+
+// The spaces the material's transform reads at a pixel, with the model's rows where it
+// asks for them.
+Spaces spacesAt(Corner corner)
+{
+#if RAWFRAME_ROWS
+    return spacesOf(corner.model0, corner.model1, corner.model2);
+#else
+    return spacesOf(float4(0.0), float4(0.0), float4(0.0));
+#endif
 }
 
 // A double-sided material's back is lit as a front of its own: its frame
@@ -446,7 +470,7 @@ Point pointOf(Corner corner, bool front)
     point.air = uint(frame.occlusion.z);
     point.view = normalize(-corner.placed);
     point.front = frontOf(corner, front);
-    point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
+    point.spaces = spacesAt(corner);
     turnBack(point);
     return point;
 }
@@ -1543,7 +1567,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.air = uint(frame.occlusion.z);
     point.view = toEye;
     point.front = frontOf(corner, front);
-    point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
+    point.spaces = spacesAt(corner);
     turnBack(point);
     const Evaluated evaluated = Material.evaluate(point);
     float3 color = evaluated.color;
@@ -1559,8 +1583,9 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float occlusion = evaluated.occlusion;
     const float3 glowing = evaluated.glowing;
     Lit lit;
+    const float3 now = mul(frame.unjittered, float4(corner.placed, 1.0)).xyw;
     lit.motion = corner.before.z > 0.0
-                     ? (corner.now.xy / corner.now.z - corner.before.xy / corner.before.z) * float2(0.5, -0.5)
+                     ? (now.xy / now.z - corner.before.xy / corner.before.z) * float2(0.5, -0.5)
                      : float2(1000.0);
     // Unlit (KHR_materials_unlit): its color stands in the picture as it
     // is, whatever the exposure.
@@ -1773,7 +1798,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         abs(dot(frame.mirroring.xyz, corner.placed) + frame.mirroring.w) < 0.02 &&
         dot(frame.mirroring.xyz, normal) > 0.99)
     {
-        const float2 on = corner.now.xy / corner.now.z * float2(-0.5, -0.5) + 0.5;
+        const float2 on = now.xy / now.z * float2(-0.5, -0.5) + 0.5;
         const float level = min(roughness * (frame.reflections.z - 1.0) * 2.0, frame.reflections.z - 1.0);
         const float4 there = reflectionTexture.SampleLevel(environmentSampler, on, level);
         asPane = frame.reflections.y;

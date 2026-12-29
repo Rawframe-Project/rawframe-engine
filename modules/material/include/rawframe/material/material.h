@@ -445,8 +445,8 @@ struct GeneratedSlang {
     /// shader toolchain reads bindings: the slots of the material's own
     /// table, and the scene's material slots it reads by the texel, declared
     /// anew as ones no filter is asked of; and the sets of the mesh's
-    /// values it reads in the fragment stage, which its container hands
-    /// there. A JSON array, empty for none.
+    /// values and the model's rows, where it reads them in the fragment
+    /// stage, which its container hands there. A JSON array, empty for none.
     std::string bindings;
     /// Whether its vertices move: its position offset is connected.
     bool moves = false;

@@ -154,6 +154,15 @@ LINKED = {"scene": ("blob_material", "material", "light", "lighting", "lamps", "
 # Where each of a mesh's two sets of values is handed to a linked container's
 # fragment entries, for a material that reads it there.
 VALUES_AT = (11, 12)
+# And where the scene hands the model's rows, for one whose transform reads them.
+ROWS_AT = (8, 9, 10)
+# The bytes a vertex of each may hand on to its pixels beside its place on the
+# target, for a material that asks for none of the above. A phone's GPU and a
+# Mac's write all of it to memory and read it back, for every vertex drawn: 60
+# bytes fewer were a tenth of a whole picture's time and more. So a new input of
+# a pixel is paid for by every model; what a pixel can work out itself, or what
+# only some materials read, stays out.
+HANDED_MOST = {"scene": 80, "shadow": 32}
 # Each linked container's vertex entry and the fragment entries drawn with
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
@@ -695,6 +704,41 @@ def blockSizes(words):
     return made
 
 
+def handedOn(words):
+    """By vertex entry, the bytes it hands on to a pixel: all its outputs that
+    lie at a location, so its place on the target is none of them."""
+    entries, types, places, given_on = [], {}, set(), {}
+    at = 5
+    while at < len(words):
+        code, count = words[at] & 0xFFFF, words[at] >> 16
+        if count == 0:
+            sys.exit(f"gen_shaders: an instruction of no words at {at}")
+        given = words[at + 1:at + count]
+        if code == 15 and given[0] == 0:  # OpEntryPoint, a vertex's: its name, then what it reads and writes
+            text = b"".join(struct.pack("<I", word) for word in given[2:])
+            name = text.split(b"\0", 1)[0]
+            entries.append((name.decode(), given[2 + len(name) // 4 + 1:]))
+        elif code == 71 and given[1] == 30:  # OpDecorate: Location
+            places.add(given[0])
+        elif code in (21, 22, 23, 32):  # The types of numbers, vectors, pointers.
+            types[given[0]] = (code, given[1:])
+        elif code == 59 and given[2] == 3:  # OpVariable: Output
+            given_on[given[1]] = types[given[0]][1][1]
+        at += count
+
+    def sized(kind):
+        code, given = types[kind]
+        return sized(given[0]) * given[1] if code == 23 else given[0] // 8
+
+    return {name: sum(sized(given_on[each]) for each in used if each in given_on and each in places)
+            for name, used in entries}
+
+
+def handedProblems(handed, most):
+    return [f"{entry} hands {size} bytes a vertex on to its pixels, and {most} are allowed (HANDED_MOST)"
+            for entry, size in handed.items() if size > most]
+
+
 def blockProblems(sizes, bindings):
     """What the told smallest sizes have wrong: WebGPU refuses a pipeline
     whose layout promises less than its shaders read, and a bound block
@@ -832,25 +876,30 @@ def fetchSlang(folder):
 def ownOf(material):
     """What a material says of itself, in a JSON array beside its source: the
     slots it declares; as {"values": 0} and {"values": 1}, which of a mesh's
-    two sets of values it reads where it is evaluated; and, as
-    {"behind": true}, that its thickness reaches what lies behind it."""
+    two sets of values it reads where it is evaluated; as {"rows": true},
+    that it reads its model's rows there; and, as {"behind": true}, that its
+    thickness reaches what lies behind it."""
     own = os.path.splitext(material)[0] + ".json" if material is not None else ""
     given = []
     if os.path.exists(own):
         with open(own, encoding="utf-8") as file:
             given = json.load(file)
     return [each for each in given if "slot" in each], [each["values"] for each in given if "values" in each], \
-        any(each.get("behind", False) for each in given)
+        any(each.get("rows", False) for each in given), any(each.get("behind", False) for each in given)
 
 
 def reflectionOf(work, shaders, name, material):
     """The file that tells a container's interface: `name`'s own, or, where
     the material says something of itself, a copy with it: each of its slots
     in place of the engine's of that table and slot, or added to them, and
-    each set of values it reads among what the vertex entries hand on."""
+    each set of values and the model's rows, where it reads them, among what
+    the vertex entries hand on."""
     told = os.path.join(shaders, f"{name}.json")
-    given, values, _ = ownOf(material)
-    if not given and not values:
+    given, values, rows, _ = ownOf(material)
+    handed = [VALUES_AT[each] for each in values]
+    if rows and name == "scene":
+        handed = [*ROWS_AT, *handed]
+    if not given and not handed:
         return told
     with open(told, encoding="utf-8") as file:
         interface = json.load(file)
@@ -860,8 +909,7 @@ def reflectionOf(work, shaders, name, material):
     for entry in interface["entries"]:
         # The solid casters' entry hands nothing on.
         if entry["variables"]:
-            entry["variables"] += [{"location": VALUES_AT[each], "type": "float32", "components": 4}
-                                   for each in values]
+            entry["variables"] += [{"location": each, "type": "float32", "components": 4} for each in handed]
     made = os.path.join(work, f"{name}.own.json")
     with open(made, "w", encoding="utf-8", newline="\n") as file:
         json.dump(interface, file)
@@ -908,13 +956,13 @@ def build(work, shaders, name, material=None):
     # entries, so Slang's overlap warning (39001) is no fault. A source
     # imports the modules beside it (screen.slang), and those every
     # rendering module shares, the render module's (air.slang, light.slang).
-    # The sets of values handed to the fragment entries, one bit each, and the
-    # way through a volume to what lies behind it: only what the material
-    # asks for, so no other pays for it.
-    _, values, behind = ownOf(material)
+    # The sets of values handed to the fragment entries, one bit each, the
+    # model's rows, and the way through a volume to what lies behind it: only what
+    # the material asks for, so no other pays for it.
+    _, values, rows, behind = ownOf(material)
     carried = sum(1 << each for each in values)
     quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED, f"-DRAWFRAME_VALUES={carried}",
-             f"-DRAWFRAME_BEHIND={int(behind)}")
+             f"-DRAWFRAME_ROWS={int(rows)}", f"-DRAWFRAME_BEHIND={int(behind)}")
     inputs = (source,)
     listed = os.path.join(work, f"{name}.dep")
     if name in LINKED:
@@ -967,6 +1015,14 @@ def build(work, shaders, name, material=None):
     wrong = blockProblems(blockSizes(words), bindings) + stageProblems(stagesReading(words), bindings)
     if wrong:
         sys.exit("\n".join(f"gen_shaders: {name}.json: {each}" for each in wrong))
+    if name in HANDED_MOST:
+        handed = handedOn(words)
+        asked = 16 * (len(values) + (len(ROWS_AT) if rows and name == "scene" else 0))
+        too_much = handedProblems(handed, HANDED_MOST[name] + asked)
+        if too_much:
+            sys.exit("\n".join(f"gen_shaders: {name}.slang: {each}" for each in too_much))
+        if material is None:
+            print(f"{name}: a vertex hands on {max(handed.values())} bytes")
     metal = os.path.join(work, f"{name}_metal")
     dxil = os.path.join(work, f"{name}_dxil")
 
