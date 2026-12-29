@@ -33,11 +33,13 @@ int2 sizeOf(Texture2D texture)
 
 // What stands at `at` moved, in targets. A point no picture showed before, as
 // after a turn about, is not blurred, nor one whose samples hold such a point,
-// or that stood so near the eye's plane that its motion is no finite number.
+// or that stood so near the eye's plane that its motion is no finite number:
+// that is asked first, as free math promises no comparison's answer for one.
 float2 movedAt(int2 at)
 {
     const float2 moved = motion.Load(int3(at, 0)).xy;
-    return all(abs(moved) < float2(100.0)) ? moved : float2(0.0);
+    const bool endless = any(isnan(moved)) || any(isinf(moved));
+    return !endless && all(abs(moved) < float2(100.0)) ? moved : float2(0.0);
 }
 
 [shader("vertex")]

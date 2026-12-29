@@ -61,17 +61,18 @@ void histogram(uint3 invocation : SV_DispatchThreadID, uint index : SV_GroupInde
     if (texel.x < size.x && texel.y < size.y)
     {
         const float3 color = scene.Load(int3(texel, 0)).rgb;
-        precise const float luminance = dot(color, float3(0.2126, 0.7152, 0.0722)) / max(exposure[0].value.y, 1e-30);
+        const float luminance = dot(color, float3(0.2126, 0.7152, 0.0722)) / max(exposure[0].value.y, 1e-30);
         // Light past what the target holds, or not a number at all, is the
-        // brightest there is.
+        // brightest there is. That is asked of what was loaded, before any
+        // comparison: free math promises none's answer for such a value.
         uint bin = 127u;
-        if (luminance <= 0.0)
+        if (!any(isnan(color)) && !any(isinf(color)))
         {
             bin = 0u;
-        }
-        else if (luminance <= 3.0e38)
-        {
-            bin = uint(clamp((log2(luminance) - kLowest) / kSpan * 127.0 + 1.0, 1.0, 127.0));
+            if (luminance > 0.0)
+            {
+                bin = uint(clamp((log2(luminance) - kLowest) / kSpan * 127.0 + 1.0, 1.0, 127.0));
+            }
         }
         const float outward = length((float2(texel) + 0.5) / float2(size) * 2.0 - 1.0) * 0.70710678;
         counted[bin].add(1u + uint(15.0 * meter.snap.y * (1.0 - smoothstep(0.0, 1.0, outward)) + 0.5));

@@ -76,8 +76,8 @@ float4 gridAt(float2 pixel)
     // looks, and where it meets the plane.
     const float3 toward = mul(ground.toEye, float4(seen, 0.0, 1.0)).xyz;
     const float height = ground.eye.y;
-    // Endless along a way level with the ground, which is asked below: no
-    // compiler may take it that there is no such number.
+    // Endless along a way level with the ground, or no number, which is asked
+    // below before it is compared: no compiler may take it that it never is.
     precise const float ahead = -height / toward.y;
     const float3 hit = toward * ahead;
     const float2 place = ground.eye.xz + hit.xz;
@@ -86,7 +86,7 @@ float4 gridAt(float2 pixel)
     // still runs, as derivatives need.
     const float2 across =
         float2(length(float2(ddx(place.x), ddy(place.x))), length(float2(ddx(place.y), ddy(place.y))));
-    if (ground.eye.w < 0.5 || !(ahead > 0.0) || isinf(ahead))
+    if (ground.eye.w < 0.5 || isnan(ahead) || isinf(ahead) || ahead <= 0.0)
     {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
