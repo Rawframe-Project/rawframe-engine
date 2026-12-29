@@ -17,6 +17,9 @@ bots.count = 2
 bots.endpoint = arena
 render.device = any
 render.offscreen = true
+# Few frames are looked at, and a machine without a card draws each with its
+# processors, which other tests are waiting for.
+render.frame_rate = 5
 render.tell_frames = 24
 render.width = 640
 render.height = 360
