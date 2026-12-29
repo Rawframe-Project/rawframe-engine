@@ -106,7 +106,9 @@ public:
     /// mixer at another rate, and a start while rendering. Where no device takes a
     /// stream it says so (`Unavailable`) and is lost, and renders from the first one
     /// that `follow` finds to take it as the devices change, or from its next start.
-    /// The mixer outlives the rendering; its owner's thread stays the one calling it.
+    /// The mixer outlives the rendering, which ends with `stop` or with the output: so
+    /// it is made before the output, or stopped. Its owner's thread stays the one
+    /// calling it.
     [[nodiscard]] result::Status start(Mixer& mixer);
     /// Returns once the device's thread no longer renders the mixer.
     void stop() noexcept;
