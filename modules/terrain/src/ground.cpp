@@ -221,6 +221,27 @@ seamOf(const Terrain& terrain, const Terrain& other, std::size_t side, const Bes
     return made;
 }
 
+/// Which of the terrain's cells along `side` have a hole of `other`'s, which
+/// is beside it, right past them.
+std::vector<std::uint8_t> openPast(const Terrain& terrain, const Terrain& other, std::size_t side) {
+    std::vector<std::uint8_t> open(edgeSamples(terrain, side) - 1);
+    const std::size_t kFacing = side ^ 1U;
+    const auto kLast = static_cast<std::uint32_t>(edgeSamples(other, kFacing) - 1);
+    const std::uint32_t kAcross = far(kFacing) ? (alongZ(side) ? other.columns : other.rows) - 2 : 0;
+    // Two cells that meet in a point alone, but for rounding, are not beside
+    // each other.
+    constexpr double kPoint = 1e-6;
+    for (std::size_t cell = 0; cell < open.size(); ++cell) {
+        const double kFrom = static_cast<double>(cell) * terrain.cell / other.cell;
+        const double kTo = static_cast<double>(cell + 1) * terrain.cell / other.cell;
+        for (auto at = static_cast<std::uint32_t>(kFrom + kPoint); at < kLast && at + kPoint < kTo; ++at) {
+            const bool kHole = alongZ(side) ? holeAt(other, kAcross, at) : holeAt(other, at, kAcross);
+            open[cell] = kHole ? 1 : open[cell];
+        }
+    }
+    return open;
+}
+
 void putU32(std::vector<std::byte>& out, std::uint32_t value) {
     for (std::uint32_t shift = 0; shift < 32; shift += 8) {
         out.push_back(static_cast<std::byte>((value >> shift) & 0xFFU));
@@ -328,7 +349,9 @@ result::Result<Ground> join(const Terrain& terrain, const Beside& beside) {
                 }
             }
         }
-        RAWFRAME_TRY_ASSIGN(made.seams[side], seamOf(terrain, kOther, side, beside));
+        RAWFRAME_TRY_ASSIGN(std::vector<Facing> faces, seamOf(terrain, kOther, side, beside));
+        made.seams[side] =
+            Seam{.faces = std::move(faces), .open = openPast(terrain, kOther, side), .cell = kOther.cell};
     }
     return made;
 }
@@ -345,8 +368,8 @@ void addSample(mesh::Shape& into, const Ground& ground, std::uint32_t column, st
                         static_cast<float>(row) / static_cast<float>(kTerrain.rows - 1)});
     // On a seam it faces the way the seam does.
     const auto kSeam = [&ground](Side side, bool on, std::uint32_t along) -> const Facing* {
-        const std::vector<Facing>& kSide = ground.seams[static_cast<std::size_t>(side)];
-        return on && !kSide.empty() ? &kSide[along] : nullptr;
+        const std::optional<Seam>& kSide = ground.seams[static_cast<std::size_t>(side)];
+        return on && kSide.has_value() ? &kSide->faces[along] : nullptr;
     };
     for (const Facing* const kFaces : {kSeam(Side::West, column == 0, row),
                                        kSeam(Side::East, column + 1 == kTerrain.columns, row),
@@ -420,7 +443,7 @@ std::vector<std::byte> encode(const Ground& ground) {
     const std::size_t kLayers = kTerrain.layers.size();
     std::uint8_t holds = kTerrain.holes.empty() ? 0 : kHoles;
     for (std::size_t side = 0; side < kSides; ++side) {
-        holds |= static_cast<std::uint8_t>(ground.seams[side].empty() ? 0U : 1U << side);
+        holds |= static_cast<std::uint8_t>(ground.seams[side].has_value() ? 1U << side : 0U);
     }
     std::vector<std::byte> out;
     for (const char kCharacter : kGroundSignature) {
@@ -460,10 +483,17 @@ std::vector<std::byte> encode(const Ground& ground) {
     for (const std::uint8_t kEach : kTerrain.holes) {
         out.push_back(std::byte{kEach});
     }
-    for (const std::vector<Facing>& kSide : ground.seams) {
-        for (const Facing& kEach : kSide) {
+    for (const std::optional<Seam>& kSide : ground.seams) {
+        if (!kSide.has_value()) {
+            continue;
+        }
+        putU64(out, std::bit_cast<std::uint64_t>(kSide->cell));
+        for (const Facing& kEach : kSide->faces) {
             putU16(out, static_cast<std::uint16_t>(kEach.x));
             putU16(out, static_cast<std::uint16_t>(kEach.z));
+        }
+        for (const std::uint8_t kEach : kSide->open) {
+            out.push_back(std::byte{kEach});
         }
     }
     return out;
@@ -476,7 +506,7 @@ result::Result<Ground> decode(std::span<const std::byte> bytes, const TerrainLim
     }
     Reader in{.bytes = bytes, .at = kGroundSignature.size()};
     if (in.u8() != kGroundVersion) {
-        return bad("a cooked terrain of a version this engine does not read");
+        return bad("a cooked terrain of another version than this engine reads: cook its source again");
     }
     const std::uint8_t kHolds = in.u8();
     if ((kHolds & ~kKnown) != 0) {
@@ -524,7 +554,7 @@ result::Result<Ground> decode(std::span<const std::byte> bytes, const TerrainLim
     const std::size_t kCells = std::size_t{terrain.columns - 1} * (terrain.rows - 1);
     std::size_t rest = (kSamples * 4) + (weighted.size() * kSamples) + ((kHolds & kHoles) != 0 ? kCells : 0);
     for (std::size_t side = 0; side < kSides; ++side) {
-        rest += ((kHolds >> side) & 1U) != 0 ? edgeSamples(terrain, side) * 4 : 0;
+        rest += ((kHolds >> side) & 1U) != 0 ? 8 + (edgeSamples(terrain, side) * 5) - 1 : 0;
     }
     if (bytes.size() - in.at != rest) {
         return bad("a cooked terrain is not as long as its counts say");
@@ -572,7 +602,13 @@ result::Result<Ground> decode(std::span<const std::byte> bytes, const TerrainLim
         if (((kHolds >> side) & 1U) == 0) {
             continue;
         }
-        for (std::size_t sample = 0; sample < edgeSamples(terrain, side); ++sample) {
+        const std::size_t kEdge = edgeSamples(terrain, side);
+        Seam& seam = made.seams[side].emplace();
+        seam.cell = std::bit_cast<double>(in.u64());
+        if (!(seam.cell >= limits.leastCell && seam.cell <= limits.mostCell)) {
+            return bad("the cell beside a cooked terrain is within the limits");
+        }
+        for (std::size_t sample = 0; sample < kEdge; ++sample) {
             Facing each;
             each.x = static_cast<std::int16_t>(in.u16());
             each.z = static_cast<std::int16_t>(in.u16());
@@ -581,7 +617,13 @@ result::Result<Ground> decode(std::span<const std::byte> bytes, const TerrainLim
             if ((kX * kX) + (kZ * kZ) > std::int64_t{kFacingOne} * kFacingOne) {
                 return bad("a cooked terrain's edge faces a way there is");
             }
-            made.seams[side].push_back(each);
+            seam.faces.push_back(each);
+        }
+        for (std::size_t cell = 0; cell + 1 < kEdge; ++cell) {
+            seam.open.push_back(in.u8());
+            if (seam.open.back() > 1) {
+                return bad("past a cooked terrain's edge is a hole or ground");
+            }
         }
     }
     return made;

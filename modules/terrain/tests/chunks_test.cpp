@@ -238,6 +238,62 @@ RAWFRAME_TEST(AChunkKeepsItsHolesOpen) {
     }
 }
 
+RAWFRAME_TEST(AChunkKnowsTheGroundPastItsSeam) {
+    // Cells of one meter west of the seam and of four east of it, two chunks
+    // and one along it.
+    const auto kMade = [](std::uint32_t columns, std::uint32_t rows, double cell, const auto& height) {
+        Terrain made{.columns = columns, .rows = rows, .cell = cell};
+        for (std::uint32_t at = 0; at < columns * rows; ++at) {
+            made.heights.push_back(static_cast<std::int32_t>(std::lround(height(at / columns * cell / 4))));
+        }
+        return made;
+    };
+    const auto kRise = [](double along) {
+        const auto kAt = [](double sample) {
+            return std::round(5000 * std::sin(sample * 0.9));
+        };
+        return std::lerp(kAt(std::floor(along)), kAt(std::floor(along) + 1), along - std::floor(along));
+    };
+    Terrain west = kMade(65, 129, 1, kRise);
+    Terrain east = kMade(17, 33, 4, kRise);
+    const auto kChunksOf = [&](const Terrain& of) {
+        const auto kGround = join(of, [&](const Terrain& each, Side side) -> result::Result<const Terrain*> {
+            return side == Side::East && each == west ? &east : side == Side::West && each == east ? &west : nullptr;
+        });
+        RAWFRAME_EXPECT(kGround.has_value());
+        auto chunks = chunksOf(kGround.value_or(Ground{}));
+        RAWFRAME_EXPECT(chunks.has_value());
+        return chunks.has_value() ? std::move(*chunks) : std::vector<Chunk>{};
+    };
+    const auto kHeld = [&](std::size_t chunks) {
+        const std::vector<Chunk> kWest = kChunksOf(west);
+        const std::vector<Chunk> kEast = kChunksOf(east);
+        RAWFRAME_EXPECT(kWest.size() == 2 && kEast.size() == 1);
+        for (std::size_t cell = 0; cell < 64 * chunks && kWest.size() == 2 && kEast.size() == 1; ++cell) {
+            const Chunk& kFine = kWest[cell / 64];
+            const float kIn = static_cast<float>(cell) + 0.5F;
+            for (const ChunkLevel& kLevel : kFine.levels) {
+                for (const ChunkLevel& kOther : kEast[0].levels) {
+                    const double kGap =
+                        edgeAt(kFine, kLevel, 64, kIn).value_or(1e9) - edgeAt(kEast[0], kOther, 0, kIn).value_or(0);
+                    RAWFRAME_EXPECT(hungAt(kFine, kLevel, 64, kIn) > kGap && hungAt(kEast[0], kOther, 0, kIn) > -kGap);
+                }
+            }
+        }
+        return kWest;
+    };
+    static_cast<void>(kHeld(2));
+    // A hole of the east's right at the seam, from 80 m on to 84.
+    east.holes.assign(std::size_t{16} * 32, 0);
+    east.holes[std::size_t{20} * 16] = 1;
+    const std::vector<Chunk> kWest = kHeld(1);
+    RAWFRAME_EXPECT(kWest.size() == 2 && kWest[0].levels.size() == 4 && kWest[1].levels.size() == 1);
+    for (std::size_t cell = 64; cell < 128 && kWest.size() == 2; ++cell) {
+        const bool kOpen = cell >= 80 && cell < 84;
+        RAWFRAME_EXPECT((hungAt(kWest[1], kWest[1].levels[0], 64, static_cast<float>(cell) + 0.5F) == 0) == kOpen);
+    }
+}
+
 RAWFRAME_TEST(AChunksCellsAreTheirStrongestLayers) {
     Ground ground = hills(9, 9);
     ground.terrain.layers = {{.name = "grass", .material = 0xa1}, {.name = "rock", .material = 0xb2}};
