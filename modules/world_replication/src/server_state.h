@@ -85,8 +85,8 @@ inline constexpr std::size_t kLeastFramePayload = 8 + 8 + 8 + 1;
 /// Bytes a state datagram's framing takes around its payload, at most.
 inline constexpr std::size_t kStateHeaderRoom = 4 * 8;
 /// The most a state record's head takes before its value: two varints,
-/// the entity's name and the component's.
-inline constexpr std::size_t kRecordHead = 10;
+/// the entity's name and the component's, and the ticks it waited.
+inline constexpr std::size_t kRecordHead = 11;
 
 struct ReplicationServer::State {
     network::Sessions* sessions = nullptr;
@@ -218,6 +218,17 @@ struct ReplicationServer::State {
     std::vector<std::uint64_t> heldMark;
     std::uint64_t markNow = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> inDatagram;
+    /// Of those in the datagram, what is shown between two states and hangs on
+    /// nothing; and who is shown late by it all.
+    struct Between {
+        Mapping* mapping = nullptr;
+        bool place = false;
+        std::uint64_t waited = 0;
+        std::uint64_t before = 0;
+    };
+    std::vector<Between> betweenInDatagram;
+    std::vector<std::uint32_t> lateInDatagram;
+    std::vector<Hangers::Shown> hungShown;
     struct Candidate {
         std::uint64_t priority = 0;
         /// Its place in `kept`.
@@ -229,6 +240,8 @@ struct ReplicationServer::State {
         std::size_t bytes = 0;
         Mapping* mapping = nullptr;
         Says says = Says::Value;
+        /// As its record says.
+        std::uint64_t waited = 0;
         /// How many from this one on go in one datagram or not at all, for the
         /// first of them.
         std::size_t together = 1;
@@ -303,7 +316,7 @@ struct ReplicationServer::State {
     void onStateAck(Peer& peer, const network::SessionEvent& event);
     /// Counts a remembered datagram as lost: its values may go again, and it
     /// no longer fills the connection's window. A late answer still counts.
-    static void lose(Peer& peer, SentState& sent);
+    void lose(Peer& peer, SentState& sent) const;
     /// The state bytes the connection may be sent this publish: its budget,
     /// or what is left of its window, but always a datagram's worth, so a
     /// client that answers nothing for a while still has its player's state
@@ -316,6 +329,8 @@ struct ReplicationServer::State {
     [[nodiscard]] std::uint64_t waitOf(const Peer& peer) const noexcept;
     [[nodiscard]] std::uint64_t ticksASecond(const Peer& peer) const noexcept;
     /// How many ticks back `peer` may claim to have seen.
+    /// The ticks of a player's lag that are made up for at the most.
+    [[nodiscard]] double mostLagOf(const Peer& peer) const noexcept;
     [[nodiscard]] double furthestOf(const Peer& peer) const noexcept;
 
     void onInput(Peer& peer, const network::SessionEvent& event);
@@ -420,6 +435,14 @@ struct ReplicationServer::State {
     /// A value goes out: where it is an attachment, the carrier it names to the
     /// client is noted, and since when.
     void noteCarrier(const Peer& peer, Mapping& mapping, const KeptValues::Value& value, world::TickIndex tick) const;
+    /// Notes what the client shows late once the datagram laid out is there, as
+    /// it does that itself (`Hangers`, `LateStates`).
+    void noteLate(Peer& peer, world::TickIndex tick);
+    /// How long the entity's pose waited, for one whose client has it by what it
+    /// hangs on: since that one's changed, or since its own is another, but the
+    /// client was told of either since.
+    [[nodiscard]] std::uint64_t
+    waitsHungSince(const Peer& peer, const Mapping& held, std::size_t pose, std::uint64_t since) const;
     /// Whether the entity's pose is the one its attachment gives, in the bytes
     /// a client is sent. Asked once a publish, whoever asks.
     [[nodiscard]] bool fits(world::EntityHandle entity, std::size_t kind);

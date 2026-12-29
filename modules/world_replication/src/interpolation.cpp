@@ -92,10 +92,11 @@ void Interpolation::heard(std::uint64_t serverTick) {
 void Interpolation::sample(std::uint32_t net,
                            std::size_t component,
                            std::uint64_t tick,
-                           std::optional<std::span<const std::byte>> value) {
+                           std::optional<std::span<const std::byte>> value,
+                           std::uint64_t waited) {
     Ticks& heard = heard_.try_emplace(net, Ticks{.first = tick}).first->second;
     if (tick > heard.later) {
-        heard = Ticks{.first = heard.first, .earlier = heard.later, .later = tick};
+        heard.earlier = std::exchange(heard.later, tick);
     }
     std::deque<State>& states = states_[{net, component}];
     // States arrive in tick order but for loss and reordering; one older
@@ -115,8 +116,18 @@ void Interpolation::sample(std::uint32_t net,
         component == jumps_ && value.has_value() &&
         (states.empty() ? tick > heard.first
                         : !states.back().value.has_value() || !std::ranges::equal(*states.back().value, *value));
-    states.push_back(
-        State{.tick = tick, .before = tick == heard.later ? heard.earlier : 0, .rose = kRose, .value = kept(value)});
+    std::optional<double> until;
+    if (waited > 0 && !states.empty()) {
+        // The entity's state before this one, of whichever value.
+        const std::uint64_t kAfter = tick == heard.later ? heard.earlier : tick;
+        heard.late.tell(tick, waited, kAfter, settings_.delay);
+        until = LateStates::setsOut(tick, std::min(waited, tick - kAfter), settings_.delay);
+    }
+    states.push_back(State{.tick = tick,
+                           .before = tick == heard.later ? heard.earlier : 0,
+                           .until = until,
+                           .rose = kRose,
+                           .value = kept(value)});
     while (states.size() > settings_.samples) {
         states.pop_front();
     }
@@ -156,7 +167,9 @@ void Interpolation::show(world::World& world,
     if (!kShown.has_value()) {
         return;
     }
-    const double kAt = *kShown;
+    // The walked entity, and its own moment.
+    std::optional<std::uint32_t> walked;
+    double at = *kShown;
     // The walked entity's count of jumps, and whether it rose after one tick
     // and up to another.
     std::optional<std::uint32_t> counted;
@@ -178,11 +191,22 @@ void Interpolation::show(world::World& world,
         if (entity == mirrored.end()) {
             return false;
         }
+        if (walked != key.first) {
+            walked = key.first;
+            at = heard_.at(key.first).late.momentOf(*kShown, settings_.delay);
+        }
         const schema::ComponentRuntimeId kComponent = table[key.second];
         const ComponentCodec& codec = table_[key.second];
+        // Later still than it counts as come: it goes to such a state from where
+        // it is now.
+        for (State& each : states) {
+            if (each.until.has_value() && !std::exchange(each.placed, true)) {
+                each.until = std::min(std::max(*each.until, at), static_cast<double>(each.tick) - 1);
+            }
+        }
         // The newest state at or before the moment, and the one after it.
         std::size_t earlier = 0;
-        while (earlier + 1 < states.size() && static_cast<double>(states[earlier + 1].tick) <= kAt) {
+        while (earlier + 1 < states.size() && static_cast<double>(states[earlier + 1].tick) <= at) {
             ++earlier;
         }
         // What is older than that is never shown again.
@@ -191,35 +215,37 @@ void Interpolation::show(world::World& world,
         // A component that came later than its entity comes at its moment, as
         // every later state of it does: the count of jumps would else tell of
         // the first before the pose is there.
-        if (static_cast<double>(from.tick) > kAt && from.tick > heard_.at(key.first).first &&
+        if (static_cast<double>(from.tick) > at && from.tick > heard_.at(key.first).first &&
             !world.hasErased(entity->second, kComponent)) {
             return false;
         }
-        const bool kRests = states.size() == 1 && static_cast<double>(from.tick) <= kAt;
+        const bool kRests = states.size() == 1 && static_cast<double>(from.tick) <= at;
         if (!from.value.has_value()) {
             // Gone from this state's moment on; one that is given back comes at
             // its own.
-            if (static_cast<double>(from.tick) <= kAt) {
+            if (static_cast<double>(from.tick) <= at) {
                 takeOff(world, entity->second, kComponent);
             }
             return kRests;
         }
-        if (states.size() == 1 || static_cast<double>(from.tick) > kAt || !states[1].value.has_value()) {
+        if (states.size() == 1 || static_cast<double>(from.tick) > at || !states[1].value.has_value()) {
             // Past the newest, before the first, or until it is gone: that state
             // as it is.
             shown_ = *from.value;
             ++statistics_.newest;
         } else {
             const State& to = states[1];
-            const std::uint64_t kSince = std::max(from.tick, to.before);
-            const double kStart = std::max(static_cast<double>(kSince),
-                                           static_cast<double>(to.tick) - static_cast<double>(settings_.maximumSpan));
+            const std::uint64_t kSince = to.until.has_value() ? from.tick : std::max(from.tick, to.before);
+            const double kStart =
+                to.until.value_or(std::max(static_cast<double>(kSince),
+                                           static_cast<double>(to.tick) - static_cast<double>(settings_.maximumSpan)));
             // An entity that jumped is where it was until it is there.
-            const double kFraction = kAt <= kStart || kJumped(key.first, kSince, to.tick)
+            const double kFraction = at <= kStart || kJumped(key.first, kSince, to.tick)
                                          ? 0
-                                         : (kAt - kStart) / (static_cast<double>(to.tick) - kStart);
+                                         : (at - kStart) / (static_cast<double>(to.tick) - kStart);
             blendFields(codec, *from.value, *to.value, std::clamp(kFraction, 0.0, 1.0), shown_);
             ++statistics_.blended;
+            statistics_.late += at < *kShown ? 1 : 0;
         }
         if (void* const kInto = world.writeErased(entity->second, kComponent); kInto != nullptr) {
             std::memcpy(kInto, shown_.data(), codec.size);

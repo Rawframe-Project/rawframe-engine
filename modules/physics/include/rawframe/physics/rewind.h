@@ -38,6 +38,17 @@ public:
     /// before it is taken back to that tick's pose exactly, which is what a
     /// client shows of an entity before its first two states.
     [[nodiscard]] virtual std::optional<std::uint64_t> since(world::EntityHandle entity) const noexcept = 0;
+
+    /// A moment of an entity's own, where the one who saw it was shown it
+    /// further behind than the others.
+    struct Own {
+        std::uint64_t base = 0;
+        std::uint16_t fraction = 0;
+        std::uint32_t ticks = 1;
+    };
+    [[nodiscard]] virtual std::optional<Own> own(world::EntityHandle) const noexcept {
+        return std::nullopt;
+    }
 };
 
 /// A moment to cast back to: `fraction` 65536ths of the way from the pose
@@ -124,30 +135,36 @@ template <typename Pose> struct PoseThen {
     bool discontinuous = false;
 };
 
-/// Where `entity`, of `kept` poses, was at `moment`, which is `between` two of
-/// them: on the way from the one to the other as a client blends two states
+/// Where `entity`, of `kept` poses, was at `moment`, which is `common`ly between
+/// two of them: on the way from the one to the other as a client blends two states
 /// (`blended`), and at the earlier if it jumped meanwhile. The moment's gate may
 /// hold it to a later tick, or keep it where it is.
 template <typename Pose>
 [[nodiscard]] PoseThen<Pose> poseThen(const PosesKept<Pose>& kept,
                                       world::EntityHandle entity,
                                       const Moment& moment,
-                                      const Between& between,
+                                      const Between& common,
                                       std::uint64_t lastTick) noexcept {
     const std::optional<std::uint64_t> kSince =
         moment.gate == nullptr ? std::optional<std::uint64_t>{0} : moment.gate->since(entity);
     if (!kSince.has_value() || *kSince >= lastTick) {
         return {};
     }
-    const std::uint64_t kTick = std::max(between.from, *kSince);
+    const std::optional<RewindGate::Own> kOwn = moment.gate == nullptr ? std::nullopt : moment.gate->own(entity);
+    const Between kBetween = kOwn.has_value()
+                                 ? between({.base = kOwn->base, .fraction = kOwn->fraction, .ticks = kOwn->ticks},
+                                           lastTick,
+                                           static_cast<std::uint32_t>(kept.poses.size()))
+                                 : common;
+    const std::uint64_t kTick = std::max(kBetween.from, *kSince);
     if (!kept.since.has_value() || *kept.since > kTick) {
         return {.discontinuous = true};
     }
     const Pose& from = kept.poses[kTick % kept.poses.size()];
-    if (between.along == 0 || kTick != between.from || kept.jumps.within(between.from, between.ticks)) {
+    if (kBetween.along == 0 || kTick != kBetween.from || kept.jumps.within(kBetween.from, kBetween.ticks)) {
         return {.pose = from};
     }
-    return {.pose = blended(from, kept.poses[(kTick + between.ticks) % kept.poses.size()], between.along)};
+    return {.pose = blended(from, kept.poses[(kTick + kBetween.ticks) % kept.poses.size()], kBetween.along)};
 }
 
 } // namespace rawframe::physics

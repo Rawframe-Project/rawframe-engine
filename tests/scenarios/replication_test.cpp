@@ -708,7 +708,7 @@ RAWFRAME_TEST(ABudgetPastItsBoundsIsRefused) {
         return world_replication::ReplicationServer::create(
             *scenario.serverSessions, {.table = {.components = {positionCodec()}}, .stateBytesPerPublish = bytes});
     };
-    const std::size_t kLeast = positionCodec().wireSize() + 42;
+    const std::size_t kLeast = positionCodec().wireSize() + 43;
     RAWFRAME_EXPECT(kHolding(kLeast).has_value() && !kHolding(kLeast - 1).has_value());
     // Nor would a client whose datagrams do not hold one: it is told so.
     const auto kAsking = [](std::uint64_t datagram) {
@@ -719,7 +719,7 @@ RAWFRAME_TEST(ABudgetPastItsBoundsIsRefused) {
         return std::pair{asking.client->rejection(), std::string{asking.client->rejectionSaid()}};
     };
     const std::size_t kLargest =
-        std::max({positionCodec().wireSize(), steerCodec().wireSize(), aimCodec().wireSize()}) + 42;
+        std::max({positionCodec().wireSize(), steerCodec().wireSize(), aimCodec().wireSize()}) + 43;
     RAWFRAME_EXPECT(!kAsking(kLargest).first.has_value());
     const auto [kRefused, kSaid] = kAsking(kLargest - 1);
     RAWFRAME_EXPECT(kRefused == network::RejectReason::Malformed &&

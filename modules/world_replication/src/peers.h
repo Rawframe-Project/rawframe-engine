@@ -6,6 +6,8 @@
 
 #include "checksums.h"
 #include "due_slots.h"
+#include "hanging.h"
+#include "late_states.h"
 #include "rawframe/network/admission.h"
 #include "rawframe/network/provider.h"
 #include "rawframe/world/entity.h"
@@ -84,6 +86,8 @@ struct Replica {
     std::optional<std::uint64_t> acknowledgedAt;
     /// Grows every tick the value needs sending and is not sent.
     std::uint64_t priority = 0;
+    /// The tick from which on the value is another than was last sent.
+    std::optional<std::uint64_t> waitsSince;
 
     /// Whether what was last sent says the same, with `value` for a value.
     [[nodiscard]] bool same(std::span<const std::byte> value, Says now) const noexcept {
@@ -116,6 +120,11 @@ struct Mapping {
     std::uint64_t carrierSince = 0;
     /// By replication table index.
     std::vector<Replica> replicas;
+    /// The ticks of the entity's last two states with a value shown between two,
+    /// and those that had to wait, for a game whose input is perceived.
+    std::uint64_t shownEarlier = 0;
+    std::uint64_t shownLater = 0;
+    LateStates late;
 };
 
 /// A connection's mappings by entity, in entity order. A sorted vector, not
@@ -226,6 +235,9 @@ struct SentState {
     /// By mapping ID, which an entity that left interest and came back
     /// does not share with its earlier mapping.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> records;
+    /// Those it showed a client late, by a pose of their own or by that of what
+    /// they hang on.
+    std::vector<std::uint32_t> late;
 };
 
 /// An entity a connection was sent from one tick until another, before its
@@ -383,6 +395,9 @@ struct Peer {
     /// reach or out of it.
     Nearness nearness;
     std::map<std::uint32_t, world::EntityHandle> byNetEntity;
+    /// What its client knows of those that hang on another, once all it was sent
+    /// is there; for a game whose input is perceived.
+    Hangers hangers;
     /// Declarations sent and not yet acknowledged, oldest first: a client
     /// acknowledges each whole and in turn, on the ordered control stream.
     std::deque<MappingRun> unacknowledged;

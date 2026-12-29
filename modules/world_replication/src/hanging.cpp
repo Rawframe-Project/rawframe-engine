@@ -119,7 +119,57 @@ void ReplicationServer::State::noteCarrier(const Peer& peer,
     }
 }
 
-result::Status Hangers::prepare(std::span<const Fastening> rules, std::span<const ComponentCodec> table) {
+std::uint64_t ReplicationServer::State::waitsHungSince(const Peer& peer,
+                                                       const Mapping& held,
+                                                       std::size_t pose,
+                                                       std::uint64_t since) const {
+    // The first up the chain whose pose is sent: the client has all below by it.
+    const Mapping* root = &held;
+    for (std::size_t link = 0; link < kMostLinks && root->replicas[pose].says == Says::Hangs; ++link) {
+        const Mapping* const kNext = root->carrier.isNull() ? nullptr : peer.mapped.find(root->carrier);
+        if (kNext == nullptr || pose >= kNext->replicas.size()) {
+            break;
+        }
+        root = kNext;
+    }
+    const Replica& kRoot = root->replicas[pose];
+    const std::uint64_t kWaits = std::min(since, kRoot.waitsSince.value_or(since));
+    return std::max(kWaits, std::max(held.replicas[pose].sentAt, kRoot.sentAt) + settings.statePeriod);
+}
+
+void ReplicationServer::State::noteLate(Peer& peer, world::TickIndex tick) {
+    // As `Interpolation::sample` does.
+    const auto kNote = [&](Mapping& mapping, bool place, std::uint64_t waited, std::uint64_t before) {
+        if (tick.value > mapping.shownLater) {
+            mapping.shownEarlier = std::exchange(mapping.shownLater, tick.value);
+        }
+        // A second one of a tick takes the place of the first and nothing more.
+        if (waited > 0 && tick.value > before) {
+            mapping.late.tell(tick.value, waited, mapping.shownEarlier, settings.perceptionBehind);
+            if (place) {
+                mapping.late.tellPlace(tick.value, waited, before);
+            }
+            lateInDatagram.push_back(mapping.id.value);
+        }
+    };
+    for (const Between& each : betweenInDatagram) {
+        kNote(*each.mapping, each.place, each.waited, each.before);
+    }
+    betweenInDatagram.clear();
+    const Mapping* const kPlayer = peer.mapped.find(peer.player);
+    hungShown.clear();
+    peer.hangers.settle(kPlayer != nullptr ? kPlayer->id.value : 0, hungShown);
+    for (const Hangers::Shown& each : hungShown) {
+        const auto kEntity = each.tick == tick.value ? peer.byNetEntity.find(each.net) : peer.byNetEntity.end();
+        if (Mapping* const kMapping = kEntity != peer.byNetEntity.end() ? peer.mapped.find(kEntity->second) : nullptr;
+            kMapping != nullptr) {
+            kNote(*kMapping, true, each.waited, each.before);
+        }
+    }
+}
+
+result::Status Hangers::prepare(std::span<const Fastening> rules, std::span<const ComponentCodec> table, bool bare) {
+    bare_ = bare;
     roles_.assign(table.size(), {});
     for (const Fastening& rule : rules) {
         const auto kAttachment = std::ranges::find(table, rule.attachment, &ComponentCodec::component);
@@ -143,7 +193,8 @@ void Hangers::attached(std::uint32_t net,
                        std::size_t component,
                        std::uint64_t tick,
                        std::optional<std::span<const std::byte>> value,
-                       std::uint32_t carrier) {
+                       std::uint32_t carrier,
+                       std::uint64_t waited) {
     const std::uint32_t kKind = roles_[component].attachmentOf;
     Known& known = due({kKind, net});
     if (known.carrier != carrier) {
@@ -154,7 +205,9 @@ void Hangers::attached(std::uint32_t net,
         }
     }
     known.attachedAt = tick;
+    known.attachedWaited = waited;
     known.attachment.clear();
+    known.hangs = value.has_value();
     if (value.has_value()) {
         known.attachment.assign(value->begin(), value->end());
     }
@@ -164,11 +217,13 @@ void Hangers::posed(std::uint32_t net,
                     std::size_t component,
                     std::uint64_t tick,
                     Says says,
-                    std::optional<std::span<const std::byte>> value) {
+                    std::optional<std::span<const std::byte>> value,
+                    std::uint64_t waited) {
     Known& known = due({roles_[component].poseOf, net});
     known.spoken = turn_;
     known.says = says;
     known.toldAt = tick;
+    known.toldWaited = waited;
     known.told.clear();
     if (value.has_value()) {
         known.told.assign(value->begin(), value->end());
@@ -229,32 +284,43 @@ void Hangers::settle(std::uint32_t except, std::vector<Shown>& into) {
             auto& [key, known] = *chain_.back();
             const Kind& kKind = kinds_[key.first];
             const auto kCarrier = known_.find({key.first, known.carrier});
-            const bool kPlaceable = known.says == Says::Hangs && key.second != except && !known.attachment.empty() &&
-                                    kCarrier != known_.end() && !kCarrier->second.pose.empty();
+            const bool kPlaceable = known.says == Says::Hangs && key.second != except && known.hangs &&
+                                    kCarrier != known_.end() && kCarrier->second.there;
+            bool there = false;
             const std::uint64_t kPlacedAt = kPlaceable ? std::max(known.attachedAt, kCarrier->second.at) : 0;
             if (kPlacedAt > known.toldAt) {
-                placed_.assign(kKind.poseSize, std::byte{});
-                kKind.rule.place(kCarrier->second.pose.data(), known.attachment.data(), placed_.data());
+                placed_.assign(bare_ ? 0 : kKind.poseSize, std::byte{});
+                if (!bare_) {
+                    kKind.rule.place(kCarrier->second.pose.data(), known.attachment.data(), placed_.data());
+                }
+                there = true;
                 known.at = kPlacedAt;
+                known.waited = std::max(kCarrier->second.at == kPlacedAt ? kCarrier->second.waited : 0,
+                                        known.attachedAt == kPlacedAt ? known.attachedWaited : 0);
             } else if (kPlaceable || known.spoken == turn_) {
                 placed_ = known.told;
+                there = known.says != Says::Gone;
                 known.at = known.toldAt;
+                known.waited = known.toldWaited;
             } else {
                 // Its carrier is gone: it stays where it was until the server
                 // says more.
                 continue;
             }
-            if (known.spoken != turn_ && placed_ == known.pose) {
+            // Without poses, one placed anew is taken to be elsewhere than before.
+            if (known.spoken != turn_ && placed_ == known.pose && (!bare_ || known.at <= known.shownFor)) {
                 continue;
             }
             known.pose = placed_;
-            known.shownFor = std::max(known.shownFor, known.at);
-            into.push_back(
-                {.net = key.second,
-                 .component = kKind.pose,
-                 .tick = known.shownFor,
-                 .value = known.pose.empty() ? std::nullopt : std::optional{std::span<const std::byte>{known.pose}},
-                 .workedOut = kPlacedAt > known.toldAt});
+            known.there = there;
+            const std::uint64_t kBefore = std::exchange(known.shownFor, std::max(known.shownFor, known.at));
+            into.push_back({.net = key.second,
+                            .component = kKind.pose,
+                            .tick = known.shownFor,
+                            .before = kBefore,
+                            .value = there ? std::optional{std::span<const std::byte>{known.pose}} : std::nullopt,
+                            .waited = known.shownFor == known.at ? known.waited : 0,
+                            .workedOut = kPlacedAt > known.toldAt});
         }
     }
     due_.clear();

@@ -143,8 +143,18 @@ struct StateRecordHead {
     NetEntityId entity;
     std::uint64_t component = 0;
     Says says = Says::Value;
+    /// Of one that had to wait for room, how many ticks before it the entity was
+    /// last seen as the record before says; else nought. By the ticks alone a
+    /// client cannot tell what moved all the while from what rested and set out.
+    std::uint64_t waited = 0;
 };
 
+/// The longest wait a record tells of, the most that one byte does: longer than
+/// a client shows anything behind. One that waited longer says this.
+inline constexpr std::uint64_t kMaximumWaited = 63;
+
+/// What a record's head takes.
+[[nodiscard]] std::size_t stateRecordHeadSize(const StateRecordHead& head, std::size_t componentCount) noexcept;
 [[nodiscard]] result::Status
 encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head, std::size_t componentCount);
 [[nodiscard]] result::Result<StateRecordHead> decodeStateRecordHead(network::Reader& reader,

@@ -111,15 +111,18 @@ void ReplicationServer::State::onFrame(world::World& world, Peer& peer, const ne
 
 namespace {
 
-Replica* replicaOf(Peer& peer, std::uint32_t id, std::uint32_t component) {
+Mapping* mappingOf(Peer& peer, std::uint32_t id) {
     const auto kEntity = peer.byNetEntity.find(id);
-    Mapping* const kMapping = kEntity == peer.byNetEntity.end() ? nullptr : peer.mapped.find(kEntity->second);
-    return kMapping == nullptr || component >= kMapping->replicas.size() ? nullptr : &kMapping->replicas[component];
+    return kEntity == peer.byNetEntity.end() ? nullptr : peer.mapped.find(kEntity->second);
+}
+
+Replica* replicaOf(Mapping* mapping, std::uint32_t component) {
+    return mapping == nullptr || component >= mapping->replicas.size() ? nullptr : &mapping->replicas[component];
 }
 
 } // namespace
 
-void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
+void ReplicationServer::State::lose(Peer& peer, SentState& sent) const {
     if (sent.acknowledged || sent.lost) {
         return;
     }
@@ -131,10 +134,16 @@ void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
         peer.narrowedAt = peer.sent.back().tick + 1;
     }
     for (const auto& [id, component] : sent.records) {
+        Mapping* const kMapping = mappingOf(peer, id);
         // One sent again since is under way in a newer datagram.
-        if (Replica* const kReplica = replicaOf(peer, id, component);
+        if (Replica* const kReplica = replicaOf(kMapping, component);
             kReplica != nullptr && kReplica->sentAt == sent.tick) {
             kReplica->lost = true;
+        }
+    }
+    for (const std::uint32_t id : sent.late) {
+        if (Mapping* const kShown = mappingOf(peer, id); kShown != nullptr) {
+            kShown->late.lost(sent.tick, true);
         }
     }
 }
@@ -211,7 +220,8 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             peer.answered(sent->tick, pumpTick);
         }
         for (const auto& [id, component] : sent->records) {
-            Replica* const kReplica = replicaOf(peer, id, component);
+            Mapping* const kMapping = mappingOf(peer, id);
+            Replica* const kReplica = replicaOf(kMapping, component);
             if (kReplica == nullptr) {
                 continue;
             }
@@ -226,6 +236,12 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
                 peer.joinHeardAt = pumpTick;
             }
             kReplica->acknowledgedAt = std::max(kReplica->acknowledgedAt.value_or(0), sent->tick);
+        }
+        for (const std::uint32_t id :
+             sent->lost ? std::span<const std::uint32_t>{sent->late} : std::span<const std::uint32_t>{}) {
+            if (Mapping* const kShown = mappingOf(peer, id); kShown != nullptr) {
+                kShown->late.lost(sent->tick, false);
+            }
         }
     }
     // What is too far behind the newest one heard for any acknowledgement to
@@ -342,10 +358,14 @@ std::uint64_t ReplicationServer::State::ticksASecond(const Peer& peer) const noe
     return (peer.accept.tickRateTicks + kSeconds - 1) / kSeconds;
 }
 
+double ReplicationServer::State::mostLagOf(const Peer& peer) const noexcept {
+    return static_cast<double>(settings.perceptionMaximumLagMilliseconds) *
+           static_cast<double>(peer.accept.tickRateTicks) /
+           (1000.0 * static_cast<double>(std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1)));
+}
+
 double ReplicationServer::State::furthestOf(const Peer& peer) const noexcept {
-    const double kMost = static_cast<double>(settings.perceptionMaximumLagMilliseconds) *
-                         static_cast<double>(peer.accept.tickRateTicks) /
-                         (1000.0 * static_cast<double>(std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1)));
+    const double kMost = mostLagOf(peer);
     // Its round trip and how much its answers vary, a tick each way to the
     // next pump, and the ticks its newest state ages until the next is sent.
     // What it varies by is the client's own word too, so no more than a skew.
@@ -827,6 +847,11 @@ void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
                      .nextInputTick = event.accept.tickOrigin + 1,
                      .consumedInputTick = event.accept.tickOrigin,
                      .own = kOwn};
+            if (state.settings.perception) {
+                // The fastenings were found right as the server was made.
+                static_cast<void>(state.peers[event.connection.value].hangers.prepare(
+                    state.settings.fastenings, state.settings.table.components, true));
+            }
             if (kIdentity.has_value() && state.settings.presence != nullptr) {
                 state.settings.presence->joined(world, *player, *kIdentity);
             }
@@ -928,6 +953,43 @@ StatesSeen ReplicationServer::statesSeen(const Perception& seen) const noexcept 
             .fraction = static_cast<std::uint16_t>((((seen.baseTick - from) * 65536) + seen.fraction) / kTicks)};
 }
 
+std::optional<StatesSeen> ReplicationServer::lateStatesSeen(const Perception& seen,
+                                                            world::EntityHandle entity) const noexcept {
+    const State& state = *state_;
+    const auto kFound = std::ranges::find_if(state.peers, [&](const auto& each) {
+        return each.second.viewer == seen.viewer;
+    });
+    const Mapping* const kMapping = kFound != state.peers.end() ? kFound->second.mapped.find(entity) : nullptr;
+    if (kMapping == nullptr || kMapping->late.empty()) {
+        return std::nullopt;
+    }
+    const std::uint32_t kBehind = state.settings.perceptionBehind;
+    const double kSeen = static_cast<double>(seen.baseTick) + (seen.fraction / 65536.0);
+    // As far back as the longest link is made up for, and not further.
+    const double kLeast =
+        std::max(static_cast<double>(state.pumpTick) - kBehind - state.mostLagOf(kFound->second), 0.0);
+    const double kAt = std::max(kMapping->late.momentOf(kSeen, kBehind), std::min(kLeast, kSeen));
+    if (const auto kWay = kMapping->late.wayAt(kAt, kBehind); kWay.has_value()) {
+        // Nor to where it stood longer ago than that, waiting for a state: which
+        // of them never came is the client's own word.
+        const auto kTicks = static_cast<double>(kWay->to - kWay->from);
+        const double kAlong = std::max(kWay->along, (kLeast - static_cast<double>(kWay->from)) / kTicks);
+        if (kAlong >= 1) {
+            return StatesSeen{.from = kWay->to, .ticks = 1};
+        }
+        return StatesSeen{.from = kWay->from,
+                          .ticks = static_cast<std::uint32_t>(kWay->to - kWay->from),
+                          .fraction = static_cast<std::uint16_t>(kAlong * 65536)};
+    }
+    if (kAt == kSeen) {
+        return std::nullopt;
+    }
+    const double kBase = std::floor(kAt);
+    return statesSeen({.baseTick = static_cast<std::uint64_t>(kBase),
+                       .fraction = static_cast<std::uint16_t>((kAt - kBase) * 65536),
+                       .viewer = seen.viewer});
+}
+
 ServerReplicationStatistics ReplicationServer::statistics() const noexcept {
     return state_->statistics;
 }
@@ -964,9 +1026,9 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
         bytes += sizeof(Peer) + kNodeOverhead + capacityBytes(peer.retired) + capacityBytes(peer.lastCommand) +
                  (peer.byNetEntity.size() * (sizeof(std::pair<std::uint32_t, world::EntityHandle>) + kNodeOverhead));
         bytes += peer.mapped.capacity() * sizeof(Mappings::Entry) + capacityBytes(peer.unsettled) +
-                 peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
+                 peer.hangers.heldBytes() + peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
         for (const auto& [entity, mapping] : peer.mapped) {
-            bytes += capacityBytes(mapping.replicas);
+            bytes += capacityBytes(mapping.replicas) + mapping.late.heldBytes();
             for (const Replica& replica : mapping.replicas) {
                 bytes += replica.lastSent.heapBytes();
             }
@@ -975,7 +1037,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
             bytes += sizeof(Waiting) + kNodeOverhead + capacityBytes(waiting.command);
         }
         for (const SentState& sent : peer.sent) {
-            bytes += sizeof(SentState) + capacityBytes(sent.records);
+            bytes += sizeof(SentState) + capacityBytes(sent.records) + capacityBytes(sent.late);
         }
     }
     return bytes;

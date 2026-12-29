@@ -17,7 +17,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <map>
 #include <optional>
+#include <random>
+#include <span>
 #include <vector>
 
 using namespace rawframe;
@@ -52,6 +56,31 @@ ComponentCodec jumpsCodec() {
     return {.component = world::Jumps::kComponentTypeId,
             .size = sizeof(world::Jumps),
             .fields = {{offsetof(world::Jumps, count), WireKind::U32}}};
+}
+
+ComponentCodec attachCodec() {
+    return {.component = physics2d::Attach2D::kComponentTypeId,
+            .size = sizeof(physics2d::Attach2D),
+            .fields = {{offsetof(physics2d::Attach2D, parent), WireKind::Entity},
+                       {offsetof(physics2d::Attach2D, x), WireKind::F32},
+                       {offsetof(physics2d::Attach2D, y), WireKind::F32}}};
+}
+
+/// What is attached is where the physics would put it, unturned.
+world_replication::Fastening fastening() {
+    return {.attachment = physics2d::Attach2D::kComponentTypeId,
+            .pose = Pose2D::kComponentTypeId,
+            .carrierOf =
+                [](const std::byte* attachment) noexcept {
+                    return reinterpret_cast<const physics2d::Attach2D*>(attachment)->parent;
+                },
+            .place =
+                [](const std::byte* carrier, const std::byte* attachment, std::byte* pose) noexcept {
+                    const auto* const kAt = reinterpret_cast<const Pose2D*>(carrier);
+                    const auto* const kSeat = reinterpret_cast<const physics2d::Attach2D*>(attachment);
+                    const Pose2D kPlaced{.x = kAt->x + kSeat->x, .y = kAt->y + kSeat->y, .c = kAt->c, .s = kAt->s};
+                    std::memcpy(pose, &kPlaced, sizeof kPlaced);
+                }};
 }
 
 ComponentCodec aimCodec() {
@@ -108,6 +137,12 @@ public:
     [[nodiscard]] std::optional<std::uint64_t> since(world::EntityHandle entity) const noexcept override {
         return interest_->sentSince(seen_.viewer, entity, seen_.baseTick);
     }
+    [[nodiscard]] std::optional<Own> own(world::EntityHandle entity) const noexcept override {
+        const auto kLate = interest_->lateStatesSeen(seen_, entity);
+        return kLate.has_value()
+                   ? std::optional{Own{.base = kLate->from, .fraction = kLate->fraction, .ticks = kLate->ticks}}
+                   : std::nullopt;
+    }
 
 private:
     const world_replication::InterestHistory* interest_;
@@ -135,6 +170,8 @@ struct Shots {
     std::uint64_t furthest = 0;
     /// The most ticks a moment kept lay back as it was shot at.
     std::uint64_t oldest = 0;
+    /// The most ticks the target was taken back by.
+    double back = 0;
 };
 
 /// The server's shooter: every player that aims casts back to the moment
@@ -161,6 +198,11 @@ public:
                 const world_replication::StatesSeen kStates = interest_->statesSeen(seen);
                 counted.oldest = std::max(counted.oldest, tick - seen.baseTick);
                 counted.furthest = std::max(counted.furthest, seen.baseTick - kStates.from);
+                if (const auto kOwn = kGate.own(target_); kOwn.has_value()) {
+                    counted.back =
+                        std::max(counted.back,
+                                 static_cast<double>(tick - kOwn->base) - (kOwn->ticks * kOwn->fraction / 65536.0));
+                }
                 const physics::Moment kGated{
                     .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks, .gate = &kGate};
                 const physics::Moment kEvery{
@@ -193,6 +235,8 @@ struct Played {
     Shots shots;
     physics2d::Physics2DStatistics physics;
     world_replication::ServerReplicationStatistics replication;
+    /// Poses the client had by that of what they are attached to.
+    std::uint64_t workedOut = 0;
 };
 
 /// What a play is about.
@@ -206,6 +250,12 @@ struct Play {
     std::int64_t latencyMilliseconds = 50;
     /// Ticks the client shows others behind.
     std::uint32_t behind = 6;
+    /// Others that move too, high above, where a publish holds three of them.
+    int crowd = 0;
+    /// The target is attached to another that goes as it does, below it.
+    bool attached = false;
+    /// It lets go in mid-play, and the crowd stands from then on.
+    bool letsGo = false;
     /// Ticks further ahead than it is asked that it names its commands once.
     std::uint64_t ahead = 0;
 };
@@ -246,17 +296,38 @@ Played play(const Play& about) {
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<physics2d::Contact2D>(), {}).has_value());
     world::Jumps jumps;
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<world::Jumps>(), jumps).has_value());
+    if (about.attached) {
+        const world::EntityHandle kBelow = *server.create();
+        RAWFRAME_EXPECT(
+            server.insert(kBelow, *kSchema->key<Body2D>(), Body2D{*server.get(kTarget, *kSchema->key<Body2D>())})
+                .has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<Pose2D>(), Pose2D{.x = -6, .y = -3}).has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<physics2d::Velocity2D>(), {.x = 4}).has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<physics2d::Impulse2D>(), {}).has_value());
+        RAWFRAME_EXPECT(server.insert(kBelow, *kSchema->key<physics2d::Contact2D>(), {}).has_value());
+        RAWFRAME_EXPECT(
+            server.insert(kTarget, *kSchema->key<physics2d::Attach2D>(), {.parent = kBelow, .y = 3}).has_value());
+    }
+    std::vector<world::EntityHandle> crowd(static_cast<std::size_t>(about.crowd));
+    for (world::EntityHandle& each : crowd) {
+        each = *server.create();
+        RAWFRAME_EXPECT(server.insert(each, *kSchema->key<Pose2D>(), Pose2D{.y = 90}).has_value());
+    }
     auto serverTransport = *network.provider(kTransport);
     auto serverSessions = *network::Sessions::server(
         *serverTransport, clock, {.profile = kSessions, .expected = compatibility(), .seed = 1});
     RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
     world_replication::ServerReplicationSettings settings{
-        .table = {.components = {poseCodec(), jumpsCodec()}},
+        .table = {.components = {poseCodec(), jumpsCodec(), attachCodec()}},
         .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId},
         .playerComponents = {Aim::kComponentTypeId, Perception::kComponentTypeId},
         .input = aimCodec(),
         .perception = true,
-        .statePeriod = about.statePeriod};
+        .statePeriod = about.statePeriod,
+        .fastenings = {fastening()}};
+    if (about.crowd > 0) {
+        settings.stateBytesPerPublish = 110;
+    }
     if (unseen) {
         // The player stands at the origin, and its own pose keeps states
         // coming.
@@ -287,13 +358,14 @@ Played play(const Play& about) {
     auto client = *world_replication::ReplicationClient::create(
         *clientSessions,
         mirror,
-        {.table = {.components = {poseCodec(), jumpsCodec()}},
+        {.table = {.components = {poseCodec(), jumpsCodec(), attachCodec()}},
          .input = aimCodec(),
          .perception = true,
-         .interpolation = world_replication::InterpolationSettings{
-             .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId},
-             .clock = &clock,
-             .delay = about.behind}});
+         .interpolation = world_replication::InterpolationSettings{.interpolated = {Pose2D::kComponentTypeId,
+                                                                                    world::Jumps::kComponentTypeId},
+                                                                   .clock = &clock,
+                                                                   .delay = about.behind},
+         .fastenings = {fastening()}});
     RAWFRAME_EXPECT(
         client
             ->connect({"server"},
@@ -311,6 +383,12 @@ Played play(const Play& about) {
             server.get(kTarget, *kSchema->key<Pose2D>())->x += jumps.count % 2 == 0 ? -5 : 5;
             *server.get(kTarget, *kSchema->key<world::Jumps>()) = jumps;
         }
+        for (const world::EntityHandle kEach : crowd) {
+            server.get(kEach, *kSchema->key<Pose2D>())->x += about.letsGo && step >= 90 ? 0 : 1;
+        }
+        if (about.letsGo && step == 90) {
+            RAWFRAME_EXPECT(server.remove(kTarget, *kSchema->key<physics2d::Attach2D>()).has_value());
+        }
         RAWFRAME_EXPECT(schedule.runTick(server, tick, *world::TickRate::of(60)).has_value());
         client->pump();
         clock.advance(MonotonicDuration{8'333'334});
@@ -324,12 +402,15 @@ Played play(const Play& about) {
         Aim aim{.x = 1};
         if (!unseen) {
             shown.forEach(mirror, [&aim](world::EntityHandle, const Pose2D& pose) {
-                aim.x = pose.x;
+                aim.x = std::abs(pose.y) < 1 ? pose.x : aim.x;
             });
         }
         RAWFRAME_EXPECT(client->submitInput(std::as_bytes(std::span{&aim, 1})).has_value());
     }
-    return Played{.shots = shoot.counted, .physics = physics->statistics(), .replication = replication->statistics()};
+    return Played{.shots = shoot.counted,
+                  .physics = physics->statistics(),
+                  .replication = replication->statistics(),
+                  .workedOut = client->statistics().posesWorkedOut};
 }
 
 } // namespace
@@ -352,6 +433,214 @@ RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
     // The step reads the target's count of jumps and leaves it at rest: with
     // its pose alone, little more than a value a tick.
     RAWFRAME_EXPECT(kPlayed.replication.valuesEncoded < 220);
+}
+
+RAWFRAME_TEST(AShotHitsWhatIsShownFurtherBehindThanTheOthers) {
+    // Among so many that its states come some ten ticks apart, the target is
+    // shown that much further behind, and hit there. Also where its pose is left
+    // to the client, which has it by that of what it is attached to, and after it
+    // let go of that, while it comes back to the others' moment; and with one
+    // datagram in twenty lost.
+    for (const Play& each : {Play{.crowd = 20},
+                             Play{.crowd = 20, .attached = true},
+                             Play{.crowd = 20, .attached = true, .letsGo = true},
+                             Play{.lossPerMillion = 50'000, .crowd = 12}}) {
+        Play about = each;
+        about.latencyMilliseconds = 10;
+        const Played kPlayed = play(about);
+        std::printf(
+            "in a crowd of %d, attached %d, lets go %d, %u lost of a million: %d shots, %d to the centimeter, at most "
+            "%.1f ticks back\n",
+            about.crowd,
+            about.attached ? 1 : 0,
+            about.letsGo ? 1 : 0,
+            about.lossPerMillion,
+            kPlayed.shots.shots,
+            kPlayed.shots.exact,
+            kPlayed.shots.back);
+        RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
+        RAWFRAME_EXPECT(kPlayed.shots.back > 13 && (kPlayed.workedOut > 0) == about.attached);
+    }
+    // Yet no further than the six ticks others are shown behind and 250 ms, also
+    // for one that answers for few states, or says so.
+    const Played kFar = play({.lossPerMillion = 500'000, .crowd = 40});
+    std::printf("and far away in a larger one, half of it lost: at most %.1f ticks back\n", kFar.shots.back);
+    RAWFRAME_EXPECT(kFar.shots.back > 20 && kFar.shots.back < 21.01);
+}
+
+namespace {
+
+/// How often a shot was cast at another moment than the client showed.
+struct Wandered {
+    int looks = 0;
+    int late = 0;
+    int apart = 0;
+    double furthest = 0;
+    /// Poses the client had by that of what they are attached to.
+    std::uint64_t workedOut = 0;
+};
+
+/// A minute of a World whose every entity is, along x, at the tick: so where it
+/// is seen says when. Twelve riders board four coaches, let go of them and change
+/// over at random, among a crowd that moves for half of the time, too much for
+/// the budget. For each input the client sends, where it shows each entity is
+/// held against where the server has it at the moment it casts at.
+Wandered wander(std::uint32_t lossPerMillion, std::uint64_t seed) {
+    ManualClock clock;
+    network_loopback::LoopbackNetwork network{clock,
+                                              {.latency = MonotonicDuration::fromMilliseconds(20),
+                                               .jitter = MonotonicDuration::fromMilliseconds(5),
+                                               .datagramLossPerMillion = lossPerMillion,
+                                               .seed = seed}};
+    const auto kSchema = registry();
+    const auto kPose = *kSchema->key<Pose2D>();
+    const auto kAttach = *kSchema->key<physics2d::Attach2D>();
+    world::World server{kSchema};
+    auto serverTransport = *network.provider(kTransport);
+    auto serverSessions = *network::Sessions::server(
+        *serverTransport, clock, {.profile = kSessions, .expected = compatibility(), .seed = 1});
+    RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
+    auto replication = *world_replication::ReplicationServer::create(
+        *serverSessions,
+        {.table = {.components = {poseCodec(), jumpsCodec(), attachCodec()}},
+         .interpolated = {Pose2D::kComponentTypeId, physics2d::Attach2D::kComponentTypeId},
+         .playerComponents = {Aim::kComponentTypeId, Perception::kComponentTypeId},
+         .input = aimCodec(),
+         .perception = true,
+         .perceptionMaximumLagMilliseconds = 1000,
+         .stateBytesPerPublish = 160,
+         .fastenings = {fastening()}});
+    std::vector<world::SystemDeclaration> declarations;
+    RAWFRAME_EXPECT(replication->declareSystems(*kSchema, declarations).has_value());
+    auto schedule = *world::Schedule::compile(declarations, *kSchema);
+
+    // Each is known on the client by its y; first the coaches, then the riders.
+    constexpr int kCoaches = 4;
+    constexpr int kRiders = 12;
+    constexpr int kAll = 40;
+    std::vector<world::EntityHandle> all;
+    for (int each = 0; each < kAll; ++each) {
+        all.push_back(*server.create());
+        RAWFRAME_EXPECT(server.insert(all.back(), kPose, Pose2D{.x = 1000, .y = 1.0 + each, .c = 1}).has_value());
+    }
+    world::World mirror{kSchema};
+    auto clientTransport = *network.provider(kTransport);
+    auto clientSessions = *network::Sessions::client(*clientTransport, clock, {.profile = kSessions, .seed = 2});
+    auto client = *world_replication::ReplicationClient::create(
+        *clientSessions,
+        mirror,
+        {.table = {.components = {poseCodec(), jumpsCodec(), attachCodec()}},
+         .input = aimCodec(),
+         .perception = true,
+         .interpolation =
+             world_replication::InterpolationSettings{
+                 .interpolated = {Pose2D::kComponentTypeId, physics2d::Attach2D::kComponentTypeId}, .clock = &clock},
+         .fastenings = {fastening()}});
+    RAWFRAME_EXPECT(
+        client
+            ->connect({"server"},
+                      network::Hello{.compatibility = compatibility(), .maximumDatagram = 1100, .maximumFrame = 4096})
+            .has_value());
+    auto shown = *world::Query<world::Read<Pose2D>>::resolve(*kSchema);
+    auto perceived = *world::Query<world::Read<Aim>, world::Read<Perception>>::resolve(*kSchema);
+    std::mt19937_64 random{seed};
+    const auto kOneIn = [&random](std::uint64_t many) {
+        return random() % many == 0;
+    };
+    // By the number of the input: where the client showed each, by its place in
+    // `all`.
+    std::map<int, std::map<int, double>> showed;
+    std::vector<std::map<std::uint64_t, double>> was(kAll);
+    Wandered counted;
+    world::TickIndex tick{1000};
+    for (int step = 0; step < 3600; ++step) {
+        clock.advance(MonotonicDuration{8'333'333});
+        replication->pump(server, tick);
+        // What the server casts at, for the input of this tick.
+        perceived.forEach(server, [&](world::EntityHandle, const Aim& aim, const Perception& seen) {
+            const auto kShown = showed.find(static_cast<int>(aim.x));
+            if (kShown == showed.end() || seen.baseTick == 0 || seen.viewer == 0 || step < 120) {
+                return;
+            }
+            for (const auto& [each, x] : kShown->second) {
+                const auto kLate = replication->lateStatesSeen(seen, all[static_cast<std::size_t>(each)]);
+                const world_replication::StatesSeen kStates =
+                    kLate.has_value() ? *kLate : replication->statesSeen(seen);
+                const auto& kWas = was[static_cast<std::size_t>(each)];
+                const auto kFrom = kWas.find(kStates.from);
+                const auto kTo = kWas.find(kStates.from + kStates.ticks);
+                if (kFrom == kWas.end() || (kStates.fraction != 0 && kTo == kWas.end())) {
+                    continue;
+                }
+                const double kCast =
+                    kStates.fraction == 0
+                        ? kFrom->second
+                        : kFrom->second + ((kTo->second - kFrom->second) * (kStates.fraction / 65536.0));
+                ++counted.looks;
+                counted.late += kLate.has_value() ? 1 : 0;
+                counted.apart += std::abs(kCast - x) > 0.05 ? 1 : 0;
+                counted.furthest = std::max(counted.furthest, std::abs(kCast - x));
+            }
+            showed.erase(kShown);
+        });
+        for (int each = 0; each < kAll; ++each) {
+            Pose2D& pose = *server.get(all[static_cast<std::size_t>(each)], kPose);
+            const bool kMoves = each < kCoaches + kRiders || step % 240 < 120;
+            pose.x = kMoves ? static_cast<double>(tick.value) : pose.x;
+        }
+        for (int each = kCoaches; each < kCoaches + kRiders; ++each) {
+            const world::EntityHandle kRider = all[static_cast<std::size_t>(each)];
+            if (!kOneIn(60)) {
+                continue;
+            }
+            const auto kCoach = static_cast<int>(random() % kCoaches);
+            const physics2d::Attach2D kSeat{.parent = all[static_cast<std::size_t>(kCoach)],
+                                            .y = static_cast<float>(each - kCoach)};
+            if (server.has(kRider, kAttach) && kOneIn(2)) {
+                RAWFRAME_EXPECT(server.remove(kRider, kAttach).has_value());
+            } else if (server.has(kRider, kAttach)) {
+                *server.get(kRider, kAttach) = kSeat;
+            } else {
+                RAWFRAME_EXPECT(server.insert(kRider, kAttach, kSeat).has_value());
+            }
+        }
+        for (int each = 0; each < kAll; ++each) {
+            was[static_cast<std::size_t>(each)][tick.value] = server.get(all[static_cast<std::size_t>(each)], kPose)->x;
+        }
+        RAWFRAME_EXPECT(schedule.runTick(server, tick, *world::TickRate::of(60)).has_value());
+        client->pump();
+        clock.advance(MonotonicDuration{8'333'334});
+        client->pump();
+        if (!client->admitted()) {
+            continue;
+        }
+        const Aim kAim{.x = static_cast<double>(step)};
+        shown.forEach(mirror, [&](world::EntityHandle, const Pose2D& pose) {
+            showed[step][static_cast<int>(std::lround(pose.y)) - 1] = pose.x;
+        });
+        RAWFRAME_EXPECT(client->submitInput(std::as_bytes(std::span{&kAim, 1})).has_value());
+    }
+    counted.workedOut = client->statistics().posesWorkedOut;
+    return counted;
+}
+
+} // namespace
+
+RAWFRAME_TEST(WhoComesAndGoesIsCastAtWhereTheyWereShown) {
+    for (const std::uint32_t kLoss : {0U, 50'000U}) {
+        const Wandered kWandered = wander(kLoss, 2);
+        std::printf("%u lost of a million: %d looks, %d of them late, %d apart, the furthest by %.2f ticks\n",
+                    kLoss,
+                    kWandered.looks,
+                    kWandered.late,
+                    kWandered.apart,
+                    kWandered.furthest);
+        RAWFRAME_EXPECT(kWandered.looks > 100'000 && kWandered.late > kWandered.looks / 4 &&
+                        kWandered.workedOut > 1000);
+        // What was lost the server hears of a moment later, and what the client
+        // did meanwhile by an attachment it never got, not at all.
+        RAWFRAME_EXPECT(kWandered.apart <= (kLoss > 0 ? kWandered.looks / 100 : 0));
+    }
 }
 
 RAWFRAME_TEST(AShotHitsWhatJumpedWhereThePlayerSawIt) {

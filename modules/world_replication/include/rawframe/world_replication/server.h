@@ -274,8 +274,8 @@ struct Divergence {
     std::vector<std::vector<std::byte>> committed;
 };
 
-/// A connection whose changed values have waited a quarter of a second or
-/// longer, and for more than four publishes, for a second: its player sees things
+/// A connection whose changed values have waited longer than a client shows
+/// others behind, and for more than four publishes, for a second: its player sees things
 /// late, and what belongs together of several moments. Not before it was sent the
 /// World whole once, or for thirty seconds.
 struct FallenBehind {
@@ -466,6 +466,8 @@ public:
     [[nodiscard]] std::optional<std::uint64_t>
     sentSince(std::uint32_t viewer, world::EntityHandle entity, std::uint64_t tick) const noexcept override;
     [[nodiscard]] StatesSeen statesSeen(const Perception& seen) const noexcept override;
+    [[nodiscard]] std::optional<StatesSeen> lateStatesSeen(const Perception& seen,
+                                                           world::EntityHandle entity) const noexcept override;
     [[nodiscard]] world::EntityHandle playerOf(std::uint32_t viewer) const noexcept override;
 
     struct State;

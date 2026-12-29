@@ -10,6 +10,12 @@
 // to have run; the estimate follows the least delayed state datagrams of the
 // last two seconds, so jitter moves it little.
 //
+// A state that had to wait for room says how long it did. Its entity moved all
+// the while, and by the time it comes the moment shown is past where it set out
+// from: that entity alone is then shown further behind, from there on and
+// evenly, as far as its states come late, and comes back to the others' moment
+// a little faster than time goes once they are on time again.
+//
 // What jumped (`world::Jumps`, where it is among the components shown so) is
 // never shown on its way: interpolation holds it where it was until the moment
 // it is there, and tick blending shows it there at once.
@@ -46,7 +52,7 @@ struct InterpolationSettings {
     /// and only then do the two blend.
     std::uint32_t maximumSpan = 12;
     /// States kept per entity and component.
-    std::uint32_t samples = 32;
+    std::uint32_t samples = 64;
 };
 
 struct TickBlendSettings {
@@ -69,6 +75,9 @@ struct InterpolationStatistics {
     /// Values shown as the newest state, the moment being past it: once as
     /// it comes to rest, and again where something else wrote among its rows.
     std::uint64_t newest = 0;
+    /// Values shown between two states of an entity that was further behind
+    /// than the others, as its states came late.
+    std::uint64_t late = 0;
     /// Values tick blending showed between their last two ticks.
     std::uint64_t tickBlended = 0;
     /// Values it showed at once: a correction, or the first.

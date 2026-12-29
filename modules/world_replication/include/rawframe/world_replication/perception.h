@@ -61,6 +61,10 @@ public:
     /// at most two lost in a row passed over; without that connection, the
     /// ticks around it.
     [[nodiscard]] virtual StatesSeen statesSeen(const Perception& seen) const noexcept = 0;
+    /// The same for one entity, where its connection showed it further behind
+    /// than the others, as its states had to wait for room; else none.
+    [[nodiscard]] virtual std::optional<StatesSeen> lateStatesSeen(const Perception& seen,
+                                                                   world::EntityHandle entity) const noexcept = 0;
     /// The player of the connection `viewer`, or the null handle.
     [[nodiscard]] virtual world::EntityHandle playerOf(std::uint32_t viewer) const noexcept = 0;
 };
