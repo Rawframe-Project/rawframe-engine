@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
 
 namespace rawframe::execution {
 
@@ -41,6 +42,7 @@ const MonotonicSource& defaultClock() noexcept {
 
 Executor::Executor(const ExecutorSettings& settings)
     : kind_(settings.kind), clock_(settings.clock != nullptr ? settings.clock : &defaultClock()),
+      timeline_(settings.timeline), waitName_(timeline_ != nullptr ? timeline_->name("wait for jobs") : SpanName{}),
       emitter_(settings.emitter), slots_(kMaximumPendingTasksPerExecutor) {
     for (std::size_t index = 0; index < slots_.size(); ++index) {
         slots_[index].next = index + 1 < slots_.size() ? static_cast<std::uint32_t>(index + 1) : kNone;
@@ -50,8 +52,8 @@ Executor::Executor(const ExecutorSettings& settings)
     const std::size_t kWorkers = workerCountFor(settings);
     workers_.reserve(kWorkers);
     for (std::size_t index = 0; index < kWorkers; ++index) {
-        workers_.emplace_back([this] {
-            workerLoop();
+        workers_.emplace_back([this, index] {
+            workerLoop(index);
         });
     }
 #endif
@@ -70,7 +72,8 @@ std::size_t Executor::findOwnerLocked(OwnerId owner) const noexcept {
     return ownerCount_;
 }
 
-result::Status Executor::admitOwner(OwnerId owner, Quota quota) {
+result::Status Executor::admitOwner(OwnerId owner, Quota quota, std::string_view name) {
+    const SpanName kName = timeline_ != nullptr ? timeline_->name(name) : SpanName{};
     const std::lock_guard kLock{mutex_};
     if (quota.maximumPendingTasks == 0) {
         return result::fail(result::ErrorClass::InvalidArgument,
@@ -94,7 +97,7 @@ result::Status Executor::admitOwner(OwnerId owner, Quota quota) {
                             code(ExecutionError::QuotaTableFull),
                             "kMaximumQuotaOwners owners are already admitted");
     }
-    owners_[index] = OwnerEntry{.id = owner, .quota = quota, .pending = 0, .active = true};
+    owners_[index] = OwnerEntry{.id = owner, .quota = quota, .pending = 0, .active = true, .name = kName};
     ownerCount_ = std::max(ownerCount_, index + 1);
     return {};
 }
@@ -161,6 +164,8 @@ result::Status Executor::submit(OwnerId owner, Priority priority, Task&& task) {
         slot.task = std::move(task);
         slot.owner = static_cast<std::uint32_t>(kOwnerIndex);
         slot.next = kNone;
+        slot.name = entry.name;
+        slot.work = timeline_ != nullptr ? timeline_->ask(entry.name) : 0;
 
         Queue& queue = queues_[static_cast<std::size_t>(priority)];
         if (queue.tail == kNone) {
@@ -216,7 +221,9 @@ std::optional<Executor::Slot> Executor::popLocked() noexcept {
     Slot taken{.task = std::move(slot.task),
                .owner = slot.owner,
                .next = kNone,
-               .outlasts = owners_[slot.owner].quota.mayOutlast};
+               .outlasts = owners_[slot.owner].quota.mayOutlast,
+               .name = slot.name,
+               .work = slot.work};
     slot.next = freeHead_;
     freeHead_ = kIndex;
     --owners_[taken.owner].pending;
@@ -227,8 +234,11 @@ std::optional<Executor::Slot> Executor::popLocked() noexcept {
 }
 
 void Executor::runSlot(Slot& slot) noexcept {
-    slot.task();
-    slot.task = Task{};
+    {
+        const SpanScope kSpan{timeline_, slot.name, SpanKind::Work, slot.work};
+        slot.task();
+        slot.task = Task{};
+    }
     bool nowIdle = false;
     {
         const std::lock_guard kLock{mutex_};
@@ -256,8 +266,9 @@ bool Executor::runOne() noexcept {
 }
 
 #if RAWFRAME_THREADS
-void Executor::workerLoop() noexcept {
+void Executor::workerLoop(std::size_t index) noexcept {
     currentExecutor = this;
+    const OnTimeline kOn{timeline_, (kind_ == ExecutorKind::Cpu ? "cpu " : "io ") + std::to_string(index + 1)};
     for (;;) {
         std::optional<Slot> slot;
         {

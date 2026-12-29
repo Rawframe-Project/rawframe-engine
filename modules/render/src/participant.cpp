@@ -98,6 +98,7 @@ public:
                                                : *kWanted == "any"    ? Adapters::Any
                                                                       : Adapters::Software};
         settings_->adapter = context.configuration().text("render.adapter").value_or("");
+        settings_->timeline = context.timeline();
         // An editor showing a large picture each frame asks for more.
         RAWFRAME_TRY_ASSIGN(
             const std::uint64_t kUploadMib,

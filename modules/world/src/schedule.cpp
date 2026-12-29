@@ -183,6 +183,7 @@ result::Result<Schedule> Schedule::compile(std::span<const SystemDeclaration> de
 }
 
 result::Status Schedule::applyCommands(World& world, std::size_t firstPhase, std::size_t endPhase, TickReport& report) {
+    const execution::SpanScope kSpan{timeline_, barrier_};
     for (std::size_t index = phaseStart_[firstPhase]; index < phaseStart_[endPhase]; ++index) {
         auto applied = world.apply(*entries_[index].commands);
         if (!applied.has_value()) {
@@ -227,7 +228,10 @@ result::Result<TickReport> Schedule::runTick(World& world,
             }
             SystemContext context{world, *entry.commands, tick, rate, emitter, entry.identity, entry.randomStreams};
             const execution::MonotonicInstant kStart = clock != nullptr ? clock->now() : execution::MonotonicInstant{};
-            auto ran = entry.system->run(context);
+            auto ran = [&] {
+                const execution::SpanScope kSpan{timeline_, entry.name};
+                return entry.system->run(context);
+            }();
             if (clock != nullptr) {
                 report.times.push_back({.system = entry.identity, .nanoseconds = (clock->now() - kStart).nanoseconds});
             }
@@ -253,6 +257,17 @@ result::Result<Pcg32*> SystemContext::random(std::string_view name) {
                         kWorldDomain,
                         code(WorldError::InvalidRandomStream),
                         "the system draws from a random stream it did not declare");
+}
+
+void Schedule::recordOn(execution::Timeline* timeline) {
+    timeline_ = timeline;
+    if (timeline == nullptr) {
+        return;
+    }
+    barrier_ = timeline->name("commands applied");
+    for (Entry& entry : entries_) {
+        entry.name = timeline->name(entry.identity);
+    }
 }
 
 std::vector<std::string> Schedule::order() const {

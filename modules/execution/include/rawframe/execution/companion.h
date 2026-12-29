@@ -2,8 +2,12 @@
 
 #include "rawframe/base/threads.h"
 #include "rawframe/execution/time.h"
+#include "rawframe/execution/timeline.h"
 
+#include <cstdint>
 #include <functional>
+#include <string>
+#include <string_view>
 
 #if RAWFRAME_THREADS
 #include <memory>
@@ -20,7 +24,8 @@ namespace rawframe::execution {
 /// calling thread.
 class Companion {
 public:
-    explicit Companion(std::function<void()> work);
+    /// `name` is what a timeline calls the thread and what it does.
+    explicit Companion(std::function<void()> work, Timeline* timeline = nullptr, std::string_view name = "companion");
     Companion(const Companion&) = delete;
     Companion& operator=(const Companion&) = delete;
     /// Waits for the work under way.
@@ -35,7 +40,15 @@ public:
     [[nodiscard]] bool finishWithin(MonotonicDuration atMost) noexcept;
 
 private:
+    void run() noexcept;
+
     std::function<void()> work_;
+    Timeline* timeline_;
+    std::string name_;
+    SpanName does_;
+    SpanName waits_;
+    /// The number of the work begun last.
+    std::uint64_t asks_ = 0;
 #if RAWFRAME_THREADS
     struct Thread;
 

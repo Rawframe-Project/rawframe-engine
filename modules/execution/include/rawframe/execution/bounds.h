@@ -35,6 +35,12 @@ inline constexpr std::size_t kMaximumAdmittedDedicatedLoops = 4;
 // only what is used of it takes memory.
 inline constexpr std::size_t kCompanionStackBytes = std::size_t{8} << 20U;
 
+// The timeline (`Timeline`), while it is on: 2 MiB for each thread that records.
+inline constexpr std::size_t kMaximumTimelineThreads = 128;
+inline constexpr std::size_t kTimelineSpansPerThread = 65'536;
+inline constexpr std::size_t kMaximumSpanNames = 4096;
+inline constexpr std::size_t kMaximumSpanNameBytes = 96;
+
 // Capacities.
 inline constexpr std::size_t kMaximumPendingTasksPerExecutor = 4096;
 inline constexpr std::size_t kMaximumInFlightAsyncOperationsPerScope = 1024;

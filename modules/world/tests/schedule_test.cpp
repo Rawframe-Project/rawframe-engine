@@ -106,6 +106,21 @@ RAWFRAME_TEST(ATimedTickSaysWhatEachSystemTook) {
     RAWFRAME_EXPECT(kTimed.has_value() && kTimed->times.size() == 2 && kTimed->times[0].system == "quick" &&
                     kTimed->times[0].nanoseconds == 1'000'000 && kTimed->times[1].system == "slow" &&
                     kTimed->times[1].nanoseconds == 5'000'000);
+    // On a timeline each stands where it ran, with the barriers between them.
+    rawframe::execution::Timeline timeline{clock};
+    const rawframe::execution::OnTimeline kOn{&timeline, "host"};
+    schedule->recordOn(&timeline);
+    const MonotonicInstant kBegan = clock.now();
+    RAWFRAME_EXPECT(schedule->runTick(world, tick, TickRate{}).has_value());
+    std::vector<std::string> ran;
+    const auto kThreads = timeline.read(kBegan);
+    for (const auto& kSpan : kThreads[0].spans) {
+        ran.push_back(timeline.textOf(kSpan.name) + " " +
+                      std::to_string((kSpan.began - kBegan).nanoseconds / 1'000'000) + " to " +
+                      std::to_string((kSpan.ended - kBegan).nanoseconds / 1'000'000));
+    }
+    RAWFRAME_EXPECT((ran == std::vector<std::string>{
+                                "quick 0 to 1", "slow 1 to 6", "commands applied 6 to 6", "commands applied 6 to 6"}));
 }
 
 RAWFRAME_TEST(BadSchedulesAreRefused) {
@@ -244,7 +259,7 @@ private:
 };
 
 /// Runs 200 ticks of a fixed scenario and folds the final state into a hash.
-std::uint64_t simulate() {
+std::uint64_t simulate(rawframe::execution::Timeline* timeline = nullptr) {
     const auto kRegistry = makeRegistry();
     const Keys kKeys = keysOf(*kRegistry);
     World world{kRegistry};
@@ -256,6 +271,7 @@ std::uint64_t simulate() {
     Integrate integrate{*kRegistry};
     const SystemDeclaration kDeclarations[] = {{.identity = "integrate", .system = &integrate}};
     auto schedule = Schedule::compile(kDeclarations, *kRegistry);
+    schedule->recordOn(timeline);
     TickIndex tick;
     for (int round = 0; round < 200; ++round) {
         static_cast<void>(schedule->runTick(world, tick, TickRate{}));
@@ -275,7 +291,13 @@ std::uint64_t simulate() {
 } // namespace
 
 RAWFRAME_TEST(TheSameScenarioProducesTheSameWorld) {
-    RAWFRAME_EXPECT(simulate() == simulate());
+    const std::uint64_t kHash = simulate();
+    RAWFRAME_EXPECT(simulate() == kHash);
+    // Recorded or not.
+    const rawframe::execution::SteadyClock kClock;
+    rawframe::execution::Timeline timeline{kClock};
+    const rawframe::execution::OnTimeline kOn{&timeline, "host"};
+    RAWFRAME_EXPECT(simulate(&timeline) == kHash);
 }
 
 RAWFRAME_TEST(DeclaredAccessDecidesConflicts) {

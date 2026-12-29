@@ -5,6 +5,7 @@
 #include "rawframe/execution/bounds.h"
 #include "rawframe/execution/task.h"
 #include "rawframe/execution/time.h"
+#include "rawframe/execution/timeline.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #if RAWFRAME_THREADS
@@ -72,6 +74,8 @@ struct ExecutorSettings {
     const MonotonicSource* clock = nullptr;
     /// Receives the one boundary diagnostic if shutdown overruns its budget.
     diagnostics::Emitter emitter;
+    /// What each worker does is recorded here; null for nowhere.
+    Timeline* timeline = nullptr;
 };
 
 /// A fixed pool of workers over one bounded queue. Submission never blocks and
@@ -91,8 +95,9 @@ public:
     ~Executor();
 
     /// Accepts an owner with its quota. Fails if the owner is already admitted,
-    /// the quota is zero, or kMaximumQuotaOwners owners are admitted.
-    [[nodiscard]] result::Status admitOwner(OwnerId owner, Quota quota);
+    /// the quota is zero, or kMaximumQuotaOwners owners are admitted. `name` is
+    /// what a timeline calls its tasks.
+    [[nodiscard]] result::Status admitOwner(OwnerId owner, Quota quota, std::string_view name = "task");
 
     /// Withdraws an owner's quota, so its identity can be admitted again later.
     /// Fails if it has tasks waiting, or was never admitted.
@@ -128,6 +133,15 @@ public:
     [[nodiscard]] std::size_t pendingTasks() const noexcept;
     [[nodiscard]] ExecutorProgress progress() const noexcept;
 
+    /// Where its tasks are recorded, or null.
+    [[nodiscard]] Timeline* timeline() const noexcept {
+        return timeline_;
+    }
+    /// What waiting for its jobs is called there.
+    [[nodiscard]] SpanName waitName() const noexcept {
+        return waitName_;
+    }
+
     /// The executor whose worker is the calling thread, or null.
     [[nodiscard]] static const Executor* current() noexcept;
 
@@ -140,6 +154,8 @@ private:
         std::uint32_t owner = 0; // index into owners_
         std::uint32_t next = kNone;
         bool outlasts = false; // its owner's quota says so
+        SpanName name;
+        std::uint64_t work = 0; // on the timeline
     };
 
     struct Queue {
@@ -153,12 +169,13 @@ private:
         Quota quota;
         std::size_t pending = 0;
         bool active = false; // a retired entry is reused by the next admission
+        SpanName name;
     };
 
     /// The active entry for `owner`, or ownerCount_. Requires mutex_.
     [[nodiscard]] std::size_t findOwnerLocked(OwnerId owner) const noexcept;
 #if RAWFRAME_THREADS
-    void workerLoop() noexcept;
+    void workerLoop(std::size_t index) noexcept;
 #endif
     /// Takes the next task by priority, with background promoted once it has
     /// waited half the starvation interval. Requires mutex_.
@@ -168,6 +185,8 @@ private:
 
     ExecutorKind kind_;
     const MonotonicSource* clock_;
+    Timeline* timeline_;
+    SpanName waitName_;
     diagnostics::Emitter emitter_;
 
     mutable base::Mutex mutex_;

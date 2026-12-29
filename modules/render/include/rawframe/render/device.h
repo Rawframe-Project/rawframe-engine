@@ -15,6 +15,7 @@
 #include "rawframe/composition/participant.h"
 #include "rawframe/execution/executor.h"
 #include "rawframe/execution/time.h"
+#include "rawframe/execution/timeline.h"
 #include "rawframe/render/output.h"
 #include "rawframe/result/result.h"
 #include "rawframe/window/handles.h"
@@ -145,6 +146,9 @@ struct DeviceSettings {
     /// all else that the one worker has to do.
     execution::Executor* builders = nullptr;
     execution::OwnerId builder;
+    /// Where the thread that hands frames over records what it does; outlives
+    /// the device, null for nowhere.
+    execution::Timeline* timeline = nullptr;
     /// Adapters without a GPU in place of the system's, for tests; outlive the
     /// device. Only a build with tests has the driver they run on.
     const mrhiTestDriverDef* tested = nullptr;

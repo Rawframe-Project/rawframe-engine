@@ -384,6 +384,7 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
+        timeline_ = context.timeline();
         context_ = &context;
         // A client's too, where the picture's stand.
         tellSettings(context.configuration());
@@ -674,7 +675,8 @@ public:
                                                .level = level_,
                                                .timers = timerSettings_,
                                                .statics = statics_,
-                                               .emitter = emitter_});
+                                               .emitter = emitter_,
+                                               .timeline = timeline_});
     }
 
     std::span<const schema::ComponentTypeId> nearbyComponents() const noexcept override {
@@ -1128,6 +1130,7 @@ private:
 
     world_runtime::Simulation* simulation_ = nullptr;
     diagnostics::Emitter emitter_;
+    execution::Timeline* timeline_ = nullptr;
     composition::ParticipantContext* context_ = nullptr;
     const GameFiles* files_ = nullptr;
     std::uint64_t reloadEvery_ = 0;

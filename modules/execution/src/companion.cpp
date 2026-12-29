@@ -20,6 +20,11 @@
 
 namespace rawframe::execution {
 
+void Companion::run() noexcept {
+    const SpanScope kSpan{timeline_, does_, SpanKind::Work, asks_};
+    work_();
+}
+
 #if RAWFRAME_THREADS
 
 /// A thread with a stack of a stated size, which std::thread cannot be given.
@@ -71,7 +76,12 @@ struct Companion::Thread {
 };
 
 // The thread last: it runs over all the rest at once.
-Companion::Companion(std::function<void()> work) : work_(std::move(work)) {
+Companion::Companion(std::function<void()> work, Timeline* timeline, std::string_view name)
+    : work_(std::move(work)), timeline_(timeline), name_(name) {
+    if (timeline_ != nullptr) {
+        does_ = timeline_->name(name_);
+        waits_ = timeline_->name("wait for " + name_);
+    }
     thread_ = std::make_unique<Thread>(*this);
 }
 
@@ -85,6 +95,7 @@ Companion::~Companion() {
 }
 
 void Companion::loop() noexcept {
+    const OnTimeline kOn{timeline_, name_};
     std::unique_lock lock{mutex_};
     while (true) {
         changed_.wait(lock, [this] {
@@ -94,7 +105,7 @@ void Companion::loop() noexcept {
             return;
         }
         lock.unlock();
-        work_();
+        run();
         lock.lock();
         asked_ = false;
         changed_.notify_all();
@@ -104,6 +115,7 @@ void Companion::loop() noexcept {
 void Companion::begin() noexcept {
     {
         const std::lock_guard kLock{mutex_};
+        asks_ = timeline_ != nullptr ? timeline_->ask(does_) : 0;
         asked_ = true;
     }
     changed_.notify_all();
@@ -111,6 +123,10 @@ void Companion::begin() noexcept {
 
 void Companion::finish() noexcept {
     std::unique_lock lock{mutex_};
+    if (!asked_) {
+        return;
+    }
+    const SpanScope kSpan{timeline_, waits_, SpanKind::Wait, asks_};
     changed_.wait(lock, [this] {
         return !asked_;
     });
@@ -118,20 +134,34 @@ void Companion::finish() noexcept {
 
 bool Companion::finishWithin(MonotonicDuration atMost) noexcept {
     std::unique_lock lock{mutex_};
-    return changed_.wait_for(lock, std::chrono::nanoseconds{atMost.nanoseconds}, [this] {
+    if (!asked_) {
+        return true;
+    }
+    if (atMost.nanoseconds <= 0) {
+        return false;
+    }
+    SpanScope span{timeline_, waits_, SpanKind::Wait};
+    const bool kDone = changed_.wait_for(lock, std::chrono::nanoseconds{atMost.nanoseconds}, [this] {
         return !asked_;
     });
+    // One that gave up was ended by nothing.
+    span.endedBy(kDone ? asks_ : 0);
+    return kDone;
 }
 
 #else
 
-Companion::Companion(std::function<void()> work) : work_(std::move(work)) {
+Companion::Companion(std::function<void()> work, Timeline* timeline, std::string_view name)
+    : work_(std::move(work)), timeline_(timeline), name_(name) {
+    if (timeline_ != nullptr) {
+        does_ = timeline_->name(name_);
+    }
 }
 
 Companion::~Companion() = default;
 
 void Companion::begin() noexcept {
-    work_();
+    run();
 }
 
 void Companion::finish() noexcept {

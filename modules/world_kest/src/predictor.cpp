@@ -293,6 +293,7 @@ public:
         }
         RAWFRAME_TRY_ASSIGN(world::Schedule schedule, scheduleOfTheServer(game, *registry_, std::move(scheduled)));
         schedule_.emplace(std::move(schedule));
+        schedule_->recordOn(settings.timeline);
         return {};
     }
 

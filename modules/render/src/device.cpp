@@ -931,9 +931,12 @@ void Device::beside(std::function<void()> work) {
     state.settle();
     state.work = std::move(work);
     if (!state.companion.has_value()) {
-        state.companion.emplace([&state] {
-            state.work();
-        });
+        state.companion.emplace(
+            [&state] {
+                state.work();
+            },
+            state.settings.timeline,
+            "handing over");
     }
     state.working = true;
     state.companion->begin();

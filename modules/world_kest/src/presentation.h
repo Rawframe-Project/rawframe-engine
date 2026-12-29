@@ -152,6 +152,9 @@ public:
     /// What its components start as when it attaches them; none,
     /// as without it, starts every one at nought. `starts` outlives it.
     void startWith(const PresentationStarts* starts) noexcept;
+    /// Has each of its systems' runs recorded on `timeline`, from the next
+    /// binding to a World on; null for nowhere.
+    void recordOn(execution::Timeline* timeline) noexcept;
     [[nodiscard]] PresentationStatistics statistics() const noexcept;
     [[nodiscard]] world_animation::AnimationStatistics animationStatistics() const noexcept;
     /// The animation that played `world`, if it is the World last

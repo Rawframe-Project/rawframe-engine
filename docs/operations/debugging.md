@@ -8,6 +8,20 @@ Every host program writes its diagnostics as newline-delimited JSON on standard 
 
 Where a frame's time goes, any program says at its stop: `iteration_summary` how long the Host's iterations took and how long until their picture was handed over, `phase_summary` the same for each participant in each phase, with its share of them all. Loading is in the shares and in the longest, not in the median. A participant that waits for the device, or for a window to take its picture, counts the wait as its own. Where the picture is made beside the World (`host.drawing_beside`), `iteration_summary` also says how long iterations waited for the picture before (`waitedP50`, `waitedP95`) and how many went on without one (`withoutPicture`). `host.drawing_beside = false` runs all phases in one row, which tells a fault of the two threads from any other.
 
+### What a frame waited for
+
+The summaries say how long parts took, not which one a slow frame waited for. For that, any program that reads and writes files takes a timeline:
+
+```sh
+rawframe-client --config client.conf --set timeline.file=timeline.json
+```
+
+As it ends, the file holds the last seconds (`timeline.seconds`) of each thread before the stop began, and the stop itself: the Host's iterations and every participant's phases in them, each system of each tick, presented and predicted ones too, the drawing and the handing over of frames beside it, and each task on a worker, by the participant that asked for it. A wait is a span of its own. Open it at [ui.perfetto.dev](https://ui.perfetto.dev), a page of Google's. It reads the file in the browser, but the page itself reports its use to Google. Arrows lead from where work was asked for to where it was done, and from its end to the wait it ended. From the end of a slow frame, go back along them.
+
+It is Chrome's trace format, so other viewers read it too. Each thread keeps its last 65,536 spans and the file 262,144 or some 64 MB, the newest; `timeline_written` in the log says how far back it goes. A program that crashes writes none.
+
+A module that wants a finer step records one with `execution::SpanScope` on the timeline its context gives it (`ParticipantContext::timeline`), under a name asked for once.
+
 A launch failure before diagnostics exist (an unknown argument, a configuration that does not parse) goes to standard error as plain text and exits with 64, or 65 for the configuration. Otherwise the exit code is the run's reason in its portable category, and the reason itself is logged once as the run ends.
 
 ## Crashes

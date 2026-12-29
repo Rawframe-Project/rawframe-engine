@@ -12,6 +12,7 @@ rawframe_module(NAME execution
         src/share.cpp
         src/step_workers.cpp
         src/time.cpp
+        src/timeline.cpp
     DEPS diagnostics result base
 )
 
@@ -25,6 +26,7 @@ else()
         tests/executor_test.cpp
         tests/job_scope_test.cpp
         tests/operation_test.cpp
+        tests/timeline_test.cpp
     )
 endif()
 

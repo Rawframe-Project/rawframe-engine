@@ -98,6 +98,7 @@ struct ClientPresentation::State {
     std::optional<world::Schedule> schedule;
     /// The frame systems' order, over the same machine; none without any.
     std::optional<world::Schedule> frameSchedule;
+    execution::Timeline* timeline = nullptr;
     std::unique_ptr<world_animation::WorldAnimation> animation;
     /// Each presentation line's components and what has its `on`, in the
     /// mirror's terms; no query for `on player`.
@@ -227,9 +228,11 @@ struct ClientPresentation::State {
         RAWFRAME_TRY_ASSIGN(world::Schedule made,
                             world::Schedule::compile(std::span{scheduled.begin(), kFramed.begin()}, registry));
         schedule.emplace(std::move(made));
+        schedule->recordOn(timeline);
         if (!kFramed.empty()) {
             RAWFRAME_TRY_ASSIGN(world::Schedule framed, world::Schedule::compile(std::span{kFramed}, registry));
             frameSchedule.emplace(std::move(framed));
+            frameSchedule->recordOn(timeline);
         }
         if (settings.animation.has_value()) {
             RAWFRAME_TRY_ASSIGN(animation, world_animation::WorldAnimation::create(*settings.animation));
@@ -606,6 +609,10 @@ void ClientPresentation::setCursorIn(PresentedCursor* cursor) noexcept {
     state_->cursorDoor.cursor = cursor;
 }
 
+void ClientPresentation::recordOn(execution::Timeline* timeline) noexcept {
+    state_->timeline = timeline;
+}
+
 void ClientPresentation::startWith(const PresentationStarts* starts) noexcept {
     state_->starts = starts;
 }
@@ -659,6 +666,7 @@ public:
                 return {};
             }
             presented.presentation->setVolumesIn(&volumes_);
+            presented.presentation->recordOn(context.timeline());
             // One window, one cursor: the first player's present systems
             // ask for it.
             if (player == 0) {

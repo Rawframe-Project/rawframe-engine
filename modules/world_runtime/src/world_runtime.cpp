@@ -241,6 +241,7 @@ public:
         }
         RAWFRAME_TRY_ASSIGN(world::Schedule schedule, world::Schedule::compile(declarations, *registry_));
         schedule_.emplace(std::move(schedule));
+        schedule_->recordOn(context.timeline());
         pacer_.emplace(settings_.rate, settings_.maximumTicksPerIteration, context.clock().now());
         running_ = true;
         return {};

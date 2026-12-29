@@ -3,6 +3,7 @@
 #include "rawframe/base/assert.h"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 namespace rawframe::composition {
@@ -74,6 +75,10 @@ const execution::MonotonicSource& ParticipantContext::machineClock() const noexc
 
 diagnostics::Emitter ParticipantContext::emitter() const noexcept {
     return composition_->services_.emitter;
+}
+
+execution::Timeline* ParticipantContext::timeline() const noexcept {
+    return composition_->services_.timeline;
 }
 
 const Configuration& ParticipantContext::configuration() const noexcept {
@@ -195,12 +200,12 @@ result::Status Composition::admit(Slot& slot) {
     const execution::OwnerId kOwner = ownerFor(slot.planned->identity);
     if (requirement.cpu) {
         RAWFRAME_CHECK(services_.cpu != nullptr, "planning checked the CPU executor exists");
-        RAWFRAME_TRY(services_.cpu->admitOwner(kOwner, requirement.quota));
+        RAWFRAME_TRY(services_.cpu->admitOwner(kOwner, requirement.quota, slot.planned->identity));
         slot.cpuAdmitted = true;
     }
     if (requirement.blockingIo) {
         RAWFRAME_CHECK(services_.blockingIo != nullptr, "planning checked the blocking-I/O executor exists");
-        RAWFRAME_TRY(services_.blockingIo->admitOwner(kOwner, requirement.quota));
+        RAWFRAME_TRY(services_.blockingIo->admitOwner(kOwner, requirement.quota, slot.planned->identity));
         slot.blockingIoAdmitted = true;
     }
     return {};
@@ -218,6 +223,12 @@ result::Status Composition::construct(std::size_t from, std::size_t to) {
         }
         Slot& slot = slots_[index];
         slot.planned = &plan_->participants()[index];
+        for (std::size_t phase = 0; services_.timeline != nullptr && phase < kHostPhaseCount; ++phase) {
+            if ((slot.planned->hostPhases & (1U << phase)) != 0) {
+                slot.named[phase] = services_.timeline->name(std::string{slot.planned->identity} + " " +
+                                                             std::string{describe(static_cast<HostPhase>(phase))});
+            }
+        }
         slot.scope = std::make_unique<ScopeHolder>(*services_.scope, slot.planned->cancellation.failure);
         if (!slot.scope->scope.has_value()) {
             auto error = std::move(slot.scope->scope).error();
@@ -371,6 +382,10 @@ void Composition::runHostPhase(HostPhase phase, const HostFrame& frame) noexcept
         if ((slot.planned->hostPhases & kBit) != 0) {
             slot.object->runHostPhase(phase, frame);
             const execution::MonotonicInstant kEnded = services_.machine->now();
+            if (services_.timeline != nullptr) {
+                services_.timeline->add(
+                    {.began = begun, .ended = kEnded, .name = slot.named[static_cast<std::size_t>(phase)]});
+            }
             (reportsBeside(slot) && phase == HostPhase::Present ? slot.besideTook
                                                                 : slot.took[static_cast<std::size_t>(phase)]) =
                 kEnded - begun;
