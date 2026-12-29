@@ -1039,18 +1039,19 @@ RAWFRAME_TEST(WhatStandsStillToALampIsDrawnIntoItsShadowsOnce) {
         return;
     }
     auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto plain = render_scene_gpu::SceneRenderer::create(*kDevice);
     auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
+    RAWFRAME_EXPECT(made.has_value() && plain.has_value() && framer.has_value());
+    if (!made.has_value() || !plain.has_value() || !framer.has_value()) {
         return;
     }
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
     // A lamp that is turned, the floor still to it, then the box too, then the
-    // box moves and comes back. Each time the picture is a new renderer's of the
-    // same, and only what stands still and is another thing is drawn into what is
-    // kept.
+    // box moves and comes back. Each time the picture is that of a renderer
+    // that is told of nothing still and so keeps nothing, and only what stands
+    // still and is another thing is drawn into what is kept.
     const auto kKept = [&](float aside, std::uint32_t still, material::Address address = material::Address::Repeat) {
         SceneFrame frame = lamplit(false);
         render_scene::SceneLight& light = frame.lights3d[0];
@@ -1069,8 +1070,12 @@ RAWFRAME_TEST(WhatStandsStillToALampIsDrawnIntoItsShadowsOnce) {
             turned.still = still;
             slot = turned;
         }
-        auto fresh = render_scene_gpu::SceneRenderer::create(*kDevice);
-        const auto kAlone = drawn(**framer, **fresh, frame, kMeshes);
+        SceneFrame moving = frame;
+        for (render_scene::ShadowSlot& slot : moving.lightShadows.slots) {
+            slot.stillCount = 0;
+            slot.still = 0;
+        }
+        const auto kAlone = drawn(**framer, **plain, moving, kMeshes);
         const std::uint64_t kBefore = (*made)->statistics().lightSquaresAnew;
         const auto kOver = drawn(**framer, **made, frame, kMeshes);
         RAWFRAME_EXPECT(kAlone.has_value() && kOver.has_value() && *kAlone == *kOver);
@@ -1087,6 +1092,7 @@ RAWFRAME_TEST(WhatStandsStillToALampIsDrawnIntoItsShadowsOnce) {
     // picture.
     for (int attempt = 0; attempt < 100 && kKept(0, 0).second != 0; ++attempt) {
     }
+    const std::uint64_t kPlainly = (*plain)->statistics().lightSquaresAnew;
     const auto [kAtFirst, kFirstAnew] = kKept(0, 1);
     const auto [kAgain, kAgainAnew] = kKept(0, 1);
     const auto [kAside, kAsideAnew] = kKept(1.5F, 1);
@@ -1097,6 +1103,7 @@ RAWFRAME_TEST(WhatStandsStillToALampIsDrawnIntoItsShadowsOnce) {
                     kHeld == kAtFirst);
     RAWFRAME_EXPECT(kFirstAnew == 6 && kAgainAnew == 0 && kAsideAnew == 0 && kBackAnew == 0 && kWholeAnew == 6 &&
                     kHeldAnew == 0);
+    RAWFRAME_EXPECT((*plain)->statistics().lightSquaresAnew == kPlainly);
     // A picture that ends where it was repeated cuts other holes.
     RAWFRAME_EXPECT(kKept(0, 2, material::Address::Clamp).second == 6 &&
                     kKept(0, 2, material::Address::Clamp).second == 0);

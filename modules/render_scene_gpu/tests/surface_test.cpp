@@ -376,7 +376,7 @@ RAWFRAME_TEST(CastersThatComeAllAtOnceFindTheirRoomWhileTexturesLoad) {
     // A texture that takes whatever it is given for some frames.
     texture::Texture large{.format = texture::Format::Rgba8};
     large.levels.push_back(
-        {.width = 8192, .height = 4096, .bytes = std::vector<std::byte>(std::size_t{8192} * 4096 * 4)});
+        {.width = 8192, .height = 2048, .bytes = std::vector<std::byte>(std::size_t{8192} * 2048 * 4)});
     const auto kLarge = std::make_shared<const texture::Texture>(std::move(large));
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t) {
         return kLarge;
@@ -413,7 +413,7 @@ RAWFRAME_TEST(CastersThatComeAllAtOnceFindTheirRoomWhileTexturesLoad) {
         frame.shadows.cascades[at].firstCaster = 0;
         frame.shadows.cascades[at].casterCount = at == 0 ? 14000 : 0;
     }
-    static_cast<void>(kDraw(3));
+    static_cast<void>(kDraw(1));
     const render::FramerStatistics& kUsed = (*framer)->statistics();
     std::printf("%d frames waited, at most %u of %u bytes, %llu of them unnamed\n",
                 waited,

@@ -482,25 +482,6 @@ RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
         frame.shadows.cascades[at].casterCount = 2;
     }
     frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
-    frame.textures = {{},
-                      {.base = {.id = 0xa1},
-                       .packed = {.id = 0xa2},
-                       .emission = {.id = 0xa3},
-                       .normal = {.id = 0xa4},
-                       .own = {{{.id = 0xa5}, {.id = 0xa6}, {.id = 0xb1}, {.id = 0xb2}}}}};
-    material::ProgramMaterial program = *programOf(kHeightsGraphScene, kHeightsGraphShadow, material::Shading::Lit);
-    program.moves = true;
-    using material::TextureRead;
-    using material::TextureStage;
-    program.textures = {{.texture = {.id = 0xa1}},
-                        {.texture = {.id = 0xa2}},
-                        {.texture = {.id = 0xa3}, .read = TextureRead::Texel},
-                        {.texture = {.id = 0xa4}},
-                        {.texture = {.id = 0xa5}},
-                        {.texture = {.id = 0xa6}, .read = TextureRead::Texel},
-                        {.texture = {.id = 0xb1}, .stage = TextureStage::Vertex, .read = TextureRead::Texel},
-                        {.texture = {.id = 0xb2}, .stage = TextureStage::Vertex}};
-    frame.programs = {nullptr, std::make_shared<const material::ProgramMaterial>(std::move(program))};
     // Each texture by its identity, `black` in place of one's, the box
     // lifted `lift` meters by the half-float texture, as a half's bits, and
     // `coarse` by the coarser level.
@@ -509,10 +490,32 @@ RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
         std::uint16_t lift = 0;
         bool coarse = false;
     };
+    std::uint64_t pictures = 0;
     const auto kDrawn = [&](const Shown& shown) {
+        // Under names of its own, so that none is what the picture before held.
+        const std::uint64_t kOf = ++pictures << 8U;
+        frame.textures = {{},
+                          {.base = {.id = kOf | 0xa1},
+                           .packed = {.id = kOf | 0xa2},
+                           .emission = {.id = kOf | 0xa3},
+                           .normal = {.id = kOf | 0xa4},
+                           .own = {{{.id = kOf | 0xa5}, {.id = kOf | 0xa6}, {.id = kOf | 0xb1}, {.id = kOf | 0xb2}}}}};
+        material::ProgramMaterial program = *programOf(kHeightsGraphScene, kHeightsGraphShadow, material::Shading::Lit);
+        program.moves = true;
+        using material::TextureRead;
+        using material::TextureStage;
+        program.textures = {{.texture = {.id = kOf | 0xa1}},
+                            {.texture = {.id = kOf | 0xa2}},
+                            {.texture = {.id = kOf | 0xa3}, .read = TextureRead::Texel},
+                            {.texture = {.id = kOf | 0xa4}},
+                            {.texture = {.id = kOf | 0xa5}},
+                            {.texture = {.id = kOf | 0xa6}, .read = TextureRead::Texel},
+                            {.texture = {.id = kOf | 0xb1}, .stage = TextureStage::Vertex, .read = TextureRead::Texel},
+                            {.texture = {.id = kOf | 0xb2}, .stage = TextureStage::Vertex}};
+        frame.programs = {nullptr, std::make_shared<const material::ProgramMaterial>(std::move(program))};
         std::map<std::uint64_t, std::shared_ptr<const texture::Texture>> held;
-        const auto kHold = [&held](std::uint64_t id, texture::Texture texture) {
-            held[id] = std::make_shared<const texture::Texture>(std::move(texture));
+        const auto kHold = [&held, kOf](std::uint64_t id, texture::Texture texture) {
+            held[kOf | id] = std::make_shared<const texture::Texture>(std::move(texture));
         };
         const auto kPlain = [](std::array<int, 4> texel) {
             texture::Texture plain{.format = texture::Format::Rgba8};
@@ -546,14 +549,11 @@ RAWFRAME_TEST(AMaterialReadsTexturesInBothStages) {
             const auto kFound = held.find(id);
             return kFound == held.end() ? nullptr : kFound->second;
         };
-        // A renderer of its own, which holds no texture of the one before.
-        auto own = render_scene_gpu::SceneRenderer::create(*kDevice);
-        RAWFRAME_EXPECT(own.has_value());
         auto pixels = drawnWith(
-            **framer, **own, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn, kTextures);
-        RAWFRAME_EXPECT(pixels.has_value() && (*own)->statistics().programsRefused == 0);
-        if ((*own)->statistics().programsRefused != 0) {
-            std::printf("refused: %s\n", (*own)->statistics().programRefusal.c_str());
+            **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn, kTextures);
+        RAWFRAME_EXPECT(pixels.has_value() && (*made)->statistics().programsRefused == 0);
+        if ((*made)->statistics().programsRefused != 0) {
+            std::printf("refused: %s\n", (*made)->statistics().programRefusal.c_str());
         }
         return pixels.has_value() ? *std::move(pixels) : std::vector<std::byte>(64 * 64 * 4);
     };
@@ -1171,9 +1171,7 @@ RAWFRAME_TEST(ABackIsNeverBlackWhileItsPipelinesAreMade) {
                             .submit(kOwner,
                                     execution::Priority::Normal,
                                     [&released]() noexcept {
-                                        while (!released) {
-                                            std::this_thread::yield();
-                                        }
+                                        released.wait(false);
                                     })
                             .has_value());
     }
@@ -1183,6 +1181,7 @@ RAWFRAME_TEST(ABackIsNeverBlackWhileItsPipelinesAreMade) {
     const std::array<int, 3> kMeanwhile = kMiddle(under);
     const bool kWaited = !(**made).settled();
     released = true;
+    released.notify_all();
     const std::array<int, 3> kThen = kWhole(under);
     std::printf("the sky %d %d %d, the leaf %d %d %d; under the decal %d %d %d, then %d %d %d\n",
                 kSky[0],
@@ -1202,8 +1201,11 @@ RAWFRAME_TEST(ABackIsNeverBlackWhileItsPipelinesAreMade) {
 }
 
 RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
-    // Of a hundred materials each asks for its program's pipelines in the same
-    // frame, and none is compiled: the frames go on without them.
+    // Of a hundred materials each asks for its program's pipelines, three and
+    // more, as many in a frame as it has time for, and none is compiled: the
+    // frames go on without them. A device of its library's own defaults owes 256
+    // answers at the most and takes no frame after that.
+    constexpr std::uint64_t kAsking = 100;
     constexpr execution::OwnerId kOwner{1};
     std::atomic<bool> released = false; // outlives the workers that read it
     execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 2}};
@@ -1223,37 +1225,73 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     // The scene's own pipelines first, however long this machine compiles them:
     // something is left until a picture is drawn that lacks nothing.
     RAWFRAME_EXPECT((**made).lacking().things > 0);
-    for (int wait = 0; wait < 60'000 && (**made).lacking().things > 0; ++wait) {
+    for (int wait = 0; wait < 6'000 && (**made).lacking().things > 0; ++wait) {
         RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
-        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
     }
     RAWFRAME_EXPECT((**made).statistics().frames > 0 && (**made).lacking().things == 0);
-    for (int worker = 0; worker < 2; ++worker) {
-        RAWFRAME_EXPECT(workers
-                            .submit(kOwner,
-                                    execution::Priority::Normal,
-                                    [&released]() noexcept {
-                                        while (!released) {
-                                            std::this_thread::yield();
-                                        }
-                                    })
-                            .has_value());
-    }
+    const auto kHold = [&] {
+        released = false;
+        for (int worker = 0; worker < 2; ++worker) {
+            RAWFRAME_EXPECT(workers
+                                .submit(kOwner,
+                                        execution::Priority::Normal,
+                                        [&released]() noexcept {
+                                            released.wait(false);
+                                        })
+                                .has_value());
+        }
+    };
+    const auto kRelease = [&] {
+        released = true;
+        released.notify_all();
+    };
+    const auto kAsk = [&frame](std::uint64_t count) {
+        render_scene::MaterialBlob cut = render_scene::noMaterial();
+        cut[render_scene::kCutoffAt] = 0.25F;
+        for (std::uint64_t each = 0; each < count; ++each) {
+            frame.programs.push_back(checker());
+            frame.materials.push_back(cut);
+            frame.draws.push_back(box(4, 0.1F, {1, 1, 1, 1}));
+            frame.draws.back().material = static_cast<std::uint32_t>(frame.programs.size() - 1);
+        }
+    };
+    const render_scene_gpu::RendererStatistics& kCounts = (**made).statistics();
     frame.programs = {nullptr};
     frame.materials = {render_scene::noMaterial()};
-    for (int each = 0; each < 100; ++each) {
-        frame.programs.push_back(checker());
-        frame.materials.push_back(render_scene::noMaterial());
-        frame.draws.push_back(box(4, 0.1F, {1, 1, 1, 1}));
-        frame.draws.back().material = static_cast<std::uint32_t>(frame.programs.size() - 1);
-    }
-    const std::uint64_t kBefore = (**made).statistics().frames;
-    for (int index = 0; index < 4; ++index) {
+    // Materials that go while theirs are still compiled leave nothing behind:
+    // what nobody names is answered too, and let go.
+    kHold();
+    kAsk(4);
+    const auto kAllAsk = [&](std::uint64_t count) {
+        bool goesOn = true;
+        for (int index = 0; goesOn && index < 1000 && kCounts.programsHeld < count; ++index) {
+            goesOn = drawn(**framer, **made, frame, kMeshes).has_value();
+        }
+        return goesOn && kCounts.programsHeld == count;
+    };
+    RAWFRAME_EXPECT(kAllAsk(4));
+    frame.programs = {nullptr};
+    frame.materials = {render_scene::noMaterial()};
+    frame.draws.resize(1);
+    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && kCounts.programsHeld == 4);
+    kRelease();
+    for (int wait = 0; wait < 6'000 && kCounts.programsHeld > 0; ++wait) {
         RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
     }
-    const render_scene_gpu::RendererStatistics& kCounts = (**made).statistics();
-    RAWFRAME_EXPECT(kCounts.frames == kBefore + 4 && kCounts.programModelsDrawn == 0 &&
-                    kCounts.programModelsWaiting >= 400);
+    RAWFRAME_EXPECT(kCounts.programsHeld == 0);
+    kHold();
+    kAsk(kAsking);
+    bool goesOn = kAllAsk(kAsking);
+    const std::uint64_t kBefore = kCounts.frames;
+    const std::uint64_t kWaited = kCounts.programModelsWaiting;
+    for (int index = 0; goesOn && index < 2; ++index) {
+        goesOn = drawn(**framer, **made, frame, kMeshes).has_value();
+    }
+    RAWFRAME_EXPECT(goesOn && kCounts.programsHeld == kAsking && kCounts.programsRefused == 0 &&
+                    kCounts.frames == kBefore + 2 && kCounts.programModelsDrawn == 0 &&
+                    kCounts.programModelsWaiting == kWaited + (2 * kAsking));
     // It lacks them, but not once it draws none of them: what is made for later
     // holds no picture up.
     RAWFRAME_EXPECT((**made).lacking().things > 0);
@@ -1273,15 +1311,9 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     // Before anything is drawn nobody can tell what the first picture needs.
     frame.draws.clear();
     RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things > 0);
-    released = true;
-    // Materials that go while theirs are still compiled leave nothing behind:
-    // what nobody names is answered too, and let go.
-    frame.programs = {nullptr};
-    for (int wait = 0; wait < 60'000 && kCounts.programsHeld > 0; ++wait) {
-        RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
-        std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-    RAWFRAME_EXPECT(kCounts.programsHeld == 0);
+    // Nobody waits for what goes with its renderer.
+    made->reset();
+    kRelease();
 }
 
 #endif

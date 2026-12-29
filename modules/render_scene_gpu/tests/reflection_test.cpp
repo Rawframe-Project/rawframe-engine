@@ -222,10 +222,7 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     once.temporal.enabled = false;
     for (const std::uint32_t kSamples : {1U, 4U}) {
         once.samples = kSamples;
-        std::optional<std::vector<std::byte>> mirrored;
-        for (int index = 0; index < 8; ++index) {
-            mirrored = drawn(**framer, **made, once, kMeshes);
-        }
+        const auto mirrored = drawnWhole(**framer, **made, once, kMeshes);
         RAWFRAME_EXPECT(mirrored.has_value() && red(at(*mirrored, kSide / 2, foot + 4)) &&
                         !red(at(*mirrored, 2, kSide - 3)));
         // The device tells which mirrors it sees: the floor, not one a meter
@@ -244,8 +241,8 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         };
         const auto kLooked = [&](const SceneFrame& of) {
             const SceneFrame asking = kAsked(of);
-            for (int index = 0; index < 8; ++index) {
-                static_cast<void>(drawn(**framer, **made, asking, kMeshes));
+            for (int index = 0; index < 60 && !asking.mirrorsSeen->has_value(); ++index) {
+                static_cast<void>(drawnWhole(**framer, **made, asking, kMeshes));
             }
             return asking.mirrorsSeen->value_or(0xFF);
         };
@@ -308,10 +305,7 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         SceneFrame marked = once;
         marked.contactShadows = {.enabled = true, .length = 0.001F};
         marked.draws[0].castsNothing = true;
-        std::optional<std::vector<std::byte>> same;
-        for (int index = 0; index < 8; ++index) {
-            same = drawn(**framer, **made, marked, kMeshes);
-        }
+        const auto same = drawnWhole(**framer, **made, marked, kMeshes);
         int changed = 0;
         for (std::uint32_t y = 0; same.has_value() && mirrored.has_value() && y < kSide; ++y) {
             for (std::uint32_t x = 0; x < kSide; ++x) {
@@ -415,10 +409,7 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     std::array<std::array<int, 3>, 2> glazed{};
     for (const std::size_t kNear : {0U, 1U}) {
         pane.mirror->reach = kNear == 1 ? 0.05F : 0.0F;
-        std::optional<std::vector<std::byte>> through;
-        for (int index = 0; index < 8; ++index) {
-            through = drawn(**framer, **made, pane, kMeshes);
-        }
+        const auto through = drawnWhole(**framer, **made, pane, kMeshes);
         RAWFRAME_EXPECT(through.has_value());
         glazed.at(kNear) = through.has_value() ? at(*through, kSide / 2, foot + 4) : std::array<int, 3>{};
     }

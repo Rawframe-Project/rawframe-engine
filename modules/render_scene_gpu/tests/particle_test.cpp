@@ -1427,8 +1427,9 @@ RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
         return;
     }
     auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(framer.has_value());
-    if (!framer.has_value()) {
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value() && made.has_value());
+    if (!framer.has_value() || !made.has_value()) {
         return;
     }
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
@@ -1447,11 +1448,6 @@ RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
     for (const Tonemapper kTonemapper :
          {Tonemapper::Agx, Tonemapper::PbrNeutral, Tonemapper::Linear, Tonemapper::Aces}) {
         for (const int kPass : {0, 1, 2}) {
-            auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-            RAWFRAME_EXPECT(made.has_value());
-            if (!made.has_value()) {
-                return;
-            }
             SceneFrame frame = seen(kBright, 0, 100);
             frame.particles.records.resize(10, frame.particles.records[0]);
             frame.particles.emitters[0].count = 10;
