@@ -132,14 +132,16 @@ struct Samples {
 };
 
 /// What the ground under each block is, kept from one plan to the next, since
-/// no view changes it: how low and high it lies, and the most there is of each
-/// layer. A ring has places for 32 by 32 blocks on a terrain: one farther on
+/// no view changes it: how low and high it lies, whether it has a hole, and the
+/// most there is of each layer. A ring has places for 32 by 32 blocks on a terrain: one farther on
 /// takes the place of one left behind.
 class BlockGrounds {
 public:
     struct Block {
         std::int32_t least = 0;
         std::int32_t most = 0;
+        /// Whether any cell of it is a hole.
+        bool holed = false;
         /// By the terrain's layers, of 255; empty where it has none.
         std::span<const std::uint8_t> layers;
     };
@@ -158,6 +160,7 @@ private:
     struct Place {
         std::array<std::int32_t, 2> first{};
         bool known = false;
+        bool holed = false;
         std::int32_t least = 0;
         std::int32_t most = 0;
     };

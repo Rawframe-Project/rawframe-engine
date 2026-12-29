@@ -72,20 +72,15 @@ std::optional<Samples> samplesUnder(const GroundAt& ground, const std::array<dou
 }
 
 /// The holes of the cells the samples lie round: the first cell, how many
-/// each way, and a bit a cell; nought where there is none.
+/// each way, and a bit a cell.
 std::uint32_t writeHoles(const terrain::Terrain& terrain, const Samples& under, std::vector<std::uint32_t>& words) {
     const std::uint32_t kColumns = under.right - under.left;
     const std::uint32_t kRows = under.bottom - under.top;
     std::vector<std::uint32_t> bits(((kColumns * kRows) + 31) / 32, 0);
-    bool any = false;
     for (std::uint32_t at = 0; at < kColumns * kRows; ++at) {
         if (terrain::holeAt(terrain, under.left + (at % kColumns), under.top + (at / kColumns))) {
             bits[at / 32] |= 1U << (at % 32);
-            any = true;
         }
-    }
-    if (!any) {
-        return 0;
     }
     const auto kAt = static_cast<std::uint32_t>(words.size());
     words.insert(words.end(), {under.left, under.top, kColumns, kRows});
@@ -359,7 +354,7 @@ struct Planner {
                 }
                 const auto kPieces = static_cast<std::uint32_t>(plan.words.size());
                 const std::uint32_t kCleared = writePieces(shown, kBlock.corner, kSide, plan.words);
-                const std::uint32_t kHoles = writeHoles(*ground.terrain, *kUnder, plan.words);
+                const std::uint32_t kHoles = kLies.holed ? writeHoles(*ground.terrain, *kUnder, plan.words) : 0;
                 found.back().words = static_cast<std::uint32_t>(plan.words.size() - kBefore) + kBlockWords;
                 blockWords += found.back().words;
                 if (blockWords > kMostBlockWords) {
@@ -501,10 +496,12 @@ BlockGrounds::Block BlockGrounds::under(const GroundAt& ground,
                 for (std::size_t layer = 0; layer < kLayers; ++layer) {
                     kMost[layer] = std::max(kMost[layer], terrain.weights[(kSample * kLayers) + layer]);
                 }
+                place.holed = place.holed ||
+                              (row < samples.bottom && column < samples.right && terrain::holeAt(terrain, column, row));
             }
         }
     }
-    return {.least = place.least, .most = place.most, .layers = kMost};
+    return {.least = place.least, .most = place.most, .holed = place.holed, .layers = kMost};
 }
 
 Plan planned(std::span<const Shown> covers,
