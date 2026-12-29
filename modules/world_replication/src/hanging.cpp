@@ -138,24 +138,32 @@ std::uint64_t ReplicationServer::State::waitsHungSince(const Peer& peer,
 }
 
 void ReplicationServer::State::noteLate(Peer& peer, world::TickIndex tick) {
-    const auto kNote = [&](Mapping& mapping, std::uint64_t waited, std::uint64_t after) {
-        mapping.late.tell(tick.value, waited, after, settings.perceptionBehind);
-        lateInDatagram.push_back(mapping.id.value);
+    // As `Interpolation::sample` does.
+    const auto kNote = [&](Mapping& mapping, bool place, std::uint64_t waited, std::uint64_t before) {
+        if (tick.value > mapping.shownLater) {
+            mapping.shownEarlier = std::exchange(mapping.shownLater, tick.value);
+        }
+        // A second one of a tick takes the place of the first and nothing more.
+        if (waited > 0 && tick.value > before) {
+            mapping.late.tell(tick.value, waited, mapping.shownEarlier, settings.perceptionBehind);
+            if (place) {
+                mapping.late.tellPlace(tick.value, waited, before);
+            }
+            lateInDatagram.push_back(mapping.id.value);
+        }
     };
-    for (const Waits& each : waitsInDatagram) {
-        kNote(*each.mapping, each.waited, each.after);
+    for (const Between& each : betweenInDatagram) {
+        kNote(*each.mapping, each.place, each.waited, each.before);
     }
-    waitsInDatagram.clear();
+    betweenInDatagram.clear();
     const Mapping* const kPlayer = peer.mapped.find(peer.player);
     hungShown.clear();
     peer.hangers.settle(kPlayer != nullptr ? kPlayer->id.value : 0, hungShown);
     for (const Hangers::Shown& each : hungShown) {
-        // A second one of a tick takes the place of the first and nothing more.
-        const auto kEntity =
-            each.waited > 0 && each.tick > each.before ? peer.byNetEntity.find(each.net) : peer.byNetEntity.end();
+        const auto kEntity = each.tick == tick.value ? peer.byNetEntity.find(each.net) : peer.byNetEntity.end();
         if (Mapping* const kMapping = kEntity != peer.byNetEntity.end() ? peer.mapped.find(kEntity->second) : nullptr;
             kMapping != nullptr) {
-            kNote(*kMapping, each.waited, each.before);
+            kNote(*kMapping, true, each.waited, each.before);
         }
     }
 }

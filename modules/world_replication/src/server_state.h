@@ -218,14 +218,15 @@ struct ReplicationServer::State {
     std::vector<std::uint64_t> heldMark;
     std::uint64_t markNow = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> inDatagram;
-    /// Of those in the datagram that waited, what is shown between two states and
-    /// hangs on nothing; and who is shown late by it all.
-    struct Waits {
+    /// Of those in the datagram, what is shown between two states and hangs on
+    /// nothing; and who is shown late by it all.
+    struct Between {
         Mapping* mapping = nullptr;
+        bool place = false;
         std::uint64_t waited = 0;
-        std::uint64_t after = 0;
+        std::uint64_t before = 0;
     };
-    std::vector<Waits> waitsInDatagram;
+    std::vector<Between> betweenInDatagram;
     std::vector<std::uint32_t> lateInDatagram;
     std::vector<Hangers::Shown> hungShown;
     struct Candidate {

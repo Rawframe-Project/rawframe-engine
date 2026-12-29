@@ -118,8 +118,10 @@ void Interpolation::sample(std::uint32_t net,
                         : !states.back().value.has_value() || !std::ranges::equal(*states.back().value, *value));
     std::optional<double> until;
     if (waited > 0 && !states.empty()) {
-        heard.late.tell(tick, waited, states.back().tick, settings_.delay);
-        until = std::max(static_cast<double>(states.back().tick), LateStates::setsOut(tick, waited, settings_.delay));
+        // The entity's state before this one, of whichever value.
+        const std::uint64_t kAfter = tick == heard.later ? heard.earlier : tick;
+        heard.late.tell(tick, waited, kAfter, settings_.delay);
+        until = LateStates::setsOut(tick, std::min(waited, tick - kAfter), settings_.delay);
     }
     states.push_back(State{.tick = tick,
                            .before = tick == heard.later ? heard.earlier : 0,

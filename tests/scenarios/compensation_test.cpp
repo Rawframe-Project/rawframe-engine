@@ -628,7 +628,7 @@ Wandered wander(std::uint32_t lossPerMillion, std::uint64_t seed) {
 
 RAWFRAME_TEST(WhoComesAndGoesIsCastAtWhereTheyWereShown) {
     for (const std::uint32_t kLoss : {0U, 50'000U}) {
-        const Wandered kWandered = wander(kLoss, 7);
+        const Wandered kWandered = wander(kLoss, 2);
         std::printf("%u lost of a million: %d looks, %d of them late, %d apart, the furthest by %.2f ticks\n",
                     kLoss,
                     kWandered.looks,

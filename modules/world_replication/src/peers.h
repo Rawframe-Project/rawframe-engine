@@ -120,8 +120,10 @@ struct Mapping {
     std::uint64_t carrierSince = 0;
     /// By replication table index.
     std::vector<Replica> replicas;
-    /// The entity's states shown between two that had to wait, for a game whose
-    /// input is perceived.
+    /// The ticks of the entity's last two states with a value shown between two,
+    /// and those that had to wait, for a game whose input is perceived.
+    std::uint64_t shownEarlier = 0;
+    std::uint64_t shownLater = 0;
     LateStates late;
 };
 

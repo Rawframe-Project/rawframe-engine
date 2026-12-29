@@ -1059,11 +1059,11 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 replica.waitsSince.reset();
             }
             // The publish before that found it as it was sent.
-            std::uint64_t since = replica.waitsSince.value_or(tick.value);
+            std::uint64_t waits = replica.waitsSince.value_or(tick.value);
             if (replica.waitsSince.has_value() && replica.says == Says::Hangs) {
-                since = std::min(waitsHungSince(peer, held, value.component, since), tick.value);
+                waits = std::min(waitsHungSince(peer, held, value.component, waits), tick.value);
             }
-            const std::uint64_t kWaited = since < tick.value ? tick.value - since + settings.statePeriod : 0;
+            const std::uint64_t kWaited = waits < tick.value ? tick.value - waits + settings.statePeriod : 0;
             playerPending += kPlayer ? 1 : 0;
             settled = false;
             arrived = arrived && replica.acknowledgedAt.has_value();
@@ -1397,9 +1397,12 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                                       kCarrier != nullptr ? kCarrier->id.value : 0,
                                       candidate.waited);
             }
-            if (candidate.waited > 0 && !kPoses) {
-                waitsInDatagram.push_back(
-                    {.mapping = candidate.mapping, .waited = candidate.waited, .after = kSentBefore});
+            if (withJumps[value.component] != 0 && !kPoses) {
+                betweenInDatagram.push_back(
+                    {.mapping = candidate.mapping,
+                     .place = placeAt.has_value() ? value.component == *placeAt : fastened.empty(),
+                     .waited = candidate.waited,
+                     .before = kSentBefore});
             }
         }
         candidate.mapping->firstSent = candidate.mapping->firstSent.value_or(tick.value);
