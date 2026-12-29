@@ -6,6 +6,21 @@ A game declares its mixer and its sounds as documents, and entities play them th
 
 A game's `mixer` line names an `audio.mixer` document: one tree of buses from the master, each with a volume, effects (dynamics, reverb and others) and sends to other buses, and the concurrency sets sounds share voices in. A `rawframe/reverb@1` effect takes `decay` (seconds to fall 60 dB, 0.1 to 20), `preDelay` (nought to half a second), `early` and `late` (the early reflections' and the tail's levels in decibels), `damping` (how much faster the highs die, nought to one) and `mix`; its tail is Maul Audio's reverb, its early reflections the engine's.
 
+Effects that color a sound, each `bypass`able and each `mix` the wet share, nought dry to one wet:
+
+| Type | Fields |
+|---|---|
+| `rawframe/chorus@1` | `delay` (5 to 50 ms, default 20 ms), moved by an oscillator of `rate` (0.01 to 20 Hz, default 1) and `depth` (nought to one of the delay either way, default 0.5); `feedback` (-0.95 to 0.95); `mix` (default 0.5) |
+| `rawframe/flanger@1` | As a chorus, with a `delay` of 0.5 to 10 ms (default 2 ms) |
+| `rawframe/phaser@1` | `stages` (2 to 12, even, default 4) of all-pass, whose notches move round `center` (50 to 10,000 Hz, default 800) by `depth` of two octaves either way at `rate`; `feedback`; `mix` (default 0.5) |
+| `rawframe/tremolo@1` | A level that dips by `depth` (default 0.5) at the bottom of each cycle at `rate` |
+| `rawframe/distortion@1` | The signal driven by `drive` (nought to 48 dB) into a `shape`'s curve: `soft` (tanh, the default), `hard` (a clip at full scale) or `fold` (a sine's, which folds back what passes full scale); then `level` (-48 to 24 dB); `mix` (default one) |
+| `rawframe/waveshaper@1` | As a distortion, through its own `curve`: 2 to 64 points from -1 to 1, spread evenly over the input from -1 to 1, the curve straight between them |
+| `rawframe/bitcrusher@1` | `bits` (1 to 24, default 8) each sample keeps, and `sampleRate` (500 to 48,000, default 48,000), how many are taken a second, each held until the next; `mix` (default one) |
+| `rawframe/pitch_shift@1` | `semitones` (-24 to 24, required) up or down, keeping the sound's length, by Maul Audio's pitch shifter over a `window` (a power of two from 256 to 8,192 frames at 48 kHz, default 2,048, and near as long at every other rate, within 256 and 8,192 of the frames there: at 8 kHz the shortest is 32 ms, not 5) that is also its latency, 43 ms by default; the dry signal is delayed to meet it; `mix` (default one) |
+
+A chorus, a flanger and a phaser move their right channel's oscillator a quarter cycle on from the left's, so the two sound apart. What a game or a snapshot moves while they play glides over a block of the mixer's, a shift over a quarter of its window; only a bitcrusher's `bits` and `sampleRate` are heard as they change.
+
 ```json
 {
   "kind": "audio.mixer",
@@ -41,7 +56,7 @@ A mixer's `snapshots` name mixes a game moves between, a pause menu's or one und
 ]
 ```
 
-Each moves bus faders (by `busId`, a fader once) and effect values: an effect by its place in its bus's chain (`effect`, from nought), an equalizer's band by its place (`band`), and a `parameter` that may change while it plays, by the name its effect's own field has (`level`, `cutoff`, `resonance`, `feedback`, `mix`, `frequency`, `gain`, `q`, `threshold`, `ratio`, `attack`, `release`, `makeup`, `knee`, `decay`, `early`, `late`, `damping`), to a `value` in that field's range. At most 32 snapshots, each moving 64 effect values at most. A client's present systems bring one in with `sound.snapshot(name, seconds)` and take it out with `sound.release(name, seconds)`: its faders and values move to its own over those seconds, straight between, the one brought in last laid over the rest, and back when it is taken out. The player's volume settings stay on top of them. A snapshot an area of the World brings in has a `snapshotId`, 16 hex digits not all nought and used once, before its `name`.
+Each moves bus faders (by `busId`, a fader once) and effect values: an effect by its place in its bus's chain (`effect`, from nought), an equalizer's band by its place (`band`), and a `parameter` that may change while it plays, by the name its effect's own field has (`level`, `cutoff`, `resonance`, `feedback`, `mix`, `frequency`, `gain`, `q`, `threshold`, `ratio`, `attack`, `release`, `makeup`, `knee`, `decay`, `early`, `late`, `damping`, `rate`, `depth`, `center`, `drive`, `bits`, `sampleRate`, `semitones`), to a `value` in that field's range. At most 32 snapshots, each moving 64 effect values at most. A client's present systems bring one in with `sound.snapshot(name, seconds)` and take it out with `sound.release(name, seconds)`: its faders and values move to its own over those seconds, straight between, the one brought in last laid over the rest, and back when it is taken out. The player's volume settings stay on top of them. A snapshot an area of the World brings in has a `snapshotId`, 16 hex digits not all nought and used once, before its `name`.
 
 ### Headphones
 

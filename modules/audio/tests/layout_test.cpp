@@ -212,6 +212,91 @@ constexpr std::string_view kEffects = R"({
 }
 )";
 
+/// A chain of every effect that colors a sound: modulation, distortion,
+/// and a pitch shift.
+constexpr std::string_view kColors = R"({
+  "kind": "audio.mixer",
+  "formatVersion": 1,
+  "master": {
+    "busId": "0000000000000001",
+    "name": "master",
+    "role": "master",
+    "effects": [
+      {
+        "type": "rawframe/chorus@1",
+        "rate": 0.8,
+        "depth": 0.3,
+        "delay": 0.025,
+        "feedback": 0.2,
+        "mix": 0.4
+      },
+      {
+        "type": "rawframe/flanger@1",
+        "feedback": -0.7
+      },
+      {
+        "type": "rawframe/phaser@1",
+        "rate": 0.25,
+        "center": 1200,
+        "stages": 6,
+        "feedback": 0.5
+      },
+      {
+        "type": "rawframe/tremolo@1",
+        "rate": 6,
+        "depth": 0.75
+      },
+      {
+        "type": "rawframe/distortion@1",
+        "shape": "fold",
+        "drive": 18,
+        "level": -6,
+        "mix": 0.75
+      },
+      {
+        "type": "rawframe/waveshaper@1",
+        "curve": [
+          -1,
+          -0.25,
+          0.25,
+          1
+        ]
+      },
+      {
+        "type": "rawframe/bitcrusher@1",
+        "bits": 4,
+        "sampleRate": 12000
+      },
+      {
+        "type": "rawframe/pitch_shift@1",
+        "semitones": -5,
+        "window": 4096,
+        "mix": 0.5
+      }
+    ]
+  },
+  "snapshots": [
+    {
+      "name": "warped",
+      "effects": [
+        {
+          "bus": "0000000000000001",
+          "effect": 7,
+          "parameter": "semitones",
+          "value": 7
+        },
+        {
+          "bus": "0000000000000001",
+          "effect": 4,
+          "parameter": "drive",
+          "value": 30
+        }
+      ]
+    }
+  ]
+}
+)";
+
 std::string with(std::string_view from, std::string_view to, std::string_view base = kLayout) {
     std::string text{base};
     const std::size_t kAt = text.find(from);
@@ -302,7 +387,7 @@ RAWFRAME_TEST(EveryLayoutRuleIsRefusedAtItsField) {
         {"\"name\": \"echoes\"", "\"name\": \"music\"", DocumentError::Invalid, "$.master.children[2].name"},
         {"\"volume\": -6", "\"volume\": 30", DocumentError::Invalid, "$.master.children[0].volume"},
         {"\"volume\": -6", "\"volume\": 0", DocumentError::NotCanonical, "$.master.children[0].volume"},
-        {"\"rawframe/gain@1\"", "\"rawframe/chorus@1\"", DocumentError::Invalid, "$.master.effects[0].type"},
+        {"\"rawframe/gain@1\"", "\"rawframe/vocoder@1\"", DocumentError::Invalid, "$.master.effects[0].type"},
         {"\"cutoff\": 80",
          "\"cutoff\": 5",
          DocumentError::Invalid,
@@ -538,6 +623,85 @@ RAWFRAME_TEST(EveryEffectRuleIsRefusedAtItsField) {
     }
     const auto kTooMany = refusalOf(std::string{kEffects}, {.maximumEqBands = 2});
     RAWFRAME_EXPECT(kTooMany.first == DocumentError::Invalid && kTooMany.second == "$.master.effects[0].bands");
+}
+
+RAWFRAME_TEST(ModulationDistortionAndPitchEffectsAreRead) {
+    const auto kRead = readLayout(kColors);
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (!kRead.has_value() || kRead->buses[0].effects.size() != 8) {
+        return;
+    }
+    const std::vector<Effect>& kChain = kRead->buses[0].effects;
+    RAWFRAME_EXPECT(kChain[0].type == EffectType::Chorus && kChain[0].rate == 0.8F && kChain[0].depth == 0.3F &&
+                    kChain[0].time == 0.025F && kChain[0].feedback == 0.2F && kChain[0].mix == 0.4F);
+    // Left out, each takes its default.
+    RAWFRAME_EXPECT(kChain[1].type == EffectType::Flanger && kChain[1].rate == 1 && kChain[1].depth == 0.5F &&
+                    kChain[1].time == 0.002F && kChain[1].feedback == -0.7F && kChain[1].mix == 0.5F);
+    RAWFRAME_EXPECT(kChain[2].type == EffectType::Phaser && kChain[2].center == 1200 && kChain[2].stages == 6 &&
+                    kChain[2].feedback == 0.5F);
+    RAWFRAME_EXPECT(kChain[3].type == EffectType::Tremolo && kChain[3].rate == 6 && kChain[3].depth == 0.75F);
+    RAWFRAME_EXPECT(kChain[4].type == EffectType::Distortion && kChain[4].saturation == Saturation::Fold &&
+                    kChain[4].drive == 18 && kChain[4].level == -6 && kChain[4].mix == 0.75F);
+    RAWFRAME_EXPECT(kChain[5].type == EffectType::Waveshaper &&
+                    (kChain[5].curve == std::vector<float>{-1, -0.25F, 0.25F, 1}) && kChain[5].mix == 1);
+    RAWFRAME_EXPECT(kChain[6].type == EffectType::Bitcrusher && kChain[6].bits == 4 && kChain[6].sampleRate == 12000 &&
+                    kChain[6].mix == 1);
+    RAWFRAME_EXPECT(kChain[7].type == EffectType::PitchShift && kChain[7].semitones == -5 && kChain[7].window == 4096 &&
+                    kChain[7].mix == 0.5F);
+    RAWFRAME_EXPECT(kRead->snapshots.size() == 1 && kRead->snapshots[0].effects.size() == 2 &&
+                    kRead->snapshots[0].effects[0].parameter == EffectParameter::Semitones &&
+                    kRead->snapshots[0].effects[1].parameter == EffectParameter::Drive);
+}
+
+RAWFRAME_TEST(EveryColoringEffectRuleIsRefusedAtItsField) {
+    using document::DocumentError;
+    struct Case {
+        std::string_view from;
+        std::string_view to;
+        DocumentError error;
+        std::string_view where;
+    };
+    const std::vector<Case> kCases = {
+        {"\"delay\": 0.025", "\"delay\": 0.2", DocumentError::Invalid, "$.master.effects[0].delay"},
+        {"\"rate\": 0.8", "\"rate\": 0", DocumentError::Invalid, "$.master.effects[0].rate"},
+        {"\"depth\": 0.3", "\"depth\": 0.5", DocumentError::NotCanonical, "$.master.effects[0].depth"},
+        {"\"feedback\": -0.7", "\"feedback\": -0.99", DocumentError::Invalid, "$.master.effects[1].feedback"},
+        {"\"stages\": 6", "\"stages\": 5", DocumentError::Invalid, "$.master.effects[2].stages"},
+        {"\"stages\": 6", "\"stages\": 4", DocumentError::NotCanonical, "$.master.effects[2].stages"},
+        {"\"center\": 1200", "\"center\": 20", DocumentError::Invalid, "$.master.effects[2].center"},
+        {"\"rate\": 6", "\"rate\": 30", DocumentError::Invalid, "$.master.effects[3].rate"},
+        // A tremolo has no wet share.
+        {"\"depth\": 0.75", "\"depth\": 0.75,\n        \"mix\": 1", DocumentError::Invalid, "$.master.effects[3].mix"},
+        {"\"shape\": \"fold\"", "\"shape\": \"fuzz\"", DocumentError::Invalid, "$.master.effects[4].shape"},
+        {"\"shape\": \"fold\"", "\"shape\": \"soft\"", DocumentError::NotCanonical, "$.master.effects[4].shape"},
+        {"\"drive\": 18", "\"drive\": 60", DocumentError::Invalid, "$.master.effects[4].drive"},
+        {"          -0.25,", "          -1.5,", DocumentError::Invalid, "$.master.effects[5].curve[1]"},
+        {"          -1,\n          -0.25,\n          0.25,\n", "", DocumentError::Invalid, "$.master.effects[5].curve"},
+        {"\"bits\": 4", "\"bits\": 30", DocumentError::Invalid, "$.master.effects[6].bits"},
+        {"\"sampleRate\": 12000", "\"sampleRate\": 100", DocumentError::Invalid, "$.master.effects[6].sampleRate"},
+        {"\"window\": 4096", "\"window\": 3000", DocumentError::Invalid, "$.master.effects[7].window"},
+        {"\"window\": 4096", "\"window\": 2048", DocumentError::NotCanonical, "$.master.effects[7].window"},
+        {"\"semitones\": -5,\n        ", "", DocumentError::Invalid, "$.master.effects[7].semitones"},
+        {"\"semitones\": -5", "\"semitones\": 25", DocumentError::Invalid, "$.master.effects[7].semitones"},
+        // A pitch shift has no center to move.
+        {"\"parameter\": \"semitones\"",
+         "\"parameter\": \"center\"",
+         DocumentError::Invalid,
+         "$.snapshots[0].effects[0].parameter"},
+    };
+    RAWFRAME_EXPECT(refusalOf(std::string{kColors}) == std::pair(DocumentError{}, std::string{}));
+    for (const Case& each : kCases) {
+        const auto kRefusal = refusalOf(with(each.from, each.to, kColors));
+        RAWFRAME_EXPECT(kRefusal.first == each.error && kRefusal.second == each.where);
+        if (kRefusal.first != each.error || kRefusal.second != each.where) {
+            std::fprintf(stderr,
+                         "  replacing %.*s: code %u at %s\n",
+                         static_cast<int>(each.from.size()),
+                         each.from.data(),
+                         static_cast<unsigned>(kRefusal.first),
+                         kRefusal.second.c_str());
+        }
+    }
 }
 
 RAWFRAME_TEST(HostileLayoutsReadOnlyInTheirCanonicalText) {

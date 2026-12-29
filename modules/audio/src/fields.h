@@ -2,6 +2,7 @@
 
 // Field readers the audio documents share.
 
+#include "rawframe/audio/layout.h"
 #include "rawframe/document/errors.h"
 #include "rawframe/document/record.h"
 
@@ -54,6 +55,49 @@ inline result::Result<float> decibels(const document::Record& record, std::strin
         return document::invalid(record.pathOf(field), "a level in decibels is finite and at most 24");
     }
     return static_cast<float>(kLevel);
+}
+
+/// Whether `number` is in `parameter`'s range on an effect of `type`.
+inline bool inRange(EffectType type, EffectParameter parameter, double number) noexcept {
+    const ParameterRange kRange = *rangeOf(type, parameter);
+    const auto kNumber = static_cast<float>(number);
+    return std::isfinite(number) && kNumber >= kRange.lowest && kNumber <= kRange.highest;
+}
+
+/// A number within bounds, for what is fixed when a mixer is made; with no
+/// fallback, a required one.
+inline result::Result<float> fixed(const document::Record& record,
+                                   std::string_view field,
+                                   double fallback,
+                                   double lowest,
+                                   double highest,
+                                   std::string_view why) {
+    RAWFRAME_TRY_ASSIGN(const double kNumber, record.real(field, fallback));
+    if (!(kNumber >= lowest && kNumber <= highest)) {
+        return document::invalid(record.pathOf(field), why);
+    }
+    return static_cast<float>(kNumber);
+}
+
+/// A number within a parameter's range; with no fallback, a required one.
+inline result::Result<float> within(const document::Record& record,
+                                    std::string_view field,
+                                    std::optional<double> fallback,
+                                    EffectType type,
+                                    EffectParameter parameter,
+                                    std::string_view why) {
+    double number = 0;
+    if (fallback.has_value()) {
+        RAWFRAME_TRY_ASSIGN(number, record.real(field, *fallback));
+    } else {
+        RAWFRAME_TRY_ASSIGN(const document::Value* value, record.required(field, document::Value::Kind::Number));
+        number = *value->real();
+    }
+    if (!inRange(type, parameter, number)) {
+        return document::invalid(record.pathOf(field), why);
+    }
+    const auto kNumber = static_cast<float>(number);
+    return kNumber;
 }
 
 } // namespace rawframe::audio

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <maul-audio/pitch.h>
 #include <maul-audio/reverb.h>
 #include <numbers>
 
@@ -160,6 +161,40 @@ std::size_t framesOf(float seconds, std::uint32_t rate) noexcept {
 
 } // namespace
 
+namespace {
+
+/// A parameter's way across a block, from what was last applied to what is written.
+class Slide {
+public:
+    Slide(float& applied, float to, std::size_t frames) noexcept
+        : from_(applied), step_((to - applied) / static_cast<float>(frames)) {
+        applied = to;
+    }
+    [[nodiscard]] float at(std::size_t frame) const noexcept {
+        return from_ + (step_ * static_cast<float>(frame));
+    }
+
+private:
+    float from_ = 0;
+    float step_ = 0;
+};
+
+/// `dry` and `wet` by the wet share. Not std::lerp, which gives `wet` where `dry` is
+/// no number: the bus would not hear of it.
+float blend(float dry, float wet, float share) noexcept {
+    return (dry * (1 - share)) + (wet * share);
+}
+
+/// A pitch shift's window at `rate`: as long as `frames` are at 48 kHz, to the
+/// nearest power of two, which its latency and what it resolves follow.
+std::uint32_t windowAt(std::uint32_t frames, std::uint32_t rate) noexcept {
+    const double kAsked = std::log2(static_cast<double>(frames) * static_cast<double>(rate) / 48000.0);
+    const auto kWindow = static_cast<std::uint32_t>(std::exp2(std::round(kAsked)));
+    return std::clamp(kWindow, MAUD_MIN_PITCH_WINDOW, MAUD_MAX_PITCH_WINDOW);
+}
+
+} // namespace
+
 /// Maul Audio's reverb, what it is told, and a step's send and its
 /// first-order bed (W, Y, Z then X, a step each).
 struct ReverbTail {
@@ -173,6 +208,20 @@ struct ReverbTail {
     ReverbTail& operator=(const ReverbTail&) = delete;
     ~ReverbTail() {
         maudDestroyReverb(reverb);
+    }
+};
+
+/// Maul Audio's pitch shifter, and a step's frames as they go through it.
+struct PitchShift {
+    maudPitchShifter* shifter = nullptr;
+    std::size_t latency = 0;
+    std::array<float, 2 * kTailStep> shifted{};
+
+    PitchShift() = default;
+    PitchShift(const PitchShift&) = delete;
+    PitchShift& operator=(const PitchShift&) = delete;
+    ~PitchShift() {
+        maudDestroyPitchShifter(shifter);
     }
 };
 
@@ -258,12 +307,48 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
         preDelay_.assign(preDelayFrames_ + longestTap + 1, 0.0F);
         break;
     }
+    case EffectType::Chorus:
+    case EffectType::Flanger:
+        // As long as the deepest sweep reaches, and a frame each side to
+        // read between.
+        for (std::vector<float>& line : lines_) {
+            line.assign(framesOf(2 * effect.time, rate) + 3, 0.0F);
+        }
+        break;
+    case EffectType::PitchShift: {
+        maudPitchShifterDef def = maudDefaultPitchShifterDef();
+        def.sampleRate = rate;
+        def.windowSize = windowAt(effect.window, rate);
+        maudPitchShifter* made = nullptr;
+        std::uint32_t latency = 0;
+        if (maudCreatePitchShifter(&def, &made) == maud_success) {
+            pitch_.reset(new PitchShift);
+            pitch_->shifter = made;
+            if (maudPitchShifter_GetLatency(made, &latency) == maud_success) {
+                pitch_->latency = latency;
+            }
+        }
+        for (std::vector<float>& line : lines_) {
+            line.assign(static_cast<std::size_t>(latency) + 1, 0.0F);
+        }
+        break;
+    }
+    case EffectType::Phaser:
+    case EffectType::Tremolo:
+    case EffectType::Distortion:
+    case EffectType::Waveshaper:
+    case EffectType::Bitcrusher:
+        break;
     }
     mend();
 }
 
 void ReverbTailRelease::operator()(ReverbTail* tail) const noexcept {
     delete tail;
+}
+
+void PitchShiftRelease::operator()(PitchShift* shift) const noexcept {
+    delete shift;
 }
 
 void EffectRuntime::tune() noexcept {
@@ -287,11 +372,21 @@ void EffectRuntime::clear() noexcept {
     appliedFeedback_ = effect_.feedback;
     appliedEarly_ = gainOf(effect_.reverb.early);
     appliedDynamics_ = effect_.dynamics;
+    appliedDepth_ = effect_.depth;
+    appliedCenter_ = effect_.center;
+    appliedDrive_ = effect_.drive;
+    stageIn_ = {};
+    stageOut_ = {};
+    phased_ = {};
+    crushed_ = {};
+    holding_ = 0;
     for (Section& section : sections_) {
         section = {.by = section.to, .to = section.to};
     }
-    for (std::vector<float>& line : lines_) {
-        std::ranges::fill(line, 0.0F);
+    if (pitch_ == nullptr) {
+        for (std::vector<float>& line : lines_) {
+            std::ranges::fill(line, 0.0F);
+        }
     }
     std::ranges::fill(preDelay_, 0.0F);
     if (tail_ != nullptr) {
@@ -310,6 +405,13 @@ void EffectRuntime::mend() noexcept {
     held_ = 0;
     envelope_ = 0;
     gate_ = 0;
+    if (pitch_ != nullptr) {
+        // Refused for no shifter alone, and there is one.
+        static_cast<void>(maudPitchShifter_Reset(pitch_->shifter));
+        for (std::vector<float>& line : lines_) {
+            std::ranges::fill(line, 0.0F);
+        }
+    }
 }
 
 void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value) noexcept {
@@ -378,8 +480,53 @@ void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value
     case Damping:
         effect.reverb.damping = value;
         break;
+    case Rate:
+        effect.rate = value;
+        return;
+    case Depth:
+        effect.depth = value;
+        return;
+    case Center:
+        effect.center = value;
+        return;
+    case Drive:
+        effect.drive = value;
+        return;
+    case Bits:
+        effect.bits = value;
+        return;
+    case SampleRate:
+        effect.sampleRate = value;
+        return;
+    case Semitones:
+        effect.semitones = value;
+        return;
     }
     tune();
+}
+
+EffectRuntime::Nature EffectRuntime::nature() const noexcept {
+    switch (effect_.type) {
+    case EffectType::Gain:
+    case EffectType::Filter:
+    case EffectType::Delay:
+    case EffectType::ParametricEq:
+    case EffectType::Reverb:
+    case EffectType::Chorus:
+    case EffectType::Flanger:
+    case EffectType::Phaser:
+    case EffectType::Tremolo:
+        return Nature::Linear;
+    case EffectType::Dynamics:
+        return ahead_ > 0 ? Nature::Late : Nature::ByLevel;
+    case EffectType::Distortion:
+    case EffectType::Waveshaper:
+    case EffectType::Bitcrusher:
+        return Nature::ByLevel;
+    case EffectType::PitchShift:
+        return Nature::Late;
+    }
+    return Nature::ByLevel;
 }
 
 void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noexcept {
@@ -387,7 +534,7 @@ void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noe
     if (kHeard == heard_) {
         if (kHeard) {
             apply(buffer, key, frames);
-        } else if (ahead_ > 0) {
+        } else if (nature() == Nature::Late) {
             // What it has waiting goes on too: empty, it would come back with a silence
             // and a step.
             std::copy_n(buffer, frames * 2, dry_.begin());
@@ -405,8 +552,21 @@ void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noe
     // Bypassed, or no longer: from one to the other across the block, and from
     // then on no sound is left in it, so no old tail is heard when it comes back.
     std::copy_n(buffer, frames * 2, dry_.begin());
-    apply(buffer, key, frames);
     const float kStep = 1.0F / static_cast<float>(frames);
+    if (kHeard && nature() == Nature::Linear) {
+        // It holds nothing, so what goes in rises too: a sound that began whole would
+        // come out of its lines as a step, long after this block.
+        for (std::size_t sample = 0; sample < frames * 2; ++sample) {
+            buffer[sample] *= kStep * static_cast<float>(sample / 2);
+        }
+        apply(buffer, key, frames);
+        for (std::size_t sample = 0; sample < frames * 2; ++sample) {
+            buffer[sample] += dry_[sample] * (1.0F - (kStep * static_cast<float>(sample / 2)));
+        }
+        heard_ = kHeard;
+        return;
+    }
+    apply(buffer, key, frames);
     for (std::size_t sample = 0; sample < frames * 2; ++sample) {
         const float kInto = kStep * static_cast<float>(sample / 2);
         buffer[sample] = std::lerp(dry_[sample], buffer[sample], kHeard ? kInto : 1.0F - kInto);
@@ -466,6 +626,205 @@ void EffectRuntime::apply(float* buffer, const float* key, std::size_t frames) n
     case EffectType::Reverb:
         runReverb(buffer, frames);
         break;
+    case EffectType::Chorus:
+    case EffectType::Flanger:
+        runSweep(buffer, frames);
+        break;
+    case EffectType::Phaser:
+        runPhaser(buffer, frames);
+        break;
+    case EffectType::Tremolo:
+        runTremolo(buffer, frames);
+        break;
+    case EffectType::Distortion:
+    case EffectType::Waveshaper:
+        runShaper(buffer, frames);
+        break;
+    case EffectType::Bitcrusher:
+        runCrusher(buffer, frames);
+        break;
+    case EffectType::PitchShift:
+        runPitch(buffer, frames);
+        break;
+    }
+}
+
+float EffectRuntime::oscillator(std::size_t channel) const noexcept {
+    const double kPhase = phase_ + (0.25 * static_cast<double>(channel));
+    return static_cast<float>(std::sin(2.0 * std::numbers::pi * kPhase));
+}
+
+void EffectRuntime::turn() noexcept {
+    phase_ += static_cast<double>(effect_.rate) / static_cast<double>(rate_);
+    phase_ -= std::floor(phase_);
+}
+
+void EffectRuntime::runSweep(float* buffer, std::size_t frames) noexcept {
+    const Effect& effect = effect_;
+    const std::size_t kLength = lines_[0].size();
+    const float kBase = effect.time * static_cast<float>(rate_);
+    // Read between two frames, never the one being written.
+    const auto kLongest = static_cast<float>(kLength - 2);
+    const Slide kDepth(appliedDepth_, effect.depth, frames);
+    const Slide kFeedback(appliedFeedback_, effect.feedback, frames);
+    const Slide kMix(appliedMix_, effect.mix, frames);
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            std::vector<float>& line = lines_[channel];
+            const float kDelay = std::clamp(kBase * (1 + (kDepth.at(frame) * oscillator(channel))), 1.0F, kLongest);
+            const float kNearest = std::floor(kDelay);
+            const auto kBack = static_cast<std::size_t>(kNearest);
+            const float kNear = line[(written_ + kLength - kBack) % kLength];
+            const float kFar = line[(written_ + kLength - kBack - 1) % kLength];
+            const float kDelayed = kNear + ((kFar - kNear) * (kDelay - kNearest));
+            const float kDry = buffer[(frame * 2) + channel];
+            line[written_] = kDry + (kDelayed * kFeedback.at(frame));
+            buffer[(frame * 2) + channel] = blend(kDry, kDelayed, kMix.at(frame));
+        }
+        written_ = (written_ + 1) % kLength;
+        turn();
+    }
+}
+
+void EffectRuntime::runPhaser(float* buffer, std::size_t frames) noexcept {
+    const Effect& effect = effect_;
+    const auto kRate = static_cast<float>(rate_);
+    const std::size_t kStages = std::min<std::size_t>(effect.stages, kMostPhaserStages);
+    const Slide kDepth(appliedDepth_, effect.depth, frames);
+    const Slide kCenter(appliedCenter_, effect.center, frames);
+    const Slide kFeedback(appliedFeedback_, effect.feedback, frames);
+    const Slide kMix(appliedMix_, effect.mix, frames);
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            // A first-order all-pass turns a quarter cycle at `kFrequency`:
+            // where the stages turn half a cycle between them, the wet
+            // signal cancels the dry.
+            const float kFrequency = std::clamp(
+                kCenter.at(frame) * std::exp2(2.0F * kDepth.at(frame) * oscillator(channel)), 20.0F, 0.45F * kRate);
+            const float kTan = std::tan(std::numbers::pi_v<float> * kFrequency / kRate);
+            const float kA = (kTan - 1) / (kTan + 1);
+            const float kDry = buffer[(frame * 2) + channel];
+            float value = kDry + (phased_[channel] * kFeedback.at(frame));
+            for (std::size_t stage = 0; stage < kStages; ++stage) {
+                const float kOut = (kA * value) + stageIn_[channel][stage] - (kA * stageOut_[channel][stage]);
+                stageIn_[channel][stage] = value;
+                stageOut_[channel][stage] = kOut;
+                value = kOut;
+            }
+            phased_[channel] = value;
+            buffer[(frame * 2) + channel] = blend(kDry, value, kMix.at(frame));
+        }
+        turn();
+    }
+}
+
+void EffectRuntime::runTremolo(float* buffer, std::size_t frames) noexcept {
+    const Slide kDepth(appliedDepth_, effect_.depth, frames);
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        // Full at the top of the cycle, down by the depth at the bottom.
+        const float kGain = 1 - (kDepth.at(frame) * 0.5F * (1 - oscillator(0)));
+        buffer[frame * 2] *= kGain;
+        buffer[(frame * 2) + 1] *= kGain;
+        turn();
+    }
+}
+
+void EffectRuntime::runShaper(float* buffer, std::size_t frames) noexcept {
+    const Effect& effect = effect_;
+    // In decibels: a gain on a straight way would be near its end within a few frames.
+    const bool kDriveMoves = appliedDrive_ != effect.drive;
+    const Slide kDrive(appliedDrive_, effect.drive, frames);
+    float drive = gainOf(effect.drive);
+    const Slide kLevel(appliedGain_, gainOf(effect.level), frames);
+    const Slide kMix(appliedMix_, effect.mix, frames);
+    const std::vector<float>& curve = effect.curve;
+    const auto kShape = [&effect, &curve](float x) noexcept {
+        if (effect.type == EffectType::Waveshaper) {
+            // What is no number goes on as it is, for the bus to hear of it: it has no
+            // place in the curve.
+            if (curve.size() < 2 || std::isnan(x)) {
+                return x;
+            }
+            const float kAt = (std::clamp(x, -1.0F, 1.0F) + 1) * 0.5F * static_cast<float>(curve.size() - 1);
+            const std::size_t kBelow = std::min(static_cast<std::size_t>(kAt), curve.size() - 2);
+            const float kInto = kAt - static_cast<float>(kBelow);
+            return curve[kBelow] + ((curve[kBelow + 1] - curve[kBelow]) * kInto);
+        }
+        switch (effect.saturation) {
+        case Saturation::Soft:
+            return std::tanh(x);
+        case Saturation::Hard:
+            return std::clamp(x, -1.0F, 1.0F);
+        case Saturation::Fold:
+            return std::sin(0.5F * std::numbers::pi_v<float> * x);
+        }
+        return x;
+    };
+    for (std::size_t index = 0; index < frames * 2; ++index) {
+        const std::size_t kFrame = index / 2;
+        if (kDriveMoves && index % 2 == 0) {
+            drive = gainOf(kDrive.at(kFrame));
+        }
+        const float kDry = buffer[index];
+        const float kBent = kShape(kDry * drive) * kLevel.at(kFrame);
+        buffer[index] = blend(kDry, kBent, kMix.at(kFrame));
+    }
+}
+
+void EffectRuntime::runCrusher(float* buffer, std::size_t frames) noexcept {
+    const Effect& effect = effect_;
+    const float kSteps = std::exp2(effect.bits - 1);
+    // Mostly no whole number of frames, so what is left of one goes to the next.
+    const float kHold = static_cast<float>(rate_) / effect.sampleRate;
+    const Slide kMix(appliedMix_, effect.mix, frames);
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        if (holding_ <= 0) {
+            for (std::size_t channel = 0; channel < 2; ++channel) {
+                crushed_[channel] = std::round(buffer[(frame * 2) + channel] * kSteps) / kSteps;
+            }
+            holding_ = std::max(holding_ + kHold, 1.0F);
+        }
+        holding_ -= 1;
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            float& sample = buffer[(frame * 2) + channel];
+            sample = blend(sample, crushed_[channel], kMix.at(frame));
+        }
+    }
+}
+
+void EffectRuntime::runPitch(float* buffer, std::size_t frames) noexcept {
+    if (pitch_ == nullptr) {
+        return;
+    }
+    PitchShift& shift = *pitch_;
+    const maudPitchShiftParams kParams{.semitones = effect_.semitones};
+    const std::size_t kLength = lines_[0].size();
+    const Slide kMix(appliedMix_, effect_.mix, frames);
+    for (std::size_t start = 0; start < frames; start += kTailStep) {
+        const std::size_t kStep = std::min(kTailStep, frames - start);
+        float* const kBlock = buffer + (start * 2);
+        // A sample not finite would spoil the shifter until it is reset.
+        for (std::size_t index = 0; index < kStep * 2; ++index) {
+            shift.shifted[index] = std::isfinite(kBlock[index]) ? kBlock[index] : 0.0F;
+        }
+        if (maudPitchShifter_Process(shift.shifter,
+                                     &kParams,
+                                     shift.shifted.data(),
+                                     shift.shifted.data(),
+                                     static_cast<std::uint32_t>(kStep)) != maud_success) {
+            continue;
+        }
+        for (std::size_t frame = 0; frame < kStep; ++frame) {
+            for (std::size_t channel = 0; channel < 2; ++channel) {
+                // The dry signal as late as the shifted one.
+                std::vector<float>& line = lines_[channel];
+                line[written_] = kBlock[(frame * 2) + channel];
+                const float kDry = line[(written_ + 1) % kLength];
+                kBlock[(frame * 2) + channel] =
+                    blend(kDry, shift.shifted[(frame * 2) + channel], kMix.at(start + frame));
+            }
+            written_ = (written_ + 1) % kLength;
+        }
     }
 }
 

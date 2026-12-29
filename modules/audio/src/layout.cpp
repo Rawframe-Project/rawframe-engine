@@ -1,5 +1,6 @@
 #include "rawframe/audio/layout.h"
 
+#include "coloring.h"
 #include "fields.h"
 #include "rawframe/base/hex64.h"
 #include "rawframe/document/errors.h"
@@ -10,7 +11,9 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <set>
+#include <string>
 #include <utility>
 
 namespace rawframe::audio {
@@ -55,7 +58,7 @@ constexpr std::array<std::pair<std::string_view, Role>, 7> kRoles = {{
 
 /// The parameters a snapshot may move, by the name its document gives
 /// them: every one that may change while it plays but the bypass.
-constexpr std::array<std::pair<std::string_view, EffectParameter>, 18> kSnapshotParameters = {{
+constexpr std::array<std::pair<std::string_view, EffectParameter>, 25> kSnapshotParameters = {{
     {"level", EffectParameter::Level},
     {"cutoff", EffectParameter::Cutoff},
     {"resonance", EffectParameter::Resonance},
@@ -74,6 +77,13 @@ constexpr std::array<std::pair<std::string_view, EffectParameter>, 18> kSnapshot
     {"early", EffectParameter::Early},
     {"late", EffectParameter::Late},
     {"damping", EffectParameter::Damping},
+    {"rate", EffectParameter::Rate},
+    {"depth", EffectParameter::Depth},
+    {"center", EffectParameter::Center},
+    {"drive", EffectParameter::Drive},
+    {"bits", EffectParameter::Bits},
+    {"sampleRate", EffectParameter::SampleRate},
+    {"semitones", EffectParameter::Semitones},
 }};
 
 constexpr std::array<std::pair<std::string_view, Resolution>, 5> kResolutions = {{
@@ -112,48 +122,6 @@ result::Result<Enum> requiredWord(const Record& record,
         }
     }
     return invalid(record.pathOf(field), why);
-}
-
-bool inRange(EffectType type, EffectParameter parameter, double number) noexcept {
-    const ParameterRange kRange = *rangeOf(type, parameter);
-    const auto kNumber = static_cast<float>(number);
-    return std::isfinite(number) && kNumber >= kRange.lowest && kNumber <= kRange.highest;
-}
-
-/// A number within bounds, for what is fixed when a mixer is made; with no
-/// fallback, a required one.
-result::Result<float> fixed(const Record& record,
-                            std::string_view field,
-                            double fallback,
-                            double lowest,
-                            double highest,
-                            std::string_view why) {
-    RAWFRAME_TRY_ASSIGN(const double kNumber, record.real(field, fallback));
-    if (!(kNumber >= lowest && kNumber <= highest)) {
-        return invalid(record.pathOf(field), why);
-    }
-    return static_cast<float>(kNumber);
-}
-
-/// A number within a parameter's range; with no fallback, a required one.
-result::Result<float> within(const Record& record,
-                             std::string_view field,
-                             std::optional<double> fallback,
-                             EffectType type,
-                             EffectParameter parameter,
-                             std::string_view why) {
-    double number = 0;
-    if (fallback.has_value()) {
-        RAWFRAME_TRY_ASSIGN(number, record.real(field, *fallback));
-    } else {
-        RAWFRAME_TRY_ASSIGN(const Value* value, record.required(field, Value::Kind::Number));
-        number = *value->real();
-    }
-    if (!inRange(type, parameter, number)) {
-        return invalid(record.pathOf(field), why);
-    }
-    const auto kNumber = static_cast<float>(number);
-    return kNumber;
 }
 
 result::Result<Effect> readEq(const Record& record, const LayoutLimits& limits) {
@@ -362,6 +330,10 @@ readEffect(const Value& value, const std::string& path, const LayoutLimits& limi
     if (kType == "rawframe/reverb@1") {
         RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(value, kReverbFields, path));
         return readReverb(kRecord);
+    }
+    RAWFRAME_TRY_ASSIGN(std::optional<Effect> colored, readColoring(kType, value, path));
+    if (colored.has_value()) {
+        return std::move(*colored);
     }
     return invalid(path + ".type", "no effect of that type");
 }
@@ -853,6 +825,39 @@ std::optional<ParameterRange> rangeOf(EffectType type, EffectParameter parameter
         default:
             return std::nullopt;
         }
+    case EffectType::Chorus:
+    case EffectType::Flanger:
+    case EffectType::Phaser:
+    case EffectType::Tremolo:
+        switch (parameter) {
+        case Rate:
+            return ParameterRange{0.01F, 20};
+        case Depth:
+            return ParameterRange{0, 1};
+        case Center:
+            return type == EffectType::Phaser ? std::optional{ParameterRange{50, 10000}} : std::nullopt;
+        case Feedback:
+            return type != EffectType::Tremolo ? std::optional{ParameterRange{-0.95F, 0.95F}} : std::nullopt;
+        case Mix:
+            return type != EffectType::Tremolo ? std::optional{ParameterRange{0, 1}} : std::nullopt;
+        default:
+            return std::nullopt;
+        }
+    case EffectType::Distortion:
+    case EffectType::Waveshaper:
+        return parameter == Drive   ? std::optional{ParameterRange{0, 48}}
+               : parameter == Level ? std::optional{ParameterRange{-48, 24}}
+               : parameter == Mix   ? std::optional{ParameterRange{0, 1}}
+                                    : std::nullopt;
+    case EffectType::Bitcrusher:
+        return parameter == Bits         ? std::optional{ParameterRange{1, 24}}
+               : parameter == SampleRate ? std::optional{ParameterRange{500, 48000}}
+               : parameter == Mix        ? std::optional{ParameterRange{0, 1}}
+                                         : std::nullopt;
+    case EffectType::PitchShift:
+        return parameter == Semitones ? std::optional{ParameterRange{-24, 24}}
+               : parameter == Mix     ? std::optional{ParameterRange{0, 1}}
+                                      : std::nullopt;
     }
     return std::nullopt;
 }
