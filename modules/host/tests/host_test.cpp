@@ -3,9 +3,11 @@
 // driven by a participant that counts its phases, plays at serving
 // connections, and can hold the CPU worker.
 
+#include "rawframe/base/files.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/host/host.h"
 #include "rawframe/host/main.h"
+#include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -169,6 +172,8 @@ struct Drawn {
     /// Whether there is one, and whether it asks to stay on the Host's thread.
     bool draws = false;
     bool inRow = false;
+    /// The iterations of the run, as its settings say.
+    int iterations = 40;
     /// The picture that takes three iterations, and the one that fails.
     int longAt = -1;
     int failsAt = -1;
@@ -203,6 +208,10 @@ public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
         context_ = &context;
         context.keepInRow(drawn.inRow);
+        if (execution::Timeline* const kTimeline = context.timeline()) {
+            // A name as a mod might give it.
+            const execution::SpanScope kSpan{kTimeline, kTimeline->name("\"},\\\n\xC3\xA9")};
+        }
         return {};
     }
     bool showsLoading() const noexcept override {
@@ -223,7 +232,10 @@ public:
         drawn.drawing = true;
         const int kPicture = ++drawn.pictures;
         const int kUntil = counts.runWorlds + (kPicture == drawn.longAt ? 3 : 1);
-        for (int waited = 0; !drawn.inRow && waited < 5000 && counts.runWorlds < kUntil; ++waited) {
+        // Nothing goes on beside the last, nor beside one after a failure.
+        const bool kWaits = !drawn.inRow && (drawn.failsAt < 0 || kPicture <= drawn.failsAt);
+        for (int waited = 0; kWaits && waited < 5000 && counts.runWorlds < std::min(kUntil, drawn.iterations);
+             ++waited) {
             std::this_thread::sleep_for(std::chrono::milliseconds{1});
         }
         drawn.beside += counts.runWorlds >= kUntil ? 1 : 0;
@@ -459,6 +471,48 @@ RAWFRAME_TEST(APictureIsMadeBesideTheNextIteration) {
     drawn.inRow = false;
     drawn.draws = false;
 }
+
+#if RAWFRAME_FILE_SYSTEM
+RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
+    const std::filesystem::path kScratch = test::scratchDirectory("host_timeline");
+    std::filesystem::remove_all(kScratch);
+    std::filesystem::create_directories(kScratch);
+    const std::filesystem::path kFile = kScratch / "timeline.json";
+    reset();
+    drawn.draws = true;
+    drawn.pictures = 0;
+    drawn.longAt = 5;
+    drawn.failsAt = -1;
+    std::string log;
+    const std::string kSettings = "host.drawing_beside = true\nhost.maximum_iterations = 40\n"
+                                  "host.iteration_rate = 1000\nhost.cpu_workers = 1\ntimeline.file = " +
+                                  kFile.generic_string();
+    RAWFRAME_EXPECT(run(kSettings, log) == host::HostExit::Stopped);
+    drawn.draws = false;
+    drawn.longAt = -1;
+    RAWFRAME_EXPECT(mentions(log, "\"timeline_written\""));
+    const std::string kText = base::readWholeFile(kFile).value_or("");
+    RAWFRAME_EXPECT(kText.starts_with("[\n{") && kText.ends_with("}\n]\n"));
+    for (const std::string_view kEach : {R"("name":"thread_name","pid":1,"tid":1,"args":{"name":"host"}})",
+                                         R"("args":{"name":"drawing"}})",
+                                         R"("name":"iteration","cat":"work")",
+                                         R"("name":"test.drawing present","cat":"work")",
+                                         R"("name":"wait for drawing","cat":"wait")",
+                                         R"("name":"\"},\\\u000a\u00c3\u00a9","cat":"work")",
+                                         R"("ph":"s","name":"ends")",
+                                         R"("ph":"f","bp":"e","name":"ends")"}) {
+        RAWFRAME_EXPECT(mentions(kText, kEach));
+    }
+    // Nowhere to write it is said, and ends no run otherwise clean.
+    reset();
+    log.clear();
+    RAWFRAME_EXPECT(run("host.maximum_iterations = 3\nhost.cpu_workers = 1\ntimeline.file = " +
+                            (kScratch / "none" / "timeline.json").generic_string(),
+                        log) == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(mentions(log, "\"timeline_not_written\""));
+    std::filesystem::remove_all(kScratch);
+}
+#endif
 
 RAWFRAME_TEST(WhatStartsAheadShowsWhileTheRestIsConstructed) {
     constexpr std::string_view kSettings = "host.maximum_iterations = 5\nhost.iteration_rate = 1000\n"

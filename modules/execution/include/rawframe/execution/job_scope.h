@@ -86,6 +86,8 @@ private:
     base::Mutex mutex_;
     base::Condition done_;
     std::size_t outstanding_ = 0;
+    /// The last job to end, by its number on the timeline.
+    std::uint64_t endedLast_ = 0;
     std::optional<result::Error> firstError_;
 };
 

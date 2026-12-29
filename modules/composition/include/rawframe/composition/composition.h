@@ -10,6 +10,7 @@
 #include "rawframe/execution/cancellation.h"
 #include "rawframe/execution/executor.h"
 #include "rawframe/execution/time.h"
+#include "rawframe/execution/timeline.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -39,6 +40,9 @@ struct HostServices {
     execution::Executor* cpu = nullptr;
     execution::Executor* blockingIo = nullptr;
     diagnostics::Emitter emitter;
+    /// Where each participant's phases are recorded, by `machine`'s time; null
+    /// for nowhere.
+    execution::Timeline* timeline = nullptr;
     /// The Runtime's configuration snapshot; null reads as empty.
     const Configuration* configuration = nullptr;
     /// The Host's lifecycle; without one, admission is open while running.
@@ -124,6 +128,9 @@ public:
     /// iteration of a stepped Host.
     [[nodiscard]] const execution::MonotonicSource& machineClock() const noexcept;
     [[nodiscard]] diagnostics::Emitter emitter() const noexcept;
+    /// Where it may record what it does, for whoever looks for what a frame
+    /// waited for; null while nobody does.
+    [[nodiscard]] execution::Timeline* timeline() const noexcept;
     /// The Runtime's configuration snapshot, empty if the host gave none.
     [[nodiscard]] const Configuration& configuration() const noexcept;
     /// The files the Host holds, or null: where there are some, a path the
@@ -288,6 +295,7 @@ private:
         std::size_t connections = 0;
         std::uint64_t memory = 0;
         std::array<execution::MonotonicDuration, kHostPhaseCount> took{};
+        std::array<execution::SpanName, kHostPhaseCount> named{};
         Health health = Health::Healthy;
         std::string_view healthReason;
         bool inRow = false;

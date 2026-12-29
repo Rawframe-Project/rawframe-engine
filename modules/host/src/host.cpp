@@ -1,6 +1,7 @@
 #include "rawframe/host/host.h"
 
 #include "phase_times.h"
+#include "rawframe/base/files.h"
 #include "rawframe/base/usage.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/plan.h"
@@ -12,11 +13,14 @@
 #include "rawframe/execution/executor.h"
 #include "rawframe/execution/parallelism.h"
 #include "rawframe/execution/time.h"
+#include "rawframe/execution/timeline.h"
+#include "timeline_json.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,10 +55,15 @@ constexpr EventIdentity kLifecycle{"host", "lifecycle"};
 constexpr EventIdentity kHealth{"host", "health"};
 constexpr EventIdentity kMemoryAttribution{"host", "memory_attribution"};
 constexpr EventIdentity kMemorySummary{"host", "memory_summary"};
+constexpr EventIdentity kTimelineWritten{"host", "timeline_written"};
+constexpr EventIdentity kTimelineNotWritten{"host", "timeline_not_written"};
 
 // The sink's buffer, allocated once. At 120 iterations per second a drain
 // happens every 8 ms, so this holds far more than one iteration writes.
 constexpr std::size_t kLogBufferBytes = 1024 * 1024;
+
+/// What a timeline calls the thread that runs the Host schedule.
+constexpr std::string_view kHostThread = "host";
 
 std::int64_t wallNanoseconds() noexcept {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -129,6 +138,10 @@ struct Settings {
     execution::MonotonicDuration drawing{};
     /// Whether `present` runs on a thread of its own beside the next iteration.
     bool drawingBeside = false;
+    /// Where what each thread did last is written as the run ends; absent for a
+    /// run that records none of it.
+    std::optional<std::string> timelineFile;
+    execution::MonotonicDuration timelineReach = execution::MonotonicDuration::fromSeconds(5);
 };
 
 /// The longest an iteration waits for the picture before it, three ticks of 60
@@ -231,6 +244,15 @@ std::optional<std::string_view> readSettings(const composition::Configuration& c
     }
     // A stepped Host asks after each picture whether its time may go on.
     settings.drawingBeside = *kBeside && settings.stepRate == 0 && mayDrawBeside(platform);
+    settings.timelineFile = configuration.path("timeline.file");
+    if (settings.timelineFile.has_value() && (settings.timelineFile->empty() || RAWFRAME_FILE_SYSTEM == 0)) {
+        return "timeline.file";
+    }
+    const auto kReach = configuration.unsignedInteger("timeline.seconds", 5);
+    if (!kReach.has_value() || *kReach == 0 || *kReach > 60) {
+        return "timeline.seconds";
+    }
+    settings.timelineReach = execution::MonotonicDuration::fromSeconds(static_cast<std::int64_t>(*kReach));
     if (configuration.text("host.supervisor_grace_ms")) {
         const auto kGrace = configuration.unsignedInteger("host.supervisor_grace_ms", 0);
         if (!kGrace.has_value() || *kGrace > 3'600'000) {
@@ -313,6 +335,14 @@ struct Host::State {
                  sinks),
           emitter(router.emitter()), cpuWatch(clock.now()), ioWatch(clock.now()), drainStart(clock.now()),
           born(clock.now()) {
+        if (settings.timelineFile.has_value() && !badKey) {
+            timeline.emplace(clock);
+            iterates = timeline->name("iteration");
+        }
+    }
+
+    [[nodiscard]] execution::Timeline* recorded() noexcept {
+        return timeline.has_value() ? &*timeline : nullptr;
     }
 
     static const composition::Configuration& emptyConfiguration() noexcept {
@@ -369,6 +399,7 @@ struct Host::State {
     /// Composes and starts; false, with everything rolled back and logged,
     /// when that was refused.
     bool start() noexcept {
+        const execution::OnTimeline kOn{recorded(), kHostThread};
         emitter.log(Severity::Info,
                     kLifecycle,
                     "host lifecycle",
@@ -387,12 +418,16 @@ struct Host::State {
         }
 
         enter(composition::HostState::Preparing, "configured");
-        cpu.emplace(execution::ExecutorSettings{
-            .kind = execution::ExecutorKind::Cpu, .workers = settings.cpuWorkers, .clock = &clock, .emitter = emitter});
+        cpu.emplace(execution::ExecutorSettings{.kind = execution::ExecutorKind::Cpu,
+                                                .workers = settings.cpuWorkers,
+                                                .clock = &clock,
+                                                .emitter = emitter,
+                                                .timeline = recorded()});
         io.emplace(execution::ExecutorSettings{.kind = execution::ExecutorKind::BlockingIo,
                                                .workers = settings.ioWorkers.value_or(ioWorkersFor(request.role)),
                                                .clock = &clock,
-                                               .emitter = emitter});
+                                               .emitter = emitter,
+                                               .timeline = recorded()});
         root.emplace(clock);
 
         std::vector<composition::Problem> problems;
@@ -437,6 +472,7 @@ struct Host::State {
                 .cpu = &*cpu,
                 .blockingIo = &*io,
                 .emitter = emitter,
+                .timeline = recorded(),
                 .configuration = &configuration,
                 .lifecycle = &lifecycle,
                 .files = request.files,
@@ -450,9 +486,12 @@ struct Host::State {
             if (kShows) {
                 // Beside the start of those ahead too: opening the device takes
                 // as long as reading much of a game.
-                constructing.emplace([this] {
-                    constructed = composition->constructRest();
-                });
+                constructing.emplace(
+                    [this] {
+                        constructed = composition->constructRest();
+                    },
+                    recorded(),
+                    "constructing");
                 constructing->begin();
             } else if (started.has_value()) {
                 started = composition->constructRest();
@@ -564,10 +603,13 @@ struct Host::State {
             return (participant.hostPhases & composition::hostPhaseBit(composition::HostPhase::Present)) != 0;
         });
         if (settings.drawingBeside && kPresents) {
-            drawer.emplace([this] {
-                composition->runHostPhase(composition::HostPhase::Present, drawnFrame);
-                drawnAt = clock.now();
-            });
+            drawer.emplace(
+                [this] {
+                    composition->runHostPhase(composition::HostPhase::Present, drawnFrame);
+                    drawnAt = clock.now();
+                },
+                recorded(),
+                "drawing");
         }
         enter(composition::HostState::Ready, "started");
         // Immediate activation, the only policy until a supervised one is
@@ -639,6 +681,8 @@ struct Host::State {
     /// One iteration of the Host schedule. False when the run has ended: the
     /// iteration bound reached, or a drain over.
     bool iterate() noexcept {
+        const execution::OnTimeline kOn{recorded(), kHostThread};
+        const execution::SpanScope kSpan{recorded(), iterates};
         if (constructing.has_value()) {
             return iterateLoading();
         }
@@ -747,6 +791,27 @@ struct Host::State {
         }
         drawer->finish();
         composition->endBeside();
+    }
+
+    /// Writes what each thread did last where the configuration asked for it.
+    /// Only once the workers have ended: none may record meanwhile.
+    void writeTimeline() noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (!timeline.has_value()) {
+            return;
+        }
+        const TimelineText kText = timelineJson(*timeline, settings.timelineReach, roleName(request.role));
+        if (!base::replaceFile(*settings.timelineFile, std::as_bytes(std::span{kText.json}))) {
+            emitter.log(Severity::Warning, kTimelineNotWritten, "the timeline's file cannot be written");
+            return;
+        }
+        emitter.log(Severity::Info,
+                    kTimelineWritten,
+                    "what each thread did last, in Chrome's trace format, which Perfetto opens",
+                    {diagnostics::field("spans", kText.spans),
+                     diagnostics::field("bytes", kText.json.size()),
+                     diagnostics::field("ms", kText.reach.nanoseconds / 1'000'000)});
+#endif
     }
 
     /// The memory attribution, once a second while running:
@@ -866,6 +931,7 @@ struct Host::State {
     /// reached, or the Host's owner stopping it (a window closed), which a
     /// record once called the bound too.
     HostExit finish(std::string_view reason) noexcept {
+        const execution::OnTimeline kOn{recorded(), kHostThread};
         if (constructing.has_value()) {
             // Stopped while it loads: what is being read ends early, and what
             // was constructed goes with the rest.
@@ -910,6 +976,7 @@ struct Host::State {
             exit = HostExit::ShutdownTimeout;
         }
         shutDown();
+        writeTimeline();
         enter(composition::HostState::Stopped, "stopped");
         emitter.log(Severity::Info,
                     kStopped,
@@ -946,6 +1013,10 @@ struct Host::State {
     const diagnostics::Emitter emitter;
     composition::HostLifecycle lifecycle;
     HostStatus status;
+    /// What each thread does, while the configuration asks for it. Before all
+    /// that records on it.
+    std::optional<execution::Timeline> timeline;
+    execution::SpanName iterates;
     std::optional<execution::Executor> cpu;
     std::optional<execution::Executor> io;
     std::optional<execution::CancellationScope> root;

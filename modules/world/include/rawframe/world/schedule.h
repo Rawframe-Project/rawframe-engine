@@ -2,6 +2,7 @@
 
 #include "rawframe/diagnostics/emitter.h"
 #include "rawframe/execution/time.h"
+#include "rawframe/execution/timeline.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/world/command_buffer.h"
@@ -137,6 +138,10 @@ public:
                                                      const execution::MonotonicSource* clock = nullptr,
                                                      bool edited = false);
 
+    /// Has every system's run, and every barrier, recorded on `timeline` from
+    /// the next tick on, or nowhere where that is null. No system sees it.
+    void recordOn(execution::Timeline* timeline);
+
     /// Identities in execution order, phase by phase.
     [[nodiscard]] std::vector<std::string> order() const;
 
@@ -155,6 +160,7 @@ private:
         bool editing = false;
         System* system = nullptr;
         std::unique_ptr<CommandBuffer> commands;
+        execution::SpanName name;
     };
 
     [[nodiscard]] result::Status
@@ -163,6 +169,8 @@ private:
 
     std::vector<Entry> entries_; // in execution order
     std::array<std::size_t, kPhaseCount + 1> phaseStart_{};
+    execution::Timeline* timeline_ = nullptr;
+    execution::SpanName barrier_;
 };
 
 } // namespace rawframe::world

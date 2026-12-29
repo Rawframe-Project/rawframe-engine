@@ -59,15 +59,24 @@ void JobScope::finish(result::Status status) noexcept {
     }
     --outstanding_;
     if (outstanding_ == 0) {
+        endedLast_ = Timeline::working();
         done_.notify_all();
     }
 }
 
 void JobScope::wait() noexcept {
+    {
+        const std::lock_guard kLock{mutex_};
+        if (outstanding_ == 0) {
+            return;
+        }
+    }
+    SpanScope span{executor_->timeline(), executor_->waitName(), SpanKind::Wait};
     for (;;) {
         {
             const std::lock_guard kLock{mutex_};
             if (outstanding_ == 0) {
+                span.endedBy(endedLast_);
                 return;
             }
         }
