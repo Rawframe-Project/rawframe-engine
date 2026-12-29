@@ -1,6 +1,7 @@
 {
   "root_block_bytes": 0,
   "math": "free",
+  "d3d12_math": "free",
   "entries": [
     {"name": "histogram", "stage": "compute", "workgroup": [16, 16, 1], "workgroup_storage_bytes": 512},
     {"name": "adapt", "stage": "compute", "workgroup": [1, 1, 1]}

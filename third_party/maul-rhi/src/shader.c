@@ -225,6 +225,7 @@ static mrhiResult CheckShaderDef(mrhiDevice* device, const mrhiShaderDef* def,
     }
     if (status != mrhi_success)
     {
+        mrhiRecordDiagnostic(&device->diagnostics, mrhi_diagnosticShaderContainerVersion);
         return status;
     }
     if (!HasFeatures(device, containerOut) || !StoresFormats(device, containerOut))

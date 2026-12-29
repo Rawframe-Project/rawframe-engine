@@ -26,10 +26,10 @@ extern "C"
 #define MRHI_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MRHI_VERSION_MINOR 51
+#define MRHI_VERSION_MINOR 52
 // x-release-please-end
 // x-release-please-start-patch
-#define MRHI_VERSION_PATCH 2
+#define MRHI_VERSION_PATCH 0
 // x-release-please-end
 
 // The binary interface the headers describe, which the root def carries: the
@@ -395,8 +395,8 @@ extern "C"
         mrhi_diagnosticBufferUsage = 64,
         // Shader bytes that are NULL or not 8-byte aligned.
         mrhi_diagnosticShaderBytes = 65,
-        // Shader bytes that are not a well-formed container: its bounds,
-        // version, digest or reflection.
+        // Shader bytes that are not a well-formed container: its bounds, digest
+        // or reflection.
         mrhi_diagnosticShaderContainer = 66,
         // A texture def with a usage that is unknown or that its format, kind,
         // mips, view formats or sample count cannot take.
@@ -762,6 +762,13 @@ extern "C"
         // without such work run on. The device does not ask for the program
         // again; one made anew does.
         mrhi_diagnosticSubmitKernel = 172,
+        // Shader bytes are a container of another format than version 6, the
+        // one this release reads. Containers of the versions 4 and 5 were
+        // cooked by the tools of a release before 0.52.0: cook the shader again
+        // with those of the release the program is built with, 0.52.0 or later.
+        // A container of a later version, or with a section this release does
+        // not know, was cooked by a later release's tools.
+        mrhi_diagnosticShaderContainerVersion = 173,
     };
 
     // A record from an instance's or a device's diagnostic queue.

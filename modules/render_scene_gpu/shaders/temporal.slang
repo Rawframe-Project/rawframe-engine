@@ -132,8 +132,11 @@ float4 fs(Screen screen) : SV_Target0
     // that much more with each picture.
     const float2 went = motion.Load(int3(whole ? texel : nearest, 0)).xy;
     const float2 was = (float2(texel) + 0.5) / float2(size) - went;
-    // What stood at the eye itself has no place there, and no number either.
-    if (temporal.state.x == 0.0 || !(all(was >= float2(0.0)) && all(was <= float2(1.0))))
+    // What stood at the eye itself has no place there, and its motion may be no
+    // finite number: asked first, as free math promises no comparison's answer
+    // for one.
+    const bool endless = any(isnan(went)) || any(isinf(went));
+    if (temporal.state.x == 0.0 || endless || any(was < float2(0.0)) || any(was > float2(1.0)))
     {
         return float4(now, depths[4]);
     }

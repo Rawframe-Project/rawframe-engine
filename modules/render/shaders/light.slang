@@ -13,8 +13,12 @@ module light;
 public static const float kMostLight = 65504.0;
 
 // `light` past what the target holds is the most it does, and what is not a
-// number is none.
+// number is none. Both are asked by name: where the math is free, neither a
+// comparison nor `min` promises an answer for them. Who reads light that a pass
+// before drew asks what was loaded, which nothing says has a number; of what a
+// shader has just worked out itself it is the next one's reading that is sure.
 public float3 bounded(float3 light)
 {
-    return any(isnan(light)) ? float3(0.0) : min(light, float3(kMostLight));
+    const float3 held = select(isinf(light), float3(kMostLight), min(light, float3(kMostLight)));
+    return any(isnan(light)) ? float3(0.0) : held;
 }

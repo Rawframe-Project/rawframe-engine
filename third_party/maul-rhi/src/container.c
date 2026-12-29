@@ -12,6 +12,7 @@
 #include "bytes.h"
 #include "capabilities_core.h"
 #include "container_interface.h"
+#include "container_pairs.h"
 #include "container_table.h"
 #include "invariant.h"
 #include "label.h"
@@ -20,8 +21,6 @@
 #include <stdckdint.h>
 #include <string.h>
 
-#define ENTRY_BYTES       48
-#define BINDING_BYTES     24
 #define CONSTANT_BYTES    16
 #define METAL_ENTRY_BYTES 16
 #define D3D12_HEAD_BYTES  32
@@ -47,8 +46,9 @@ enum
     SECTION_D3D12_MAP,
     SECTION_DXIL,
     SECTION_MATH,
+    SECTION_PAIRS,
 };
-static_assert(SECTION_MATH == MRHI_CONTAINER_MATH, "every section type known to the table");
+static_assert(SECTION_PAIRS == MRHI_CONTAINER_PAIRS, "every section type known to the table");
 
 // Metal's argument indices per class: buffers, textures and samplers.
 #define METAL_BUFFERS  31
@@ -101,7 +101,7 @@ MRHI_NODISCARD [[maybe_unused]] static bool Inside(const uint8_t* section, size_
 mrhiShaderEntry mrhiContainerEntry(const mrhiContainer* container, uint32_t index)
 {
     MRHI_ASSERT(index < container->entryCount);
-    const uint8_t* at = container->entries + (size_t)index * ENTRY_BYTES;
+    const uint8_t* at = container->entries + (size_t)index * MRHI_ENTRY_BYTES;
     return (mrhiShaderEntry){
         .stage = mrhiRead32(at),
         .nameOffset = mrhiRead32(at + 4),
@@ -122,7 +122,7 @@ mrhiShaderEntry mrhiContainerEntry(const mrhiContainer* container, uint32_t inde
 mrhiShaderBinding mrhiContainerBinding(const mrhiContainer* container, uint32_t index)
 {
     MRHI_ASSERT(index < container->bindingCount);
-    const uint8_t* at = container->bindings + (size_t)index * BINDING_BYTES;
+    const uint8_t* at = container->bindings + (size_t)index * MRHI_BINDING_BYTES;
     return (mrhiShaderBinding){
         .table = at[0],
         .kind = at[1],
@@ -426,7 +426,7 @@ MRHI_NODISCARD static bool AreDetailsValid(const mrhiShaderBinding* binding)
 // before.
 MRHI_NODISCARD static bool IsBindingValid(const mrhiContainer* container, uint32_t index)
 {
-    const uint8_t* raw = container->bindings + (size_t)index * BINDING_BYTES;
+    const uint8_t* raw = container->bindings + (size_t)index * MRHI_BINDING_BYTES;
     mrhiShaderBinding binding = mrhiContainerBinding(container, index);
     bool writable =
         binding.kind == mrhi_bindingStorageBuffer ||
@@ -869,13 +869,12 @@ MRHI_NODISCARD static bool AreRecordsValid(mrhiContainer* container)
     return IsMetalValid(container) && IsD3d12Valid(container);
 }
 
-// Takes the meta, strings and code sections. An absent section has size
-// 0, so the size checks require the SPIR-V; an absent meta is a root
-// block of 0 bytes, which a present one never holds; the strings are
-// required by the entries' names, and the WGSL unless an entry uses a heap
-// or the view index or the SPIR-V declares 64-bit integers.
-// A metallib has its magic, and a math section holds a 1; the Metal map, MSL, D3D12 map and DXIL
-// are checked with the records.
+// Takes the meta, strings and code sections. An absent section has size 0, so
+// the size checks require the SPIR-V; an absent meta is a root block of 0 bytes,
+// which a present one never holds; the strings are required by the entries'
+// names, and the WGSL unless an entry uses a heap or the view index or the
+// SPIR-V declares 64-bit integers. A metallib has its magic, and a math section
+// holds a 1; the Metal map, MSL, D3D12 map and DXIL are checked with the records.
 MRHI_NODISCARD static bool TakeParts(const uint8_t* bytes, const mrhiContainerSection* sections,
                                      uint32_t count, mrhiContainer* container)
 {
@@ -973,9 +972,9 @@ mrhiResult mrhiParseContainer(const void* bytes, size_t size, mrhiContainer* con
         container.digest[i] = data[16 + i];
     }
     bool valid = TakeParts(data, sections, count, &container) &&
-                 TakeArray(data, sections, count, SECTION_ENTRIES, ENTRY_BYTES, &container.entries,
-                           &container.entryCount) &&
-                 TakeArray(data, sections, count, SECTION_BINDINGS, BINDING_BYTES,
+                 TakeArray(data, sections, count, SECTION_ENTRIES, MRHI_ENTRY_BYTES,
+                           &container.entries, &container.entryCount) &&
+                 TakeArray(data, sections, count, SECTION_BINDINGS, MRHI_BINDING_BYTES,
                            &container.bindings, &container.bindingCount) &&
                  TakeArray(data, sections, count, SECTION_INPUTS, MRHI_VARIABLE_BYTES,
                            &container.inputs, &container.inputCount) &&
@@ -986,7 +985,12 @@ mrhiResult mrhiParseContainer(const void* bytes, size_t size, mrhiContainer* con
                  TakeArray(data, sections, count, SECTION_VARIABLES, MRHI_VARIABLE_BYTES,
                            &container.variables, &container.variableCount) &&
                  AreRecordsValid(&container);
-    if (!valid)
+    // Checked last, since the pairs name entries and bindings.
+    uint64_t pairBytes = 0;
+    const uint8_t* pairs = FindSection(data, sections, count, SECTION_PAIRS, &pairBytes);
+    if (!valid ||
+        !mrhiAreSampledPairsValid(pairs, pairBytes, container.entries, container.entryCount,
+                                  container.bindings, container.bindingCount))
     {
         return mrhi_errorFormat;
     }

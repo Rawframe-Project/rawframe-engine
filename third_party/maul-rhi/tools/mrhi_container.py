@@ -62,11 +62,13 @@
 #     "constants": [{"id": 0, "type": "float32", "default": 1.0},
 #                   {"id": 1, "type": "uint32"}]
 #   }
-# One key more may stand beside those, "math": "exact", which is the
-# default, or "free". It is read by tools/mrhi_msl.py and
-# tools/mrhi_dxil.py too. The code of a free container may be compiled to
-# regroup and fuse its float math, which makes it faster on Metal and
-# changes its results a little (docs/user/shaders.md).
+# Two keys more may stand beside those, "math" and "d3d12_math", each
+# "exact", which is the default, or "free". The code of a container whose
+# "math" is free may be compiled on Metal to regroup and fuse its float math,
+# which makes it faster and changes its results a little; the container says
+# so. "d3d12_math" is the same for Direct3D 12, whose DXIL is compiled at the
+# cook, so tools/mrhi_dxil.py acts by it and the container does not say it.
+# Neither speaks for the other (docs/user/shaders.md).
 # A vertex entry's variables are its outputs and a fragment entry's its
 # inputs; interpolation defaults to perspective at the center, and flat
 # from the first vertex for integers. A constant without a default must
@@ -84,7 +86,10 @@
 # index the map records. Of a metallib, only the magic is checked.
 #
 # D3D12 code is optional too: with --dxil, each entry's DXIL from
-# DIR/NAME.dxil (tools/mrhi_dxil.py makes them). The D3D12 map places
+# DIR/NAME.dxil, or DIR/NAME.free.dxil where "d3d12_math" is free
+# (tools/mrhi_dxil.py makes them). No header of DXIL says for which math it was
+# compiled, so the name does, and the writer refuses an entry that has only
+# the other math's file. The D3D12 map places
 # each binding at its slot as its register, in its table's space, the
 # root block, the constants and the vertex information at constant
 # buffers 0, 1 and 2 of space 5, and each heap variable at register 0 of
@@ -114,11 +119,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONTRACT = os.path.join(ROOT, "contract", "mrhi.json")
-# The version of a container of exact math, and of one of free math, which
-# has a section of that type.
-VERSION = 4
-VERSION_MATH = 5
+VERSION = 6
+# The sections of a container of free math, and of the textures its entries
+# read through samplers.
 MATH_SECTION = 16
+PAIRS_SECTION = 17
 SPIRV_MAGIC = 0x07230203
 COLOR_TARGETS = 8
 MAX_ROOT_BLOCK = 256
@@ -146,6 +151,8 @@ METAL_LIMITS = {"buffer": 31, "texture": 128, "sampler": 16}
 METAL_ROOT = 0
 METAL_NONE = 255
 MSL_KEYWORDS = {"vertex": "vertex", "fragment": "fragment", "compute": "kernel"}
+# The reflection's key of Direct3D 12's float math.
+D3D12_MATH = "d3d12_math"
 # What tools/mrhi_msl.py opens the MSL of free math with. The writer refuses it
 # in a container of exact math, where Metal would fuse what the MSL lets it.
 FREE_MARK = b"// Maul RHI: free float math\n"
@@ -588,8 +595,9 @@ def check_capabilities(code, reflection, device_has):
 
 
 def check_pairs(language, code, bindings):
-    """Refuses an entry of a module, SPIR-V or WGSL without its comments,
-    that reads a texture through a sampler as WebGPU does not allow."""
+    """Each entry's pairs of a texture and the sampler it reads it through, in a
+    module of SPIR-V or of WGSL without its comments. Refuses one that WebGPU
+    does not allow."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import shader_pairs
     try:
@@ -599,6 +607,19 @@ def check_pairs(language, code, bindings):
         raise ContainerError(str(error)) from error
     wrong = shader_pairs.problem(pairs, bindings)
     need(wrong is None, f"{language}: {wrong}")
+    return pairs
+
+
+def pack_pairs(modules, reflection):
+    """The section of sampled pairs, from the pairs of each module: each entry's,
+    of both modules together, by the places of the entry and the bindings. What
+    is read through a heap has no place."""
+    entries = [entry["name"] for entry in reflection["entries"]]
+    places = {(b["table"], b["slot"]): i for i, b in enumerate(reflection.get("bindings", []))}
+    found = {(entries.index(name), places[texture], places[sampler])
+             for pairs in modules for name, held in pairs.items() for texture, sampler in held
+             if texture in places and sampler in places}
+    return b"".join(struct.pack("<HHH2x", *pair) for pair in sorted(found))
 
 
 # Metal.
@@ -675,10 +696,11 @@ def check_msl(entry, code, root, taken):
     return sizes[0] if sizes else METAL_NONE
 
 
-def free_math(reflection):
-    """Whether a reflection asks for free float math."""
-    word = reflection.get("math", "exact")
-    need(word in ("exact", "free"), f"the math is exact or free, not {word!r}")
+def free_math(reflection, key="math"):
+    """Whether a reflection asks for free float math: on Metal, or with
+    D3D12_MATH as the key on Direct3D 12."""
+    word = reflection.get(key, "exact")
+    need(word in ("exact", "free"), f"{key} is exact or free, not {word!r}")
     return word == "free"
 
 
@@ -876,8 +898,10 @@ def pad8(data):
 
 
 def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, device_has=()):
-    keys(reflection, ("root_block_bytes", "entries", "bindings", "constants", "math"),
+    keys(reflection, ("root_block_bytes", "entries", "bindings", "constants", "math",
+                      D3D12_MATH),
          "the reflection")
+    free_math(reflection, D3D12_MATH)
     free = free_math(reflection)
     root = number(reflection.get("root_block_bytes", 0), "the root block's bytes", 0,
                   MAX_ROOT_BLOCK)
@@ -901,7 +925,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     check_spirv(spirv, reflection, bindings)
     check_stages("SPIR-V", spirv, reflection, bindings)
     check_capabilities(spirv, reflection, device_has)
-    check_pairs("SPIR-V", spirv, bindings)
+    pairs = [check_pairs("SPIR-V", spirv, bindings)]
     heaps = any(e.get("heap_uses") for e in reflection["entries"])
     views = any("view_index" in e.get("builtins", []) for e in reflection["entries"])
     int64 = CAPABILITY_INT64 in capabilities(spirv)
@@ -920,7 +944,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
         check_wgsl(text, reflection, bindings)
         text = strip_comments(text)
         check_stages("WGSL", text, reflection, bindings)
-        check_pairs("WGSL", text, bindings)
+        pairs.append(check_pairs("WGSL", text, bindings))
     sections = [
         (1, struct.pack("<I12x", root)),
         (2, bytes(strings)),
@@ -940,6 +964,9 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     sections += d3d12_sections(reflection, root, spirv, dxil)
     if free:
         sections.append((MATH_SECTION, struct.pack("<II", 1, 0)))
+    sampled = pack_pairs(pairs, reflection)
+    if sampled:
+        sections.append((PAIRS_SECTION, sampled))
     offset = 64 + 24 * len(sections)
     table = b""
     body = b""
@@ -949,8 +976,24 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     size = offset + len(body)
     signed = struct.pack("<I12x", len(sections)) + table + body
     digest = hashlib.sha256(signed).digest()
-    version = VERSION_MATH if free else VERSION
-    return b"MRSC" + struct.pack("<IQ", version, size) + digest + signed
+    return b"MRSC" + struct.pack("<IQ", VERSION, size) + digest + signed
+
+
+def dxil_suffix(free):
+    """What follows an entry's name in the name of its DXIL file."""
+    return ".free.dxil" if free else ".dxil"
+
+
+def read_dxil(reflection, folder):
+    """Each entry's DXIL of the reflection's math, as read_entries answers it.
+    Refuses an entry that has the other math's alone."""
+    free = free_math(reflection, D3D12_MATH)
+    found = read_entries(reflection, folder, dxil_suffix(free))
+    for name in read_entries(reflection, folder, dxil_suffix(not free)) or {}:
+        need(name in found, f"entry {name}: {D3D12_MATH} is {'free' if free else 'exact'}, and its "
+             f"DXIL was made for {'exact' if free else 'free'} math; make it again from this "
+             "reflection")
+    return found
 
 
 def read_entries(reflection, folder, suffix):
@@ -973,13 +1016,15 @@ def main(argv=None):
     if (sys.argv[1:] if argv is None else argv) == ["--tools"]:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import shader_tools
-        from mrhi_dxil import DXC_FLAGS
-        print("\n".join(shader_tools.pin_lines(DXC_FLAGS)))
+        from mrhi_dxil import DXC_FLAGS, FREE_DXC_FLAGS
+        print("\n".join(shader_tools.pin_lines(DXC_FLAGS, FREE_DXC_FLAGS)))
         return 0
     parser = argparse.ArgumentParser(prog="mrhi_container.py")
     parser.add_argument("--msl", metavar="DIR", help="each entry's MSL, in DIR/NAME.metal")
     parser.add_argument("--metallib", metavar="FILE", help="a Metal library of every entry")
-    parser.add_argument("--dxil", metavar="DIR", help="each entry's DXIL, in DIR/NAME.dxil")
+    parser.add_argument("--dxil", metavar="DIR",
+                        help="each entry's DXIL, in DIR/NAME.dxil, or DIR/NAME.free.dxil for "
+                             "free d3d12_math")
     parser.add_argument("--device-has", metavar="CAPABILITY", action="append", default=[],
                         help="a SPIR-V capability, by name or number, whose feature the program "
                              "turns on itself; may be given more than once")
@@ -1002,7 +1047,7 @@ def main(argv=None):
         with open(reflection_path, encoding="utf-8") as f:
             reflection = json.load(f)
         msl = read_entries(reflection, args.msl, ".metal")
-        dxil = read_entries(reflection, args.dxil, ".dxil")
+        dxil = read_dxil(reflection, args.dxil)
         metallib = None
         if args.metallib is not None:
             with open(args.metallib, "rb") as f:

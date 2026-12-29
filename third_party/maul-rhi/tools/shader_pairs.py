@@ -352,7 +352,8 @@ WAYS_OUT = {
 def problem(pairs, bindings):
     """What is wrong with the pairs of a module's entries, or None: the
     first texture of a sample type other than float that a filtering sampler
-    reads, or a pair that cannot be traced."""
+    reads, or other than depth that a comparison sampler does, or a pair that
+    cannot be traced."""
     for entry in sorted(pairs):
         for texture, sampler in sorted(pairs[entry], key=repr):
             if texture is None or sampler is None:
@@ -369,6 +370,11 @@ def problem(pairs, bindings):
                         WAYS_OUT.get(sample, "") +
                         "Make the sampler non_filtering and bind one that filters nothing, or "
                         "load the texture without one")
+            if kind == "comparison" and sample != "depth":
+                return (f"entry {entry} reads texture {texture[0]}.{texture[1]}, of sample type "
+                        f"{sample}, through the comparison sampler {sampler[0]}.{sampler[1]}, "
+                        "which compares depths alone: make the texture's sample type depth, or "
+                        "the sampler another kind")
     return None
 
 
@@ -531,7 +537,8 @@ def problem_cases():
     whether it is refused."""
     pair = ((0, 1), (0, 2))
     return [(f"{sample} through {kind}", pair, sample, kind,
-             kind == "filtering" and sample != "float")
+             (kind == "filtering" and sample != "float") or
+             (kind == "comparison" and sample != "depth"))
             for sample in ("float", "unfilterable_float", "depth", "sint", "uint")
             for kind in ("filtering", "non_filtering", "comparison")] + [
         ("a texture of the heap", ((4, 0), (0, 2)), "float", "filtering", False),

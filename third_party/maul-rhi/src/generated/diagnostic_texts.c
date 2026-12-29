@@ -117,7 +117,7 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticShaderBytes:
         return TEXT(mrhi_diagnosticShaderBytes, "Shader bytes that are NULL or not 8-byte aligned.");
     case mrhi_diagnosticShaderContainer:
-        return TEXT(mrhi_diagnosticShaderContainer, "Shader bytes that are not a well-formed container: its bounds, version, digest or reflection.");
+        return TEXT(mrhi_diagnosticShaderContainer, "Shader bytes that are not a well-formed container: its bounds, digest or reflection.");
     case mrhi_diagnosticTextureUsage:
         return TEXT(mrhi_diagnosticTextureUsage, "A texture def with a usage that is unknown or that its format, kind, mips, view formats or sample count cannot take.");
     case mrhi_diagnosticTextureAdopt:
@@ -328,6 +328,8 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return TEXT(mrhi_diagnosticBindingScope, "Storage bindings that may not stand together. A dispatch, or a pass with targets as a whole, binds a buffer or a part of a texture both to be written and to be only read; or one draw or dispatch binds two parts that meet, one of which it may write.");
     case mrhi_diagnosticSubmitKernel:
         return TEXT(mrhi_diagnosticSubmitKernel, "A driver refused a frame's submission since the graphics card's own driver does not make a small program of the library's that the frame needs: on Direct3D 12 the one that checks the counts of indirect dispatches, or the one that writes the arguments of indirect draws whose vertex shader reads the vertex or instance number. Frames without such work run on. The device does not ask for the program again; one made anew does.");
+    case mrhi_diagnosticShaderContainerVersion:
+        return TEXT(mrhi_diagnosticShaderContainerVersion, "Shader bytes are a container of another format than version 6, the one this release reads. Containers of the versions 4 and 5 were cooked by the tools of a release before 0.52.0: cook the shader again with those of the release the program is built with, 0.52.0 or later. A container of a later version, or with a section this release does not know, was cooked by a later release's tools.");
     default:
         return "An unknown diagnostic code.";
     }

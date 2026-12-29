@@ -241,6 +241,7 @@ static void Close(mrhiMetalLanes* lanes, mrhiMetalLane lane)
           }
         }];
         lanes->stamped[lane] = value;
+        lanes->unsettled[lane] = value;
         lanes->stamping[lane] = false;
     }
     MRHI_ASSERT(lanes->commits->count < lanes->commitLimit);
@@ -302,6 +303,8 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
         memset(lanes->waited[lane], 0, sizeof(lanes->waited[lane]));
         lanes->waited[lane][MRHI_METAL_NATIVE] = lanes->before[MRHI_METAL_NATIVE];
         lanes->stamped[lane] = 0;
+        lanes->unsettledBefore[lane] = Running(lanes, lane, lanes->unsettled[lane]);
+        lanes->settledIn[lane] = 0;
         lanes->stamping[lane] = false;
     }
     for (uint32_t p = 0; p < frame->passCount; ++p)
@@ -430,6 +433,26 @@ static void Unseen(mrhiMetalLanes* lanes, const mrhiDriverPass* pass, mrhiMetalL
     }
 }
 
+// Has a lane's open batch wait for the samples of the frames before that no
+// resolve has waited for: one written late would otherwise land in a query
+// that the batch's timed pass writes again.
+static void FollowSamples(mrhiMetalLanes* lanes, mrhiMetalLane lane)
+{
+    if (lanes->settledIn[lane] == lanes->open[lane])
+    {
+        return;
+    }
+    lanes->settledIn[lane] = lanes->open[lane];
+    for (int other = 0; other < mrhiMetalLaneCount; ++other)
+    {
+        if (lanes->unsettledBefore[other] != 0)
+        {
+            [lanes->commands[lane] encodeWaitForEvent:lanes->settled[other]
+                                                value:lanes->unsettledBefore[other]];
+        }
+    }
+}
+
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps)
 {
@@ -464,7 +487,12 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
         {
             [lanes->commands[lane] encodeWaitForEvent:lanes->settled[other]
                                                 value:lanes->stamped[other]];
+            lanes->unsettled[other] = 0;
         }
+    }
+    if (pass->timestampSet != 0)
+    {
+        FollowSamples(lanes, lane);
     }
     lanes->empty[lane] = false;
     lanes->stamping[lane] = lanes->stamping[lane] || pass->timestampSet != 0;

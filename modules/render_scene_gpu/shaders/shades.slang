@@ -156,7 +156,11 @@ float leftOf(Light light, float3 placed, float3 up, float3 numbers)
     const float on = numbers.z;
     // Out to some 27 degrees off the way.
     const float least = 0.75 * texel;
-    const float grown = pow(0.5 / least, 1.0 / float(kLooks - 1));
+    // The fourth root, for the four steps between the looks, and no `pow`: that
+    // one raised to a power again below, NVIDIA's compiler for Direct3D 12 (driver
+    // 617.14, an RTX 5080) got wrong once log2(exp2(x)) had been made x, as free
+    // math allows, and left whole places without their light.
+    const float grown = sqrt(sqrt(0.5 / least));
     float blocked = 0.0;
     for (int side = 0; side < 2; ++side)
     {

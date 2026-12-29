@@ -113,6 +113,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/container.c
     src/container_table.c
     src/container_interface.c
+    src/container_pairs.c
     src/spirv_caps.c
     src/device.c
     src/diagnostics.c

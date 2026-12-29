@@ -321,7 +321,9 @@ extern "C"
     /// `mrhi_errorFormat` for a container that is malformed, damaged or
     /// contradicts itself, or holds a table of more than
     /// MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of
-    /// another version or holding a section type the library does not know;
+    /// another version or holding a section type the library does not know,
+    /// which another release's tools cooked
+    /// (mrhi_diagnosticShaderContainerVersion says which);
     /// `mrhi_errorUnsupported` for a root block, bindings, a workgroup or
     /// interface variables past the adapter's limits, 16-bit floats on a device
     /// without shaderF16, the primitive index builtin, subgroup operations over
