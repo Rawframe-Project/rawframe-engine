@@ -101,6 +101,7 @@ constexpr auto kNameParams = std::to_array<std::string_view>({"name"});
 constexpr auto kChannelParams = std::to_array<std::string_view>({"channel"});
 constexpr auto kSetParams = std::to_array<std::string_view>({"set"});
 constexpr auto kScaleParams = std::to_array<std::string_view>({"scale"});
+constexpr auto kFlatParams = std::to_array<std::string_view>({"flat"});
 constexpr auto kPatternParams = std::to_array<std::string_view>({"pattern"});
 constexpr auto kOperatorParams = std::to_array<std::string_view>({"operator"});
 constexpr auto kABInputs = std::to_array<std::string_view>({"a", "b"});
@@ -162,6 +163,7 @@ constexpr auto kOwnNodes =
                             {kSwizzleType, {kPatternParams, kInInputs, kOut}},
                             {kVertexColorType, {{}, {}, kColorOutputs}},
                             {kVertexValuesType, {kSetParams, {}, kValuesOutputs}},
+                            {kFromVertexType, {kFlatParams, kInInputs, kOut}},
                             {kViewDirectionType, {{}, {}, kDirectionOutputs}},
                             {kWorldTangentType, {{}, {}, kTangentOutputs}},
                             {kCompareType, {kOperatorParams, kABInputs, kOut}},
@@ -474,6 +476,21 @@ result::Result<Swizzle> swizzleIn(const Graph& surface, const graph::Node& node)
                    : made.pattern.size() == 2 ? Carried::Vec2
                    : made.pattern.size() == 3 ? (kColor ? Carried::Color3 : Carried::Vec3)
                                               : (kColor ? Carried::Color4 : Carried::Vec4);
+    }
+    return made;
+}
+
+result::Result<FromVertex> fromVertexIn(const Graph& surface, const graph::Node& node) {
+    RAWFRAME_TRY_ASSIGN(const auto kParts, ownPartsOf(node));
+    const Value* kFlat = kParts.first->find("flat");
+    const Value* kIn = kParts.second->find("in");
+    if (kIn == nullptr || (kFlat != nullptr && kFlat->truth() != true)) {
+        return invalid("a from_vertex node's input is given, and it is flat when it says so");
+    }
+    FromVertex made{.flat = kFlat != nullptr};
+    RAWFRAME_TRY_ASSIGN(made.in, operandOf(surface, *kIn));
+    if (made.in.carried == Carried::Bool || made.in.carried == Carried::Int || made.in.carried == Carried::Texture2d) {
+        return invalid("a from_vertex node's input is a float, a vector, or a color");
     }
     return made;
 }
@@ -804,6 +821,8 @@ result::Status nodeChecked(const Graph& surface, const graph::Node& node) {
         RAWFRAME_TRY(windIn(surface, node));
     } else if (typeOf(node) == kVertexValuesType) {
         RAWFRAME_TRY(valuesIn(node));
+    } else if (typeOf(node) == kFromVertexType) {
+        RAWFRAME_TRY(fromVertexIn(surface, node));
     } else if (typeOf(node) == kWorldPositionType || typeOf(node) == kWorldNormalType ||
                typeOf(node) == kVertexColorType || typeOf(node) == kViewDirectionType ||
                typeOf(node) == kWorldTangentType || typeOf(node) == kFrontFacingType) {
@@ -940,6 +959,10 @@ result::Result<std::optional<Carried>> findCarried(const Graph& surface, const g
     if (kType == kVertexValuesType) {
         RAWFRAME_TRY(valuesIn(*kSource));
         return std::optional{from.output == "color" ? Carried::Color3 : Carried::Vec4};
+    }
+    if (kType == kFromVertexType) {
+        RAWFRAME_TRY_ASSIGN(const FromVertex kGiven, fromVertexIn(surface, *kSource));
+        return kGiven.in.carried;
     }
     if (kType == kTimeType) {
         RAWFRAME_TRY(timeIn(*kSource));

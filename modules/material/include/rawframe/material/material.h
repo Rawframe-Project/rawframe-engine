@@ -343,6 +343,10 @@ inline constexpr std::string_view kSeparate2Type = "rawframe/separate2@1";
 inline constexpr std::string_view kSwizzleType = "rawframe/swizzle@1";
 inline constexpr std::string_view kVertexColorType = "rawframe/vertex_color@1";
 inline constexpr std::string_view kVertexValuesType = "rawframe/vertex_values@1";
+/// Its input worked out in the vertex stage, before the vertex is moved, and
+/// handed to the fragment stage: evenly between a triangle's vertices, or
+/// with `flat` the same all over it. Each way has four numbers in all.
+inline constexpr std::string_view kFromVertexType = "rawframe/from_vertex@1";
 /// The way to the eye, a unit vector, and the surface's tangent in the
 /// World's axes, the fragment stage's alone.
 inline constexpr std::string_view kViewDirectionType = "rawframe/view_direction@1";
@@ -445,8 +449,9 @@ struct GeneratedSlang {
     /// shader toolchain reads bindings: the slots of the material's own
     /// table, and the scene's material slots it reads by the texel, declared
     /// anew as ones no filter is asked of; and the sets of the mesh's
-    /// values and the model's rows, where it reads them in the fragment
-    /// stage, which its container hands there. A JSON array, empty for none.
+    /// values, the model's rows and what its `from_vertex` nodes work out,
+    /// where it reads them in the fragment stage, which its container hands
+    /// there. A JSON array, empty for none.
     std::string bindings;
     /// Whether its vertices move: its position offset is connected.
     bool moves = false;

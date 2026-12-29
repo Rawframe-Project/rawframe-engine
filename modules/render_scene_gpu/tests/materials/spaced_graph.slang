@@ -8,12 +8,10 @@ struct Generated : IMaterial
         const float3 v0 = toObject(point.spaces, point.position, kPoint);
         const float3 v1 = abs(v0);
         const float3 v2 = lerp(float3(0.0, 0.0, 0.0), float3(1.0, 0.0, 0.0), float3((v1).b));
-        const float3 v3 = toView(point.spaces, point.normal, kNormal);
-        const float v4 = saturate((v3).b);
-        const float3 v5 = lerp(float3(0.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(v4));
-        const float3 v6 = v2 + v5;
+        const float3 v3 = lerp(float3(0.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(point.handedFlat.x));
+        const float3 v4 = v2 + v3;
         Evaluated made;
-        made.color = point.color.rgb * (v6);
+        made.color = point.color.rgb * (v4);
         made.metalness = 0.0;
         made.specular = (float3(1.0, 1.0, 1.0)) * (1.0);
         made.roughness = 0.3;
@@ -42,7 +40,17 @@ struct Generated : IMaterial
 
     static float3 offset(Placed placed)
     {
+        const float3 v0 = toView(placed.spaces, placed.normal, kNormal);
+        const float v1 = saturate((v0).b);
         return float3(0.0);
+    }
+
+    static void hand(Placed placed, out float4 even, out float4 flat)
+    {
+        const float3 v0 = toView(placed.spaces, placed.normal, kNormal);
+        const float v1 = saturate((v0).b);
+        even = float4(0.0);
+        flat = filled(v1);
     }
 }
 

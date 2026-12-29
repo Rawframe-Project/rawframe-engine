@@ -64,11 +64,10 @@ Spaces spacesOf(float4 model0, float4 model1, float4 model2)
     return spaces;
 }
 
-float4 placed(Caster caster, uint which)
+float4 placed(Caster caster, uint which, out Placed here)
 {
     const float4 vertex = float4(caster.position, 1.0);
     const float3 there = float3(dot(caster.model0, vertex), dot(caster.model1, vertex), dot(caster.model2, vertex));
-    Placed here;
     here.position = there + cascade.eye.xyz;
     here.normal =
         normalize(normalBy(caster.model0, caster.model1, caster.model2, unfolded(caster.shading.x)));
@@ -96,7 +95,8 @@ struct Bare
 Bare vs(Caster caster, uint which : SV_VulkanVertexID)
 {
     Bare bare;
-    bare.position = placed(caster, which);
+    Placed here;
+    bare.position = placed(caster, which, here);
     return bare;
 }
 
@@ -117,13 +117,22 @@ struct Cut
 #if RAWFRAME_VALUES & 2
     [[vk::location(12)]] float4 values1;
 #endif
+#if RAWFRAME_EVEN
+    // What the material's graph works out once a vertex, evenly between them; and
+    // the same all over a triangle: as many numbers as it asks for.
+    [[vk::location(13)]] RAWFRAME_EVEN_AS handedEven;
+#endif
+#if RAWFRAME_FLAT
+    [[vk::location(14)]] nointerpolation RAWFRAME_FLAT_AS handedFlat;
+#endif
 }
 
 [shader("vertex")]
 Cut vsCut(Caster caster, uint which : SV_VulkanVertexID)
 {
     Cut cut;
-    cut.position = placed(caster, which);
+    Placed here;
+    cut.position = placed(caster, which, here);
     cut.color = caster.color * colorAt(which);
     cut.material = uint(caster.material);
     cut.uv = caster.uv;
@@ -133,6 +142,17 @@ Cut vsCut(Caster caster, uint which : SV_VulkanVertexID)
 #endif
 #if RAWFRAME_VALUES & 2
     cut.values1 = valuesAt(which, 1u);
+#endif
+#if RAWFRAME_EVEN || RAWFRAME_FLAT
+    float4 even;
+    float4 flat;
+    Material.hand(here, even, flat);
+#endif
+#if RAWFRAME_EVEN
+    cut.handedEven = even.RAWFRAME_EVEN_OF;
+#endif
+#if RAWFRAME_FLAT
+    cut.handedFlat = flat.RAWFRAME_FLAT_OF;
 #endif
     return cut;
 }
@@ -161,6 +181,18 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
 #if RAWFRAME_VALUES & 2
     point.values1 = cut.values1;
     read += cut.values1.x;
+#endif
+#if RAWFRAME_EVEN || RAWFRAME_FLAT
+    point.handedEven = float4(0.0);
+    point.handedFlat = float4(0.0);
+#endif
+#if RAWFRAME_EVEN
+    point.handedEven = filled(cut.handedEven);
+    read += filled(cut.handedEven).x;
+#endif
+#if RAWFRAME_FLAT
+    point.handedFlat = filled(cut.handedFlat);
+    read += filled(cut.handedFlat).x;
 #endif
     point.material = cut.material;
     point.position = float3(0.0);
