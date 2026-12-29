@@ -310,11 +310,12 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     const bool kShadows =
         kSees && kAsked.cascades > 0 && kAsked.side > 0 && kAsked.distance > kNear && shines(frame.lights);
     if (kShadows) {
-        fitCascades(kAsked, frame.lights.toSun, camera, {kRight, kUp, kForward}, kHalf, kAspect, kNear, frame.shadows);
+        const float kTo = behind.value_or(Behind{}).ahead;
+        fitCascades(
+            kAsked, frame.lights.toSun, camera, {kRight, kUp, kForward}, kHalf, kAspect, kNear, kTo, frame.shadows);
     }
-    // The view's side planes in the eye's axes, each normal pointing
-    // out: what lies past one by more than its radius is out of view.
-    // A mirror's view is seen in a part of its picture.
+    // The view's side planes in the eye's axes, their normals outward: past one by
+    // more than its radius is out of view. A mirror's is a part of its picture.
     const float kTall = std::tan(kHalf);
     // Half a line of the picture, a meter ahead: how far a level may be off
     // there. Of two surfaces, one seen past the edge of the other, each may be.
@@ -639,10 +640,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             return std::array<Vector, 3>{{{radius, 0, 0}, {0, radius, 0}, {0, 0, radius}}};
         };
         if (kBounds.chunks.empty()) {
-            // A posed mesh may reach past its bind's bounds: twice as far
-            // holds a limb swung about its middle.
             const Vector kCenter = kPlaced(kBounds.center);
-            const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest;
+            const float kRadius = reachOf(kBounds, instance->joints != 0, kLargest);
             // What a material moves is drawn whole: a flat flag needs all its
             // vertices to wave, and no piece's error tells of that.
             const bool kMoves = std::ranges::any_of(kBounds.runs, kIsMoved);

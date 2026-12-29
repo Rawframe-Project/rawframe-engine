@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -238,20 +239,56 @@ Matrix clippedAt(const Matrix& projection, const Matrix& view, const Vector& nor
     return made;
 }
 
-bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mesh) const {
+Scene::State::Clear Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mesh) const {
     const auto kClear = [this](std::uint64_t material) {
         const auto kPlace = materials.find(material);
         // Water is seen into, and mirrors all the same.
         return kPlace != materials.end() && translucent[kPlace->second] &&
                (frame.programs[kPlace->second] == nullptr || !frame.programs[kPlace->second]->reachesBehind);
     };
-    if (instance.model.material != 0) {
-        return kClear(instance.model.material);
-    }
     const std::vector<Run>& runs = mesh.runs;
-    return !runs.empty() && std::ranges::all_of(runs, [&kClear](const Run& run) {
+    if (instance.model.material != 0) {
+        const bool kAll = kClear(instance.model.material);
+        return {.all = kAll, .any = kAll};
+    }
+    const auto kCount = std::ranges::count_if(runs, [&kClear](const Run& run) {
         return kClear(run.material);
     });
+    return {.all = kCount > 0 && std::cmp_equal(kCount, runs.size()), .any = kCount > 0};
+}
+
+float Scene::State::glassEnds(const FlatSide& pane,
+                              const std::array<double, 3>& eye,
+                              const std::array<Vector, 3>& axes,
+                              const ViewShape& view) const {
+    const auto kAway = [&eye](const std::array<double, 3>& at) {
+        return Vector{
+            static_cast<float>(at[0] - eye[0]), static_cast<float>(at[1] - eye[1]), static_cast<float>(at[2] - eye[2])};
+    };
+    float farthest = 0;
+    for (const std::array<double, 3>& kCorner : pane.corners) {
+        const Vector kTo = kAway(kCorner);
+        farthest = std::max(farthest, std::sqrt(dot(kTo, kTo)));
+    }
+    const float kPlane = dot(kAway(pane.place), pane.normal);
+    for (const ModelInstance& kModel : extracted) {
+        const auto kMesh = meshes.find(kModel.model.mesh);
+        if (kModel.casts.value_or(Casts::Hidden) >= Casts::Unseen || kMesh == meshes.end() || !wellFormed(kModel) ||
+            !seenThrough(kModel, kMesh->second).any) {
+            continue;
+        }
+        // By its sphere, wherever a joint or its material puts it within that.
+        const Bounded& kBounds = kMesh->second;
+        const float kLargest =
+            std::max({std::abs(kModel.model.scaleX), std::abs(kModel.model.scaleY), std::abs(kModel.model.scaleZ)});
+        const float kRadius = (kLargest * std::sqrt(dot(kBounds.center, kBounds.center))) +
+                              reachOf(kBounds, kModel.joints != 0, kLargest);
+        const Vector kTo = kAway(kModel.position);
+        if (std::abs(dot(kTo, pane.normal) - kPlane) <= kRadius && !outsideView(axes, view, kTo, kRadius)) {
+            farthest = std::max(farthest, std::sqrt(dot(kTo, kTo)) + kRadius);
+        }
+    }
+    return farthest;
 }
 
 void Scene::State::hearOfMirrors() {
@@ -328,7 +365,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
         if (kOn.share < kLeast) {
             continue;
         }
-        const bool kPane = seenThrough(kModel, kMesh->second);
+        const bool kPane = seenThrough(kModel, kMesh->second).all;
         // One that no frame of late saw rests; a pane never does, as no depth
         // tells where it is seen.
         bool rests = false;
@@ -444,6 +481,13 @@ void Scene::State::reflect(const SceneCamera& camera) {
         std::swap(volumes, shown.volumes);
     };
     const std::array<float, 4> kWindow = windowOf(chosen->bounds, kView);
+    // A pane shows so far past its farthest glass, wherever one looks; in steps, so
+    // that its shadows hold still as the eye moves. Any other mirror shows all of a
+    // floor that begins within its reach.
+    const float kAhead =
+        chosen->pane && chosen->mirror.reach > 0
+            ? std::ceil((glassEnds(chosen->side, camera.eye, kAxes, kView) + chosen->mirror.reach) / 4) * 4
+            : std::numeric_limits<float>::infinity();
     const float kAsked = chosen->mirror.smallest;
     shown.behind = Behind{.normal = chosen->side.normal,
                           .offset = inFront(chosen->side, shownFrom.eye),
@@ -454,7 +498,8 @@ void Scene::State::reflect(const SceneCamera& camera) {
                           .smallest = kAsked > 0   ? kAsked
                                       : kAsked < 0 ? 0.0F
                                                    : kSmallest,
-                          .withoutLayer = chosen->mirror.withoutLayer};
+                          .withoutLayer = chosen->mirror.withoutLayer,
+                          .ahead = kAhead};
     kLend();
     static_cast<void>(shown.queue(shownFrom));
     shown.castIntoCascades(shownFrom);

@@ -179,3 +179,41 @@ RAWFRAME_TEST(APosedModelCarriesThePaletteItWasPosedWithBefore) {
     const SceneFrame& kTight = tight->queue({.fovY = 1, .near = 0.1F, .aspect = 1});
     RAWFRAME_EXPECT(kTight.paletteOverLimit == 1 && kTight.palette.empty());
 }
+
+RAWFRAME_TEST(APosedWindowCountsAsFarAsItsBonesMayTakeIt) {
+    // A pane with a reach, and past it glass on bones, whose sphere as bound stops
+    // short of the pane's plane: posed, it may stand in that and show the picture too.
+    constexpr std::uint64_t kSheet = 0x5E;
+    constexpr std::uint64_t kFilm = 0xF1;
+    mesh::Mesh sheet{.positions = {{-0.5F, 0, -0.5F}, {0.5F, 0, -0.5F}, {0.5F, 0, 0.5F}, {-0.5F, 0, 0.5F}},
+                     .indices = {0, 2, 1, 0, 3, 2}};
+    sheet.parts.push_back({.firstIndex = 0, .indexCount = 6});
+    Rig rig;
+    const std::unique_ptr<Scene> kScene = *Scene::create(
+        *rig.schema,
+        {.models = {kModelId},
+         .sun = kSunId,
+         .mirror = kMirrorId,
+         .meshes = {{.id = kLeg, .mesh = leg()}, {.id = kSheet, .mesh = std::make_shared<const mesh::Mesh>(sheet)}},
+         .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
+    const world::EntityHandle kPane = rig.spawn({.mesh = kSheet, .scaleX = 4, .scaleZ = 4, .material = kFilm},
+                                                physics3d::Pose3D{.z = -3, .qx = 0.70710678F, .qw = 0.70710678F});
+    Mirror mirror{.resolution = 0.5F, .reach = 4};
+    RAWFRAME_EXPECT(rig.world.insertErased(kPane, *rig.schema->find(kMirrorId), &mirror).has_value());
+    const world::EntityHandle kDoor = rig.spawn(
+        {.mesh = kLeg, .scaleX = 5, .scaleY = 5, .scaleZ = 5, .material = kFilm}, physics3d::Pose3D{.z = -15});
+    Sun sun{.directionY = -0.5F, .directionZ = 1, .illuminance = 1000};
+    RAWFRAME_EXPECT(rig.world.insertErased(*rig.world.create(), *rig.schema->find(kSunId), &sun).has_value());
+    Poses poses;
+    const auto kEnd = [&] {
+        kScene->extract(rig.world, &poses);
+        const SceneFrame& kFrame = kScene->queue({.fovY = 1, .near = 0.1F, .aspect = 1.5F});
+        const bool kShows = kFrame.mirror.has_value() && kFrame.mirror->frame->shadows.count > 0;
+        const SceneShadows& kShadows = kShows ? kFrame.mirror->frame->shadows : kFrame.shadows;
+        return kShows ? kShadows.cascades[kShadows.count - 1].far : 0;
+    };
+    const float kBound = kEnd();
+    RAWFRAME_EXPECT(kBound > 0 && kBound <= 12);
+    pose(poses, kDoor);
+    RAWFRAME_EXPECT(kEnd() > 24);
+}

@@ -14,6 +14,7 @@ void fitCascades(const ShadowSettings& settings,
                  float half,
                  float aspect,
                  float near,
+                 float ahead,
                  SceneShadows& shadows) {
     shadows.count = std::min<std::size_t>(settings.cascades, shadows.cascades.size());
     // A first cascade as long as the shadows reach leaves the others nothing.
@@ -35,18 +36,22 @@ void fitCascades(const ShadowSettings& settings,
     const Vector& kForward = axes[2];
     const float kTan = std::tan(half);
     float start = near;
+    const std::size_t kAll = shadows.count;
     for (std::size_t at = 0; at < shadows.count; ++at) {
-        const float kPart = static_cast<float>(at + 1) / static_cast<float>(shadows.count);
+        const float kPart = static_cast<float>(at + 1) / static_cast<float>(kAll);
         const float kUniform = near + ((settings.distance - near) * kPart);
         const float kLogarithmic = near * std::pow(settings.distance / near, kPart);
         // From a first cascade the game asks for, each as many times longer.
-        const float kAfter = shadows.count > 1 ? static_cast<float>(at) / static_cast<float>(shadows.count - 1) : 1;
+        const float kAfter = kAll > 1 ? static_cast<float>(at) / static_cast<float>(kAll - 1) : 1;
         const float kAsked =
             settings.first > near
                 ? settings.first * std::pow(settings.distance / settings.first, kAfter)
                 : (settings.logarithmicBlend * kLogarithmic) + ((1 - settings.logarithmicBlend) * kUniform);
         // Never before the cascade's own start, where rounding may put it.
-        const float kEnd = std::max(kAsked, start);
+        const float kEnd = std::max(std::min(kAsked, ahead), start);
+        if (kAsked >= ahead) {
+            shadows.count = at + 1;
+        }
         // The slice's bounding sphere: its center on the view's axis,
         // where it is nearest all eight corners.
         const float kNearHalf = start * kTan;

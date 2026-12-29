@@ -114,6 +114,11 @@ struct GroundCut {
 /// `made` bounded, its runs joined.
 [[nodiscard]] Bounded bounded(std::shared_ptr<const mesh::Mesh> made);
 
+/// How far a model of `mesh` may reach from the middle of its bounds, `largest`
+/// its greatest scale: what every question of what is in view takes. A posed one
+/// may reach past its bind's: twice as far holds a limb swung about its middle.
+[[nodiscard]] float reachOf(const Bounded& mesh, bool posed, float largest) noexcept;
+
 /// `chunk` added to the end of `pack`, the scene's mesh `mesh`, and what
 /// draws it from there.
 [[nodiscard]] Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh);

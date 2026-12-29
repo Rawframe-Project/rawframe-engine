@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,6 +28,8 @@
 #include <vector>
 
 namespace rawframe::render_scene {
+
+struct FlatSide;
 
 /// Whether an instance's values are all ones it can be drawn with.
 [[nodiscard]] bool wellFormed(const ModelInstance& instance) noexcept;
@@ -223,6 +226,8 @@ struct Scene::State {
         float reach = 0;
         float smallest = 0;
         std::uint32_t withoutLayer = 0;
+        /// No place it shows is farther from its eye.
+        float ahead = std::numeric_limits<float>::infinity();
     };
     std::optional<Behind> behind;
     /// The scene as the view's mirror shows it, made when one is first in
@@ -264,8 +269,18 @@ struct Scene::State {
     void reflect(const SceneCamera& camera);
     /// Takes what the device told of the mirrors asked about.
     void hearOfMirrors();
-    /// Whether all of a model lets through what is behind it.
-    [[nodiscard]] bool seenThrough(const ModelInstance& instance, const Bounded& mesh) const;
+    /// Whether a model lets through what is behind it: all of it, or some part.
+    struct Clear {
+        bool all = false;
+        bool any = false;
+    };
+    [[nodiscard]] Clear seenThrough(const ModelInstance& instance, const Bounded& mesh) const;
+    /// How far off what one sees through goes in the plane of `pane`, as far as it is
+    /// in view: all of it there shows the pane's picture.
+    [[nodiscard]] float glassEnds(const FlatSide& pane,
+                                  const std::array<double, 3>& eye,
+                                  const std::array<std::array<float, 3>, 3>& axes,
+                                  const ViewShape& view) const;
 
     /// The camera's post processes as the frame runs them.
     void postProcessesOf(const SceneCamera& camera);
