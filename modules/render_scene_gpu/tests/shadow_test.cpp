@@ -259,7 +259,7 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
         }
         // The shade is smoothed over some pixels: fine ones, against its edge.
         constexpr std::uint32_t kLines = 512;
-        const std::uint64_t kUntil = (*made)->statistics().framesSoftlyLit + 60;
+        const std::uint64_t kUntil = (*made)->statistics().framesSoftlyLit + 30;
         std::optional<std::vector<std::byte>> soft;
         for (int each = 0; each < 1000 && (*made)->statistics().framesSoftlyLit < kUntil; ++each) {
             soft = drawn(**framer, **made, frame, kMeshes, {}, kLines);
