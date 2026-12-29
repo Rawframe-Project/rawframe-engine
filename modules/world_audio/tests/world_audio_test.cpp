@@ -60,6 +60,12 @@ constexpr auto kZoneId = schema::ComponentTypeId::fromText("2f6b8d13-7c4e-4a91-b
 constexpr auto kParametersId = schema::ComponentTypeId::fromText("6a1d4f82-0c5e-4b37-9e28-f3b7c6d05a14");
 /// A second parameters component, as a game with values for several kinds has.
 constexpr auto kOwnParametersId = schema::ComponentTypeId::fromText("c4e81b36-9f27-4d50-86ab-2b7d3f0e9c15");
+/// The game's own, as a control of the mixer reads it.
+constexpr auto kTrainId = schema::ComponentTypeId::fromText("51a3c0de-4444-4a2b-8c3d-4e5f60718293");
+struct Train {
+    std::int32_t coaches = 0;
+    double speed = 0;
+};
 constexpr std::uint64_t kHum = 0xa1;
 constexpr std::uint64_t kClick = 0xa2;
 constexpr base::Bits128 kClickClip{.high = 0, .low = 0xc1};
@@ -98,6 +104,9 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
                                             .size = sizeof(Parameters),
                                             .alignment = alignof(Parameters),
                                             .plainData = true});
+    builder.add(schema::ComponentDescriptor{
+        .id = kTrainId, .name = "test.train", .size = sizeof(Train), .alignment = alignof(Train), .plainData = true});
+    builder.add<physics2d::Attach2D>();
     builder.add<physics2d::Pose2D>();
     builder.add<physics3d::Pose3D>();
     builder.add<world::Jumps>();
@@ -728,11 +737,67 @@ RAWFRAME_TEST(AZoneBringsItsSnapshotInWhileTheListenerIsInIt) {
                     heard.statistics().zoneChanges == 8);
 }
 
+RAWFRAME_TEST(AControlReadsItsNumberFromTheWorld) {
+    Rig rig;
+    audio::Layout mixes = layout();
+    mixes.controls.push_back(audio::Control{
+        .name = "speed", .value = 7, .source = audio::ControlSource{.component = kTrainId.value, .field = "speed"}});
+    mixes.controls.push_back(
+        audio::Control{.name = "coaches",
+                       .value = -1,
+                       .source = audio::ControlSource{.component = kTrainId.value, .field = "coaches"}});
+    audio::Controls controls{mixes};
+    const auto kMade = [&](schema::ComponentTypeId component) {
+        return *WorldAudio::create(
+            *rig.schema,
+            *rig.sounds,
+            {.emitters = {kEmitterId},
+             .listener = kListenerId,
+             .controlFields = {{.control = 0,
+                                .component = component,
+                                .offset = offsetof(Train, speed),
+                                .kind = kest::FieldKind::F64},
+                               {.control = 1, .component = component, .kind = kest::FieldKind::I32}},
+             .controls = &controls});
+    };
+    const std::unique_ptr<WorldAudio> kHeard = kMade(kTrainId);
+    const auto kAre = [&](float speed, float coaches) {
+        kHeard->update(rig.world, 0.01F, 0.01);
+        controls.update(0, *rig.mixer);
+        return controls.value("speed") == speed && controls.value("coaches") == coaches;
+    };
+    const auto kTrain = [&rig](world::EntityHandle entity, Train train) {
+        RAWFRAME_EXPECT(rig.world.insertErased(entity, *rig.schema->find(kTrainId), &train).has_value());
+    };
+    // No train yet: the controls' own. One, wherever it is: its.
+    const world::EntityHandle kEar = rig.spawn(std::nullopt, Listener{.active = true}, 0);
+    RAWFRAME_EXPECT(kAre(7, -1) && kHeard->statistics().undecidedControls == 0);
+    const world::EntityHandle kFirst = rig.spawn(std::nullopt, std::nullopt, 50);
+    kTrain(kFirst, {.coaches = 3, .speed = 18});
+    RAWFRAME_EXPECT(kAre(18, 3) && kHeard->statistics().undecidedControls == 0);
+    // Of two, neither, until the listener rides one, by way of its seat; then its own.
+    const world::EntityHandle kSecond = rig.spawn(std::nullopt, std::nullopt, 90);
+    kTrain(kSecond, {.coaches = 5, .speed = 31.5});
+    RAWFRAME_EXPECT(kAre(7, -1) && kHeard->statistics().undecidedControls == 2);
+    const world::EntityHandle kSeat = rig.spawn(std::nullopt, std::nullopt, 90);
+    const auto kAttach = *rig.schema->key<physics2d::Attach2D>();
+    RAWFRAME_EXPECT(rig.world.insert(kSeat, kAttach, physics2d::Attach2D{.parent = kSecond}).has_value() &&
+                    rig.world.insert(kEar, kAttach, physics2d::Attach2D{.parent = kSeat}).has_value());
+    RAWFRAME_EXPECT(kAre(31.5F, 5));
+    kTrain(kEar, {.coaches = 1, .speed = 2});
+    RAWFRAME_EXPECT(kAre(2, 1) && kHeard->statistics().undecidedControls == 2);
+    // A component this World has none of by its type.
+    const std::unique_ptr<WorldAudio> kNowhere = kMade(schema::ComponentTypeId{base::Bits128{.high = 1, .low = 1}});
+    kNowhere->update(rig.world, 0.01F, 0.01);
+    RAWFRAME_EXPECT(kNowhere->statistics().undecidedControls == 2);
+}
+
 namespace {
 
 /// The audio of a game of the program `source` and `components`, its files held in
 /// memory, as a web client holds them.
-result::Result<GameAudio> audioOf(std::string_view source, std::string_view components) {
+result::Result<GameAudio>
+audioOf(std::string_view source, std::string_view components, std::string_view controls = {}) {
     std::vector<std::pair<std::string, std::string>> held;
     const auto kWrite = [&held](std::string_view name, std::string_view text) {
         held.emplace_back(std::string{name}, std::string{text});
@@ -743,7 +808,8 @@ result::Result<GameAudio> audioOf(std::string_view source, std::string_view comp
                "mixer heard.mixer\nsound 00000000000000a2 click.sound\n");
     kWrite("heard.mixer",
            "{\n  \"kind\": \"audio.mixer\",\n  \"formatVersion\": 1,\n  \"master\": {\n    \"busId\": "
-           "\"0000000000000001\",\n    \"name\": \"master\",\n    \"role\": \"master\"\n  }\n}\n");
+           "\"0000000000000001\",\n    \"name\": \"master\",\n    \"role\": \"master\"\n  }" +
+               std::string{controls} + "\n}\n");
     kWrite("click.sound",
            "{\n  \"kind\": \"audio.sound\",\n  \"formatVersion\": 1,\n  \"variants\": [\n    {\n      "
            "\"resource\": \"000000000000000000000000000000c1\"\n    }\n  ],\n  \"bus\": \"0000000000000001\"\n}\n");
@@ -790,6 +856,41 @@ RAWFRAME_TEST(ASecondListenerZoneOrSurfaceIsRefused) {
         RAWFRAME_EXPECT(audioOf(kSource, kOne).has_value());
         const auto kTwo = audioOf(kSource, kOne + "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.two" + kLine);
         RAWFRAME_EXPECT(!kTwo.has_value() && kTwo.error().description().contains("as one component"));
+    }
+}
+
+RAWFRAME_TEST(AControlsSourceIsANumberOfAComponentOfTheGames) {
+    const auto kAudio = [](std::string_view component, std::string_view field) {
+        return audioOf(
+            "module heard\n\nimport rawframe.sound\n\nstruct Place {\n    bore: f64\n}\n\nenum Gear {\n    "
+            "idle\n    driven\n}\n\nstruct Way {\n    coaches: i32\n    gear: Gear\n    where: Place\n}\n\nfn "
+            "hear(count: i32, emitters: [sound.Emitter], ways: [Way]) {\n}\n",
+            "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
+            "component 51a3c0de-4444-4a2b-8c3d-4e5f60718293 heard.way Way\n",
+            ",\n  \"controls\": [\n    {\n      \"name\": \"bore\",\n      \"source\": {\n        "
+            "\"component\": \"" +
+                std::string{component} + "\",\n        \"field\": \"" + std::string{field} +
+                "\"\n      },\n      \"drives\": [\n        {\n          \"bus\": \"0000000000000001\",\n"
+                "          \"parameter\": \"volume\",\n          \"curve\": [\n            {\n"
+                "              \"value\": 0,\n              \"result\": 0\n            },\n            {\n"
+                "              \"value\": 1,\n              \"result\": -6\n            }\n          ]\n"
+                "        }\n      ]\n    }\n  ]");
+    };
+    constexpr std::string_view kWay = "51a3c0de44444a2b8c3d4e5f60718293";
+    const auto kRead = kAudio(kWay, "where.bore");
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (kRead.has_value()) {
+        RAWFRAME_EXPECT(kRead->controlFields.size() == 1 && kRead->controlFields[0].control == 0 &&
+                        kRead->controlFields[0].component == kTrainId && kRead->controlFields[0].offset == 8 &&
+                        kRead->controlFields[0].kind == kest::FieldKind::F64);
+    }
+    // No such field, one that is no number, and a component the game does not declare.
+    for (const auto& [kComponent, kField] :
+         {std::pair{kWay, std::string_view{"speed"}},
+          std::pair{kWay, std::string_view{"gear"}},
+          std::pair{std::string_view{"51a3c0de44444a2b8c3d4e5f60718294"}, std::string_view{"where.bore"}}}) {
+        const auto kRefused = kAudio(kComponent, kField);
+        RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().description().contains("a control's source"));
     }
 }
 

@@ -288,11 +288,62 @@ struct Snapshot {
     std::vector<SnapshotEffect> effects;
 };
 
+/// A point of a drive's curve: what is driven at a value of what drives it. A curve
+/// runs straight from point to point, and holds its first and last results beyond them.
+struct DrivePoint {
+    float value = 0;
+    float result = 1;
+};
+
+/// The lowest and highest pitch a control drives a bus to, three octaves either way,
+/// which all of them together, and with the buses above, are held to.
+inline constexpr float kLowestDrivenPitch = 0.125F;
+inline constexpr float kHighestDrivenPitch = 8.0F;
+
+/// What a control drives on a bus.
+enum class DriveTarget : std::uint8_t {
+    /// Decibels on top of its fader and its role's volume.
+    Volume,
+    /// A ratio times the pitch of every sound played into it or into a bus
+    /// under it, music apart, which keeps the time of its bars.
+    Pitch,
+    /// One of its effects' values, which no snapshot moves.
+    Effect,
+};
+
+/// One value a control drives, by a curve from the control's.
+struct ControlDrive {
+    DriveTarget target = DriveTarget::Volume;
+    /// The bus, and for an effect's value which effect, band and parameter;
+    /// its value unused.
+    SnapshotEffect place;
+    std::vector<DrivePoint> curve;
+};
+
+/// Where a control reads its number: a field of a component of the game's.
+struct ControlSource {
+    base::Bits128 component;
+    std::string field;
+};
+
+/// A named number that drives the level, pitch and effect values of buses
+/// together: one a game sets, or one read from its World.
+struct Control {
+    std::string name;
+    /// Where it is until it is given another, and where its source gives none.
+    float value = 0;
+    /// The seconds a change takes to arrive; nought for at once.
+    float glide = 0;
+    std::optional<ControlSource> source;
+    std::vector<ControlDrive> drives;
+};
+
 struct Layout {
     /// Every bus, the master first and each parent before its children.
     std::vector<Bus> buses;
     std::vector<ConcurrencySet> concurrency;
     std::vector<Snapshot> snapshots;
+    std::vector<Control> controls;
     /// The HRTF set its placed sounds may be heard through on headphones, a cooked
     /// resource; none for a game that does not offer it.
     std::optional<base::Bits128> headphones;
@@ -318,6 +369,10 @@ struct LayoutLimits {
     std::size_t maximumSnapshots = 32;
     /// Effect values one snapshot moves; its faders are at most the buses.
     std::size_t maximumSnapshotEffects = 64;
+    std::size_t maximumControls = 32;
+    /// Values one control drives, and the points of one drive's curve.
+    std::size_t maximumControlDrives = 16;
+    std::size_t maximumControlPoints = 16;
 };
 
 /// Reads an `audio.mixer` document of format version 1 in its declared

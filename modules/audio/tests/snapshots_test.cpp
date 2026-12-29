@@ -1,7 +1,10 @@
 // Mixer snapshots: a fader and an effect value moved over the seconds a
 // snapshot comes in, the one activated last laid over the rest, a release
-// moving them back, and names and times that are not one refused.
+// moving them back, and names and times that are not one refused; and
+// controls driving buses' levels, pitches and effect values by their
+// curves, gliding to what they are set to.
 
+#include "rawframe/audio/controls.h"
 #include "rawframe/audio/layout.h"
 #include "rawframe/audio/mixer.h"
 #include "rawframe/audio/snapshots.h"
@@ -201,4 +204,72 @@ RAWFRAME_TEST(AWriteThatFindsTheQueueFullIsHeardOnceThereIsRoom) {
     // Written, they are not sent again.
     snapshots.update(0.01F, **mixer);
     RAWFRAME_EXPECT((*mixer)->statistics().queueFull == kDropped);
+}
+
+RAWFRAME_TEST(ControlsDriveTheirBusesByTheirCurves) {
+    // Tension glides over half a second and takes the music from -12 dB to its fader;
+    // it opens the music's gain effect too. Speed, 20 until it is given, pitches the
+    // engine and past 100 takes the music down.
+    Layout layout;
+    layout.buses.push_back(Bus{.id = 1, .name = "master", .role = Role::Master, .parent = 0});
+    layout.buses.push_back(
+        Bus{.id = 2, .name = "music", .role = Role::Music, .effects = {Effect{.type = EffectType::Gain}}, .parent = 0});
+    layout.buses.push_back(Bus{.id = 3, .name = "engine", .role = Role::Sfx, .parent = 0});
+    layout.controls.push_back(
+        Control{.name = "tension",
+                .glide = 0.5F,
+                .drives = {{.place = {.bus = 1}, .curve = {{.value = 0, .result = -12}, {.value = 1, .result = 0}}},
+                           {.target = DriveTarget::Effect,
+                            .place = {.bus = 1, .parameter = EffectParameter::Level},
+                            .curve = {{.value = 0, .result = -12}, {.value = 1, .result = 0}}}}});
+    layout.controls.push_back(Control{
+        .name = "speed",
+        .value = 20,
+        .source = ControlSource{.field = "speed"},
+        .drives = {{.target = DriveTarget::Pitch,
+                    .place = {.bus = 2},
+                    .curve = {{.value = 20, .result = 0.5F}, {.value = 100, .result = 2}}},
+                   {.place = {.bus = 1}, .curve = {{.value = 100, .result = 0}, {.value = 300, .result = -6}}}}});
+    Controls controls{layout};
+    auto mixer = *Mixer::create(layout, {});
+    // The engine's clip on the left and the music's on the right: how many frames the
+    // first lasts, and the level of the second in decibels of its own.
+    const auto kHeard = [&] {
+        controls.update(0, *mixer);
+        std::vector<float> settled(512 * 2);
+        mixer->render(settled);
+        RAWFRAME_EXPECT(mixer->play(constant(0.5F, 1'000), {.bus = 2, .pan = -1}).has_value());
+        RAWFRAME_EXPECT(mixer->play(constant(0.5F, 1'024), {.bus = 1, .pan = 1}).has_value());
+        std::vector<float> out(4'096 * 2);
+        mixer->render(out);
+        mixer->collect();
+        std::size_t lasts = 0;
+        for (std::size_t frame = 0; frame < 4'096; ++frame) {
+            lasts += std::abs(out[frame * 2]) > 0.1F ? 1 : 0;
+        }
+        return std::pair{lasts, 20 * std::log10(out[(2 * 512) + 1] / 0.5F)};
+    };
+    const auto kIs = [&kHeard](std::size_t lasts, float decibels) {
+        const auto [kLasts, kDecibels] = kHeard();
+        std::printf("%zu frames at %.2f dB\n", kLasts, kDecibels);
+        return kLasts + 2 >= lasts && kLasts <= lasts + 2 && std::abs(kDecibels - decibels) < 0.05F;
+    };
+    RAWFRAME_EXPECT(kIs(2'000, -24));
+    // Half way through its glide, and there; the same asked for again leaves it going.
+    RAWFRAME_EXPECT(controls.set("tension", 1));
+    controls.update(0.25F, *mixer);
+    RAWFRAME_EXPECT(controls.set("tension", 1) && kIs(2'000, -12));
+    controls.update(0.26F, *mixer);
+    RAWFRAME_EXPECT(kIs(2'000, 0));
+    // What the World says of speed, straight between two points and held past the last;
+    // two controls on the music add.
+    controls.follow(1, 60.0F);
+    RAWFRAME_EXPECT(kIs(800, 0));
+    controls.follow(1, 1'000.0F);
+    RAWFRAME_EXPECT(kIs(500, -6));
+    // Its own value where the World says nothing. A control with a source is not set.
+    controls.follow(1, std::nullopt);
+    RAWFRAME_EXPECT(controls.value("speed") == 20 && kIs(2'000, 0));
+    RAWFRAME_EXPECT(!controls.set("speed", 100) && !controls.set("throttle", 1) &&
+                    !controls.set("tension", std::nanf("")) && !controls.value("throttle").has_value());
 }

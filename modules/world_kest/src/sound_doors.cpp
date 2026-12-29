@@ -66,6 +66,34 @@ void send(kest::DoorCall& call, void* context, bool active) noexcept {
     found->revision = ++volumes.revision;
 }
 
+/// Sets control `name` to `value`.
+void controlDoor(kest::DoorCall& call, void* context) noexcept {
+    const auto* const kContext = static_cast<const SoundDoorContext*>(context);
+    if (kContext == nullptr || kContext->volumes == nullptr) {
+        return;
+    }
+    PresentedVolumes& volumes = *kContext->volumes;
+    const std::string_view kName = call.text(0);
+    const auto kValue = static_cast<float>(call.real(1));
+    if (kName.empty() || kName.size() > kLongestControlName || !std::isfinite(kValue)) {
+        return;
+    }
+    auto found = std::ranges::find(volumes.controls, kName, &PresentedControl::name);
+    if (found == volumes.controls.end()) {
+        if (volumes.controls.size() >= kMostPresentedControls) {
+            return;
+        }
+        volumes.controls.push_back(PresentedControl{.name = std::string{kName}});
+        found = volumes.controls.end() - 1;
+    } else if (found->value == kValue) {
+        // Set each frame the same, it changes nothing: a glide under way
+        // goes on.
+        return;
+    }
+    found->value = kValue;
+    found->revision = ++volumes.revision;
+}
+
 void snapshotDoor(kest::DoorCall& call, void* context) noexcept {
     send(call, context, true);
 }
@@ -175,11 +203,17 @@ result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* con
                                       .context = const_cast<SoundDoorContext*>(context),
                                       .takes = kHeadphonesTakes,
                                       .safeForUntrusted = true}));
-    return doors.add(kest::Door{.name = "Sound.stem",
-                                .function = &stemDoor,
-                                .context = const_cast<SoundDoorContext*>(context),
-                                .takes = kStemTakes,
-                                .safeForUntrusted = true});
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.stem",
+                                      .function = &stemDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kStemTakes,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.control",
+                                      .function = &controlDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kSnapshotTakes,
+                                      .safeForUntrusted = true}));
+    return {};
 }
 
 } // namespace rawframe::world_kest

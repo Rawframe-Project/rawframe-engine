@@ -1,0 +1,124 @@
+{
+  "kind": "audio.mixer",
+  "formatVersion": 1,
+  "master": {
+    "busId": "0000000000000001",
+    "name": "master",
+    "role": "master",
+    "children": [
+      {
+        "busId": "0000000000000002",
+        "name": "music",
+        "role": "music",
+        "effects": [
+          {
+            "type": "rawframe/filter@1",
+            "shape": "low_pass",
+            "cutoff": 8000
+          }
+        ]
+      },
+      {
+        "busId": "0000000000000003",
+        "name": "engine",
+        "role": "sfx",
+        "children": [
+          {
+            "busId": "0000000000000004",
+            "name": "exhaust"
+          }
+        ]
+      }
+    ]
+  },
+  "snapshots": [
+    {
+      "name": "paused",
+      "effects": [
+        {
+          "bus": "0000000000000002",
+          "parameter": "resonance",
+          "value": 2
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "name": "tension",
+      "glide": 0.5,
+      "drives": [
+        {
+          "bus": "0000000000000002",
+          "parameter": "volume",
+          "curve": [
+            {
+              "value": 0,
+              "result": -12
+            },
+            {
+              "value": 1,
+              "result": 0
+            }
+          ]
+        },
+        {
+          "bus": "0000000000000002",
+          "parameter": "cutoff",
+          "curve": [
+            {
+              "value": 0,
+              "result": 500
+            },
+            {
+              "value": 0.5,
+              "result": 2000
+            },
+            {
+              "value": 1,
+              "result": 12000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "speed",
+      "value": 20,
+      "source": {
+        "component": "51a3c0de44444a2b8c3d4e5f60718293",
+        "field": "speed"
+      },
+      "drives": [
+        {
+          "bus": "0000000000000003",
+          "parameter": "pitch",
+          "curve": [
+            {
+              "value": 0,
+              "result": 0.5
+            },
+            {
+              "value": 300,
+              "result": 2
+            }
+          ]
+        },
+        {
+          "bus": "0000000000000002",
+          "parameter": "volume",
+          "curve": [
+            {
+              "value": 100,
+              "result": 0
+            },
+            {
+              "value": 300,
+              "result": -6
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

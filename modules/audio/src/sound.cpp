@@ -1,6 +1,7 @@
 #include "rawframe/audio/sound.h"
 
 #include "fields.h"
+#include "layout_reading.h"
 #include "rawframe/base/hex64.h"
 #include "rawframe/document/json.h"
 
@@ -36,7 +37,6 @@ constexpr std::array<std::string_view, 2> kVariantFields = {"resource", "weight"
 constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
 constexpr std::array<std::string_view, 3> kDriveFields = {"parameter", "of", "curve"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
-constexpr std::array<std::string_view, 2> kDrivePointFields = {"value", "result"};
 constexpr std::array<std::string_view, 3> kLoopFields = {"start", "end", "begin"};
 constexpr std::array<std::string_view, 10> kAttenuationFields = {"minimumDistance",
                                                                  "maximumDistance",
@@ -92,26 +92,6 @@ constexpr double kMaximumPitch = 8.0;
 /// The most a drive makes of a sound's gain: some twelve decibels.
 constexpr double kMaximumDrivenGain = 4.0;
 
-/// The result at `at` of a curve that runs straight from point to point,
-/// holding its first and last results beyond them.
-template <typename Point>
-float along(const std::vector<Point>& curve, float Point::* place, float Point::* result, float at) noexcept {
-    if (at <= curve.front().*place) {
-        return curve.front().*result;
-    }
-    for (std::size_t next = 1; next < curve.size(); ++next) {
-        const Point& kHigh = curve[next];
-        if (at <= kHigh.*place) {
-            const Point& kLow = curve[next - 1];
-            // In doubles: two places may lie farther apart than a float holds.
-            const double kFrom = kLow.*place;
-            return static_cast<float>(
-                std::lerp(double{kLow.*result}, double{kHigh.*result}, (at - kFrom) / (kHigh.*place - kFrom)));
-        }
-    }
-    return curve.back().*result;
-}
-
 /// A `{minimum, maximum}` range; absent, both are `fallback`, and present at
 /// that it is not canonical. `check` holds for each end.
 template <typename Check>
@@ -149,27 +129,15 @@ readDrive(const Record& record, const std::vector<SoundParameter>& parameters, c
         return invalid(record.pathOf("of"), "a drive moves the gain or the pitch");
     }
     drive.of = kOf == "gain" ? Driven::Gain : Driven::Pitch;
-    RAWFRAME_TRY_ASSIGN(const Value* curve, record.required("curve", Value::Kind::Array));
-    const std::string kCurvePath = record.pathOf("curve");
-    if (curve->items().size() < 2 || curve->items().size() > limits.maximumCurvePoints) {
-        return invalid(kCurvePath, "a curve has two points or more, within the limit");
-    }
-    for (std::size_t index = 0; index < curve->items().size(); ++index) {
-        const std::string kPath = kCurvePath + "[" + std::to_string(index) + "]";
-        RAWFRAME_TRY_ASSIGN(const Record kPoint, Record::of(curve->items()[index], kDrivePointFields, kPath));
-        RAWFRAME_TRY_ASSIGN(const Value* value, kPoint.required("value", Value::Kind::Number));
-        RAWFRAME_TRY_ASSIGN(const Value* result, kPoint.required("result", Value::Kind::Number));
-        const auto kAt = static_cast<float>(*value->real());
-        const double kResult = *result->real();
-        if (!std::isfinite(kAt) || (!drive.curve.empty() && !(kAt > drive.curve.back().value))) {
-            return invalid(kPoint.pathOf("value"), "a curve's values rise");
-        }
-        if (drive.of == Driven::Gain ? !(kResult >= 0 && kResult <= kMaximumDrivenGain)
-                                     : !(kResult >= 1 / kMaximumPitch && kResult <= kMaximumPitch)) {
-            return invalid(kPoint.pathOf("result"), "a driven gain is nought to 4, a driven pitch 0.125 to 8");
-        }
-        drive.curve.push_back({.value = kAt, .result = static_cast<float>(kResult)});
-    }
+    const bool kGain = drive.of == Driven::Gain;
+    const auto kTaken = [kGain](double result) {
+        return kGain ? result >= 0 && result <= kMaximumDrivenGain
+                     : result >= 1 / kMaximumPitch && result <= kMaximumPitch;
+    };
+    RAWFRAME_TRY_ASSIGN(
+        drive.curve,
+        readDriveCurve(
+            record, limits.maximumCurvePoints, kTaken, "a driven gain is nought to 4, a driven pitch 0.125 to 8"));
     return drive;
 }
 

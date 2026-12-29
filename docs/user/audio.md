@@ -73,6 +73,40 @@ Only a sound of one channel with an `attenuation` has a place to be heard from: 
 
 Windows and macOS have a spatial sound of their own for headphones. The engine cannot see whether it is on, and with both on every sound is placed twice, which blurs it: say beside the setting that the system's is to be off.
 
+### Controls
+
+One number of the game's can move many sounds together: a train's speed, how deep it is in a tunnel, how tense a scene is. A mixer's `controls`, after its snapshots, name such numbers and say what each drives:
+
+```json
+"controls": [
+  {
+    "name": "bore",
+    "glide": 0.3,
+    "source": { "component": "51a3c0de44444a2b8c3d4e5f60718293", "field": "bore" },
+    "drives": [
+      { "bus": "691c5abeb88d55ee", "parameter": "volume", "curve": [ { "value": 0, "result": 0 }, { "value": 1, "result": -9 } ] },
+      { "bus": "72d352d73ed19e64", "effect": 1, "parameter": "cutoff", "curve": [ { "value": 0, "result": 12000 }, { "value": 1, "result": 900 } ] }
+    ]
+  },
+  {
+    "name": "tension",
+    "drives": [ { "bus": "3b0e6f2a91c4d857", "parameter": "volume", "curve": [ { "value": 0, "result": -80 }, { "value": 1, "result": 0 } ] } ]
+  }
+]
+```
+
+A control with a `source` reads its number from the World by itself, each frame, and no script pushes it: a `component` the game declares, by the 32 digits of its identity, and a `field` of it by its path in the type (`speed`, `where.bore`): a number, or a `bool` as nought and one. It is the component of the entity that hears, the client's player or the active listener; or of what that one is attached to, such as the car it sits in, and so on up to eight; or else of the only entity that has one. Where there is none, or several and none of these, the control has its own `value` (default 0); for several, or a component this client does not have, the log says `control_undecided` once. The cook does not look for the component: a client with sound refuses the game as it starts where the game declares no such component or it has no such number.
+
+A control without a source is what only the client knows. Its present systems set it with `sound.control(name, value)`, and it is at its `value` until then. A name the document does not give, or one with a source, changes nothing, as does the number it already has.
+
+A control goes to a new number over `glide` seconds (0 to 10, default at once). Each of its 1 to 16 `drives` moves one thing by a `curve` as a sound's own drives have it, of two to sixteen points, straight between them and held past its ends:
+
+- **`volume`** is decibels, at most 24, on top of the bus's fader, its snapshots and the player's volume. What several controls give one bus adds up, to 24 at most.
+- **`pitch`** is a ratio, 0.125 to 8, times the pitch of every sound played into the bus or a bus under it. What several give multiplies, with the buses above too, within the same two. A sound that waits out of hearing goes on by it as well. Music keeps the time of its bars and does not follow.
+- **An effect's value** is named as a snapshot names it, by `effect`, `band` and `parameter`, in that field's range. One control alone drives it, and no snapshot may move it.
+
+A mixer has at most 32 controls. For one entity's own sound, an engine among many, give the sound [parameters](#sounds) instead.
+
 ## Sounds
 
 Each `sound <16 hex digits> <file>` line declares an `audio.sound` document: its variants (the clips, by resource), the ranges each play draws its volume and pitch from, whether it loops (`"loop": {}`, or between a `start` and an `end` in seconds), the bus it routes to, its concurrency set, and how it fades with distance: full within `minimumDistance`, silent from `maximumDistance`, and between them by a `falloff` of `inverse`, `inverse_square`, `linear`, `logarithmic` or `curve`. A curve gives its own points, `"curve": [ { "distance": 5, "gain": 1 }, { "distance": 20, "gain": 0.25 } ]`, two to sixteen, their distances rising within the two, each gain nought to one; the gain runs straight from point to point, and holds the first point's before it and the last's after. Every play of a loop begins at the start of its wave, and rises over five milliseconds where that is away from nought, so a loop cut out of a longer recording does not click; with `"loop": { "begin": "anywhere" }` each begins at a place of its own in it. Give it to a loop many entities play at once, such as the wheels of a train's coaches or a row of torches, which would otherwise sound as one, and to a room's tone that comes back often. An emission `cone` (`{ "innerDegrees": 60, "outerDegrees": 120, "outerGain": 0.25 }`, each angle the whole cone's) keeps a sound full in front of where its emitter faces (-Z of a 3D pose, +X of a 2D one), at `outerGain` behind, and between by angle. `doppler`, nought to four, makes its pitch follow its emitter's and the listener's motion toward each other: one is as sound in air does, nought (the default) none; the pitch is held to a half and twice. An entity that is put somewhere and not moved there bends no pitch where the game says so with [`world.jumped`](gameplay-in-kest.md). A move faster than ten times the speed of sound (3,430 m/s) between two of the client's updates counts as a teleport and shifts nothing; a supersonic mover slower than that keeps its shift, held at the clamp. `air`, nought to four, makes its highs fade with distance as in air: one is air at 20 degrees and half humidity (ISO 9613-1), where a 12 kHz tone 100 m away is 24 dB down and a 200 Hz one a tenth of a decibel; nought (the default) none. On a device that runs below 25,142 Hz, such as a headset in a call, there is no air. `occlusion` makes the walls of the client's acoustic scene hide it: `ray` by the one line from the listener to it, `volume` by points in a sphere of `occlusionRadius` meters (0.01 to 100, given with `volume` only) round it, the share of them the listener cannot see; `none` (the default) hears it through walls. What a wall hides comes through at its material's transmission, in three bands (up to 800 Hz, to 8 kHz, and above), each crossing of a surface letting its share through. A sound that goes behind a wall, or comes out, takes a tenth of a second to be heard so; one that starts there is at once. Without a scene every path is clear.

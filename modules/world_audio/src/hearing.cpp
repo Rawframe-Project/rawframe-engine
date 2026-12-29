@@ -1,3 +1,4 @@
+#include "rawframe/audio/controls.h"
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/mixer.h"
 #include "rawframe/audio/music.h"
@@ -58,6 +59,7 @@ constexpr EventIdentity kSoundReloaded{"audio", "sound_reloaded"};
 constexpr EventIdentity kMusicUnheard{"audio", "music_unavailable"};
 constexpr EventIdentity kMusicUnknown{"audio", "music_unknown"};
 constexpr EventIdentity kStemUnheard{"audio", "music_stem_unheard"};
+constexpr EventIdentity kControlUndecided{"audio", "control_undecided"};
 constexpr EventIdentity kPastFull{"audio", "mix_past_full_scale"};
 constexpr EventIdentity kBroken{"audio", "mix_broken"};
 constexpr EventIdentity kVoicesFull{"audio", "voices_full"};
@@ -147,7 +149,7 @@ struct Hearing {
     /// The static bodies a predicting client steps among, heard as walls;
     /// none for a game that predicts no 3D physics.
     const world_kest::ClientStatics* statics = nullptr;
-    /// The layout's snapshots over the mixer.
+    /// The layout's snapshots and controls over the mixer.
     std::unique_ptr<audio::Snapshots> snapshots;
     /// The game's music, made once its sounds are read.
     std::optional<audio::MusicDeclaration> musicDeclared;
@@ -156,6 +158,7 @@ struct Hearing {
     /// stem that found no voice.
     std::vector<std::string> unknownSaid;
     bool stemUnheardSaid = false;
+    bool controlUndecidedSaid = false;
     /// The second in which what passes full scale is weighed: the mixer frame
     /// it began at, and what had passed by then. And whether the log told of it,
     /// and of a mix that is no numbers.
@@ -168,6 +171,7 @@ struct Hearing {
     bool voicesFullSaid = false;
     bool priorityLostSaid = false;
     bool soundsFullSaid = false;
+    std::unique_ptr<audio::Controls> controls;
     std::uint64_t volumesSet = 0;
     /// What the game offers on headphones, none for one that does not; whether the
     /// player's configuration asks for it, until the game says; and whether the log
@@ -224,6 +228,7 @@ struct Hearing {
         master = static_cast<std::size_t>(kMaster - game.layout.buses.begin());
         RAWFRAME_TRY_ASSIGN(mixer, audio::Mixer::create(game.layout, {.rate = rate}));
         snapshots = std::make_unique<audio::Snapshots>(game.layout);
+        controls = std::make_unique<audio::Controls>(game.layout);
         execution::Executor* const kExecutor = live ? context.cpuExecutor() : nullptr;
         streamer = kExecutor != nullptr ? std::make_unique<audio::Streamer>(*kExecutor, context.owner())
                                         : std::make_unique<audio::Streamer>();
@@ -235,6 +240,8 @@ struct Hearing {
         settings.zone = game.zone;
         settings.parameters = game.parameters;
         settings.snapshots = snapshots.get();
+        settings.controlFields = game.controlFields;
+        settings.controls = controls.get();
         for (const audio::Snapshot& snapshot : game.layout.snapshots) {
             if (snapshot.id != 0) {
                 settings.snapshotNames.emplace_back(snapshot.id, snapshot.name);
@@ -491,6 +498,7 @@ struct Hearing {
         last = frame.now;
         // Before this frame asks for others: these seconds are not theirs.
         snapshots->update(static_cast<float>(kSeconds), *mixer);
+        controls->update(static_cast<float>(kSeconds), *mixer);
         if (music != nullptr && kView.seconds) {
             music->worldAt(*kView.seconds);
         }
@@ -506,8 +514,8 @@ struct Hearing {
         if (kHeeded.musicAfter) {
             hearMusic(*kHeeded.musicAfter, kView);
         }
-        // The player's volumes as they are now, each role's on its bus, and
-        // each snapshot sent since.
+        // The player's volumes as they are now, each role's on its bus,
+        // each snapshot sent since, and each control set since.
         wearHeadphones();
         if (volumes != nullptr && volumes->revision != volumesSeen) {
             for (std::size_t role = 1; role < volumes->decibels.size(); ++role) {
@@ -518,6 +526,11 @@ struct Hearing {
             for (const world_kest::PresentedSnapshot* sent : world_kest::snapshotsSentAfter(*volumes, volumesSeen)) {
                 static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
                                                : snapshots->release(sent->name, sent->seconds));
+            }
+            for (const world_kest::PresentedControl& kSet : volumes->controls) {
+                if (kSet.revision > volumesSeen) {
+                    static_cast<void>(controls->set(kSet.name, kSet.value));
+                }
             }
             volumesSeen = volumes->revision;
             ++volumesSet;
@@ -547,8 +560,17 @@ struct Hearing {
             *kView.world, static_cast<float>(kSeconds), base::secondsOn(shownTo, kView.seconds, kSeconds), head);
         shownTo = kView.seconds;
         // After the World is heard, so what comes in at once does in this frame, and
-        // a zone's snapshot too.
+        // a zone's snapshot too, and a control's number.
         snapshots->update(0, *mixer);
+        controls->update(0, *mixer);
+        if (heard->statistics().undecidedControls > 0 && !controlUndecidedSaid) {
+            controlUndecidedSaid = true;
+            emitter.log(diagnostics::Severity::Warning,
+                        kControlUndecided,
+                        "a control of the game's mixer has a component as its source that this client has none of, or "
+                        "that several entities have and the listener none: it has its own value",
+                        {});
+        }
         // After the Sounds' update, which the World's hearing ends with.
         if (music != nullptr) {
             music->update(static_cast<float>(kSeconds));
@@ -581,6 +603,7 @@ struct Hearing {
         last = frame.now;
         // Before what fades from now on: these seconds are not its own.
         snapshots->update(static_cast<float>(kSeconds), *mixer);
+        controls->update(static_cast<float>(kSeconds), *mixer);
         if (attendance.heed({}).leaves) {
             leave();
         }

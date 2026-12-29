@@ -57,12 +57,6 @@ enum class Driven : std::uint8_t {
     Pitch
 };
 
-/// A point of a drive's curve: the gain or pitch ratio at a value.
-struct DrivePoint {
-    float value = 0;
-    float result = 1;
-};
-
 /// The most parameters a sound has: as many as an entity gives values.
 inline constexpr std::size_t kMaximumSoundParameters = 4;
 

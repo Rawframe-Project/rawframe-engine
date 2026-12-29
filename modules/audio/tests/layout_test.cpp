@@ -297,6 +297,136 @@ constexpr std::string_view kColors = R"({
 }
 )";
 
+/// Music behind a low-pass filter and an engine bus with an exhaust under
+/// it. Tension glides the music up from -12 dB and opens its filter; the World's
+/// speed pitches the engine and, past 100, takes the music down. A snapshot moves
+/// the filter's resonance, which no control may then drive.
+constexpr std::string_view kControls = R"({
+  "kind": "audio.mixer",
+  "formatVersion": 1,
+  "master": {
+    "busId": "0000000000000001",
+    "name": "master",
+    "role": "master",
+    "children": [
+      {
+        "busId": "0000000000000002",
+        "name": "music",
+        "role": "music",
+        "effects": [
+          {
+            "type": "rawframe/filter@1",
+            "shape": "low_pass",
+            "cutoff": 8000
+          }
+        ]
+      },
+      {
+        "busId": "0000000000000003",
+        "name": "engine",
+        "role": "sfx",
+        "children": [
+          {
+            "busId": "0000000000000004",
+            "name": "exhaust"
+          }
+        ]
+      }
+    ]
+  },
+  "snapshots": [
+    {
+      "name": "paused",
+      "effects": [
+        {
+          "bus": "0000000000000002",
+          "parameter": "resonance",
+          "value": 2
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "name": "tension",
+      "glide": 0.5,
+      "drives": [
+        {
+          "bus": "0000000000000002",
+          "parameter": "volume",
+          "curve": [
+            {
+              "value": 0,
+              "result": -12
+            },
+            {
+              "value": 1,
+              "result": 0
+            }
+          ]
+        },
+        {
+          "bus": "0000000000000002",
+          "parameter": "cutoff",
+          "curve": [
+            {
+              "value": 0,
+              "result": 500
+            },
+            {
+              "value": 0.5,
+              "result": 2000
+            },
+            {
+              "value": 1,
+              "result": 12000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "speed",
+      "value": 20,
+      "source": {
+        "component": "51a3c0de44444a2b8c3d4e5f60718293",
+        "field": "speed"
+      },
+      "drives": [
+        {
+          "bus": "0000000000000003",
+          "parameter": "pitch",
+          "curve": [
+            {
+              "value": 0,
+              "result": 0.5
+            },
+            {
+              "value": 300,
+              "result": 2
+            }
+          ]
+        },
+        {
+          "bus": "0000000000000002",
+          "parameter": "volume",
+          "curve": [
+            {
+              "value": 100,
+              "result": 0
+            },
+            {
+              "value": 300,
+              "result": -6
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+)";
+
 std::string with(std::string_view from, std::string_view to, std::string_view base = kLayout) {
     std::string text{base};
     const std::size_t kAt = text.find(from);
@@ -702,6 +832,106 @@ RAWFRAME_TEST(EveryColoringEffectRuleIsRefusedAtItsField) {
                          kRefusal.second.c_str());
         }
     }
+}
+
+RAWFRAME_TEST(ControlsAreReadWithTheirCurves) {
+    const auto kRead = readLayout(kControls);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->controls.size() == 2);
+    if (!kRead.has_value() || kRead->controls.size() != 2) {
+        return;
+    }
+    const Control& kTension = kRead->controls[0];
+    RAWFRAME_EXPECT(kTension.name == "tension" && kTension.value == 0 && kTension.glide == 0.5F &&
+                    !kTension.source.has_value() && kTension.drives.size() == 2);
+    RAWFRAME_EXPECT(kTension.drives[0].target == DriveTarget::Volume && kTension.drives[0].place.bus == 1 &&
+                    kTension.drives[0].curve.size() == 2 && kTension.drives[0].curve[0].result == -12);
+    RAWFRAME_EXPECT(kTension.drives[1].target == DriveTarget::Effect && kTension.drives[1].place.bus == 1 &&
+                    kTension.drives[1].place.parameter == EffectParameter::Cutoff &&
+                    kTension.drives[1].curve.size() == 3 && kTension.drives[1].curve[1].value == 0.5F &&
+                    kTension.drives[1].curve[2].result == 12000);
+    const Control& kSpeed = kRead->controls[1];
+    RAWFRAME_EXPECT(kSpeed.value == 20 && kSpeed.glide == 0 && kSpeed.source.has_value() &&
+                    (kSpeed.source->component == base::Bits128{0x51a3c0de44444a2b, 0x8c3d4e5f60718293}) &&
+                    kSpeed.source->field == "speed" && kSpeed.drives[0].target == DriveTarget::Pitch &&
+                    kSpeed.drives[0].place.bus == 2 && kSpeed.drives[1].curve[0].value == 100);
+}
+
+RAWFRAME_TEST(EveryControlRuleIsRefusedAtItsField) {
+    using document::DocumentError;
+    struct Case {
+        std::string_view from;
+        std::string_view to;
+        DocumentError error;
+        std::string_view where;
+    };
+    const std::vector<Case> kCases = {
+        {"\"name\": \"tension\"", "\"name\": \"Tension\"", DocumentError::Invalid, "$.controls[0].name"},
+        {"\"name\": \"speed\"", "\"name\": \"tension\"", DocumentError::Invalid, "$.controls[1].name"},
+        {"\"glide\": 0.5", "\"glide\": 11", DocumentError::Invalid, "$.controls[0].glide"},
+        {"\"glide\": 0.5", "\"glide\": 0", DocumentError::NotCanonical, "$.controls[0].glide"},
+        {"\"value\": 20,\n      \"source\"",
+         "\"value\": 0,\n      \"source\"",
+         DocumentError::NotCanonical,
+         "$.controls[1].value"},
+        // A source: a component by its identity, and a field of it.
+        {"51a3c0de44444a2b8c3d4e5f60718293", "51a3c0de", DocumentError::Invalid, "$.controls[1].source.component"},
+        {"\"field\": \"speed\"", "\"field\": \"\"", DocumentError::Invalid, "$.controls[1].source.field"},
+        // A curve's values rise, and each result is one its target takes.
+        {"\"result\": -12", "\"result\": 30", DocumentError::Invalid, "$.controls[0].drives[0].curve[0].result"},
+        {"\"value\": 0.5", "\"value\": 0", DocumentError::Invalid, "$.controls[0].drives[1].curve[1].value"},
+        {"12000", "30000", DocumentError::Invalid, "$.controls[0].drives[1].curve[2].result"},
+        {"\"value\": 300,\n              \"result\": 2\n",
+         "\"value\": 300,\n              \"result\": 9\n",
+         DocumentError::Invalid,
+         "$.controls[1].drives[0].curve[1].result"},
+        // What is driven: a bus there, a volume or pitch once a control and
+        // with no effect, an effect the bus has, whose value one control
+        // alone drives and no snapshot moves.
+        {"\"bus\": \"0000000000000003\",\n          \"parameter\": \"pitch\"",
+         "\"bus\": \"0000000000000009\",\n          \"parameter\": \"pitch\"",
+         DocumentError::Invalid,
+         "$.controls[1].drives[0].bus"},
+        {"\"parameter\": \"pitch\"",
+         "\"parameter\": \"pitch\",\n          \"effect\": 1",
+         DocumentError::Invalid,
+         "$.controls[1].drives[0].effect"},
+        {"\"parameter\": \"pitch\"",
+         "\"parameter\": \"cutoff\"",
+         DocumentError::Invalid,
+         "$.controls[1].drives[0].effect"},
+        {"\"parameter\": \"cutoff\"",
+         "\"parameter\": \"volume\"",
+         DocumentError::Invalid,
+         "$.controls[0].drives[1].parameter"},
+        {"\"parameter\": \"cutoff\"",
+         "\"parameter\": \"resonance\"",
+         DocumentError::Invalid,
+         "$.controls[0].drives[1].parameter"},
+        {"\"parameter\": \"cutoff\"",
+         "\"parameter\": \"semitones\"",
+         DocumentError::Invalid,
+         "$.controls[0].drives[1].parameter"},
+        {"\"parameter\": \"volume\",\n          \"curve\": [\n            {\n              \"value\": 100",
+         "\"parameter\": \"cutoff\",\n          \"curve\": [\n            {\n              \"value\": 100",
+         DocumentError::Invalid,
+         "$.controls[1].drives[1].parameter"},
+    };
+    RAWFRAME_EXPECT(refusalOf(std::string{kControls}) == std::pair(DocumentError{}, std::string{}));
+    for (const Case& kCase : kCases) {
+        const auto [kError, kWhere] = refusalOf(with(kCase.from, kCase.to, kControls));
+        RAWFRAME_EXPECT(kError == kCase.error && kWhere == kCase.where);
+        if (kError != kCase.error || kWhere != kCase.where) {
+            std::printf("  %.*s: got %s\n", static_cast<int>(kCase.to.size()), kCase.to.data(), kWhere.c_str());
+        }
+    }
+    // Past each limit, refused at the list.
+    const std::string kText{kControls};
+    RAWFRAME_EXPECT(refusalOf(kText, LayoutLimits{.maximumControls = 1}) ==
+                    std::pair(DocumentError::Invalid, std::string{"$.controls"}));
+    RAWFRAME_EXPECT(refusalOf(kText, LayoutLimits{.maximumControlDrives = 1}) ==
+                    std::pair(DocumentError::Invalid, std::string{"$.controls[0].drives"}));
+    RAWFRAME_EXPECT(refusalOf(kText, LayoutLimits{.maximumControlPoints = 2}) ==
+                    std::pair(DocumentError::Invalid, std::string{"$.controls[0].drives[1].curve"}));
 }
 
 RAWFRAME_TEST(HostileLayoutsReadOnlyInTheirCanonicalText) {
