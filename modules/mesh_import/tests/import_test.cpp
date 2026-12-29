@@ -480,6 +480,19 @@ RAWFRAME_TEST(SparseAccessorsAreReadAsGltfPacksThemAndNeverPastTheirBuffers) {
                    files);
     RAWFRAME_EXPECT(refusedWith(kWrapping, MeshError::BadSource) &&
                     kWrapping.error().description().find("holds") != std::string_view::npos);
+    // Indices in a buffer that has a length and no data.
+    std::string absent = kChanged(R"("min": [0, 0, 0], "max": [1, 1, 0]})",
+                                  R"("min": [0, 0, 0], "max": [1, 1, 0], "sparse": {"count": 1, )"
+                                  R"("indices": {"bufferView": 2, "componentType": 5123}, )"
+                                  R"("values": {"bufferView": 0, "byteOffset": 12}}})");
+    constexpr std::string_view kBuffers = R"("byteLength": 104}], "bufferViews": [)";
+    constexpr std::string_view kViews = R"("byteOffset": 96, "byteLength": 6}])";
+    absent.replace(absent.find(kViews),
+                   kViews.size(),
+                   R"("byteOffset": 96, "byteLength": 6}, {"buffer": 1, "byteOffset": 0, "byteLength": 2}])");
+    absent.replace(
+        absent.find(kBuffers), kBuffers.size(), R"("byteLength": 104}, {"byteLength": 2}], "bufferViews": [)");
+    RAWFRAME_EXPECT(refusedWith(importText(absent, files), MeshError::BadSource));
 }
 
 RAWFRAME_TEST(DamagedSourcesAreRefusedWithoutACrash) {
