@@ -137,10 +137,16 @@ bool Companion::finishWithin(MonotonicDuration atMost) noexcept {
     if (!asked_) {
         return true;
     }
-    const SpanScope kSpan{timeline_, waits_, SpanKind::Wait, asks_};
-    return changed_.wait_for(lock, std::chrono::nanoseconds{atMost.nanoseconds}, [this] {
+    if (atMost.nanoseconds <= 0) {
+        return false;
+    }
+    SpanScope span{timeline_, waits_, SpanKind::Wait};
+    const bool kDone = changed_.wait_for(lock, std::chrono::nanoseconds{atMost.nanoseconds}, [this] {
         return !asked_;
     });
+    // One that gave up was ended by nothing.
+    span.endedBy(kDone ? asks_ : 0);
+    return kDone;
 }
 
 #else

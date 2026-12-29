@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -37,23 +39,45 @@ std::string escaped(std::string_view text) {
     return made;
 }
 
-/// Leaves of `threads` the `kMostSpansWritten` spans that ended last.
-void keepNewest(std::vector<Timeline::ThreadSpans>& threads) {
-    std::vector<std::int64_t> ends;
+/// The names of the spans of `threads`, as they are written.
+std::map<std::uint32_t, std::string> namesOf(const Timeline& timeline,
+                                             const std::vector<Timeline::ThreadSpans>& threads) {
+    std::map<std::uint32_t, std::string> names;
     for (const Timeline::ThreadSpans& kThread : threads) {
         for (const TimelineSpan& kSpan : kThread.spans) {
-            ends.push_back(kSpan.ended.nanoseconds);
+            if (!names.contains(kSpan.name.index)) {
+                names.emplace(kSpan.name.index, escaped(timeline.textOf(kSpan.name)));
+            }
         }
     }
-    if (ends.size() <= kMostSpansWritten) {
+    return names;
+}
+
+/// Leaves of `threads` the spans that ended last, as many as one text holds.
+void keepNewest(std::vector<Timeline::ThreadSpans>& threads, const std::map<std::uint32_t, std::string>& names) {
+    // About what a span takes beside its name, and its arrows' ends.
+    constexpr std::size_t kSpanBytes = 130;
+    constexpr std::size_t kArrowBytes = 200;
+    std::vector<std::pair<std::int64_t, std::size_t>> ends;
+    for (const Timeline::ThreadSpans& kThread : threads) {
+        for (const TimelineSpan& kSpan : kThread.spans) {
+            ends.emplace_back(kSpan.ended.nanoseconds,
+                              kSpanBytes + names.at(kSpan.name.index).size() + (kSpan.work != 0 ? kArrowBytes : 0));
+        }
+    }
+    std::ranges::sort(ends, std::greater{});
+    std::size_t bytes = 0;
+    std::size_t kept = 0;
+    while (kept < std::min(ends.size(), kMostSpansWritten) && bytes + ends[kept].second <= kMostTimelineBytes) {
+        bytes += ends[kept++].second;
+    }
+    if (kept == ends.size()) {
         return;
     }
-    const auto kFirst = ends.end() - static_cast<std::ptrdiff_t>(kMostSpansWritten);
-    std::ranges::nth_element(ends, kFirst);
-    const std::int64_t kSince = *kFirst;
+    const std::int64_t kBefore = ends[kept].first;
     for (Timeline::ThreadSpans& thread : threads) {
-        std::erase_if(thread.spans, [kSince](const TimelineSpan& span) {
-            return span.ended.nanoseconds < kSince;
+        std::erase_if(thread.spans, [kBefore](const TimelineSpan& span) {
+            return span.ended.nanoseconds <= kBefore;
         });
     }
 }
@@ -85,29 +109,30 @@ private:
 
 } // namespace
 
-TimelineText timelineJson(const Timeline& timeline, execution::MonotonicDuration reach, std::string_view process) {
-    std::vector<Timeline::ThreadSpans> threads = timeline.read(reach);
-    keepNewest(threads);
+TimelineText timelineJson(const Timeline& timeline, MonotonicInstant since, std::string_view process) {
+    std::vector<Timeline::ThreadSpans> threads = timeline.read(since);
+    const std::map<std::uint32_t, std::string> kNames = namesOf(timeline, threads);
+    keepNewest(threads, kNames);
     MonotonicInstant first{INT64_MAX};
     MonotonicInstant last{};
     // An arrow is drawn from what is there to what is there.
     std::unordered_set<std::uint64_t> asked;
     std::unordered_set<std::uint64_t> done;
-    std::unordered_set<std::uint64_t> awaited;
-    std::map<std::uint32_t, std::string> names;
+    // When the first wait for each ended.
+    std::unordered_map<std::uint64_t, MonotonicInstant> awaited;
     TimelineText made;
     for (const Timeline::ThreadSpans& kThread : threads) {
         for (const TimelineSpan& kSpan : kThread.spans) {
             first = std::min(first, kSpan.began);
             last = std::max(last, kSpan.ended);
-            if (kSpan.work != 0) {
-                (kSpan.kind == SpanKind::Ask    ? asked
-                 : kSpan.kind == SpanKind::Work ? done
-                                                : awaited)
-                    .insert(kSpan.work);
+            if (kSpan.work == 0) {
+                continue;
             }
-            if (!names.contains(kSpan.name.index)) {
-                names.emplace(kSpan.name.index, escaped(timeline.textOf(kSpan.name)));
+            if (kSpan.kind == SpanKind::Wait) {
+                const auto kFound = awaited.try_emplace(kSpan.work, kSpan.ended).first;
+                kFound->second = std::min(kFound->second, kSpan.ended);
+            } else {
+                (kSpan.kind == SpanKind::Ask ? asked : done).insert(kSpan.work);
             }
         }
         made.spans += kThread.spans.size();
@@ -140,7 +165,7 @@ TimelineText timelineJson(const Timeline& timeline, execution::MonotonicDuration
             const bool kWaits = kSpan.kind == SpanKind::Wait;
             writer.event(
                 R"({{"ph":"X","name":"{}","cat":"{}","pid":1,"tid":{},"ts":{},"dur":{},"args":{{"work":{}}}}})",
-                names[kSpan.name.index],
+                kNames.at(kSpan.name.index),
                 kWaits ? "wait" : "work",
                 id,
                 writer.at(kSpan.began),
@@ -158,11 +183,15 @@ TimelineText timelineJson(const Timeline& timeline, execution::MonotonicDuration
                              id,
                              writer.at(kSpan.began));
             }
-            if (!kWaits && awaited.contains(kSpan.work)) {
+            // The arrow never leads back: a job says that it is over a moment
+            // before its own span ends.
+            if (const auto kWait = awaited.find(kSpan.work); !kWaits && kWait != awaited.end()) {
+                const MonotonicInstant kLeaves{
+                    std::max(kSpan.began.nanoseconds, std::min(kSpan.ended, kWait->second).nanoseconds - 1)};
                 writer.event(R"({{"ph":"s","name":"ends","cat":"end","id":{},"pid":1,"tid":{},"ts":{}}})",
                              kSpan.work,
                              id,
-                             writer.at(kJustBefore(kSpan)));
+                             writer.at(kLeaves));
             }
         }
     }

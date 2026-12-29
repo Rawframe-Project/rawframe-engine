@@ -793,14 +793,18 @@ struct Host::State {
         composition->endBeside();
     }
 
-    /// Writes what each thread did last where the configuration asked for it.
-    /// Only once the workers have ended: none may record meanwhile.
-    void writeTimeline() noexcept {
+    /// Writes what each thread did from the last seconds before `ended`, the
+    /// last iteration's end, to the end of the stop, where the configuration
+    /// asked for it. Only once the workers have ended: none may record meanwhile.
+    void writeTimeline([[maybe_unused]] execution::MonotonicInstant ended) noexcept {
 #if RAWFRAME_FILE_SYSTEM
         if (!timeline.has_value()) {
             return;
         }
-        const TimelineText kText = timelineJson(*timeline, settings.timelineReach, roleName(request.role));
+        const TimelineText kText =
+            timelineJson(*timeline,
+                         execution::MonotonicInstant{ended.nanoseconds - settings.timelineReach.nanoseconds},
+                         roleName(request.role));
         if (!base::replaceFile(*settings.timelineFile, std::as_bytes(std::span{kText.json}))) {
             emitter.log(Severity::Warning, kTimelineNotWritten, "the timeline's file cannot be written");
             return;
@@ -932,6 +936,7 @@ struct Host::State {
     /// record once called the bound too.
     HostExit finish(std::string_view reason) noexcept {
         const execution::OnTimeline kOn{recorded(), kHostThread};
+        const execution::MonotonicInstant kLastIteration = clock.now();
         if (constructing.has_value()) {
             // Stopped while it loads: what is being read ends early, and what
             // was constructed goes with the rest.
@@ -976,7 +981,7 @@ struct Host::State {
             exit = HostExit::ShutdownTimeout;
         }
         shutDown();
-        writeTimeline();
+        writeTimeline(kLastIteration);
         enter(composition::HostState::Stopped, "stopped");
         emitter.log(Severity::Info,
                     kStopped,

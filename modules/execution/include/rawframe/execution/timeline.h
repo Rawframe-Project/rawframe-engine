@@ -31,7 +31,8 @@ enum class SpanKind : std::uint8_t {
 
 /// What one thread did from one instant to another. `work` is the number of the
 /// piece of work it is, waited for or asked for, by which the three find each
-/// other; nought where there is none.
+/// other; nought where there is none, as for a wait that gave up. A job's own
+/// span may end a moment after the wait it ended.
 struct TimelineSpan {
     MonotonicInstant began;
     MonotonicInstant ended;
@@ -76,10 +77,10 @@ public:
         std::string thread;
         std::vector<TimelineSpan> spans;
     };
-    /// What every thread did that ended within the last `reach`. Only while no
+    /// What every thread did that ended at `since` or later. Only while no
     /// other thread records: once its executors and companions have ended or
     /// stand still.
-    [[nodiscard]] std::vector<ThreadSpans> read(MonotonicDuration reach) const;
+    [[nodiscard]] std::vector<ThreadSpans> read(MonotonicInstant since) const;
     [[nodiscard]] std::string textOf(SpanName name) const;
 
 private:

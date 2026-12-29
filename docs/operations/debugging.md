@@ -16,9 +16,9 @@ The summaries say how long parts took, not which one a slow frame waited for. Fo
 rawframe-client --config client.conf --set timeline.file=timeline.json
 ```
 
-As it ends, the file holds the last seconds (`timeline.seconds`) of each thread: the Host's iterations and every participant's phases in them, each system of each tick, the drawing and the handing over of frames beside it, and each task on a worker, by the participant that asked for it. A wait is a span of its own. Open it at [ui.perfetto.dev](https://ui.perfetto.dev), a page of Google's. It reads the file in the browser, but the page itself reports its use to Google. Arrows lead from where work was asked for to where it was done, and from its end to the wait it ended. From the end of a slow frame, go back along them.
+As it ends, the file holds the last seconds (`timeline.seconds`) of each thread before the stop began, and the stop itself: the Host's iterations and every participant's phases in them, each system of each tick, presented and predicted ones too, the drawing and the handing over of frames beside it, and each task on a worker, by the participant that asked for it. A wait is a span of its own. Open it at [ui.perfetto.dev](https://ui.perfetto.dev), a page of Google's. It reads the file in the browser, but the page itself reports its use to Google. Arrows lead from where work was asked for to where it was done, and from its end to the wait it ended. From the end of a slow frame, go back along them.
 
-It is Chrome's trace format, so other viewers read it too. Each thread keeps its last 65,536 spans and the file 262,144, the newest; `timeline_written` in the log says how far back it goes. A program that crashes writes none.
+It is Chrome's trace format, so other viewers read it too. Each thread keeps its last 65,536 spans and the file 262,144 or some 64 MB, the newest; `timeline_written` in the log says how far back it goes. A program that crashes writes none.
 
 A module that wants a finer step records one with `execution::SpanScope` on the timeline its context gives it (`ParticipantContext::timeline`), under a name asked for once.
 

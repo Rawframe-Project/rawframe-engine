@@ -22,7 +22,7 @@ using rawframe::execution::testing::oneWorker;
 
 namespace {
 
-constexpr MonotonicDuration kAll = MonotonicDuration::fromSeconds(60);
+constexpr MonotonicInstant kAll{};
 
 std::vector<TimelineSpan>
 spansOf(const Timeline& timeline, std::string_view thread, std::string_view name, SpanKind kind) {
@@ -61,6 +61,30 @@ RAWFRAME_TEST(AWaitNamesTheWorkThatEndedIt) {
     }
     RAWFRAME_EXPECT(kDone[0].work != 0 && kAsked[0].work == kDone[0].work && kWaited[0].work == kDone[0].work);
     RAWFRAME_EXPECT(kAsked[0].began <= kDone[0].began && kWaited[0].ended >= kDone[0].ended);
+}
+
+RAWFRAME_TEST(AWaitThatGaveUpWasEndedByNothing) {
+    const SteadyClock kClock;
+    Timeline timeline{kClock};
+    const OnTimeline kOn{&timeline, "host"};
+    testing::Gate gate;
+    {
+        Companion beside{[&gate] {
+                             gate.wait();
+                         },
+                         &timeline,
+                         "drawing"};
+        beside.begin();
+        RAWFRAME_EXPECT(!beside.finishWithin(MonotonicDuration::fromMilliseconds(5)));
+        // One that does not wait is no wait.
+        RAWFRAME_EXPECT(!beside.finishWithin({}));
+        gate.open = true;
+        beside.finish();
+    }
+    const auto kDone = spansOf(timeline, "drawing", "drawing", SpanKind::Work);
+    const auto kWaited = spansOf(timeline, "host", "wait for drawing", SpanKind::Wait);
+    RAWFRAME_EXPECT(kDone.size() == 1 && kWaited.size() == 2);
+    RAWFRAME_EXPECT(kWaited.size() == 2 && kWaited[0].work == 0 && kWaited[1].work == kDone[0].work);
 }
 
 RAWFRAME_TEST(JobsAreRecordedWhereTheyRan) {
@@ -127,7 +151,8 @@ RAWFRAME_TEST(ATimelineKeepsTheNewestAndNothingOfOthers) {
     }
     RAWFRAME_EXPECT(kKept[0].spans.front().began.nanoseconds == 10'000 && kKept[0].spans.back().ended == clock.now());
     // Of the last ten microseconds, the ten that ended in them and the one just before.
-    RAWFRAME_EXPECT(timeline.read(MonotonicDuration{10'000})[0].spans.size() == 11);
+    const MonotonicInstant kSince{clock.now().nanoseconds - 10'000};
+    RAWFRAME_EXPECT(timeline.read(kSince)[0].spans.size() == 11);
     // A second thread under a name in use has a row of its own.
     std::thread{[&] {
         const OnTimeline kToo{&timeline, "host"};

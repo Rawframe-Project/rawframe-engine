@@ -18,14 +18,16 @@ struct TimelineText {
     execution::MonotonicDuration reach;
 };
 
-/// Most spans in one text, some 40 MB of it: of more, the newest are kept.
+/// Most spans in one text, and about the most bytes: of more, the newest are
+/// kept.
 inline constexpr std::size_t kMostSpansWritten = 262'144;
+inline constexpr std::size_t kMostTimelineBytes = std::size_t{64} << 20U;
 
-/// What every thread did in the last `reach`, the threads named and `process`
-/// over them. It holds names of the engine's and the game's parts and times
+/// What every thread did since `since`, the threads named and `process` over
+/// them. It holds names of the engine's and the game's parts and times
 /// from the first span on, and nothing else of the machine or its user. Only
 /// while no other thread records (`Timeline::read`).
 [[nodiscard]] TimelineText
-timelineJson(const execution::Timeline& timeline, execution::MonotonicDuration reach, std::string_view process);
+timelineJson(const execution::Timeline& timeline, execution::MonotonicInstant since, std::string_view process);
 
 } // namespace rawframe::host

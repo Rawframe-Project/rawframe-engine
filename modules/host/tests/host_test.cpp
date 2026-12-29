@@ -503,6 +503,14 @@ RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
                                          R"("ph":"f","bp":"e","name":"ends")"}) {
         RAWFRAME_EXPECT(mentions(kText, kEach));
     }
+    // A stop that takes longer than what is kept leaves the frames before it in.
+    reset();
+    counts.stopMilliseconds = 1200;
+    log.clear();
+    RAWFRAME_EXPECT(run("host.maximum_iterations = 3\nhost.cpu_workers = 1\ntimeline.seconds = 1\ntimeline.file = " +
+                            kFile.generic_string(),
+                        log) == host::HostExit::ShutdownTimeout);
+    RAWFRAME_EXPECT(mentions(base::readWholeFile(kFile).value_or(""), R"("name":"iteration","cat":"work")"));
     // Nowhere to write it is said, and ends no run otherwise clean.
     reset();
     log.clear();

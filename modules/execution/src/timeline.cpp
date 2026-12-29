@@ -113,8 +113,7 @@ std::uint64_t Timeline::working() noexcept {
     return currentWork;
 }
 
-std::vector<Timeline::ThreadSpans> Timeline::read(MonotonicDuration reach) const {
-    const MonotonicInstant kNow = now();
+std::vector<Timeline::ThreadSpans> Timeline::read(MonotonicInstant since) const {
     const std::lock_guard kLock{mutex_};
     std::vector<ThreadSpans> threads;
     for (const std::unique_ptr<Ring>& each : rings_) {
@@ -122,7 +121,7 @@ std::vector<Timeline::ThreadSpans> Timeline::read(MonotonicDuration reach) const
         const std::uint64_t kKept = std::min<std::uint64_t>(each->count, kTimelineSpansPerThread);
         for (std::uint64_t at = each->count - kKept; at < each->count; ++at) {
             const TimelineSpan& kSpan = each->spans[at % kTimelineSpansPerThread];
-            if (kNow - kSpan.ended <= reach) {
+            if (kSpan.ended >= since) {
                 made.spans.push_back(kSpan);
             }
         }

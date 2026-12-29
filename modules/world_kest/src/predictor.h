@@ -7,6 +7,7 @@
 // bodies.
 
 #include "rawframe/diagnostics/emitter.h"
+#include "rawframe/execution/timeline.h"
 #include "rawframe/kest/machine.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/physics2d/physics.h"
@@ -68,6 +69,8 @@ struct PredictorSettings {
     std::shared_ptr<PredictedStatics> statics;
     /// Where a predicted system that fails is said (`predicted_failed`).
     diagnostics::Emitter emitter;
+    /// Where each predicted system's run is recorded; null for nowhere.
+    execution::Timeline* timeline = nullptr;
 };
 
 [[nodiscard]] result::Result<std::unique_ptr<world_replication::Predictor>>
