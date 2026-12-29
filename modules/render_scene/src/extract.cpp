@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <numbers>
 #include <optional>
@@ -283,9 +284,19 @@ void Scene::extract(world::World& world, const world_animation::ShownPoses* pose
     const bool kLayered = state.layer.has_value() && std::ranges::any_of(state.mirrors, [](const MirrorInstance& each) {
                               return each.mirror.withoutLayer != 0;
                           });
+    state.modelsWithoutMesh = 0;
     for (std::size_t component = 0; component < state.models.size(); ++component) {
         state.models[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                // One that names no mesh is nowhere, and there is nothing to
+                // have ready for it either: nothing else is read of it. A game
+                // may have thousands, one for each tree the wood draws itself.
+                std::uint64_t mesh = 0;
+                std::memcpy(&mesh, chunk.columns[0] + (row * sizeof(Model)) + offsetof(Model, mesh), sizeof(mesh));
+                if (mesh == 0) {
+                    ++state.modelsWithoutMesh;
+                    continue;
+                }
                 ModelInstance instance{.entity = chunk.entities[row],
                                        .component = static_cast<std::uint32_t>(component)};
                 if (kLayered || (!state.hiddenLayers.empty() && state.layer.has_value())) {

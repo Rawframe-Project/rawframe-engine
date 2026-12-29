@@ -232,6 +232,8 @@ RAWFRAME_TEST(WhatCannotBeSeenIsLeftOutAndCounted) {
     const SceneFrame& kFrame = rig.frame({.fovY = std::numbers::pi_v<float> / 2});
     RAWFRAME_EXPECT(kFrame.drawn == 2 && kFrame.culled == 4 && kFrame.hidden == 4 && kFrame.malformed == 2 &&
                     kFrame.unknownMeshes == 1);
+    // The one without a mesh is counted and left in the World.
+    RAWFRAME_EXPECT(rig.scene->extracted().size() == 12);
     // What each mesh is held for, once: the boxes by the largest in view, the
     // sphere out of view, the cylinder that would draw nothing after both.
     const auto kNamed = [&kFrame](std::uint64_t mesh) {
