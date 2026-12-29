@@ -659,6 +659,10 @@ void mwinWin32CreateWindow(mwinContext* context, uint32_t slot)
     {
         Show(window, shows[core->def.mode]);
     }
+    else if (core->def.mode == mwin_modeMaximized || core->def.mode == mwin_modeMinimized)
+    {
+        window->firstShow = shows[core->def.mode];
+    }
     mwinComplete(context, slot, (uint32_t)request, mwin_outcomeDone);
 }
 
@@ -750,9 +754,10 @@ static void LeaveFullscreen(mwinWin32Window* window)
 }
 
 // A mode, and for borderless fullscreen the monitor's slot, -1 for the
-// window's own.
+// window's own. It shows a hidden window, in the mode asked for now.
 static mwinOutcome SetMode(mwinWin32Window* window, mwinWindowMode mode, int32_t monitor)
 {
+    window->firstShow = 0;
     if (mode == mwin_modeBorderlessFullscreen)
     {
         if (IsZoomed(window->hwnd) || IsIconic(window->hwnd))
@@ -898,7 +903,8 @@ static int CarryOut(mwinWin32Window* window, mwinWindow* core, uint32_t index)
     case mwin_requestVisible:
         if (request->value.visible)
         {
-            Show(window, SW_SHOW);
+            Show(window, window->firstShow != 0 ? window->firstShow : SW_SHOW);
+            window->firstShow = 0;
         }
         else
         {
@@ -966,9 +972,14 @@ static int CarryOut(mwinWin32Window* window, mwinWindow* core, uint32_t index)
 void mwinWin32Submit(mwinContext* context, uint32_t slot, uint32_t request)
 {
     mwinWin32Platform* platform = PlatformOf(context);
+    const void* root = context->windows[slot].accessibilityRoot;
     int outcome = CarryOut(&platform->windows[slot], &context->windows[slot], request);
     if (outcome >= 0)
     {
         mwinComplete(context, slot, request, (mwinOutcome)outcome);
+    }
+    if (context->windows[slot].accessibilityRoot != root)
+    {
+        mwinWin32TellObject(&platform->windows[slot]);
     }
 }

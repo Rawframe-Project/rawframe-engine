@@ -17,6 +17,10 @@
 MWIN_NODISCARD bool mwinWin32AnswerObject(mwinWin32Window* window, WPARAM wParam, LPARAM lParam,
                                           LRESULT* result);
 
+// Tells screen readers to ask the window for its root again, once another
+// one or none is in place. One that asked before keeps what it got.
+void mwinWin32TellObject(const mwinWin32Window* window);
+
 // Lets UI Automation go of what it kept of a window that answered.
 void mwinWin32ForgetObject(const mwinWin32Window* window);
 

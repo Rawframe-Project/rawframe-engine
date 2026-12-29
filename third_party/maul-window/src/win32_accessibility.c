@@ -43,6 +43,17 @@ bool mwinWin32AnswerObject(mwinWin32Window* window, WPARAM wParam, LPARAM lParam
     return true;
 }
 
+void mwinWin32TellObject(const mwinWin32Window* window)
+{
+    // The focus coming to the window is what makes a reader ask: NVDA hears
+    // neither UI Automation's events of a tree it does not know nor
+    // EVENT_OBJECT_REORDER. Without the focus, a reader asks as it comes.
+    if (window->hwnd != nullptr && GetFocus() == window->hwnd)
+    {
+        NotifyWinEvent(EVENT_OBJECT_FOCUS, window->hwnd, OBJID_CLIENT, CHILDID_SELF);
+    }
+}
+
 void mwinWin32ForgetObject(const mwinWin32Window* window)
 {
     if (window->uiaAnswered)
