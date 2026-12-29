@@ -55,8 +55,10 @@ constexpr EventIdentity kLifecycle{"host", "lifecycle"};
 constexpr EventIdentity kHealth{"host", "health"};
 constexpr EventIdentity kMemoryAttribution{"host", "memory_attribution"};
 constexpr EventIdentity kMemorySummary{"host", "memory_summary"};
+#if RAWFRAME_FILE_SYSTEM
 constexpr EventIdentity kTimelineWritten{"host", "timeline_written"};
 constexpr EventIdentity kTimelineNotWritten{"host", "timeline_not_written"};
+#endif
 
 // The sink's buffer, allocated once. At 120 iterations per second a drain
 // happens every 8 ms, so this holds far more than one iteration writes.
