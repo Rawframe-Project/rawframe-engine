@@ -14,8 +14,8 @@
 
 include("${PROJECT_SOURCE_DIR}/cmake/windows_perl.cmake")
 
-set(RAWFRAME_MSQUIC_REVISION "a01333cf7c2659cce0ff03ef3f21e1ff15bb5b83")
-set(RAWFRAME_OPENSSL_REVISION "453eaaa9e6bb1304730abacfbb73d51868cb6ab9")
+set(RAWFRAME_MSQUIC_REVISION "a184457bfdc955bf06591583e8b95e0c84267bcb")
+set(RAWFRAME_OPENSSL_REVISION "938b2b47eb2a7c2d12fd0f23aa14b560249883ca")
 
 # One compiler for the dependency whatever the preset uses: it is C behind a
 # C interface, and its warnings are chosen for Clang. On Windows it is MSVC,

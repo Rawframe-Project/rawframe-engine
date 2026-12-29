@@ -5,7 +5,7 @@
 #
 # Defines openssl::crypto, as third_party/quic.cmake does natively.
 
-set(RAWFRAME_OPENSSL_REVISION "453eaaa9e6bb1304730abacfbb73d51868cb6ab9")
+set(RAWFRAME_OPENSSL_REVISION "938b2b47eb2a7c2d12fd0f23aa14b560249883ca")
 find_program(RAWFRAME_OPENSSL_WASM_COMPILER NAMES clang-20 REQUIRED)
 
 if(DEFINED ENV{RAWFRAME_DEPENDENCY_CACHE})
