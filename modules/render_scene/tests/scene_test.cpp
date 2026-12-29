@@ -443,21 +443,40 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
                         .windX = 3,
                         .windZ = 4,
                         .bearing = 1.5707964F,
-                        .sunlight = 5,
+                        .sunlight = 100000,
                         .color = 0xFFFFFFFF};
-    const SceneClouds kMade = cloudsOf(kAsked, kEye, {100, 0});
+    // The sun a degree and a half under, with nothing left of it on the ground.
+    SceneLights lights{.toSun = {0.99966F, -0.02618F, 0}, .sun = {0, 0, 0}};
+    const SceneClouds kMade = cloudsOf(kAsked, kEye, {100, 0}, lights);
     // The streaks' layer is four times as high, not as far over the eye.
     RAWFRAME_EXPECT(kMade.enabled && kMade.cover == 0.5F && kMade.streaks == 1 && near(kMade.above, 1) &&
                     near(kMade.streaksAbove, 4.6F) && near(static_cast<float>(kMade.place[0]), 0.2F) &&
                     near(static_cast<float>(kMade.place[1]), -0.9F) && near(kMade.along[0], 0) &&
-                    near(kMade.along[1], 1) && kMade.sunlight == 5);
-    RAWFRAME_EXPECT(cloudsOf(Clouds{.cover = 1, .size = kNan}, kEye, {}) == SceneClouds{} &&
-                    cloudsOf(Clouds{.cover = kNan, .size = 10}, kEye, {}) == SceneClouds{});
+                    near(kMade.along[1], 1));
+    // It still shines on the streaks, 4,800 meters up, deep red, and the heaps lie in
+    // the Earth's shadow. With none asked for, both have what the ground has.
+    RAWFRAME_EXPECT(kMade.heapsSun == (std::array<float, 3>{0, 0, 0}) && kMade.streaksSun[0] > 2000 &&
+                    kMade.streaksSun[1] < kMade.streaksSun[0] / 5 && kMade.streaksSun[2] < kMade.streaksSun[1] / 5);
+    lights.sun = {3, 2, 1};
+    Clouds plain = kAsked;
+    plain.sunlight = 0;
+    const SceneClouds kPlain = cloudsOf(plain, kEye, {}, lights);
+    RAWFRAME_EXPECT(kPlain.heapsSun == lights.sun && kPlain.streaksSun == lights.sun);
+    // High up at noon most of it arrives, and at 5,600 meters none four degrees after
+    // it set.
+    const std::array<float, 3> kNoon = sunArriving(5600, {0, 1, 0});
+    RAWFRAME_EXPECT(kNoon[0] > 0.95F && kNoon[2] > 0.8F && kNoon[2] < kNoon[1] && kNoon[1] < kNoon[0] &&
+                    sunArriving(5600, {0.99756F, -0.06976F, 0}) == (std::array<float, 3>{0, 0, 0}) &&
+                    std::isfinite(sunArriving(kNan, {kNan, kNan, kNan})[0]));
+    RAWFRAME_EXPECT(cloudsOf(Clouds{.cover = 1, .size = kNan}, kEye, {}, lights) == SceneClouds{} &&
+                    cloudsOf(Clouds{.cover = kNan, .size = 10}, kEye, {}, lights) == SceneClouds{});
     // What is not finite is nought, and an eye over them stays under.
-    const SceneClouds kOdd = cloudsOf(
-        Clouds{.cover = 1, .size = 10, .height = kNan, .bearing = kNan, .sunlight = kNan}, {0, 5, 1e300}, {kNan, 0});
+    const SceneClouds kOdd = cloudsOf(Clouds{.cover = 1, .size = 10, .height = kNan, .bearing = kNan, .sunlight = kNan},
+                                      {0, 5, 1e300},
+                                      {kNan, 0},
+                                      lights);
     RAWFRAME_EXPECT(kOdd.enabled && kOdd.above == 0.05F && kOdd.along == (std::array<float, 2>{1, 0}) &&
-                    kOdd.place[0] == 0 && kOdd.sunlight == 0 && std::isfinite(kOdd.place[1]));
+                    kOdd.place[0] == 0 && kOdd.heapsSun == lights.sun && std::isfinite(kOdd.place[1]));
     const SceneStars kStars = starsOf(Stars{.luminance = 1, .twinkle = kNan, .count = 0xFFFFFFFF});
     RAWFRAME_EXPECT(kStars.twinkle == 0 && kStars.side == 564 &&
                     starsOf(Stars{.luminance = kNan, .count = 9}) == SceneStars{});

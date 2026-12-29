@@ -552,10 +552,12 @@ struct Stars {
 // sets it once, for its usual wind `atan2(windZ, windX)`.
 // They drift by `windX` and `windZ` meters a second, and pass
 // overhead as the eye travels, the same for all who play while the wind
-// stays; one who joins after it changed sees others. The sun lights
-// them `sunlight` times as much as the ground: one by day, more when it
-// has just set down here and still shines up there, and nought leaves them
-// the sky's light alone. `color` is the
+// stays; one who joins after it changed sees others. `sunlight` is the
+// sun's light above the air in lux, some 128,000 for the Earth's, day and
+// night alike: what of it comes down to the heaps and to the streaks goes by
+// the way the `Sun` stands and by their height, so they burn red for some
+// minutes after it set on the ground. Nought gives them the `Sun`'s light as
+// the ground has it, for a moon and where there is no air. `color` is the
 // share of the light they give back (0xRRGGBBAA, sRGB; alpha unused; white
 // for water's). They are for eyes under them: one above their height sees
 // them as from just below. A `Mirror` shows them; they light nothing, cast

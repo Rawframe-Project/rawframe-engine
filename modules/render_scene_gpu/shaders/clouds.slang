@@ -36,8 +36,10 @@ public struct Clouds
     // The way the streaks are drawn out, and how far their layer is above the
     // eye, in heaps.
     public float4 along;
-    // The light a cloud gives back of the sun's, and of the sky's.
+    // The light a cloud gives back of the sun's, a heap and a streak, which has it
+    // longer in the evening; and of the sky's.
     public float4 sun;
+    public float4 high;
     public float4 around;
     public CloudCell cells[kCloudCells];
 }
@@ -166,7 +168,7 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
                                      wide * 1.2, 7u, 37u, 0.72);
         const float past = 0.5 + 0.25 * bank + 0.3 * threads - clouds.cover.y;
         const float thin = 1.0 - exp(-kStreaksBegin * exp(kStreaksGrow * past));
-        const float3 lit = clouds.sun.rgb * (0.85 + 0.15 * ahead(cosine, 0.5)) + clouds.around.rgb * 0.4;
+        const float3 lit = clouds.high.rgb * (0.85 + 0.15 * ahead(cosine, 0.5)) + clouds.around.rgb * 0.4;
         seen = lerp(seen, lit, (1.0 - exp(-kStreaksVeil * thin)) * shows);
         straight *= exp(-kStreaksDepth * thin * shows);
     }

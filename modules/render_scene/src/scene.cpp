@@ -212,7 +212,6 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.moved[1] = before.wind.has_value() ? before.moved : frame.moved[0];
     latest.moved = frame.moved[0];
     frame.stars = starsOf(starsNow);
-    frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift);
     frame.draws.clear();
     frame.named.clear();
     frame.palette.clear();
@@ -248,6 +247,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.lightsOverLimit = 0;
     frame.clusterOverflow = 0;
     lights();
+    frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift, frame.lights);
     candidates.clear();
     sunCandidates.clear();
     frame.shadows.beside.clear();

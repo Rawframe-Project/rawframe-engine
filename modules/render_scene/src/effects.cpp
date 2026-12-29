@@ -51,9 +51,56 @@ SceneStars starsOf(const std::optional<Stars>& asked) noexcept {
                       .twinkle = std::isfinite(asked->twinkle) ? std::clamp(asked->twinkle, 0.0F, 1.0F) : 0.0F};
 }
 
+std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSun) noexcept {
+    // What a meter of the air at the sea takes of red, green and blue light, a 2.7th
+    // as much every 8,000 meters up; what a haze 0.1 deep takes, thinning over 1,200;
+    // and the ozone's most, 25,000 meters up and none 15,000 from there (Bruneton and
+    // Neyret 2008, Hillaire 2020).
+    constexpr std::array<double, 3> kAir = {5.802e-6, 13.558e-6, 33.1e-6};
+    constexpr double kHaze = 0.1 / 1200;
+    constexpr std::array<double, 3> kOzone = {0.650e-6, 1.881e-6, 0.085e-6};
+    constexpr double kEarth = 6'360'000;
+    constexpr double kTop = kEarth + 60'000;
+    constexpr double kSunHalf = 0.00465;
+    constexpr int kSteps = 32;
+    const double kAt = kEarth + std::clamp(std::isfinite(height) ? height : 0.0, 0.0, 59'000.0);
+    const double kMiddle = std::asin(std::clamp(std::isfinite(toSun[1]) ? toSun[1] : 0.0F, -1.0F, 1.0F));
+    std::array<double, 3> arrives{};
+    double whole = 0;
+    // Its disc in five bands, so that it sets by and by.
+    for (const double kBand : {-0.8, -0.4, 0.0, 0.4, 0.8}) {
+        const double kWide = std::sqrt(1 - (kBand * kBand));
+        whole += kWide;
+        const double kUp = std::sin(kMiddle + (kBand * kSunHalf));
+        if (kUp < 0 && kAt * std::sqrt(1 - (kUp * kUp)) < kEarth) {
+            continue;
+        }
+        const double kFar = (-kAt * kUp) + std::sqrt((kTop * kTop) - (kAt * kAt * (1 - (kUp * kUp))));
+        const double kStep = kFar / kSteps;
+        std::array<double, 3> taken{};
+        for (int step = 0; step < kSteps; ++step) {
+            const double kAlong = (step + 0.5) * kStep;
+            const double kHigh = std::sqrt((kAt * kAt) + (kAlong * kAlong) + (2 * kAt * kAlong * kUp)) - kEarth;
+            const double kThin = std::exp(-kHigh / 8000);
+            const double kHazy = kHaze * std::exp(-kHigh / 1200);
+            const double kOzonous = std::max(1 - (std::abs(kHigh - 25'000) / 15'000), 0.0);
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                taken[channel] += ((kAir[channel] * kThin) + kHazy + (kOzone[channel] * kOzonous)) * kStep;
+            }
+        }
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            arrives[channel] += kWide * std::exp(-taken[channel]);
+        }
+    }
+    return {static_cast<float>(arrives[0] / whole),
+            static_cast<float>(arrives[1] / whole),
+            static_cast<float>(arrives[2] / whole)};
+}
+
 SceneClouds cloudsOf(const std::optional<Clouds>& asked,
                      const std::array<double, 3>& eye,
-                     const std::array<double, 2>& drift) noexcept {
+                     const std::array<double, 2>& drift,
+                     const SceneLights& lights) noexcept {
     const auto kFinite = [](float value) {
         return std::isfinite(value) ? value : 0.0F;
     };
@@ -74,14 +121,26 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
     };
     const double kHeight = kFinite(asked->height);
     const float kBearing = kFinite(asked->bearing);
+    // The sun's light above the air as it comes down to a layer, or the frame's own.
+    const float kSunlight = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F);
+    const auto kSunAt = [&](double height) {
+        std::array<float, 3> light = lights.sun;
+        if (kSunlight > 0) {
+            light = sunArriving(height, lights.toSun);
+            for (float& channel : light) {
+                channel *= kSunlight;
+            }
+        }
+        return light;
+    };
     SceneClouds made{.cover = std::clamp(kFinite(asked->cover), 0.0F, 1.0F),
                      .streaks = std::clamp(kFinite(asked->streaks), 0.0F, 1.0F),
                      .above = kAbove(kHeight),
                      .streaksAbove = kAbove(kHeight * 4),
                      .place = {kPlaced(eye[0], drift[0]), kPlaced(eye[2], drift[1])},
                      .along = {std::cos(kBearing), std::sin(kBearing)},
-                     // From the ground's dusk to a noon up there, at most.
-                     .sunlight = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F),
+                     .heapsSun = kSunAt(kHeight),
+                     .streaksSun = kSunAt(kHeight * 4),
                      .albedo = colorOf(asked->color)};
     made.enabled = made.cover > 0 || made.streaks > 0;
     return made.enabled ? made : SceneClouds{};
