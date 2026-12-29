@@ -17,6 +17,7 @@
 #include <map>
 #include <maul3d/maul3d.h>
 #include <utility>
+#include <vector>
 
 namespace rawframe::physics3d {
 
@@ -28,6 +29,9 @@ struct Kept {
     std::map<world::EntityHandle, MappedJoint> joints;
     std::map<world::EntityHandle, Aligned> aligned;
     std::map<std::pair<world::EntityHandle, world::EntityHandle>, std::uint32_t> overlapping;
+    /// The pairs of a body whose entity was gone as this was taken, for the
+    /// next step to tell.
+    std::vector<std::pair<world::EntityHandle, world::EntityHandle>> departed;
     ShapeOwners owners;
     std::uint64_t lastTick = 0;
 };
