@@ -358,16 +358,20 @@ struct AutoExposure {
     darkCompensation: f32
 }
 
-// The sun, on any entity: light arriving
-// along the direction (`directionX`, `directionY`, `directionZ`), the way
-// it travels, `illuminance` lux on a surface facing it (about 100,000 at
-// noon), in `color` (0xRRGGBBAA, sRGB; alpha unused). `angle` is the
-// angle its disc spans, in radians (the Sun's is 0.0093, half a degree; at
-// most 0.35), which widens its shadows away from their casters where the
-// view's shadows harden at contact; nought is a point. A game
-// declares at most one sun; without one, a sun at noon, the Sun's size,
-// lights the World. The server sets it where the game replicates the component;
-// where not, each client's own systems do.
+// The sun, on any entity: light arriving along the direction (`directionX`,
+// `directionY`, `directionZ`), the way it travels, `illuminance` lux on a
+// surface facing it (about 100,000 at noon), in `color` (0xRRGGBBAA, sRGB;
+// alpha unused). `angle` is the angle its disc spans, in radians (the Sun's is
+// 0.0093, half a degree; at most 0.35), which widens its shadows away from
+// their casters where the view's shadows harden at contact; nought is a point.
+// `above` is its light above the air in lux, some 128,000 for the Earth's sun
+// and 0.3 for a full moon, white whatever `color` says: the `Clouds` take of
+// it what the air lets through to their height, so they burn red for some
+// minutes after it has set on the ground, where `illuminance` is nought by
+// then. With nought they have the ground's, and a sun switched off has both at
+// nought. A game declares at most one sun; without one, a sun at noon, the
+// Sun's size, lights the World. The server sets it where the game replicates
+// the component; where not, each client's own systems do.
 struct Sun {
     directionX: f32
     directionY: f32
@@ -375,6 +379,7 @@ struct Sun {
     illuminance: f32
     color: u32
     angle: f32
+    above: f32
 }
 
 // The wind over the World, on any entity: air moving `velocityX` and
@@ -542,27 +547,23 @@ struct Stars {
     count: u32
 }
 
-// The clouds, on any entity: two layers over whatever the `Sky` is, a
-// picture or a color, lit by the `Sun` and the sky and seen through the
-// `Fog`. `cover` is how much of the sky heaps of cloud take, from nought to
-// one, each about `size` meters across and `height` meters up the World's Y;
-// `streaks` is the same of thin ones four times as high, drawn out along
-// `bearing`, an angle in radians from the World's X toward its Z. It is of
-// the sky and not of the wind: another one lays the streaks anew, so a game
-// sets it once, for its usual wind `atan2(windZ, windX)`.
-// They drift by `windX` and `windZ` meters a second, and pass
-// overhead as the eye travels, the same for all who play while the wind
-// stays; one who joins after it changed sees others. `sunlight` is the
-// sun's light above the air in lux, some 128,000 for the Earth's, day and
-// night alike: what of it comes down to the heaps and to the streaks goes by
-// the way the `Sun` stands and by their height, so they burn red for some
-// minutes after it set on the ground. Nought gives them the `Sun`'s light as
-// the ground has it, for a moon and where there is no air. `color` is the
-// share of the light they give back (0xRRGGBBAA, sRGB; alpha unused; white
-// for water's). They are for eyes under them: one above their height sees
-// them as from just below. A `Mirror` shows them; they light nothing, cast
-// no shadow and are in no `ReflectionProbe`, and neither are the stars. A size of
-// nought is none, and a game declares at most one.
+// The clouds, on any entity: two layers over whatever the `Sky` is, a picture
+// or a color, lit by the `Sun` and the sky and seen through the `Fog`. `cover`
+// is how much of the sky heaps of cloud take, from nought to one, each about
+// `size` meters across and `height` meters up the World's Y; `streaks` is the
+// same of thin ones four times as high, drawn out along `bearing`, an angle in
+// radians from the World's X toward its Z. It is of the sky and not of the
+// wind: another one lays the streaks anew, so a game sets it once, for its
+// usual wind `atan2(windZ, windX)`. They drift by `windX` and `windZ` meters a
+// second, and pass overhead as the eye travels, the same for all who play
+// while the wind stays; one who joins after it changed sees others. The sun
+// lights them `sunlight` times as much as arrives up there (`Sun.above`): one
+// is what is so, and nought leaves them the sky's light alone. `color` is the
+// share of the light they give back (0xRRGGBBAA, sRGB; alpha unused; white for
+// water's). They are for eyes under them: one above their height sees them as
+// from just below. A `Mirror` shows them; they light nothing, cast no shadow
+// and are in no `ReflectionProbe`, and neither are the stars. A size of nought
+// is none, and a game declares at most one.
 struct Clouds {
     cover: f32
     streaks: f32

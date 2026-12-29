@@ -121,15 +121,13 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
     };
     const double kHeight = kFinite(asked->height);
     const float kBearing = kFinite(asked->bearing);
-    // The sun's light above the air as it comes down to a layer, or the frame's own.
-    const float kSunlight = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F);
+    // The sun's light above the air as it comes down to a layer, or what the ground
+    // has where the game names none, as many times as asked.
+    const float kTimes = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F);
     const auto kSunAt = [&](double height) {
-        std::array<float, 3> light = lights.sun;
-        if (kSunlight > 0) {
-            light = sunArriving(height, lights.toSun);
-            for (float& channel : light) {
-                channel *= kSunlight;
-            }
+        std::array<float, 3> light = lights.sunAbove > 0 ? sunArriving(height, lights.toSun) : lights.sun;
+        for (float& channel : light) {
+            channel *= kTimes * (lights.sunAbove > 0 ? lights.sunAbove : 1.0F);
         }
         return light;
     };

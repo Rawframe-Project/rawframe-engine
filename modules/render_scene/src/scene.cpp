@@ -138,6 +138,7 @@ void Scene::State::lights() {
         .sun = {kSunColor[0] * kIlluminance, kSunColor[1] * kIlluminance, kSunColor[2] * kIlluminance},
         .sky = {kSkyColor[0] * kLuminance, kSkyColor[1] * kLuminance, kSkyColor[2] * kLuminance},
         .sunWidth = 2 * std::tan(std::clamp(std::isfinite(kSun.angle) ? kSun.angle : 0.0F, 0.0F, kMostSunAngle) / 2),
+        .sunAbove = std::isfinite(kSun.above) ? std::clamp(kSun.above, 0.0F, 1e6F) : 0.0F,
         .environment = kSky.environment,
         .graded = gradedSky};
     // The ground, level and unshadowed: what reaches it, the sun's at

@@ -356,8 +356,13 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
              kFifth * ((100000 * kDefault.lights.toSun[1] / std::numbers::pi_v<float>)+kDefault.lights.sky[0]),
              1));
     const world::EntityHandle kLight = *rig.world.create();
-    Sun sun{
-        .directionX = 0, .directionY = -2, .directionZ = 0, .illuminance = 1000, .color = 0x808080FF, .angle = 0.2F};
+    Sun sun{.directionX = 0,
+            .directionY = -2,
+            .directionZ = 0,
+            .illuminance = 1000,
+            .color = 0x808080FF,
+            .angle = 0.2F,
+            .above = 1300};
     Sky sky{.luminance = 10, .color = 0x0000FFFF};
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value());
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSkyId), &sky).has_value());
@@ -366,7 +371,7 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(near(kLit.lights.toSun[1], 1) && near(kLit.lights.sun[0], 215.86F, 0.1F) &&
                     near(kLit.lights.sky[0], 0) && near(kLit.lights.sky[2], 10));
     // Its width is twice the tangent of half its angle.
-    RAWFRAME_EXPECT(near(kLit.lights.sunWidth, 2 * std::tan(0.1F), 0.0001F));
+    RAWFRAME_EXPECT(near(kLit.lights.sunWidth, 2 * std::tan(0.1F), 0.0001F) && kLit.lights.sunAbove == 1300);
     // A ground giving back nothing is black below the horizon.
     RAWFRAME_EXPECT(kLit.lights.ground == (std::array<float, 3>{0, 0, 0}));
     sky.ground = 0xFFFFFFFF;
@@ -379,9 +384,9 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSkyId), &sky).has_value());
     RAWFRAME_EXPECT(rig.frame({}).lights.environment == 0x5eed5eed5eed5eedULL);
     // A sun not finite gives no light rather than a poisoned frame.
-    Sun broken{.illuminance = std::numeric_limits<float>::infinity()};
+    Sun broken{.illuminance = std::numeric_limits<float>::infinity(), .above = std::numeric_limits<float>::infinity()};
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &broken).has_value());
-    RAWFRAME_EXPECT(rig.frame({}).lights.sun[0] == 0);
+    RAWFRAME_EXPECT(rig.frame({}).lights.sun[0] == 0 && rig.frame({}).lights.sunAbove == 0);
     // A sun's angle is held to twenty degrees, and one not finite is a point.
     broken = Sun{.illuminance = 1, .angle = 3};
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &broken).has_value());
@@ -443,10 +448,10 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
                         .windX = 3,
                         .windZ = 4,
                         .bearing = 1.5707964F,
-                        .sunlight = 100000,
+                        .sunlight = 1,
                         .color = 0xFFFFFFFF};
     // The sun a degree and a half under, with nothing left of it on the ground.
-    SceneLights lights{.toSun = {0.99966F, -0.02618F, 0}, .sun = {0, 0, 0}};
+    SceneLights lights{.toSun = {0.99966F, -0.02618F, 0}, .sun = {0, 0, 0}, .sunAbove = 100000};
     const SceneClouds kMade = cloudsOf(kAsked, kEye, {100, 0}, lights);
     // The streaks' layer is four times as high, not as far over the eye.
     RAWFRAME_EXPECT(kMade.enabled && kMade.cover == 0.5F && kMade.streaks == 1 && near(kMade.above, 1) &&
@@ -454,14 +459,19 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
                     near(static_cast<float>(kMade.place[1]), -0.9F) && near(kMade.along[0], 0) &&
                     near(kMade.along[1], 1));
     // It still shines on the streaks, 4,800 meters up, deep red, and the heaps lie in
-    // the Earth's shadow. With none asked for, both have what the ground has.
+    // the Earth's shadow. Without its light
+    // above the air both have what the ground has, as many times as asked, and none
+    // for nought.
     RAWFRAME_EXPECT(kMade.heapsSun == (std::array<float, 3>{0, 0, 0}) && kMade.streaksSun[0] > 2000 &&
                     kMade.streaksSun[1] < kMade.streaksSun[0] / 5 && kMade.streaksSun[2] < kMade.streaksSun[1] / 5);
     lights.sun = {3, 2, 1};
+    lights.sunAbove = 0;
     Clouds plain = kAsked;
-    plain.sunlight = 0;
+    plain.sunlight = 2;
     const SceneClouds kPlain = cloudsOf(plain, kEye, {}, lights);
-    RAWFRAME_EXPECT(kPlain.heapsSun == lights.sun && kPlain.streaksSun == lights.sun);
+    plain.sunlight = 0;
+    RAWFRAME_EXPECT(kPlain.heapsSun == (std::array<float, 3>{6, 4, 2}) && kPlain.streaksSun == kPlain.heapsSun &&
+                    cloudsOf(plain, kEye, {}, lights).heapsSun == (std::array<float, 3>{0, 0, 0}));
     // High up at noon most of it arrives, and at 5,600 meters none four degrees after
     // it set.
     const std::array<float, 3> kNoon = sunArriving(5600, {0, 1, 0});
@@ -476,7 +486,8 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
                                       {kNan, 0},
                                       lights);
     RAWFRAME_EXPECT(kOdd.enabled && kOdd.above == 0.05F && kOdd.along == (std::array<float, 2>{1, 0}) &&
-                    kOdd.place[0] == 0 && kOdd.heapsSun == lights.sun && std::isfinite(kOdd.place[1]));
+                    kOdd.place[0] == 0 && kOdd.heapsSun == (std::array<float, 3>{0, 0, 0}) &&
+                    std::isfinite(kOdd.place[1]));
     const SceneStars kStars = starsOf(Stars{.luminance = 1, .twinkle = kNan, .count = 0xFFFFFFFF});
     RAWFRAME_EXPECT(kStars.twinkle == 0 && kStars.side == 564 &&
                     starsOf(Stars{.luminance = kNan, .count = 9}) == SceneStars{});

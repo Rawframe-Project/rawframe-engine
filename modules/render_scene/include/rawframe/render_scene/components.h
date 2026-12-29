@@ -211,6 +211,8 @@ struct Sun {
     std::uint32_t color = 0xFFFFFFFF;
     /// The angle its disc spans, in radians.
     float angle = 0;
+    /// Its light above the air, in lux; nought where the game names none.
+    float above = 0;
 };
 
 using wind::Wind;

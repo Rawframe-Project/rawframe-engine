@@ -345,7 +345,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"directionZ", offsetof(Sun, directionZ)},
                            {"illuminance", offsetof(Sun, illuminance)},
                            {"color", offsetof(Sun, color)},
-                           {"angle", offsetof(Sun, angle)}}));
+                           {"angle", offsetof(Sun, angle)},
+                           {"above", offsetof(Sun, above)}}));
     RAWFRAME_TRY(kLaidOut(loaded.sky.has_value(),
                           "rawframe.model.Sky",
                           sizeof(Sky),

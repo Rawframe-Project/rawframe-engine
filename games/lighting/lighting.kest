@@ -191,7 +191,7 @@ fn frame(count: i32, orbits: [Orbit], cameras: [model.Camera]) {
 fn sun(count: i32, orbits: [Orbit], suns: [model.Sun]) {
     let i = 0
     while i < count {
-        suns[i] = model.Sun(0.6, -0.35, -0.7, 150.0, model.kelvin(3500.0), 0.0093)
+        suns[i] = model.Sun(0.6, -0.35, -0.7, 150.0, model.kelvin(3500.0), 0.0093, 0.0)
         i = i + 1
     }
 }
