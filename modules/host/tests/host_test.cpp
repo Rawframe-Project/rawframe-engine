@@ -509,7 +509,7 @@ RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
     log.clear();
     RAWFRAME_EXPECT(run("host.maximum_iterations = 3\nhost.cpu_workers = 1\ntimeline.seconds = 1\ntimeline.file = " +
                             kFile.generic_string(),
-                        log) == host::HostExit::ShutdownTimeout);
+                        log) == host::HostExit::Stopped);
     RAWFRAME_EXPECT(mentions(base::readWholeFile(kFile).value_or(""), R"("name":"iteration","cat":"work")"));
     // Nowhere to write it is said, and ends no run otherwise clean.
     reset();

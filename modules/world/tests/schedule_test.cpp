@@ -113,7 +113,8 @@ RAWFRAME_TEST(ATimedTickSaysWhatEachSystemTook) {
     const MonotonicInstant kBegan = clock.now();
     RAWFRAME_EXPECT(schedule->runTick(world, tick, TickRate{}).has_value());
     std::vector<std::string> ran;
-    for (const auto& kSpan : timeline.read(kBegan)[0].spans) {
+    const auto kThreads = timeline.read(kBegan);
+    for (const auto& kSpan : kThreads[0].spans) {
         ran.push_back(timeline.textOf(kSpan.name) + " " +
                       std::to_string((kSpan.began - kBegan).nanoseconds / 1'000'000) + " to " +
                       std::to_string((kSpan.ended - kBegan).nanoseconds / 1'000'000));
