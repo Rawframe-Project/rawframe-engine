@@ -231,7 +231,9 @@ public:
         }
         drawn.drawing = true;
         const int kPicture = ++drawn.pictures;
-        const int kUntil = counts.runWorlds + (kPicture == drawn.longAt ? 3 : 1);
+        // Counted from the picture's own iteration, which has run its World: this
+        // thread may wake late, and the World have gone on by then.
+        const int kUntil = static_cast<int>(frame.iteration) + 1 + (kPicture == drawn.longAt ? 3 : 1);
         // Nothing goes on beside the last, nor beside one after a failure.
         const bool kWaits = !drawn.inRow && (drawn.failsAt < 0 || kPicture <= drawn.failsAt);
         for (int waited = 0; kWaits && waited < 5000 && counts.runWorlds < std::min(kUntil, drawn.iterations);
@@ -446,14 +448,16 @@ RAWFRAME_TEST(FramesSayWhileThePlatformSuspendsTheProgram) {
 }
 
 RAWFRAME_TEST(APictureIsMadeBesideTheNextIteration) {
-    constexpr std::string_view kSettings = "host.drawing_beside = true\nhost.maximum_iterations = 40\n"
-                                           "host.iteration_rate = 1000\nhost.cpu_workers = 1";
+    constexpr std::string_view kSettings =
+        "host.drawing_beside = true\nhost.iteration_rate = 1000\nhost.cpu_workers = 1\nhost.maximum_iterations = ";
     reset();
     drawn.draws = true;
     drawn.longAt = 5;
     drawn.failsAt = 20;
+    // The picture that fails ends this run, long before its bound.
+    drawn.iterations = 1000;
     std::string log;
-    const auto kExit = run(kSettings, log);
+    const auto kExit = run(std::string{kSettings} + "1000", log);
     // The World goes on beside each, and beside a long one more than once; none
     // is taken over while one is made; and what fails in one ends the run.
     RAWFRAME_EXPECT(drawn.pictures >= 20 && drawn.beside >= drawn.pictures - 1 && drawn.torn == 0);
@@ -466,7 +470,8 @@ RAWFRAME_TEST(APictureIsMadeBesideTheNextIteration) {
     drawn.longAt = -1;
     drawn.failsAt = -1;
     drawn.inRow = true;
-    RAWFRAME_EXPECT(run(kSettings, log) == host::HostExit::Stopped);
+    drawn.iterations = 40;
+    RAWFRAME_EXPECT(run(std::string{kSettings} + "40", log) == host::HostExit::Stopped);
     RAWFRAME_EXPECT(drawn.pictures == 40 && drawn.beside == 0);
     drawn.inRow = false;
     drawn.draws = false;
