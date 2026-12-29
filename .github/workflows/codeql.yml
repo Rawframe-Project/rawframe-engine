@@ -8,7 +8,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "41 1 * * *"
+    - cron: "53 15 * * *"
 
 # Only the newest main is looked at: a merge every few minutes held a machine
 # each, and pull requests waited for one.
