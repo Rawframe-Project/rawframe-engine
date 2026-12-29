@@ -99,6 +99,9 @@ result::Status wellFormed(const CookedGame& game) {
     RAWFRAME_TRY(wellFormedNames("volumes", game.volumes, [](const CookedGameVolume& volume) {
         return volume.volume != kNone;
     }));
+    RAWFRAME_TRY(wellFormedNames("analyses", game.analyses, [](const CookedGameAnalysis& analysis) {
+        return analysis.analysis != kNone;
+    }));
     return {};
 }
 
@@ -184,6 +187,11 @@ const CookedGameVolume* CookedGame::volume(std::string_view path) const noexcept
     return kFound == volumes.end() ? nullptr : &*kFound;
 }
 
+const CookedGameAnalysis* CookedGame::analysis(std::string_view path) const noexcept {
+    const auto kFound = std::ranges::find(analyses, path, &CookedGameAnalysis::path);
+    return kFound == analyses.end() ? nullptr : &*kFound;
+}
+
 const CookedGameTexture* CookedGame::texture(std::string_view path) const noexcept {
     return found(textures, path);
 }
@@ -218,6 +226,7 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
     std::ranges::sort(sorted.covers, {}, &CookedGameCover::path);
     std::ranges::sort(sorted.stands, {}, &CookedGameStand::path);
     std::ranges::sort(sorted.volumes, {}, &CookedGameVolume::path);
+    std::ranges::sort(sorted.analyses, {}, &CookedGameAnalysis::path);
     RAWFRAME_TRY(wellFormed(sorted));
     Value files = Value::array();
     for (CookedGameFile& file : sorted.files) {
@@ -284,6 +293,16 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
         fonts.push(std::move(each));
     }
     Value record = Value::object();
+    if (!sorted.analyses.empty()) {
+        Value analyses = Value::array();
+        for (CookedGameAnalysis& analysis : sorted.analyses) {
+            Value each = Value::object();
+            each.add("analysis", Value::string(hexOf(analysis.analysis)));
+            each.add("path", Value::string(std::move(analysis.path)));
+            analyses.push(std::move(each));
+        }
+        record.add("analyses", std::move(analyses));
+    }
     record.add("animators", std::move(animators));
     record.add("files", std::move(files));
     record.add("fonts", std::move(fonts));
@@ -392,13 +411,14 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
     // Tilemaps and scatters where a game has any.
     const Value* tilemaps = parsed->find("tilemaps");
     const Value* scatters = parsed->find("scatters");
-    // Sequences, visual effects, covers, stands and light volumes the same.
+    // Sequences, visual effects, covers, stands, light volumes and analyses the same.
     const Value* sequences = parsed->find("sequences");
     const Value* vfx = parsed->find("vfx");
     const Value* covers = parsed->find("covers");
     const Value* stands = parsed->find("stands");
     const Value* volumes = parsed->find("volumes");
-    const std::array kOptional = {tilemaps, scatters, sequences, vfx, covers, stands, volumes};
+    const Value* analyses = parsed->find("analyses");
+    const std::array kOptional = {tilemaps, scatters, sequences, vfx, covers, stands, volumes, analyses};
     const auto kPresent = static_cast<std::size_t>(std::ranges::count_if(kOptional, [](const Value* part) {
         return part != nullptr;
     }));
@@ -513,6 +533,14 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
             return std::unexpected<result::Error>{invalid("a cooked game's sequence is a path and a sequence")};
         }
         game.sequences.push_back(CookedGameSequence{.path = *path, .sequence = *kSequence});
+    }
+    for (const Value& each : analyses != nullptr ? analyses->items() : std::span<const Value>{}) {
+        const std::string* path = textOf(each, 2, "path");
+        const std::optional<base::Bits128> kAnalysis = identityOf(textOf(each, 2, "analysis"));
+        if (path == nullptr || !kAnalysis.has_value()) {
+            return std::unexpected<result::Error>{invalid("a cooked game's analysis is a path and an analysis")};
+        }
+        game.analyses.push_back(CookedGameAnalysis{.path = *path, .analysis = *kAnalysis});
     }
     for (const Value& each : vfx != nullptr ? vfx->items() : std::span<const Value>{}) {
         const std::string* path = textOf(each, 2, "path");

@@ -25,6 +25,7 @@
 #include "rawframe/scatter/scatter.h"
 #include "rawframe/scene/scene.h"
 #include "rawframe/sequence/sequence.h"
+#include "rawframe/sound_analysis/analysis.h"
 #include "rawframe/tilemap/tilemap.h"
 #include "rawframe/vfx/vfx.h"
 #include "rawframe/world/layer.h"
@@ -141,6 +142,16 @@ struct GameVolumeResource {
     /// What its places see, as cooked. None in development: only a cook works
     /// it out.
     std::string bytes;
+};
+
+/// A sound's analysis an `analysis` line names, by the identity the line
+/// gives it and the resource it is, and the analysis, read cooked where
+/// the game reads its meshes and null where it does not.
+struct GameAnalysisResource {
+    std::uint64_t id = 0;
+    std::string path;
+    base::Bits128 resource{};
+    std::shared_ptr<const sound_analysis::SoundAnalysis> analysis;
 };
 
 /// A scatter a `scatter` line names and its copies' placements:
@@ -344,6 +355,14 @@ public:
     [[nodiscard]] const std::vector<GameVolumeResource>& volumes() const noexcept {
         return volumes_;
     }
+    /// Every sound analysis the description names, in the order of its
+    /// lines: in development the subasset `analysis/sound` the sound's
+    /// sidecar maps, which must name `rawframe.audio`, and from content the
+    /// one the record names; each read where meshes are, so the server and
+    /// every client count the same beats.
+    [[nodiscard]] const std::vector<GameAnalysisResource>& analyses() const noexcept {
+        return analyses_;
+    }
     /// Every scatter the description names, placed, in the order of its
     /// lines.
     [[nodiscard]] const std::vector<GameScatterResource>& scatters() const noexcept {
@@ -484,6 +503,8 @@ private:
                               MeshReading reading);
     /// Reads and parses each of `tilemaps_` from `content`.
     result::Status readTilemaps(game_content::GameContent* content);
+    /// Reads each of `analyses_` from `content`.
+    result::Status readAnalyses(game_content::GameContent* content);
     /// Reads every clip and mask the animators' graphs name, every skeleton
     /// those clips name, and each animator's subset mask, each once, with
     /// `read`, which is asked for a document of a kind by its identity.
@@ -521,6 +542,7 @@ private:
     std::vector<GameStandResource> stands_;
     std::vector<physics3d::BodyStand> bodyStands_;
     std::vector<GameVolumeResource> volumes_;
+    std::vector<GameAnalysisResource> analyses_;
     std::vector<GameFontResource> fonts_;
     std::vector<content::BuildReference> modBuilds_;
     std::vector<SetAsideClaim> setAside_;
@@ -531,6 +553,8 @@ private:
     bool meshesReadable_ = false;
     /// The digest of each tilemap's cooked bytes, where they were read.
     std::vector<base::Sha256Digest> tilemapDigests_;
+    /// The same of each analysis.
+    std::vector<base::Sha256Digest> analysisDigests_;
     /// Each animator's graph, in the order of its lines.
     std::vector<Named> graphs_;
     /// Every clip, mask, and skeleton below them, by identity, in identity

@@ -4,7 +4,7 @@
 rawframe_module(NAME cook
     SOURCES src/animation.cpp src/audio.cpp src/blockout.cpp src/cook.cpp src/cover.cpp src/importers.cpp src/font.cpp src/game.cpp src/game_sounds.cpp src/hrtf.cpp src/kest.cpp src/light_volume.cpp src/material.cpp src/material_textures.cpp src/mesh.cpp src/mod.cpp src/project.cpp src/put.cpp src/scatter.cpp src/scene.cpp src/sequence.cpp src/stand.cpp src/vfx.cpp src/terrain.cpp
             src/text.cpp src/texture.cpp src/tilemap.cpp
-    DEPS blockout terrain tilemap scatter sequence vfx cover stand light_volume process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio content document execution result base
+    DEPS blockout terrain tilemap scatter sequence vfx cover stand light_volume process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio sound_analysis content document execution result base
 )
 rawframe_importer_digests(TARGET rawframe_cook)
 

@@ -128,6 +128,7 @@ Each names a source beside the description by the identity components use for it
 | `cover <16 hex digits> <file>` | What grows on the game's grounds, which a `rawframe.model.Cover` shows. |
 | `stand <16 hex digits> <file>` | Plants and stones at given places, which a `rawframe.model.Stand` shows and whose solid ones a physics body may be of. |
 | `volume <16 hex digits> <file>` | A room lit by what each place in it sees of the sky, which a `rawframe.model.LightVolume` shows. See [light volumes](assets.md#light-volumes). |
+| `analysis <16 hex digits> <file>` | A sound's tempo, beats, onsets and loudness, which `rawframe.analysis` reads ([audio](audio.md#beats-and-loudness)). |
 | `font <16 hex digits> <file>` | A TrueType or OpenType font for UI text. |
 | `mixer <file>` | The mixer layout ([audio](audio.md)). |
 | `sound <16 hex digits> <file>` | A sound declaration. Needs `mixer`. |

@@ -209,6 +209,7 @@ struct ClientPresentation::State {
             RAWFRAME_TRY(addWindDoors(doors, winds.get()));
             RAWFRAME_TRY(addSplineDoors(doors, nullptr));
             RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
+            RAWFRAME_TRY(addAnalysisDoors(doors, settings.analyses.get()));
             RAWFRAME_TRY_ASSIGN(systems,
                                 KestSystems::create(KestSystemsSettings{.program = settings.program,
                                                                         .doors = std::move(doors),

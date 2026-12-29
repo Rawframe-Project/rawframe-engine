@@ -2,6 +2,7 @@
 // extensible, chunks padded as RIFF pads them; everything else refused, and
 // hostile bytes never read out of bounds (AddressSanitizer runs this).
 
+#include "rawframe/audio/analyze.h"
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/errors.h"
 #include "rawframe/test/test.h"
@@ -174,4 +175,51 @@ RAWFRAME_TEST(WrittenWavesReadBack) {
     RAWFRAME_EXPECT(kRead.has_value() && kRead->samples[1] == 0.5F && kRead->samples[2] == -1.0F &&
                     kRead->samples[3] == 32767.0F / 32768.0F && kRead->samples[4] == -0.25F &&
                     kRead->samples[5] == 0.0F);
+}
+
+RAWFRAME_TEST(AClickTrackIsAnalyzedToItsTempoAndBeats) {
+    // Twelve seconds of a 5 ms burst of 1 kHz every half second: 120 beats
+    // a minute.
+    Clip clip;
+    clip.rate = 48'000;
+    clip.samples.assign(48'000 * 12, 0.0F);
+    for (std::size_t click = 0; click < 24; ++click) {
+        for (std::size_t frame = 0; frame < 240; ++frame) {
+            clip.samples[(click * 24'000) + frame] =
+                0.8F * std::sin(2.0F * 3.14159265F * 1'000.0F * static_cast<float>(frame) / 48'000.0F);
+        }
+    }
+    const auto kAnalysis = analyzeClip(clip);
+    RAWFRAME_EXPECT(kAnalysis.has_value());
+    if (!kAnalysis.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(kAnalysis->rate == 48'000 && kAnalysis->frames == 48'000 * 12);
+    RAWFRAME_EXPECT(kAnalysis->tempo > 118 && kAnalysis->tempo < 122 && kAnalysis->tempoConfidence > 0.5F);
+    // Each onset within 20 ms of a click, and nearly every click found.
+    RAWFRAME_EXPECT(kAnalysis->onsets.size() >= 22 && kAnalysis->onsets.size() <= 24);
+    for (const sound_analysis::Onset& onset : kAnalysis->onsets) {
+        const std::uint32_t kInto = onset.frame % 24'000;
+        RAWFRAME_EXPECT(kInto < 960 || kInto > 24'000 - 960);
+    }
+    // Beats half a second apart, give or take 20 ms.
+    RAWFRAME_EXPECT(kAnalysis->beats.size() >= 20);
+    for (std::size_t beat = 1; beat < kAnalysis->beats.size(); ++beat) {
+        const std::uint32_t kApart = kAnalysis->beats[beat] - kAnalysis->beats[beat - 1];
+        RAWFRAME_EXPECT(kApart > 24'000 - 960 && kApart < 24'000 + 960);
+    }
+    RAWFRAME_EXPECT(!kAnalysis->curve.empty() && kAnalysis->curve.size() <= 120 && kAnalysis->loudness > -60);
+    // What it made, the format reads.
+    RAWFRAME_EXPECT(sound_analysis::read(sound_analysis::write(*kAnalysis)).has_value());
+    // At a stated tempo it counts by that one: every other click at half the pace,
+    // which the clicks alone could be too.
+    const auto kHalf = analyzeClip(clip, 60.0F);
+    RAWFRAME_EXPECT(kHalf.has_value() && kHalf->tempo > 58 && kHalf->tempo < 62 && kHalf->beats.size() <= 13);
+    RAWFRAME_EXPECT(!analyzeClip(clip, 29.0F).has_value() && !analyzeClip(clip, 301.0F).has_value());
+    // No frames, and three channels, are refused.
+    RAWFRAME_EXPECT(!analyzeClip(Clip{}).has_value());
+    Clip wide;
+    wide.channels = 3;
+    wide.samples.assign(300, 0.0F);
+    RAWFRAME_EXPECT(!analyzeClip(wide).has_value());
 }

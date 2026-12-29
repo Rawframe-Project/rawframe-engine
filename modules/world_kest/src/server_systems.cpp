@@ -117,6 +117,7 @@ result::Status addServerDoors(kest::DoorTable& doors, const GameDescription& gam
     }
     RAWFRAME_TRY(addSplineDoors(doors, to.splines));
     RAWFRAME_TRY(addSequenceDoors(doors, to.sequences));
+    RAWFRAME_TRY(addAnalysisDoors(doors, to.analyses));
     RAWFRAME_TRY(
         addNavigationDoors(doors, to.navmesh, game.navigation.has_value() ? &game.navigation->areas : nullptr));
     RAWFRAME_TRY(addGridDoors(doors, to.grids));

@@ -28,7 +28,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 | PNG, JPEG, BMP, TGA, Radiance `.hdr` | `rawframe.texture` | A texture in linear light, kept exact (`exact`) or block-compressed for the cook's target (below), with its smaller levels |
 | glTF (`.gltf`, `.glb`) | `rawframe.mesh` | [Meshes](#meshes), with skins; `rawframe-animation from-gltf` writes its animations as documents |
 | HRTF sets (`.maudhrtf`) | `rawframe.hrtf` | What [headphones](audio.md#headphones) hear a place by, as it is |
-| WAVE, Ogg Vorbis, MP3 | `rawframe.audio` | A short-form clip or Opus, as the sidecar's `tier` says |
+| WAVE, Ogg Vorbis, MP3 | `rawframe.audio` | A short-form clip or Opus, as the sidecar's `tier` says, and with `"analyze": true`, its `tempo` stated or not, its analysis, the subasset `analysis/sound` ([audio](audio.md#beats-and-loudness)) |
 | TrueType, OpenType | `rawframe.font` | The font, rebuilt by the OpenType Sanitizer; WOFF is refused |
 | `*.rfmaterial` | `rawframe.material` | A material ([materials](../internals/materials.md)) |
 | `*.rfanim` | `rawframe.animation` | A skeleton, clip, graph or mask |

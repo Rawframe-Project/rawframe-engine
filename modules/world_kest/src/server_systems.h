@@ -4,6 +4,7 @@
 // takes, and every door its program finds there. The server makes them to
 // run, and the cook to know that they would (`checkProgram`).
 
+#include "analyses.h"
 #include "animation_doors.h"
 #include "command_doors.h"
 #include "effect_doors.h"
@@ -81,6 +82,7 @@ struct ServerDoors {
     /// Null where the game has none: the door is there, and says so.
     const GameSplines* splines = nullptr;
     const GameSequences* sequences = nullptr;
+    const GameAnalyses* analyses = nullptr;
     GameNavmesh* navmesh = nullptr;
     GameGrids* grids = nullptr;
     GameWaypoints* waypoints = nullptr;

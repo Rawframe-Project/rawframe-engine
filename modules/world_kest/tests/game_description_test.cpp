@@ -668,6 +668,49 @@ RAWFRAME_TEST(WhatIsSolidOfAStandIsTheSimulations) {
     RAWFRAME_EXPECT(kSeen.has_value() && kSeen->bodyStands().empty() && kSeen->digest() != kWood->digest());
 }
 
+RAWFRAME_TEST(SoundAnalysesAreDeclaredByLineAndFoundByTheirSidecars) {
+    const std::string kHead = "program p.kest\n";
+    const auto kGame = parseGame(kHead + "analysis 00000000000000d1 song.ogg\nanalysis 00000000000000d2 drums.wav\n");
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->analyses.size() == 2 && kGame->analyses[1].id == 0xD2 &&
+                    kGame->analyses[1].path == "drums.wav");
+    for (const std::string_view kLines : {"analysis 00000000000000d1\n",
+                                          "analysis 0000000000000000 song.ogg\n",
+                                          "analysis 00000000000000d1 a.ogg\nanalysis 00000000000000d1 b.ogg\n",
+                                          "analysis 00000000000000d1 a.ogg\nanalysis 00000000000000d2 a.ogg\n"}) {
+        const std::string kText = kHead + std::string{kLines};
+        RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "2") ||
+                        refusedAt(kText, WorldKestError::BadGameLine, "3"));
+    }
+    // Found by the subasset its sound's sidecar maps.
+    const std::filesystem::path kDirectory = test::scratchDirectory("analyses");
+    std::filesystem::create_directories(kDirectory);
+    const auto kWrite = [&kDirectory](std::string_view name, std::string_view text) {
+        std::FILE* file = std::fopen((kDirectory / name).string().c_str(), "wb");
+        std::fwrite(text.data(), 1, text.size(), file);
+        std::fclose(file);
+    };
+    kWrite("g.game", kHead + "analysis 00000000000000d1 song.ogg\n");
+    kWrite("p.kest", "module p\n");
+    const std::string kSidecar = "{\n  \"schema\": 1,\n  \"resourceId\": \"5d0c2a7e9b1f4c38a6e2d4f0b8c1a973\",\n  "
+                                 "\"importer\": \"rawframe.audio\",\n  \"settings\": {\n    \"analyze\": true\n  }";
+    const auto kNamed = [&kDirectory] {
+        return world_kest::GameFiles::fromDirectory(kDirectory / "g.game", nullptr, world_kest::MeshReading::Named);
+    };
+    // Its analysis unmapped, the sound gives none.
+    kWrite("song.ogg.rfmeta", kSidecar + "\n}\n");
+    RAWFRAME_EXPECT(!kNamed().has_value());
+    kWrite("song.ogg.rfmeta",
+           kSidecar + ",\n  \"subassets\": {\n    \"analysis/sound\": \"0b7e3f1a2c9d4e58b6a1c0d2e4f6a8b1\"\n  }\n}\n");
+    const auto kFound = kNamed();
+    RAWFRAME_EXPECT(kFound.has_value() && kFound->analyses().size() == 1 && kFound->analyses()[0].id == 0xD1 &&
+                    kFound->analyses()[0].resource == base::parseBits128Hex("0b7e3f1a2c9d4e58b6a1c0d2e4f6a8b1").value &&
+                    kFound->analyses()[0].analysis == nullptr);
+    // It is read cooked: without content, not at all.
+    const auto kUncooked = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
+    RAWFRAME_EXPECT(!kUncooked.has_value() && kUncooked.error().code() == code(WorldKestError::UnreadableFile));
+    std::filesystem::remove_all(kDirectory);
+}
+
 RAWFRAME_TEST(CollisionIsDeclaredByLine) {
     const std::string kPhysics = "program p.kest\nphysics2d\n";
     auto game = parseGame(kPhysics + "collision class ball 3f1c9a7e52d04b18\ncollision class wall 00000000000000a1\n"

@@ -8,6 +8,7 @@
 // host's diagnostics. A predictor with 3D physics lends a client its
 // level's static bodies while it lives.
 
+#include "../src/analyses.h"
 #include "../src/game_plans.h"
 #include "../src/navigation.h"
 #include "../src/predictor.h"
@@ -139,6 +140,46 @@ RAWFRAME_TEST(EveryTwoDimensionalQueryAnswersHostileValues) {
             RAWFRAME_EXPECT(body.motion != 2 || pose.y < 3);
         });
     });
+}
+
+RAWFRAME_TEST(AnAnalysisIsReadInSecondsFromItsSoundsStart) {
+    // Two seconds at 48 kHz, a beat every half second, two onsets, and a
+    // curve loudest in its fifth tenth of a second.
+    auto made = std::make_shared<sound_analysis::SoundAnalysis>(
+        sound_analysis::SoundAnalysis{.rate = 48'000,
+                                      .frames = 96'000,
+                                      .tempo = 120,
+                                      .tempoConfidence = 0.9F,
+                                      .loudness = -14,
+                                      .beats = {0, 24'000, 48'000, 72'000},
+                                      .onsets = {{.frame = 12'000, .strength = 2.5F}, {.frame = 60'000, .strength = 4}},
+                                      .curve = std::vector<float>(20, -20.0F)});
+    made->curve[4] = -9;
+    const std::array<world_kest::GameAnalysisResource, 2> kRead = {
+        world_kest::GameAnalysisResource{.id = 0xd1, .path = "song.ogg", .analysis = made},
+        world_kest::GameAnalysisResource{.id = 0xd2, .path = "unread.ogg"}};
+    const world_kest::GameAnalyses kAnalyses{kRead};
+    RAWFRAME_EXPECT(kAnalyses.tempo(0xd1) == 120 && kAnalyses.confidence(0xd1) == 0.9F && kAnalyses.length(0xd1) == 2 &&
+                    kAnalyses.beats(0xd1) == 4 && kAnalyses.beat(0xd1, 1) == 0.5 && kAnalyses.beat(0xd1, 4) == -1);
+    // The first beat at a time or after it, past the last, and before the
+    // sound's start; a time not a number finds none.
+    RAWFRAME_EXPECT(kAnalyses.beatAfter(0xd1, 0.5) == 1 && kAnalyses.beatAfter(0xd1, 0.51) == 2 &&
+                    kAnalyses.beatAfter(0xd1, 1.6) == 4 && kAnalyses.beatAfter(0xd1, -3) == 0 &&
+                    kAnalyses.beatAfter(0xd1, std::nan("")) == 4);
+    RAWFRAME_EXPECT(kAnalyses.onsets(0xd1) == 2 && kAnalyses.onset(0xd1, 0) == 0.25 && kAnalyses.onset(0xd1, 2) == -1 &&
+                    kAnalyses.onsetAfter(0xd1, 0.3) == 1 && kAnalyses.strength(0xd1, 1) == 4 &&
+                    kAnalyses.strength(0xd1, 2) == 0);
+    RAWFRAME_EXPECT(kAnalyses.loudness(0xd1, 0.45) == -9 && kAnalyses.loudness(0xd1, 0.05) == -20 &&
+                    kAnalyses.loudness(0xd1, 5) == sound_analysis::kSilentLoudness &&
+                    kAnalyses.loudness(0xd1, -1) == sound_analysis::kSilentLoudness);
+    // One not read, and one not named: a silent sound with no beats.
+    for (const std::uint64_t kNone : {std::uint64_t{0xd2}, std::uint64_t{0xd3}}) {
+        RAWFRAME_EXPECT(kAnalyses.tempo(kNone) == 0 && kAnalyses.confidence(kNone) == 0 &&
+                        kAnalyses.length(kNone) == 0 && kAnalyses.beats(kNone) == 0 && kAnalyses.beat(kNone, 0) == -1 &&
+                        kAnalyses.beatAfter(kNone, 1) == 0 && kAnalyses.onsets(kNone) == 0 &&
+                        kAnalyses.strength(kNone, 0) == 0 &&
+                        kAnalyses.loudness(kNone, 1) == sound_analysis::kSilentLoudness);
+    }
 }
 
 RAWFRAME_TEST(AWalkerAsksItsWayAcrossATilemapsCells) {
