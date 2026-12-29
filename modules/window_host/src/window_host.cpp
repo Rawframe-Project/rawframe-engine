@@ -632,7 +632,7 @@ result::Status WindowHost::start(window::Windows& windows) {
     readBeforeShown_ = accessible_ && ui::accessBuilt(ui::AccessPlatform::Uia);
     const bool kShown = std::exchange(made.visible, made.visible && !readBeforeShown_);
     asked_ = made.size;
-    shownMode_ = made.mode;
+    fullscreen_ = made.mode == window::Mode::BorderlessFullscreen;
     RAWFRAME_TRY_ASSIGN(const window::WindowId kWindow, windows.create(made));
     if (place.has_value()) {
         static_cast<void>(windows.requestPosition(kWindow, *place));
@@ -642,7 +642,7 @@ result::Status WindowHost::start(window::Windows& windows) {
     if (readBeforeShown_) {
         followAccess(windows);
         if (kShown) {
-            RAWFRAME_TRY(windows.requestVisible(window_, true));
+            RAWFRAME_TRY(show(windows));
         }
     }
     if (const auto kState = windows.state(window_); kState.has_value()) {
@@ -676,16 +676,21 @@ result::Status WindowHost::start(window::Windows& windows) {
     return {};
 }
 
+result::Status WindowHost::show(window::Windows& windows) {
+    RAWFRAME_TRY(windows.requestVisible(window_, true));
+    // One made hidden comes up maximized as it was made, and over the whole
+    // screen only when asked again.
+    if (fullscreen_) {
+        static_cast<void>(windows.requestMode(window_, window::Mode::BorderlessFullscreen));
+    }
+    return {};
+}
+
 window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     // An editor asking to close is a press on the close button.
     bool closing = closing_.asked();
     if (showing_.asked() && std::exchange(showWhenAsked_, false)) {
-        static_cast<void>(windows.requestVisible(window_, true));
-        // Shown, a window made hidden takes its mode again: Win32 shows it
-        // restored.
-        if (shownMode_ != window::Mode::Windowed) {
-            static_cast<void>(windows.requestMode(window_, shownMode_));
-        }
+        static_cast<void>(show(windows));
     }
     const bool kWasSuspended = suspended_.load(std::memory_order_relaxed);
     // The touch screen's halves split the window as it is now.
