@@ -3,6 +3,7 @@
 // The step's contact report, over the bodies the step keeps.
 
 #include "bodies.h"
+#include "rawframe/physics/step_overlaps.h"
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/world/world.h"
@@ -29,6 +30,8 @@ struct ContactReport {
     /// last report, which tells both and empties it. A body made anew, as one
     /// that is elsewhere now, is removed first, so its entity is still there.
     std::vector<std::pair<world::EntityHandle, world::EntityHandle>>* departed = nullptr;
+    /// Who began and ended an overlap with whom in this step.
+    physics::StepOverlaps* met = nullptr;
     /// Scratch for the contacts of a step, kept between steps.
     std::vector<m3ContactData>* touching = nullptr;
     Physics3DStatistics* statistics = nullptr;

@@ -40,6 +40,22 @@ RAWFRAME_TEST(ARestoredWorldStepsAsTheOneItWasTakenOf) {
     second.run(120);
     RAWFRAME_EXPECT(second.physics->digest() == first.physics->digest() && second.capture() == first.capture());
 
+    // Who went into what in the last step, which no component holds whole.
+    Busy entered;
+    const world::EntityHandle kZone = entered.body({.motion = static_cast<std::uint8_t>(Motion::Static),
+                                                    .shape = static_cast<std::uint8_t>(Shape::Box),
+                                                    .sensor = true,
+                                                    .width = 2,
+                                                    .height = 2,
+                                                    .depth = 2},
+                                                   {});
+    const world::EntityHandle kIn =
+        entered.body({.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.25F, .density = 1}, {});
+    entered.run(1);
+    Busy again;
+    RAWFRAME_EXPECT(restore(entered.capture(), again).empty() && again.capture() == entered.capture());
+    RAWFRAME_EXPECT(entered.physics->entered(kZone, 0) == kIn && again.physics->entered(kZone, 0) == kIn);
+
     // Another gravity: the state is left aside, and every body made anew.
     Physics3DSettings light = settings();
     light.gravityY = -2;

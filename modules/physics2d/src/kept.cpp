@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <limits>
 #include <set>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,10 @@ enum Said : std::uint8_t {
     kSaidMost = 63,
 };
 constexpr std::uint8_t kMadeWritten = 2;
+
+/// Raised where a state is written otherwise: one of another layout is then of
+/// another setup, and the components speak for themselves.
+constexpr std::uint32_t kLayout = 2;
 
 std::unexpected<result::Error> malformed(std::string_view why) {
     return result::fail(result::ErrorClass::DataLoss, kPhysics2DDomain, code(Physics2DError::BadState), why);
@@ -162,6 +167,7 @@ struct Building {
 
 base::Sha256Digest setupOf(const Physics2DSettings& settings, const Tilemaps& tilemaps) {
     Words words;
+    words.u32(kLayout);
     words.f32(settings.gravityX);
     words.f32(settings.gravityY);
     words.u32(settings.sleeping ? 1 : 0);
@@ -276,6 +282,14 @@ result::Status keep(const world::World& world,
         writeId(into, kEntry.body);
     }
 
+    for (const auto* const kMet : {&kept.overlaps.entered, &kept.overlaps.exited}) {
+        into.u32(static_cast<std::uint32_t>(kMet->size()));
+        for (const physics::StepOverlaps::Met& kEach : *kMet) {
+            into.entity(kEach.told);
+            into.entity(kEach.other);
+        }
+    }
+
     // As long as what is in the world: asked with no room, the library says how
     // long that is.
     std::int64_t size = 0;
@@ -379,6 +393,13 @@ result::Result<std::optional<Kept>> takeBack(const world::World& world,
         if (entity.isNull()) {
             if (!entry.refused) {
                 gone.push_back(entry.body);
+                const world::EntityHandle kNoOne{.slot = std::numeric_limits<std::uint32_t>::max() - index,
+                                                 .generation = 1};
+                kept.departed.emplace(entry.shape.index1, std::pair{entry.shape.generation, kNoOne});
+                kept.departed.emplace(entry.trigger.index1, std::pair{entry.trigger.generation, kNoOne});
+                for (const m2ShapeId kPiece : entry.pieces) {
+                    kept.departed.emplace(kPiece.index1, std::pair{kPiece.generation, kNoOne});
+                }
             }
             continue;
         }
@@ -434,6 +455,26 @@ result::Result<std::optional<Kept>> takeBack(const world::World& world,
         }
         before = entity;
         kept.aligned.emplace(entity, entry);
+    }
+
+    for (auto* const kMet : {&kept.overlaps.entered, &kept.overlaps.exited}) {
+        if (!from.u32(count)) {
+            return malformed("a physics state is short");
+        }
+        for (std::uint32_t index = 0; index < count; ++index) {
+            physics::StepOverlaps::Met each;
+            if (!from.entity(each.told) || !from.entity(each.other)) {
+                return malformed("an overlap of a physics state's last step is short, or of no entity");
+            }
+            // Nobody asks for one that is gone.
+            if (each.told.isNull()) {
+                continue;
+            }
+            if (!kMet->empty() && each.told < kMet->back().told) {
+                return malformed("the overlaps of a physics state's last step are out of their entities' order");
+            }
+            kMet->push_back(each);
+        }
     }
 
     std::uint64_t size = 0;

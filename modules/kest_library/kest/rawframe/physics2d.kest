@@ -91,7 +91,8 @@ struct Target2D {
 // first body that began to overlap this one this step. Of several that began
 // in the same step, the first is the one whose shape comes first in Maul2D's
 // shape order: the order bodies were made, until a shape slot a removed body
-// freed is taken again. An Entity is the null one when nothing began.
+// freed is taken again; `entered` below gives each of them. An Entity is the
+// null one when nothing began.
 struct Contact2D {
     touching: u32
     began: u32
@@ -424,6 +425,30 @@ extern fn Physics2D.poseAt(entity: world.Entity, now: Pose2D, seen: replication.
 // vehicle without a body has them only from when somebody rides in it.
 fn poseAt(entity: world.Entity, now: Pose2D, seen: replication.Perception) -> Pose2D {
     return Physics2D.poseAt(entity, now, seen)
+}
+
+extern fn Physics2D.entered(entity: world.Entity, index: u32) -> world.Entity
+extern fn Physics2D.exited(entity: world.Entity, index: u32) -> world.Entity
+
+// Each body that began to overlap `entity` in the last step, a sensor's
+// visitor or the sensor it went into, by its `index`: as many as its
+// Contact2D says `entered`, and the null entity past them. So for a door that
+// three go through at once:
+//
+//     let n: u32 = 0
+//     while n < contacts[i].entered {
+//         let who = physics2d.entered(entities[i], n)
+//
+// Ask in a system that runs after the step. As a client plays ticks again after
+// a correction, one that runs before it is told of a later step than it ran in.
+fn entered(entity: world.Entity, index: u32) -> world.Entity {
+    return Physics2D.entered(entity, index)
+}
+
+// The same of those whose overlap ended, as many as it says `exited`. One that
+// was gone from the World as the step ended is the null entity.
+fn exited(entity: world.Entity, index: u32) -> world.Entity {
+    return Physics2D.exited(entity, index)
 }
 
 extern fn Physics2D.castRayAmong(among: u64, originX: f64, originY: f64, towardX: f32, towardY: f32) -> RayHit2D

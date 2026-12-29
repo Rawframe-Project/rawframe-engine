@@ -463,8 +463,44 @@ RAWFRAME_TEST(ASensorEnteredByTwoInOneStepKeepsTheFirstInShapeOrder) {
             RAWFRAME_EXPECT(kZoneContact.entered == 2);
             RAWFRAME_EXPECT(kZoneContact.visitor == (kRightFirst ? right : left));
             RAWFRAME_EXPECT(scene.contact(left).visitor == kZone && scene.contact(right).visitor == kZone);
+            // Each of them by its place, and the zone by either.
+            const Physics2D& kPhysics = *scene.physics;
+            RAWFRAME_EXPECT(kPhysics.entered(kZone, 0) == (kRightFirst ? right : left) &&
+                            kPhysics.entered(kZone, 1) == (kRightFirst ? left : right) &&
+                            kPhysics.entered(kZone, 2).isNull());
+            RAWFRAME_EXPECT(kPhysics.entered(left, 0) == kZone && kPhysics.entered(left, 1).isNull() &&
+                            kPhysics.exited(kZone, 0).isNull());
         }
         RAWFRAME_EXPECT(told);
+        // Out through its floor, in one step too; and none a step later.
+        while (scene.contact(kZone).exited == 0 && scene.contact(kZone).overlapping > 0) {
+            scene.run(1);
+        }
+        RAWFRAME_EXPECT(scene.contact(kZone).exited == 2 && scene.physics->entered(kZone, 0).isNull());
+        const world::EntityHandle kFirst = scene.physics->exited(kZone, 0);
+        const world::EntityHandle kSecond = scene.physics->exited(kZone, 1);
+        RAWFRAME_EXPECT((kFirst == left && kSecond == right) || (kFirst == right && kSecond == left));
+        scene.run(1);
+        RAWFRAME_EXPECT(scene.physics->exited(kZone, 0).isNull());
+        // One put elsewhere has a name still, and is told on its own side; two
+        // that are destroyed in one step are two, without a name.
+        const auto kPut = [&scene](world::EntityHandle ball, double x) {
+            scene.pose(ball) = {.x = x, .y = 5};
+        };
+        kPut(left, -1);
+        kPut(right, 1);
+        scene.run(1);
+        kPut(left, -100);
+        scene.run(1);
+        RAWFRAME_EXPECT(scene.contact(kZone).exited == 1 && scene.physics->exited(kZone, 0) == left &&
+                        scene.contact(left).exited == 1 && scene.physics->exited(left, 0) == kZone);
+        kPut(left, -1);
+        scene.run(1);
+        RAWFRAME_EXPECT(scene.contact(kZone).overlapping == 2);
+        RAWFRAME_EXPECT(scene.world.destroy(left).has_value() && scene.world.destroy(right).has_value());
+        scene.run(1);
+        RAWFRAME_EXPECT(scene.contact(kZone).exited == 2 && scene.contact(kZone).overlapping == 0 &&
+                        scene.physics->exited(kZone, 0).isNull());
     }
 }
 

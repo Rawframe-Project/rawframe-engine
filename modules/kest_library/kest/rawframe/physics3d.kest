@@ -109,8 +109,8 @@ struct Target3D {
 // among these, and likewise of overlaps with sensors (on the sensor and
 // on what is inside it); the other body of the hardest hit this step, its
 // closing speed, and the normal from this body toward it; and the first
-// body that began to overlap this one this step. An Entity is the null one
-// when nothing began.
+// body that began to overlap this one this step, of which `entered` below
+// gives each. An Entity is the null one when nothing began.
 struct Contact3D {
     touching: u32
     began: u32
@@ -495,6 +495,30 @@ extern fn Physics3D.poseAt(entity: world.Entity, now: Pose3D, seen: replication.
 // vehicle without a body has them only from when somebody rides in it.
 fn poseAt(entity: world.Entity, now: Pose3D, seen: replication.Perception) -> Pose3D {
     return Physics3D.poseAt(entity, now, seen)
+}
+
+extern fn Physics3D.entered(entity: world.Entity, index: u32) -> world.Entity
+extern fn Physics3D.exited(entity: world.Entity, index: u32) -> world.Entity
+
+// Each body that began to overlap `entity` in the last step, a sensor's
+// visitor or the sensor it went into, by its `index`: as many as its
+// Contact3D says `entered`, and the null entity past them. So for a door that
+// three go through at once:
+//
+//     let n: u32 = 0
+//     while n < contacts[i].entered {
+//         let who = physics3d.entered(entities[i], n)
+//
+// Ask in a system that runs after the step. As a client plays ticks again after
+// a correction, one that runs before it is told of a later step than it ran in.
+fn entered(entity: world.Entity, index: u32) -> world.Entity {
+    return Physics3D.entered(entity, index)
+}
+
+// The same of those whose overlap ended, as many as it says `exited`. One that
+// was gone from the World as the step ended is the null entity.
+fn exited(entity: world.Entity, index: u32) -> world.Entity {
+    return Physics3D.exited(entity, index)
 }
 
 extern fn Physics3D.castRayAmong(among: u64, originX: f64, originY: f64, originZ: f64, towardX: f32,

@@ -31,6 +31,10 @@ enum Said : std::uint8_t {
 };
 constexpr std::uint8_t kMadeWritten = 2;
 
+/// Raised where a state is written otherwise: one of another layout is then of
+/// another setup, and the components speak for themselves.
+constexpr std::uint32_t kLayout = 2;
+
 std::unexpected<result::Error> malformed(std::string_view why) {
     return result::fail(result::ErrorClass::DataLoss, kPhysics3DDomain, code(Physics3DError::BadState), why);
 }
@@ -180,6 +184,7 @@ struct Building {
 
 base::Sha256Digest setupOf(const Physics3DSettings& settings, const PreparedMeshes& meshes) {
     Words words;
+    words.u32(kLayout);
     words.f32(settings.gravityX);
     words.f32(settings.gravityY);
     words.f32(settings.gravityZ);
@@ -334,6 +339,14 @@ result::Status keep(const world::World& world,
         into.u32(numbers.at(kPair.first));
         into.u32(numbers.at(kPair.second));
         into.u32(kCount);
+    }
+
+    for (const auto* const kMet : {&kept.overlaps.entered, &kept.overlaps.exited}) {
+        into.u32(static_cast<std::uint32_t>(kMet->size()));
+        for (const physics::StepOverlaps::Met& kEach : *kMet) {
+            into.entity(kEach.told);
+            into.entity(kEach.other);
+        }
     }
 
     // As long as what is in the world: asked with no room, the library says how
@@ -517,6 +530,26 @@ result::Result<std::optional<Kept>> takeBack(const world::World& world,
             kept.overlapping.emplace(std::pair{numbers[first], numbers[second]}, shapes);
         } else if (!numbers[second].isNull()) {
             kept.departed.emplace_back(numbers[first], numbers[second]);
+        }
+    }
+
+    for (auto* const kMet : {&kept.overlaps.entered, &kept.overlaps.exited}) {
+        if (!from.u32(count)) {
+            return malformed("a physics state is short");
+        }
+        for (std::uint32_t index = 0; index < count; ++index) {
+            physics::StepOverlaps::Met each;
+            if (!from.entity(each.told) || !from.entity(each.other)) {
+                return malformed("an overlap of a physics state's last step is short, or of no entity");
+            }
+            // Nobody asks for one that is gone.
+            if (each.told.isNull()) {
+                continue;
+            }
+            if (!kMet->empty() && each.told < kMet->back().told) {
+                return malformed("the overlaps of a physics state's last step are out of their entities' order");
+            }
+            kMet->push_back(each);
         }
     }
 

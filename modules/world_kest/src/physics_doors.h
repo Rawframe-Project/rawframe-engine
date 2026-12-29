@@ -61,6 +61,7 @@ struct PhysicsDoorContext {
 };
 
 /// Adds `castRay`, `castRayAt`, `castRayAmong`, `castRayAtAmong`, `poseAt`,
+/// `entered`, `exited`,
 /// `castRayEach`, `castShape`, `castShapeEach` and `overlapShape` of `Physics2D`, with
 /// `castCircle` and `overlapCircle`, or, for 3 `dimensions`, those of
 /// `Physics3D`, with `castSphere` and `overlapSphere`, answered from

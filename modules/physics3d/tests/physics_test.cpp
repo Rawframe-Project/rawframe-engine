@@ -352,6 +352,9 @@ RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
         exited += static_cast<int>(zone.exited);
         inside += zone.overlapping > 0 ? 1 : 0;
         visitor = zone.visitor.isNull() ? visitor : zone.visitor;
+        // By its place too, and only in the step it happened in.
+        RAWFRAME_EXPECT(scene.physics->entered(kZone, 0) == (zone.entered > 0 ? kBallEntity : world::EntityHandle{}) &&
+                        scene.physics->exited(kZone, 0) == (zone.exited > 0 ? kBallEntity : world::EntityHandle{}));
     }
     RAWFRAME_EXPECT(entered == 1 && exited == 1 && visitor == kBallEntity);
     // Through a zone two meters across at 6 m/s: about twenty ticks inside.
@@ -359,7 +362,7 @@ RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
     // One that is removed while it is inside has left too.
     const world::EntityHandle kStaying = scene.body(kBall, {});
     scene.run(1);
-    RAWFRAME_EXPECT(scene.contact(kZone).entered == 1);
+    RAWFRAME_EXPECT(scene.contact(kZone).entered == 1 && scene.physics->entered(kZone, 0) == kStaying);
     RAWFRAME_EXPECT(scene.world.destroy(kStaying).has_value());
     scene.run(1);
     RAWFRAME_EXPECT(scene.contact(kZone).exited == 1 && scene.contact(kZone).overlapping == 0);
@@ -374,6 +377,7 @@ RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
             const Contact3D& kTold = scene.contact(kEach);
             RAWFRAME_EXPECT(kTold.exited == 1 && kTold.entered == kInside && kTold.overlapping == kInside);
         }
+        RAWFRAME_EXPECT(scene.physics->exited(kZone, 0) == kPut && scene.physics->exited(kPut, 0) == kZone);
     }
     // A sensor pushes nothing, and a ray stops at it.
     RAWFRAME_EXPECT(scene.physics->castRay(0, 3, 0, 0, -4, 0, physics::kEveryClass).entity == kZone);

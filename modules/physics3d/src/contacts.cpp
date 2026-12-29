@@ -78,6 +78,7 @@ void reportContacts(world::World& world, const ContactReport& report) {
             kContact->hitNormalZ = event.normal.z * kSign;
         }
     }
+    report.met->clear();
     const m3SensorEvents kOverlaps = m3World_GetSensorEvents(report.physics);
     const auto kPair = [&report](m3ShapeId one, m3ShapeId other) {
         const world::EntityHandle kOne = ownerOf(report, one);
@@ -91,6 +92,7 @@ void reportContacts(world::World& world, const ContactReport& report) {
             continue;
         }
         ++report.statistics->overlapsBegun;
+        physics::StepOverlaps::add(report.met->entered, kBetween.first, kBetween.second);
         for (const auto& [kSelf, kOther] :
              {std::pair{kBetween.first, kBetween.second}, std::pair{kBetween.second, kBetween.first}}) {
             if (Contact3D* const kContact = contactOf(world, report, kSelf)) {
@@ -111,6 +113,7 @@ void reportContacts(world::World& world, const ContactReport& report) {
                 ++kContact->exited;
             }
         }
+        physics::StepOverlaps::add(report.met->exited, kFound->first.first, kFound->first.second);
         (*report.overlapping).erase(kFound);
     }
     for (const auto& [kOne, kOther] : *report.departed) {
@@ -119,8 +122,13 @@ void reportContacts(world::World& world, const ContactReport& report) {
                 ++kContact->exited;
             }
         }
+        // One that is gone from the World has no name any more.
+        physics::StepOverlaps::add(report.met->exited,
+                                   world.alive(kOne) ? kOne : world::EntityHandle{},
+                                   world.alive(kOther) ? kOther : world::EntityHandle{});
     }
     report.departed->clear();
+    report.met->sort();
     // What touches and overlaps now.
     for (const auto& [kBetween, kShapes] : (*report.overlapping)) {
         for (const world::EntityHandle kSide : {kBetween.first, kBetween.second}) {
