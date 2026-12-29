@@ -74,6 +74,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/snapshot_check.c
     src/snapshot_joints.c
     src/snapshot_pairs.c
+    src/sort.c
     src/state_checks.c
     src/solver.c
     src/state_block.c

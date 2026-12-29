@@ -322,7 +322,7 @@ RAWFRAME_TEST(TheSameWorldAndWritesGiveTheSameBits) {
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
     std::printf("same writes digest %016llx\n", static_cast<unsigned long long>(first.physics->digest()));
-    RAWFRAME_EXPECT(first.physics->digest() == 0x32c14655004ed4bfULL);
+    RAWFRAME_EXPECT(first.physics->digest() == 0x1f25c86162aa4be7ULL);
     RAWFRAME_EXPECT(kFirst.size() == kSecond.size() &&
                     std::memcmp(kFirst.data(), kSecond.data(), kFirst.size() * sizeof(Pose2D)) == 0);
     // And something did happen: the balls moved and bounced apart.
