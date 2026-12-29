@@ -202,7 +202,7 @@ input game.trigger perceived
 system game.shoot simulation shoot read game.trigger read rawframe.physics3d.pose read rawframe.replication.perception lookup game.health before rawframe.physics3d.step
 ```
 
-A server makes up for at most 250 ms of lag, so a bad line gains nobody more than that.
+A server makes up for at most 250 ms of lag, so a bad line gains nobody more than that. It does not yet make up for the way of a shooter who rides in something fast.
 
 ### More of it
 
@@ -251,6 +251,7 @@ fn buy(count: i32, purses: [Purse], players: [world.Entity]) {
 
 ```text
 command buy Buy
+replicate game.purse
 own game.purse
 system game.buy simulation buy write game.purse entities
 ```
@@ -261,7 +262,7 @@ system game.buy simulation buy write game.purse entities
 <summary><b>Ride in a moving train</b></summary>
 <br>
 
-Everybody sees the rider in the seat, at any speed: the player, their camera and what they carry are placed by the train that is drawn.
+Everybody sees the rider in the seat, at any speed: the player, their camera and what they carry are placed by the train that is drawn. Who rides has no body of their own.
 
 ```kest
 fn board(count: i32, tickets: [Ticket], riders: [world.Entity]) {
@@ -284,7 +285,7 @@ system game.board simulation board read game.ticket entities before rawframe.phy
 <summary><b>Test on a bad line, with bots</b></summary>
 <br>
 
-One process plays the server and any number of bots over a simulated network. The losses are seeded, so a run loses the same packets again.
+One process plays the server and any number of bots over a simulated network. The losses are seeded, so a run loses the same packets again. As `badline.conf` at the repository's root:
 
 ```text
 world.tick_rate = 60
@@ -421,6 +422,9 @@ The server bakes the navmesh from the level, and bakes it again where a wall is 
 ```kest
 fn chase(count: i32, hunters: [Hunter], poses: [physics3d.Pose3D], speeds: [physics3d.Velocity3D]) {
     for i in 0..count {
+        if !Pose3D.has(hunters[i].prey) {
+            continue
+        }
         let prey = Pose3D.get(hunters[i].prey)
         let way = navigation.next(poses[i].x, poses[i].y, poses[i].z, prey.x, prey.y, prey.z)
         if let toward = vec.direction(vec2(f32(way.x - poses[i].x), f32(way.z - poses[i].z))) {
@@ -512,7 +516,9 @@ save player runner runners.score
 
 <p align="center">The same moment with reflected light, ambient occlusion, lamp shadows, reflections, bloom and lens blur off, and on.</p>
 
-<table><tr><td width="50%"><img src="docs/media/shore.jpg" width="100%" alt="Stones and a mooring post in clear shallow water over sand and pebbles."></td><td width="50%"><img src="docs/media/day.avif" width="100%" alt="An empty hangar from dawn to night: sunlight comes in through the gate, crosses the floor and goes, and the lamps come up."></td></tr><tr><td><a href="games/shore">Shore</a>: the bed shows through and turns green with depth</td><td>A day in the hangar: the sun crosses the floor, and the lamps come up at night</td></tr></table>
+<p align="center"><img src="docs/media/day.avif" width="100%" alt="An empty hangar from dawn to night: sunlight comes in through the gate, crosses the floor and goes, and the lamps come up."></p>
+
+<p align="center">A day in the hangar: the sun crosses the floor, and the lamps come up at night.</p>
 
 A client's own systems write what is drawn, and no server carries any of it: a dedicated server runs without a GPU or a display. The picture has physically based materials, a sun with cascaded shadows, soft lamps, reflection probes and mirrors, water that light goes into, fog, clouds, decals, particles, bloom, depth of field and motion blur.
 
@@ -547,21 +553,28 @@ present game.lens lens write game.meter write game.hidden write game.bloom write
 <summary><b>Sparks where things hit</b></summary>
 <br>
 
-Particles, counted by the physics: 24 for every new contact.
+The server counts what a crate begins to touch, and a client throws 24 particles for each step up.
 
 ```kest
-fn sparks(count: i32, contacts: [physics3d.Contact3D], fires: [model.ParticleEmitter]) {
+fn strike(count: i32, contacts: [physics3d.Contact3D], hits: [Hits]) {
     for i in 0..count {
-        let hits = fires[i].bursts + contacts[i].began
+        hits[i].count = hits[i].count + contacts[i].began
+    }
+}
+
+fn sparks(count: i32, hits: [Hits], fires: [model.ParticleEmitter]) {
+    for i in 0..count {
         fires[i] = model.ParticleEmitter(u64(0), 0.0, 0.6, 5.0, 1.0, 0.05, 0.03, 0.0, 0xffc060ff, 0xff401000,
-                                         0.0, -9.8, 0.0, 0.5, 0.5, hits, 24, 7, 0.4, 0, 0, 0.06)
+                                         0.0, -9.8, 0.0, 0.5, 0.5, hits[i].count, 24, 7, 0.4, 0, 0, 0.06)
     }
 }
 ```
 
 ```text
+replicate game.hits
+system game.strike simulation strike read rawframe.physics3d.contact write game.hits after rawframe.physics3d.step
 presentation game.sparks on game.crate
-present game.sparks sparks read rawframe.physics3d.contact write game.sparks
+present game.sparks sparks read game.hits write game.sparks
 ```
 
 </details>
@@ -722,7 +735,7 @@ rawframe-author apply games/mygame/mygame.game games/mygame/level.scene request.
 claude mcp add rawframe -- rawframe-author mcp games/mygame/mygame.game
 ```
 
-**Studio** is the editor: a viewport, an inspector, material graphs, animation timelines, a profiler, and Play with as many clients as you like. Several people can work in one session. It has no powers of its own, so nothing in a game exists only in the editor.
+**Studio** is the editor: a viewport, an inspector, material graphs, animation timelines, a profiler, and Play with one to four clients. Several people can work in one session. It has no powers of its own, so nothing in a game exists only in the editor.
 
 ## Quick start
 
@@ -743,12 +756,7 @@ tree=out/clang-development
 
 That exports Runners into a folder with its own server and client, and plays it. [Getting started](docs/user/getting-started.md) goes on to make a game of your own.
 
-**Give it to players.** The same command makes a website or a phone package, each with its dedicated server:
-
-```sh
-rawframe-export games/mygame out/mygame-web --target web
-rawframe-export games/mygame out/mygame-android --target android --address play.example.com
-```
+**Give it to players.** The same tool makes a website, an Android package or an application for the iOS simulator, each with its dedicated server. Those need the web or the phone client built first, which the lines above do not: [Exporting](docs/user/exporting.md) says how.
 
 ## Games to read
 
@@ -785,9 +793,10 @@ Checked every night by [`tools/bench.sh`](docs/operations/benchmarks.md) and its
 | Windows | desktop | Direct3D 12 |
 | macOS | desktop | Metal |
 | Web | any browser with WebGPU and WebTransport | WebGPU |
-| Android, iOS | phones | Vulkan, Metal |
+| Android | phones | Vulkan |
+| iOS | the simulator | Metal |
 
-The dedicated server runs on Linux, Windows and macOS without a GPU or a display. Linux is checked on every change, the others every night, and iOS on request.
+The dedicated server runs on Linux, Windows and macOS without a GPU or a display. Linux on x86-64 is checked on every change, and the web on every change to `main`. Linux on arm64, Windows, macOS and Android, in an emulator, are checked every night, and iOS on request.
 
 ## What it stands on
 
@@ -811,4 +820,4 @@ Issues are welcome; pull requests are not accepted. See [CONTRIBUTING.md](CONTRI
 
 ## License
 
-Source-available under the Rawframe Source-Available License; see [LICENSE](LICENSE). It is not an open source license. Vendored libraries under `third_party/` keep their own licenses. "Rawframe", "Kest" and "Maul" are trademarks; see the [trademark policy](https://github.com/Rawframe-Project/.github/blob/main/TRADEMARK.md).
+Source-available under the Rawframe Source-Available License; see [LICENSE](LICENSE). It is not an open source license. Vendored libraries under `third_party/` keep their own licenses. The models, textures and pixel art in the clips are CC0; [their sources](docs/media/sources.md) are listed. "Rawframe", "Kest" and "Maul" are trademarks; see the [trademark policy](https://github.com/Rawframe-Project/.github/blob/main/TRADEMARK.md).
