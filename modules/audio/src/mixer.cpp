@@ -4,6 +4,8 @@
 #include "hrtf_state.h"
 #include "rawframe/audio/errors.h"
 #include "rawframe/audio/stream.h"
+#include "readings.h"
+#include "ring.h"
 
 #include <algorithm>
 #include <array>
@@ -31,39 +33,6 @@ constexpr float kLoudestRole = 12;
 /// takes one.
 constexpr std::uint32_t kLowestAirRate = 25'142;
 
-/// A bounded queue from one thread to one other, allocated once. Neither
-/// side waits: a push to a full queue and a pop from an empty one say so.
-template <typename T> class Ring {
-public:
-    explicit Ring(std::size_t capacity) : slots_(std::bit_ceil(std::max<std::size_t>(capacity, 2))) {
-    }
-
-    bool push(const T& value) noexcept {
-        const std::size_t kHead = head_.load(std::memory_order_relaxed);
-        if (kHead - tail_.load(std::memory_order_acquire) == slots_.size()) {
-            return false;
-        }
-        slots_[kHead & (slots_.size() - 1)] = value;
-        head_.store(kHead + 1, std::memory_order_release);
-        return true;
-    }
-
-    bool pop(T& value) noexcept {
-        const std::size_t kTail = tail_.load(std::memory_order_relaxed);
-        if (kTail == head_.load(std::memory_order_acquire)) {
-            return false;
-        }
-        value = slots_[kTail & (slots_.size() - 1)];
-        tail_.store(kTail + 1, std::memory_order_release);
-        return true;
-    }
-
-private:
-    std::vector<T> slots_;
-    alignas(64) std::atomic<std::size_t> head_{0};
-    alignas(64) std::atomic<std::size_t> tail_{0};
-};
-
 struct Command {
     enum class Kind : std::uint8_t {
         Play,
@@ -79,7 +48,8 @@ struct Command {
         Occlusion,
         Place,
         Binaural,
-        Ears
+        Ears,
+        Analyze
     };
     Kind kind = Kind::Play;
     std::uint32_t voice = 0;
@@ -115,6 +85,8 @@ struct Command {
     audio::EffectParameter parameter = audio::EffectParameter::Bypass;
     /// Ears: the pairs the mixer has from now on, which its owner keeps.
     std::span<maudBinaural* const> ears;
+    /// Analyze: the bus's analyzer, which the owner keeps.
+    maudSpectrumAnalyzer* analyzer = nullptr;
 };
 
 struct Finished {
@@ -237,6 +209,14 @@ struct BusRuntime {
     float pitch = 1;
 };
 
+std::unexpected<result::Error> queueFull() {
+    return std::unexpected<result::Error>{result::fail(result::ErrorClass::ResourceExhausted,
+                                                       kAudioDomain,
+                                                       code(AudioError::QueueFull),
+                                                       "the mix thread's command queue is full")
+                                              .error()};
+}
+
 /// A play's meters of air: none for nought, negative or not finite.
 float airOf(float meters) noexcept {
     return std::isfinite(meters) && meters > 0 ? meters : 0.0F;
@@ -311,8 +291,6 @@ struct Mixer::State {
     std::vector<float> unfiltered;
     std::vector<float> oneSide;
     std::vector<BusRuntime> buses;
-    /// Four a bus: peaks, then root mean squares, left and right.
-    std::unique_ptr<std::atomic<float>[]> meters;
     /// The frames rendered: the mix thread's, and as the owner reads them.
     std::uint64_t rendered = 0;
     std::atomic<std::uint64_t> clock{0};
@@ -320,11 +298,12 @@ struct Mixer::State {
     std::atomic<std::uint64_t> pastFull{0};
     std::atomic<float> highest{0};
     std::atomic<std::uint64_t> broken{0};
+    Readings readings;
 
     State(const Layout& made, const MixerSettings& chosen)
         : settings(chosen), layout(made), order(made.mixOrder()), commands(chosen.commandQueue),
           finished(chosen.voices), slots(chosen.voices), voices(chosen.voices),
-          meters(std::make_unique<std::atomic<float>[]>(made.buses.size() * 4)) {
+          readings(made.buses.size(), chosen.rate) {
         const std::size_t kSamples = static_cast<std::size_t>(settings.blockFrames) * 2;
         unfiltered.assign(kSamples, 0.0F);
         oneSide.assign(settings.blockFrames, 0.0F);
@@ -654,6 +633,9 @@ struct Mixer::State {
                 freePairs.push_back(static_cast<std::int32_t>(at - 1));
             }
             break;
+        case Command::Kind::Analyze:
+            readings.read(command.bus, command.analyzer);
+            break;
         }
     }
 
@@ -928,7 +910,8 @@ struct Mixer::State {
     /// Counts the frames of a block of the mix that pass full scale. Only the
     /// mix thread writes what it counts into.
     void countPast(std::span<const float> mix) noexcept {
-        if (!(std::max(meters[0].load(std::memory_order_relaxed), meters[1].load(std::memory_order_relaxed)) > 1)) {
+        const BusMeter kMaster = readings.meter(0);
+        if (!(std::max(kMaster.peakLeft, kMaster.peakRight) > 1)) {
             return;
         }
         std::uint64_t past = 0;
@@ -1022,11 +1005,7 @@ struct Mixer::State {
             if (bus.parent != kIndex) {
                 addInto(buses[bus.parent].buffer, buffer, frames, 1.0F);
             }
-            std::atomic<float>* const meter = &meters[kIndex * 4];
-            meter[0].store(peak[0], std::memory_order_relaxed);
-            meter[1].store(peak[1], std::memory_order_relaxed);
-            meter[2].store(std::sqrt(power[0] / static_cast<float>(frames)), std::memory_order_relaxed);
-            meter[3].store(std::sqrt(power[1] / static_cast<float>(frames)), std::memory_order_relaxed);
+            readings.hear(kIndex, {.samples = buffer, .frames = frames, .peak = peak, .power = power});
         }
         std::copy_n(buses[0].buffer.begin(), frames * 2, output);
         countPast(std::span{output, frames * 2});
@@ -1133,10 +1112,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
                         .keepsTime = parameters.keepsTime,
                         .at = state.scheduled(parameters.at)};
     if (!state.send(kPlay)) {
-        return result::fail(result::ErrorClass::ResourceExhausted,
-                            kAudioDomain,
-                            code(AudioError::QueueFull),
-                            "the mix thread's command queue is full");
+        return queueFull();
     }
     *kFree = Slot{.clip = std::move(clip),
                   .stream = nullptr,
@@ -1187,10 +1163,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
                             .keepsTime = parameters.keepsTime,
                             .at = state.scheduled(parameters.at)})) {
         stream->releasePlay();
-        return result::fail(result::ErrorClass::ResourceExhausted,
-                            kAudioDomain,
-                            code(AudioError::QueueFull),
-                            "the mix thread's command queue is full");
+        return queueFull();
     }
     *kFree = Slot{.clip = nullptr,
                   .stream = std::move(stream),
@@ -1432,16 +1405,35 @@ PlaybackState Mixer::state(Playback playback) const noexcept {
     return state.slots[playback.voice].state;
 }
 
-BusMeter Mixer::meter(std::size_t bus) const noexcept {
-    const State& state = *state_;
+result::Status Mixer::analyze(std::size_t bus) {
+    State& state = *state_;
     if (bus >= state.layout.buses.size()) {
-        return {};
+        return result::fail(
+            result::ErrorClass::InvalidArgument, kAudioDomain, code(AudioError::BadParameter), "no such bus");
     }
-    const std::atomic<float>* const kMeter = &state.meters[bus * 4];
-    return BusMeter{.peakLeft = kMeter[0].load(std::memory_order_relaxed),
-                    .peakRight = kMeter[1].load(std::memory_order_relaxed),
-                    .rmsLeft = kMeter[2].load(std::memory_order_relaxed),
-                    .rmsRight = kMeter[3].load(std::memory_order_relaxed)};
+    // One it has is given once more, which changes nothing.
+    maudSpectrumAnalyzer* const analyzer = state.readings.analyzerOf(bus);
+    if (analyzer == nullptr) {
+        return result::fail(
+            result::ErrorClass::ResourceExhausted, kAudioDomain, code(AudioError::BadSettings), "no analyzer was made");
+    }
+    if (!state.send(
+            Command{.kind = Command::Kind::Analyze, .bus = static_cast<std::uint32_t>(bus), .analyzer = analyzer})) {
+        return queueFull();
+    }
+    return {};
+}
+
+std::array<float, kSpectrumBands> Mixer::bands(std::size_t bus) const noexcept {
+    return state_->readings.bands(bus);
+}
+
+BusMeter Mixer::meter(std::size_t bus) const noexcept {
+    return state_->readings.meter(bus);
+}
+
+BusLevel Mixer::level(std::size_t bus) const noexcept {
+    return state_->readings.level(bus);
 }
 
 std::size_t Mixer::voices() const noexcept {

@@ -553,6 +553,75 @@ fn heard(count: i32, views: [canvas.Camera]) {
     }
 }
 
+RAWFRAME_TEST(APresentSystemReadsWhatThePlayerHears) {
+    // Each level read back through a role's volume: the music bus's peak,
+    // its root mean square, its band on 1 kHz; a band past the last, and
+    // a bus the mixer lacks, read silence.
+    constexpr std::string_view kListening = R"(module listening
+
+import rawframe.canvas
+import rawframe.sound
+
+fn listening(count: i32, views: [canvas.Camera]) {
+    sound.volume(sound.MUSIC, sound.peak("music"))
+    sound.volume(sound.EFFECTS, sound.rms("music"))
+    sound.volume(sound.VOICE, sound.band("music", u32(5)))
+    sound.volume(sound.INTERFACE, sound.band("music", sound.BANDS))
+    sound.volume(sound.AMBIENCE, sound.peak("nothing"))
+}
+)";
+    const auto kFiles =
+        GameFiles::fromHeld("listening.game",
+                            {{"listening.game",
+                              "program listening.kest\n"
+                              "component 51a3c0de-3333-4a2b-8c3d-4e5f60718293 shown.view rawframe.canvas.Camera\n"
+                              "presentation shown.view on player\n"
+                              "present listening.listening listening write shown.view\n"},
+                             {"listening.kest", std::string{kListening}}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    if (!kFiles.has_value()) {
+        return;
+    }
+    std::string report;
+    const auto kCompiled = kFiles->compile("listening.kest", {}, &report);
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    if (!kCompiled.has_value()) {
+        std::fprintf(stderr, "%s\n", report.c_str());
+        return;
+    }
+    const std::vector<schema::ComponentDescriptor> kDescriptors = {
+        {.id = kViewId, .name = "shown.view", .size = sizeof(Camera), .alignment = alignof(Camera), .plainData = true}};
+    auto presentation = ClientPresentation::create(
+        PresentationSettings{.program = *kCompiled,
+                             .game = &kFiles->description(),
+                             .descriptors = kDescriptors,
+                             .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+    if (!presentation.has_value() || *presentation == nullptr) {
+        RAWFRAME_EXPECT(false);
+        return;
+    }
+    PresentedVolumes volumes;
+    (*presentation)->setVolumesIn(&volumes);
+    schema::RegistryBuilder builder;
+    builder.add(kDescriptors[0]);
+    const auto kRegistry = *builder.freeze();
+    world::World mirror{kRegistry};
+    const world::EntityHandle kPlayer = *mirror.create();
+    // Heard nothing yet: every read is silence.
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT(volumes.decibels[2] == kHeardSilence && volumes.decibels[4] == kHeardSilence);
+    HeardLevels heard;
+    heard.buses.push_back(HeardBus{.name = "master"});
+    heard.buses.push_back(HeardBus{.name = "music", .peak = -6, .rms = -9});
+    heard.buses[1].bands[5] = -3;
+    (*presentation)->hearLevelsIn(&heard);
+    RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
+    RAWFRAME_EXPECT(volumes.decibels[2] == -6.0F && volumes.decibels[3] == -9.0F && volumes.decibels[4] == -3.0F &&
+                    volumes.decibels[5] == kHeardSilence && volumes.decibels[6] == kHeardSilence);
+    // Its bands asked for, the music bus's alone.
+    RAWFRAME_EXPECT(heard.buses[1].banded && !heard.buses[0].banded);
+}
+
 RAWFRAME_TEST(APresentSystemDrawsToDebugTheGame) {
     // Each tick: a line for that tick, a box until cleared, and a sphere
     // for a twentieth of a second; on its fourth tick the boxes cleared,

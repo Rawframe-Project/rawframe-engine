@@ -11,6 +11,10 @@
 // hears through headphones.
 // The presentation provides it; what plays the client's sound reads it each
 // frame. A dedicated server has none.
+//
+// The other way, what the client hears: each mixer bus's level and octave
+// bands, which what plays the client's sound writes each frame and present
+// systems read with `sound.peak`, `sound.rms` and `sound.band`.
 
 #include "rawframe/composition/participant.h"
 
@@ -110,5 +114,38 @@ struct PresentedVolumes {
 }
 
 inline constexpr composition::Capability<PresentedVolumes> kPresentedVolumes{"rawframe.world_kest.presented_volumes"};
+
+/// The octave bands a heard bus is read in, centred on 31.25 Hz, 62.5 Hz
+/// and so on to 16 kHz; and what a level reads with nothing heard, in
+/// decibels.
+inline constexpr std::size_t kHeardBands = 10;
+inline constexpr float kHeardSilence = -200;
+
+[[nodiscard]] constexpr std::array<float, kHeardBands> silentBands() noexcept {
+    std::array<float, kHeardBands> bands{};
+    bands.fill(kHeardSilence);
+    return bands;
+}
+
+/// A mixer bus as the client last heard it, in decibels: its louder
+/// channel's peak, which rises at once and falls over 0.3 s, its root mean
+/// square over about a tenth of a second, and its power in each octave band.
+/// `banded` once a present system asked for its bands: they are read from
+/// then on, and silent before.
+struct HeardBus {
+    std::string name;
+    float peak = kHeardSilence;
+    float rms = kHeardSilence;
+    std::array<float, kHeardBands> bands = silentBands();
+    bool banded = false;
+};
+
+/// Every bus of the mixer, in its layout's order; none before the mixer is
+/// made.
+struct HeardLevels {
+    std::vector<HeardBus> buses;
+};
+
+inline constexpr composition::Capability<HeardLevels> kHeardLevels{"rawframe.world_kest.heard_levels"};
 
 } // namespace rawframe::world_kest

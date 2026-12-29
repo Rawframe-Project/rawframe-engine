@@ -15,6 +15,8 @@ namespace rawframe::world_kest {
 /// that only simulates.
 struct SoundDoorContext {
     PresentedVolumes* volumes = nullptr;
+    /// Where the reading doors read, none for a table that only simulates.
+    HeardLevels* heard = nullptr;
 };
 
 /// Adds `Sound.volume`, which writes into `context`'s volumes a role's
@@ -35,6 +37,13 @@ struct SoundDoorContext {
 /// last set to). Each does nothing for a null `context` or volumes: no
 /// simulation has a sound. They change only the player's own hearing, so
 /// untrusted programs may call them.
+///
+/// Adds `Sound.peak`, `Sound.rms` and `Sound.band`, which read a bus's
+/// level and an octave band of it, by the bus's name (the first of it), from `context`'s
+/// heard levels: kHeardSilence for a bus no layout names, a band past
+/// kHeardBands, and a null `context` or levels, so every simulation reads
+/// silence. Reading a band asks for the bus's bands from then on. They
+/// read only what the player hears, so untrusted programs may call them.
 /// `context` outlives every machine started with the table.
 [[nodiscard]] result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* context);
 
