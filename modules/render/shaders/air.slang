@@ -257,7 +257,8 @@ float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far
     }
     float3 added = float3(0.0);
     float outside = 1.0 - passes;
-    for (uint each = first; each < rooms; ++each)
+    // A way that ends in a room it begins in has nothing left for those after it.
+    for (uint each = first; each < rooms && outside > 1e-6; ++each)
     {
         const float2 part = partOf<bent>(air, each, start, toward, far);
         if (!(part.y > part.x))
