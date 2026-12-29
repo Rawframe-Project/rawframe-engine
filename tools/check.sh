@@ -207,6 +207,20 @@ build_and_test() {
             return
         fi
     fi
+    # The sanitizers say nothing until a test runs, and clang-development
+    # compiles the same files with the same compiler: where the change reaches
+    # no test their tree is not built.
+    local reached=""
+    if [ "$select" = reached ]; then
+        if ! reached=$(python3 tools/affected.py "out/$preset"); then
+            fail "$preset: tools/affected.py could not tell the tests the change reaches"
+            return
+        fi
+        if [ -z "$reached" ] && [ "$preset" = clang-sanitize ]; then
+            printf '   %s: no test reached, nothing built\n' "$preset"
+            return
+        fi
+    fi
     local began built
     began=$(date +%s)
     if ! cmake --build "out/$preset" -j "$run_jobs" "${targets[@]}" >"out/$preset.build.log" 2>&1; then
@@ -228,11 +242,6 @@ build_and_test() {
     [ "$labels" = drawn ] && filter+=(-L "$integration" -R '^(client_.*|.*_drawn|plaza_split)$')
     filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
     if [ "$select" = reached ]; then
-        local reached
-        if ! reached=$(python3 tools/affected.py "out/$preset"); then
-            fail "$preset: tools/affected.py could not tell the tests the change reaches"
-            return
-        fi
         if [ -z "$reached" ]; then
             printf '   %s: built in %ss, no test reached\n' "$preset" "$((built - began))"
             return
