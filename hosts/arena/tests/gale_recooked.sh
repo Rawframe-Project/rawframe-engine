@@ -67,7 +67,7 @@ grep -q '"specular_roughness": 0.5' "$work/sources/rock.rfmaterial"
 sed 's/^  "overrides": {$/&\n    "stone": "5a2d7e1b9c4f40aa",/' "$work/sources/shore.rfmaterial" >"$work/shore.rfmaterial"
 mv "$work/shore.rfmaterial" "$work/sources/shore.rfmaterial"
 grep -q '"stone": "5a2d7e1b9c4f40aa"' "$work/sources/shore.rfmaterial"
-"$cook" "$work/sources" "$work/content" "$work/cache" >/dev/null
+"$cook" ${RAWFRAME_PROGRAMS_ONCE:+--once} "$work/sources" "$work/content" "$work/cache" >/dev/null
 for _ in $(seq 1 1800); do
     grep -q '"code":"materials_reloaded"' "$work/log.ndjson" && break
     sleep 0.05

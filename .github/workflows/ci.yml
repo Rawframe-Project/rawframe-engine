@@ -249,15 +249,29 @@ jobs:
       # What the shader toolchain made of the materials the tests cook, minutes
       # of a tree's tests. A folder is of one toolchain and one state of the
       # engine's shaders, and in it each program has the digest of its source
-      # for a name. The nightly check builds them all again.
+      # for a name. The nightly check builds them all again and compares.
+      - name: Name the folder of the materials' programs
+        env:
+          TOOLS: ${{ hashFiles('tools/gen_shaders.py', 'tools/setup_ci.sh', 'third_party/maul-rhi/tools/**', 'third_party/maul-rhi/contract/**', 'modules/*/shaders/**') }}
+        run: echo "RAWFRAME_KEPT_PROGRAMS=/home/runner/programs/$TOOLS" >>"$GITHUB_ENV"
       - name: Restore the materials' programs
         id: programs
-        if: contains(matrix.part, '-') && !startsWith(matrix.part, 'w') && needs.plan.outputs.tier != 'nightly'
+        if: contains(matrix.part, '-') && !startsWith(matrix.part, 'w')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/programs
-          key: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ hashFiles('tools/gen_shaders.py', 'tools/setup_ci.sh', 'third_party/maul-rhi/tools/**', 'third_party/maul-rhi/contract/**', 'modules/*/shaders/**') }}-${{ hashFiles('games/**/*.rfmaterial', 'modules/material/**', 'modules/cook/**', '**/CMakeLists.txt') }}
-          restore-keys: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ hashFiles('tools/gen_shaders.py', 'tools/setup_ci.sh', 'third_party/maul-rhi/tools/**', 'third_party/maul-rhi/contract/**', 'modules/*/shaders/**') }}-
+          key: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: programs-${{ matrix.part }}-${{ matrix.shard }}-
+      - name: See which programs are kept
+        if: steps.programs.outcome == 'success'
+        env:
+          TIER: ${{ needs.plan.outputs.tier }}
+        run: |
+          mkdir -p "$RAWFRAME_KEPT_PROGRAMS"
+          ls "$RAWFRAME_KEPT_PROGRAMS" >/home/runner/programs-named
+          if [ "$TIER" = nightly ]; then
+            mv /home/runner/programs /home/runner/programs-before
+          fi
 
       - name: Install the tools
         id: install
@@ -299,7 +313,6 @@ jobs:
           RAWFRAME_REQUIRE_SHADER_TOOLCHAIN: 1
           # The part that compiles the shaders in a browser has one.
           RAWFRAME_REQUIRE_BROWSER: 1
-          RAWFRAME_KEPT_PROGRAMS: /home/runner/programs
           # One tree builds each program that is not kept twice and compares.
           RAWFRAME_PROGRAMS_ONCE: ${{ matrix.part != 'clang-development' && '1' || '' }}
         run: |
@@ -333,15 +346,36 @@ jobs:
         with:
           path: ~/.cache/rawframe
           key: ${{ steps.tools.outputs.cache-primary-key }}
-      # Whole or not at all: under this name nothing is saved again.
+      # One that came out otherwise was kept under a name that leaves out
+      # something it is built from.
+      - name: Compare the materials' programs
+        if: needs.plan.outputs.tier == 'nightly' && steps.programs.outcome == 'success'
+        run: |
+          before=/home/runner/programs-before/${RAWFRAME_KEPT_PROGRAMS##*/}
+          same=0 other=0
+          for made in "$RAWFRAME_KEPT_PROGRAMS"/*; do
+            [ -f "$before/${made##*/}" ] || continue
+            if cmp "$before/${made##*/}" "$made"; then same=$((same + 1)); else other=$((other + 1)); fi
+          done
+          echo "$same programs came out as they were kept, $other otherwise"
+          [ "$other" -eq 0 ]
+      # Those of another toolchain go, and those this run did not use, whose
+      # time is older than the list's: the cook sets it at each use. Where the
+      # same are left, what main saved before stands.
+      - name: Look for new programs
+        id: made
+        if: github.ref == 'refs/heads/main' && steps.programs.outcome == 'success'
+        run: |
+          mkdir -p "$RAWFRAME_KEPT_PROGRAMS"
+          find /home/runner/programs -mindepth 1 -maxdepth 1 ! -path "$RAWFRAME_KEPT_PROGRAMS" -exec rm -r {} +
+          find "$RAWFRAME_KEPT_PROGRAMS" -type f ! -newer /home/runner/programs-named -delete
+          ls "$RAWFRAME_KEPT_PROGRAMS" | cmp -s - /home/runner/programs-named || echo "new=true" >>"$GITHUB_OUTPUT"
       - name: Save the materials' programs
-        if: >-
-          steps.programs.outcome == 'success' && github.ref == 'refs/heads/main' &&
-          steps.programs.outputs.cache-hit != 'true'
+        if: steps.made.outputs.new == 'true' && steps.programs.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/programs
-          key: ${{ steps.programs.outputs.cache-primary-key }}
+          key: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ github.sha }}
       - name: Save the browser
         if: >-
           !cancelled() && steps.install.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.shard != '2/2' &&
