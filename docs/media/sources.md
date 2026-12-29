@@ -1,6 +1,6 @@
 # Sources of the clips
 
-What the clips of the [README](../../README.md) show that was not made for them. All of it is under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+What the clips of the [README](../../README.md) show that was not made for them. All models, textures and sprites are under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ## The hangar
 
