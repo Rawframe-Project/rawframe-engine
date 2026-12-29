@@ -166,6 +166,7 @@ RAWFRAME_TEST(ASoundGoesOnAndEndsWhileNoDeviceIsThere) {
     const auto kSound = mixer->play(constant(0.5F, kSeconds, output->rate()), {});
     RAWFRAME_EXPECT(kSound.has_value());
     if (!kSound.has_value()) {
+        output->stop();
         return;
     }
     const std::string kOnly = output->device();
@@ -317,10 +318,11 @@ RAWFRAME_TEST(AChosenDeviceThatBeginsToRefuseIsLeftForTheDefault) {
 
 RAWFRAME_TEST(ADeviceSetToAnotherRateMeanwhileGetsTheSoundBackAtTheMixers) {
     // Opened on the chosen device, the stream follows that device's own rate.
-    const std::string kSpeakers = (*Output::open({.backend = OutputBackend::Null}))->device();
+    const auto kFirst = *Output::open({.backend = OutputBackend::Null});
+    const std::string kSpeakers = kFirst->device();
+    auto mixer = *Mixer::create(layout(), {.rate = kFirst->rate()});
     auto output =
         *Output::open({.backend = OutputBackend::Null, .periodFrames = 128, .device = kSpeakers, .patience = {}});
-    auto mixer = *Mixer::create(layout(), {.rate = output->rate()});
     RAWFRAME_EXPECT(output->plug("headphones", "Headphones").has_value() &&
                     output->makeDefault("headphones").has_value());
     output->follow();
