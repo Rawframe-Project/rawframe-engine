@@ -41,11 +41,11 @@ The documentation check skips the paths in `tools/docs-check-exclude.txt`: `thir
 
 Shader containers are committed, and no check can cook them again without the shader toolchain. `tools/gen_shaders.py --check` compares them with the stamps the cook left beside them instead. A stamp holds each container's digest, that of its sources, and that of the cook that made it, which covers:
 
-- Maul RHI's tools, whole: the pins of DXC and SPIRV-Cross, the options they are run with, the Metal versions written and the container's format;
+- Maul RHI's tools, all but their comments: the passes that rewrite a program, the pins of DXC and SPIRV-Cross, the options they are run with, the Metal versions written and the container's format;
 - the values of Maul RHI's contract that its container writer reads;
 - the engine's own part, `build` in `tools/gen_shaders.py` and all it calls: the pin of Slang and the options.
 
-When one of these changes, every container is cooked again. Each container's line carries all three, because two branches that cooked with other tools change other lines, and git joins those without a conflict. A Maul RHI release that changes only its driver needs no cook. One whose driver reads a newer container format changes the writer too, so the old containers are refused.
+When one of these changes, every container is cooked again, and so is every game: the digest a material's own program carries (`program_scene.digest`) holds the cook's too. Each container's line carries all three, because two branches that cooked with other tools change other lines, and git joins those without a conflict. A Maul RHI release that changes only its driver needs no cook. One whose driver reads a newer container format changes the writer too, so the old containers are refused.
 
 ## In CI
 

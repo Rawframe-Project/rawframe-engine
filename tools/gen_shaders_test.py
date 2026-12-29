@@ -50,7 +50,7 @@ class Stamp(unittest.TestCase):
     def tearDownClass(cls):
         cls.work.cleanup()
 
-    def test_a_program_depends_on_the_scene_and_on_no_other_shader(self):
+    def test_a_program_depends_on_the_scene_what_makes_it_and_no_other_shader(self):
         def scene():
             with tempfile.TemporaryDirectory() as made:
                 subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--program-scene", made],
@@ -68,6 +68,21 @@ class Stamp(unittest.TestCase):
                 self.assertEqual(scene() != told, counts, path.name)
             finally:
                 path.write_bytes(before)
+        # So does the code that makes it, the pins and options in it too, and
+        # no comment there.
+        tools = self.copy / "third_party/maul-rhi/tools"
+        for name, old, new, counts in (
+                ("mrhi_dxil.py", b'DXC_FLAGS = ("-Gis", ', b"DXC_FLAGS = (", True),
+                ("spirv_loads.py", b"return ", b"return None or ", True),
+                ("shader_tools.py", b"vulkan-sdk-1.4.341.0", b"vulkan-sdk-1.4.342.0", True),
+                ("mrhi_dxil.py", b"# ", b"# Another word. ", False)):
+            before = (tools / name).read_bytes()
+            self.assertIn(old, before)
+            try:
+                (tools / name).write_bytes(before.replace(old, new, 1))
+                self.assertEqual(scene() != told, counts, new)
+            finally:
+                (tools / name).write_bytes(before)
         # A second import on a line is followed, and a way to another file
         # that the digest would not follow is refused.
         mesh = shaders / "mesh.slang"
