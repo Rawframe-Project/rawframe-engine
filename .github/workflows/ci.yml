@@ -246,6 +246,19 @@ jobs:
           key: ccache-${{ env.TREE }}-${{ github.sha }}
           restore-keys: ccache-${{ env.TREE }}-
 
+      # What the shader toolchain made of the materials the tests cook, minutes
+      # of a tree's tests. A folder is of one toolchain and one state of the
+      # engine's shaders, and in it each program has the digest of its source
+      # for a name. The nightly check builds them all again.
+      - name: Restore the materials' programs
+        id: programs
+        if: contains(matrix.part, '-') && !startsWith(matrix.part, 'w') && needs.plan.outputs.tier != 'nightly'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/programs
+          key: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ hashFiles('tools/gen_shaders.py', 'tools/setup_ci.sh', 'third_party/maul-rhi/tools/**', 'third_party/maul-rhi/contract/**', 'modules/*/shaders/**') }}-${{ hashFiles('games/**/*.rfmaterial', 'modules/material/**', 'modules/cook/**', '**/CMakeLists.txt') }}
+          restore-keys: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ hashFiles('tools/gen_shaders.py', 'tools/setup_ci.sh', 'third_party/maul-rhi/tools/**', 'third_party/maul-rhi/contract/**', 'modules/*/shaders/**') }}-
+
       - name: Install the tools
         id: install
         timeout-minutes: 12
@@ -286,6 +299,9 @@ jobs:
           RAWFRAME_REQUIRE_SHADER_TOOLCHAIN: 1
           # The part that compiles the shaders in a browser has one.
           RAWFRAME_REQUIRE_BROWSER: 1
+          RAWFRAME_KEPT_PROGRAMS: /home/runner/programs
+          # One tree builds each program that is not kept twice and compares.
+          RAWFRAME_PROGRAMS_ONCE: ${{ matrix.part != 'clang-development' && '1' || '' }}
         run: |
           export RAWFRAME_NODE_MODULES="$HOME/webtest/node_modules" PUPPETEER_CACHE_DIR="$HOME/webtest/cache"
           [ "$PART" = rules ] || ccache --zero-stats >/dev/null
@@ -317,6 +333,15 @@ jobs:
         with:
           path: ~/.cache/rawframe
           key: ${{ steps.tools.outputs.cache-primary-key }}
+      # Whole or not at all: under this name nothing is saved again.
+      - name: Save the materials' programs
+        if: >-
+          steps.programs.outcome == 'success' && github.ref == 'refs/heads/main' &&
+          steps.programs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/programs
+          key: ${{ steps.programs.outputs.cache-primary-key }}
       - name: Save the browser
         if: >-
           !cancelled() && steps.install.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.shard != '2/2' &&

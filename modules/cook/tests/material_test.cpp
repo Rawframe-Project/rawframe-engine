@@ -332,10 +332,21 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
         return;
     }
     // Side by side: each of the five programs takes the toolchain ten seconds
-    // or more, and is built twice.
-    const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(kTools)};
-    const auto kReport = cookSources(
-        CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled, .atOnce = 4});
+    // or more, and is built twice. The check keeps them from run to run, in a
+    // folder for one toolchain and one state of the engine's shaders, and
+    // compares two builds in one of its trees (hosts/arena/tests/cooked.sh).
+    ShaderTools keeping = *kTools;
+    if (const char* const kKept = std::getenv("RAWFRAME_KEPT_PROGRAMS"); kKept != nullptr) {
+        keeping.programs = kKept;
+    }
+    const char* const kAsked = std::getenv("RAWFRAME_PROGRAMS_ONCE");
+    keeping.once = kAsked != nullptr && *kAsked != '\0';
+    const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(keeping)};
+    const auto kReport = cookSources(CookRequest{.sources = kProject.sources,
+                                                 .output = kProject.output,
+                                                 .importers = kTooled,
+                                                 .atOnce = 4,
+                                                 .once = keeping.once});
     RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty() && kReport->variants == 6);
     if (kReport.has_value() && !kReport->failures.empty()) {
         std::printf("%s\n", std::string{kReport->failures[0].description()}.c_str());
