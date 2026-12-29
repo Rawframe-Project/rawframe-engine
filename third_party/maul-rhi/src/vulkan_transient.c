@@ -6,7 +6,7 @@
 // destroying it can cost the CPU a quarter of a millisecond each. So a
 // slot keeps the transients of its frames, and a frame that places one
 // made the same at the same offset takes it. They lie in the slot's
-// block, so keeping them holds no more memory; a target kept on chip
+// blocks, so keeping them holds no more memory; a target kept on chip
 // keeps memory of its own, which is allocated lazily.
 //
 // Nothing else is noted between two uses. The plan begins an image's
@@ -17,6 +17,7 @@
 
 #include "vulkan_transient.h"
 
+#include "host_clock.h"
 #include "invariant.h"
 #include "vulkan_memory.h"
 
@@ -36,7 +37,29 @@ MRHI_NODISCARD static bool IsMade(const mrhiVulkanTransient* transient)
     return transient->image != VK_NULL_HANDLE || transient->buffer != VK_NULL_HANDLE;
 }
 
-// Destroys what is kept and frees the block it lies in.
+// Frees the blocks of a set of bits, with those kept in them destroyed.
+static void FreeBlocks(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker, uint32_t blocks)
+{
+    for (uint32_t i = 0; i < set->keptCount && blocks != 0; ++i)
+    {
+        mrhiVulkanTransient* kept = &set->kept[i];
+        if (IsMade(kept) && kept->shape.block != MRHI_NO_BLOCK &&
+            (blocks >> kept->shape.block & 1) != 0)
+        {
+            Destroy(maker, kept);
+        }
+    }
+    for (uint32_t i = 0; i < MRHI_FRAME_BLOCKS; ++i)
+    {
+        if ((blocks >> i & 1) != 0)
+        {
+            maker->api->vkFreeMemory(maker->device, set->memory[i], nullptr);
+            set->memory[i] = VK_NULL_HANDLE;
+        }
+    }
+}
+
+// Destroys what is kept and frees every block.
 static void Empty(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker)
 {
     for (uint32_t i = 0; i < set->keptCount; ++i)
@@ -48,29 +71,31 @@ static void Empty(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker)
     }
     set->keptCount = 0;
     set->next = 0;
-    maker->api->vkFreeMemory(maker->device, set->memory, nullptr);
-    set->memory = VK_NULL_HANDLE;
-    set->memoryBytes = 0;
+    FreeBlocks(set, maker, UINT32_MAX);
+    set->blocks = (mrhiFrameBlocks){0};
 }
 
-static mrhiVulkanShape ShapeOf(const mrhiDriverResource* resource)
+static mrhiVulkanShape ShapeOf(const mrhiFrameBlocks* blocks, const mrhiDriverResource* resource)
 {
+    bool placed = resource->memoryBytes > 0;
     return (mrhiVulkanShape){
         .made = mrhiShapeOfTransient(resource),
-        .offset = resource->memoryBytes > 0 ? resource->memoryOffset : 0,
-        .placed = resource->memoryBytes > 0,
+        .offset = placed ? resource->memoryOffset : 0,
+        .block = placed ? mrhiFindBlock(blocks, resource->memoryOffset, resource->memoryBytes)
+                        : MRHI_NO_BLOCK,
     };
 }
 
 MRHI_NODISCARD static bool IsSame(const mrhiVulkanShape* a, const mrhiVulkanShape* b)
 {
-    return a->offset == b->offset && a->placed == b->placed && mrhiIsSameShape(&a->made, &b->made);
+    return a->offset == b->offset && (a->block == MRHI_NO_BLOCK) == (b->block == MRHI_NO_BLOCK) &&
+           mrhiIsSameShape(&a->made, &b->made);
 }
 
 // Takes a kept transient of the shape, looking from where the last one
 // was found on: whether there was one.
-MRHI_NODISCARD static bool TakeKept(mrhiVulkanTransients* set, const mrhiVulkanShape* shape,
-                                    mrhiVulkanTransient* transientOut)
+MRHI_NODISCARD static bool TakeKept(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
+                                    const mrhiVulkanShape* shape, mrhiVulkanTransient* transientOut)
 {
     for (uint32_t step = 0; step < set->keptCount; ++step)
     {
@@ -79,6 +104,11 @@ MRHI_NODISCARD static bool TakeKept(mrhiVulkanTransients* set, const mrhiVulkanS
         mrhiVulkanTransient* kept = &set->kept[at];
         if (IsMade(kept) && IsSame(&kept->shape, shape))
         {
+            if (shape->block != MRHI_NO_BLOCK && !mrhiStaysInBlock(&set->blocks, kept->shape.block))
+            {
+                Destroy(maker, kept);
+                continue;
+            }
             *transientOut = *kept;
             kept->image = VK_NULL_HANDLE;
             kept->buffer = VK_NULL_HANDLE;
@@ -155,7 +185,7 @@ static VkResult Make(const mrhiVulkanMaker* maker, const mrhiDriverResource* res
         }
     }
     transient->types = needs.memoryRequirements.memoryTypeBits;
-    return result == VK_SUCCESS && !transient->shape.placed
+    return result == VK_SUCCESS && transient->shape.block == MRHI_NO_BLOCK
                ? OnChip(maker, transient, needs.memoryRequirements.size)
                : result;
 }
@@ -180,13 +210,70 @@ static VkResult TakeEach(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker
         {
             continue;
         }
-        const mrhiVulkanShape shape = ShapeOf(resource);
-        if (!TakeKept(set, &shape, transient))
+        const mrhiVulkanShape shape = ShapeOf(&set->blocks, resource);
+        if (!TakeKept(set, maker, &shape, transient))
         {
             transient->shape = shape;
             result = Make(maker, resource, transient);
         }
-        *typesOut &= shape.placed ? transient->types : UINT32_MAX;
+        *typesOut &= shape.block != MRHI_NO_BLOCK ? transient->types : UINT32_MAX;
+    }
+    return result;
+}
+
+// Makes a block's memory of the set's type, or as much of it as its frame
+// needs.
+static VkResult MakeBlock(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
+                          const mrhiBlockChange* change)
+{
+    mrhiFrameBlock* block = &set->blocks.at[change->made];
+    VkMemoryAllocateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = block->bytes,
+        .memoryTypeIndex = set->memoryType,
+    };
+    VkDeviceMemory* memory = &set->memory[change->made];
+    VkResult result = maker->api->vkAllocateMemory(maker->device, &info, nullptr, memory);
+    if (result != VK_SUCCESS)
+    {
+        block->bytes = change->leastBytes;
+        info.allocationSize = change->leastBytes;
+        result = maker->api->vkAllocateMemory(maker->device, &info, nullptr, memory);
+    }
+    return result;
+}
+
+// Gives the frame's transients their objects and the placed ones their
+// blocks, whose type each has to take. On a failure a block named to be
+// made is not there.
+static VkResult Fit(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
+                    const mrhiDriverFrame* frame)
+{
+    const mrhiBlockChange change = mrhiFitBlocks(&set->blocks, frame, set->nowNs);
+    FreeBlocks(set, maker, change.released);
+    bool held = false;
+    for (uint32_t i = 0; i < MRHI_FRAME_BLOCKS; ++i)
+    {
+        held = held || set->memory[i] != VK_NULL_HANDLE;
+    }
+    uint32_t types = 0;
+    VkResult result = TakeEach(set, maker, frame, &types);
+    if (result == VK_SUCCESS && frame->memoryBytes > 0)
+    {
+        uint32_t type =
+            mrhiVulkanMemoryType(maker->memory, types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0,
+                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+        bool other = type == UINT32_MAX || (held && set->memoryType != type);
+        result = other ? VK_ERROR_FEATURE_NOT_PRESENT : VK_SUCCESS;
+        set->memoryType = other ? set->memoryType : type;
+    }
+    if (change.made != MRHI_NO_BLOCK)
+    {
+        result = result == VK_SUCCESS ? MakeBlock(set, maker, &change) : result;
+        if (result != VK_SUCCESS)
+        {
+            set->blocks.at[change.made] = (mrhiFrameBlock){0};
+        }
     }
     return result;
 }
@@ -194,47 +281,27 @@ static VkResult TakeEach(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker
 VkResult mrhiVulkanTakeTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
                                   const mrhiDriverFrame* frame)
 {
-    if (frame->memoryBytes > set->memoryBytes)
+    set->nowNs = mrhiHostNs();
+    VkResult result = Fit(set, maker, frame);
+    if (result != VK_SUCCESS)
     {
-        Empty(set, maker);
-    }
-    uint32_t types = 0;
-    VkResult result = TakeEach(set, maker, frame, &types);
-    if (result != VK_SUCCESS || frame->memoryBytes == 0)
-    {
-        return result;
-    }
-    uint32_t type = mrhiVulkanMemoryType(maker->memory, types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                         0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-    if (type == UINT32_MAX)
-    {
-        return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-    if (set->memory != VK_NULL_HANDLE && set->memoryType != type)
-    {
-        // The frame asks for a block of another type, and those taken are
-        // bound to this one for good.
+        // There is no memory for a further block, or the frame asks for one
+        // of another type, and those taken are bound to these for good: all
+        // go for one block.
         mrhiVulkanDropTransients(set, maker);
         Empty(set, maker);
-        result = TakeEach(set, maker, frame, &types);
-    }
-    if (result == VK_SUCCESS && set->memory == VK_NULL_HANDLE)
-    {
-        const VkMemoryAllocateInfo info = {
-            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .allocationSize = frame->memoryBytes,
-            .memoryTypeIndex = type,
-        };
-        result = maker->api->vkAllocateMemory(maker->device, &info, nullptr, &set->memory);
-        set->memoryBytes = result == VK_SUCCESS ? frame->memoryBytes : 0;
-        set->memoryType = type;
+        result = Fit(set, maker, frame);
     }
     for (uint32_t i = 0; i < set->usedCount && result == VK_SUCCESS; ++i)
     {
         mrhiVulkanTransient* transient = &set->used[i];
-        result = IsMade(transient) && !transient->bound
-                     ? Bind(maker, transient, set->memory, transient->shape.offset)
-                     : result;
+        const uint32_t block = transient->shape.block;
+        if (IsMade(transient) && !transient->bound)
+        {
+            MRHI_ASSERT(block != MRHI_NO_BLOCK);
+            result = Bind(maker, transient, set->memory[block],
+                          transient->shape.offset - set->blocks.at[block].base);
+        }
     }
     return result;
 }
@@ -254,8 +321,14 @@ void mrhiVulkanKeepTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* 
     {
         keeping += IsMade(&set->used[i]) ? 1 : 0;
     }
-    // Those the frame left, as far as it leaves room for them, and then
-    // its own.
+    uint32_t left = 0;
+    for (uint32_t i = 0; i < set->keptCount; ++i)
+    {
+        left += IsMade(&set->kept[i]) ? 1 : 0;
+    }
+    // Those the frame left, the one used last longest ago going first where
+    // it leaves no room for all, and then its own.
+    uint32_t over = left + keeping > set->limit ? left + keeping - set->limit : 0;
     uint32_t count = 0;
     for (uint32_t i = 0; i < set->keptCount; ++i)
     {
@@ -264,19 +337,24 @@ void mrhiVulkanKeepTransients(mrhiVulkanTransients* set, const mrhiVulkanMaker* 
         {
             continue;
         }
-        if (++kept->idle >= MRHI_VULKAN_IDLE_FRAMES || count + keeping >= set->limit)
+        if (over > 0 || mrhiHasRested(kept->usedNs, set->nowNs))
         {
+            over -= over > 0 ? 1 : 0;
             Destroy(maker, kept);
             continue;
         }
-        set->kept[count++] = *kept;
+        if (count != i)
+        {
+            set->kept[count] = *kept;
+        }
+        ++count;
     }
     set->next = keeping > 0 ? count : 0;
     for (uint32_t i = 0; i < set->usedCount; ++i)
     {
         if (IsMade(&set->used[i]))
         {
-            set->used[i].idle = 0;
+            set->used[i].usedNs = set->nowNs;
             set->used[i].aliased = false;
             set->kept[count++] = set->used[i];
         }

@@ -280,6 +280,10 @@ static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const VulkanDevice* device = self;
     mrhiVulkanReportMemory(&device->memory, memoryOut);
+    for (uint32_t i = 0; i < device->frames.slotCount; ++i)
+    {
+        mrhiCountBlocks(&device->frames.slots[i].transients.blocks, memoryOut);
+    }
 }
 
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)

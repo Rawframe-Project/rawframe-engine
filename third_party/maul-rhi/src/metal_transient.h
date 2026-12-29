@@ -9,13 +9,10 @@
 #define MAUL_RHI_SRC_METAL_TRANSIENT_H
 
 #include "driver.h"
+#include "transient_blocks.h"
 #include "transient_shape.h"
 
 #import <Metal/Metal.h>
-
-// The frames in a row that leave a kept transient, or a whole set,
-// unused before it is released.
-#define MRHI_METAL_IDLE_FRAMES 8
 
 typedef struct mrhiMetalTransient
 {
@@ -23,8 +20,8 @@ typedef struct mrhiMetalTransient
     mrhiTransientShape shape;
     // The memory it has of its own, 0 for a memoryless texture.
     uint64_t bytes;
-    // The set's frames since one used it.
-    uint32_t idle;
+    // When a frame last used it, by the host's clock.
+    uint64_t usedNs;
 } mrhiMetalTransient;
 
 // The transients one frame at a time uses: a frame takes a set, and gives
@@ -40,13 +37,15 @@ typedef struct mrhiMetalTransients
     uint32_t keptCount;
     uint32_t next;
     uint32_t limit;
-    // The most bytes one of the set's last frames used, and the frames
-    // since: what the set keeps beside a frame's own takes no more.
+    // The most bytes one of the set's last frames used, and when: what the
+    // set keeps beside a frame's own takes no more.
     uint64_t mostBytes;
-    uint32_t mostIdle;
-    // Whether a frame has it, and the serial of the last that did.
+    uint64_t mostNs;
+    // Whether a frame has it, the serial of the last that did, and when that
+    // one took it.
     bool taken;
     uint64_t serial;
+    uint64_t takenNs;
 } mrhiMetalTransients;
 
 // Takes a set for the frame of a serial: of the free ones, that used
@@ -73,8 +72,8 @@ void mrhiMetalGiveSet(mrhiMetalTransients* set);
 // Gives a set back whose frame failed, with its transients released.
 void mrhiMetalDropSet(mrhiMetalTransients* set);
 
-// Releases the free sets that no frame up to a serial used for long.
-void mrhiMetalTrimSets(mrhiMetalTransients* sets, uint32_t count, uint64_t serial);
+// Releases what the free sets hold that no frame took for long.
+void mrhiMetalTrimSets(mrhiMetalTransients* sets, uint32_t count);
 
 // Releases all a set holds, with no frame running.
 void mrhiMetalCloseSet(mrhiMetalTransients* set);

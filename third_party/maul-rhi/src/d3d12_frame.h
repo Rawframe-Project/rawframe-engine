@@ -4,7 +4,7 @@
 // A D3D12 device's frames: a slot per frame in flight with a command
 // allocator and lists for each lane and the batches they run in, its
 // mapped staging, the descriptor heaps its targets' views and its
-// bindings take, its scratch buffer, its transients with the heap they
+// bindings take, its scratch buffer, its transients with the heaps they
 // are placed in, and the readbacks it fills; the lanes' queues and
 // fences; the fence whose value counts the frames finished; the readback
 // buffer, the command signatures of indirect work and the zeros of
@@ -116,7 +116,7 @@ typedef struct mrhiD3d12Frames
     uint32_t retireFirst;
     uint32_t retireCount;
     uint32_t retireCapacity;
-    // Whether transients are placed as the core places them, in one heap
+    // Whether transients are placed as the core places them, in heaps
     // of buffers and textures, which resource heap tier 2 allows; on tier
     // 1 each is committed.
     bool placing;

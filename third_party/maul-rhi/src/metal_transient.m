@@ -19,6 +19,7 @@
 
 #include "metal_transient.h"
 
+#include "host_clock.h"
 #include "invariant.h"
 #include "metal_resource.h"
 
@@ -63,6 +64,7 @@ mrhiMetalTransients* mrhiMetalTakeSet(mrhiMetalTransients* sets, uint32_t count,
     MRHI_ASSERT(set != nullptr && set->usedCount == 0);
     set->taken = true;
     set->serial = serial;
+    set->takenNs = mrhiHostNs();
     return set;
 }
 
@@ -98,7 +100,6 @@ static bool TakeKept(mrhiMetalTransients* set, const mrhiTransientShape* shape,
         if (kept->object != nil && mrhiIsSameShape(&kept->shape, shape))
         {
             *transientOut = *kept;
-            transientOut->idle = 0;
             kept->object = nil;
             SetPurgeable(transientOut->object, false);
             set->next = at + 1 < set->keptCount ? at + 1 : 0;
@@ -124,6 +125,7 @@ id mrhiMetalTakeTransient(mrhiMetalTransients* set, id<MTLDevice> device,
         transient.shape = shape;
         transient.bytes = BytesOf(transient.object);
     }
+    transient.usedNs = set->takenNs;
     set->used[set->usedCount++] = transient;
     return transient.object;
 }
@@ -146,10 +148,10 @@ static uint64_t MostBytes(mrhiMetalTransients* set)
     {
         bytes += set->used[i].bytes;
     }
-    if (bytes >= set->mostBytes || ++set->mostIdle >= MRHI_METAL_IDLE_FRAMES)
+    if (bytes >= set->mostBytes || mrhiHasRested(set->mostNs, set->takenNs))
     {
         set->mostBytes = bytes;
-        set->mostIdle = 0;
+        set->mostNs = set->takenNs;
     }
     return set->mostBytes;
 }
@@ -166,7 +168,7 @@ void mrhiMetalGiveSet(mrhiMetalTransients* set)
         {
             continue;
         }
-        if (++kept->idle >= MRHI_METAL_IDLE_FRAMES || places == 0 || kept->bytes > room)
+        if (mrhiHasRested(kept->usedNs, set->takenNs) || places == 0 || kept->bytes > room)
         {
             [kept->object release];
             kept->object = nil;
@@ -200,11 +202,12 @@ void mrhiMetalDropSet(mrhiMetalTransients* set)
     set->taken = false;
 }
 
-void mrhiMetalTrimSets(mrhiMetalTransients* sets, uint32_t count, uint64_t serial)
+void mrhiMetalTrimSets(mrhiMetalTransients* sets, uint32_t count)
 {
+    const uint64_t nowNs = mrhiHostNs();
     for (uint32_t i = 0; i < count; ++i)
     {
-        if (!sets[i].taken && sets[i].serial + MRHI_METAL_IDLE_FRAMES <= serial)
+        if (!sets[i].taken && mrhiHasRested(sets[i].takenNs, nowNs))
         {
             Release(sets[i].kept, &sets[i].keptCount);
         }
