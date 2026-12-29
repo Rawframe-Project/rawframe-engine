@@ -22,7 +22,7 @@ MINGW* | MSYS* | CYGWIN*) ;;
 esac
 # The aioquic release the test is played with; CI's Windows job takes the
 # same.
-python -m pip install --user --disable-pip-version-check aioquic==1.9.2
+python -m pip install --user --disable-pip-version-check -r tools/python/aioquic.txt
 version="$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shaders.py)"
 said="$(python -B tools/gen_shaders.py --fetch-slang "$(cygpath -w "$HOME/.cache/rawframe/slang-$version")")"
 echo "$said"
