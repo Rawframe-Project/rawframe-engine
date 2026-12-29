@@ -230,6 +230,18 @@ public:
     /// +12; nought, as at first, leaves the bus as it is. A role no bus
     /// has, `None`, and a volume not finite change nothing.
     void setRoleVolume(Role role, float decibels);
+    /// What the layout's controls drive on bus `bus` (`Controls`):
+    /// `decibels` on top of its fader and its role's volume, and `pitch`
+    /// times that of every sound played into it or into a bus under it,
+    /// from the next block on, but of none that keeps its own time (music).
+    /// Nought and one, as at first, leave it as it is. False where the full queue
+    /// took not all of it, to be asked again, and, changing nothing, for decibels
+    /// that are not finite, a pitch not finite or not above nought, and a bus the
+    /// layout lacks.
+    bool setBusDrive(std::size_t bus, float decibels, float pitch);
+    /// What the drives of bus `bus` and of those above it take its sounds' pitch by, as
+    /// last sent; one for a bus the layout lacks.
+    [[nodiscard]] float busPitch(std::size_t bus) const noexcept;
     void setBusMuted(std::size_t bus, bool muted);
     /// Writes a parameter of effect `effect` of bus `bus` (of its band
     /// `band`, for an equalizer), from the next block on: what would click in

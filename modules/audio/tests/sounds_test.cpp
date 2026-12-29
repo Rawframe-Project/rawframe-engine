@@ -971,6 +971,47 @@ std::vector<float> revivedAs(Loading loading) {
 
 } // namespace
 
+RAWFRAME_TEST(AVirtualSoundKeepsTheTimeItsBusDrivesItBy) {
+    // Each frame of the wave says where it is, in seconds; one is a second long.
+    auto wave = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 48'000; ++frame) {
+        wave->samples.push_back(static_cast<float>(frame) / 48'000.0F);
+    }
+    // Half a second out of hearing at half the pitch, then as long at `later`: where it
+    // is as it comes back, or below nought where it is over.
+    const auto kBack = [&wave](float later) {
+        auto mixer = *Mixer::create(layout(), {});
+        auto sounds = *Sounds::create(*mixer, layout(), {});
+        SoundDeclaration declaration{.bus = kSfx, .virtualization = Virtualization::TrackPosition};
+        declaration.attenuation = Attenuation{.minimumDistance = 1, .maximumDistance = 21, .falloff = Falloff::Linear};
+        LoadedSound sound = declared({0}, declaration);
+        sound.clips[0] = wave;
+        const std::size_t kSound = *sounds->add(std::move(sound));
+        sounds->setListener(Listener{});
+        // Driven through the bus above its own.
+        mixer->setBusDrive(0, 0, 0.5F);
+        sounds->update(0);
+        const auto kPlay = *sounds->play(kSound, Position{.x = 50});
+        std::vector<float> out(960);
+        for (int frame = 0; frame < 100; ++frame) {
+            mixer->render(out);
+            // The bus's pitch as it will be: what is behind it was at the one before.
+            if (frame == 49) {
+                mixer->setBusDrive(0, 0, later);
+            }
+            sounds->update(0.01F);
+        }
+        sounds->move(kPlay, Position{.x = 1});
+        sounds->update(0);
+        mixer->render(out);
+        // The last frame, once it has risen, less what it went on in this.
+        return sounds->state(kPlay) == InstanceState::Playing ? out[959] - (479.0F / 48'000.0F * later) : -1.0F;
+    };
+    RAWFRAME_EXPECT(std::abs(kBack(0.5F) - 0.5F) < 0.001F);
+    RAWFRAME_EXPECT(std::abs(kBack(1) - 0.75F) < 0.001F);
+    RAWFRAME_EXPECT(kBack(2) < 0);
+}
+
 RAWFRAME_TEST(AVirtualStreamComesBackWhereItWouldBe) {
     const std::vector<float> kStreamed = revivedAs(Loading::Stream);
     const std::vector<float> kPreloaded = revivedAs(Loading::Preload);

@@ -6,6 +6,7 @@
 // plain values and links none of this.
 
 #include "rawframe/audio/acoustics.h"
+#include "rawframe/audio/controls.h"
 #include "rawframe/audio/layout.h"
 #include "rawframe/audio/music.h"
 #include "rawframe/audio/snapshots.h"
@@ -80,6 +81,15 @@ inline constexpr std::uint8_t kDetachToCompletion = 2;
 /// moved.
 inline constexpr std::uint32_t kMaximumCuesPerUpdate = 4;
 
+/// A control's source as the World has it: the control by its place in the layout,
+/// and the number at `offset` in a component.
+struct ControlField {
+    std::size_t control = 0;
+    schema::ComponentTypeId component;
+    std::size_t offset = 0;
+    kest::FieldKind kind = kest::FieldKind::F32;
+};
+
 struct WorldAudioSettings {
     /// The game's emitter components, at least one: a replicated one the
     /// server sets, and a client's own that its present systems set,
@@ -103,6 +113,10 @@ struct WorldAudioSettings {
     /// Its parameters components. An entity with several of them has the values
     /// of the first here.
     std::vector<schema::ComponentTypeId> parameters;
+    /// Where the mixer's controls that have a source read it, and those controls,
+    /// which outlive this; without them none is read.
+    std::vector<ControlField> controlFields;
+    audio::Controls* controls = nullptr;
 };
 
 struct WorldAudioStatistics {
@@ -139,6 +153,10 @@ struct WorldAudioStatistics {
     /// a snapshot the mixer does not give, which count as no zone.
     std::uint64_t zoneChanges = 0;
     std::uint64_t unknownZoneSnapshots = 0;
+    /// Controls, each update, whose component this World has none of by its type, or
+    /// has on several entities and the listener on none of them: they have their own
+    /// value.
+    std::uint64_t undecidedControls = 0;
 };
 
 /// A headset's head in its local space, for the frame's display time:
@@ -222,6 +240,8 @@ struct GameAudio {
     std::optional<schema::ComponentTypeId> zone;
     /// Its `rawframe.sound.Parameters` components, in the order it declares them.
     std::vector<schema::ComponentTypeId> parameters;
+    /// Where the controls of its mixer that have a source read it.
+    std::vector<ControlField> controlFields;
     /// Its `music` document, if it names one, every stem a sound it
     /// declares.
     std::optional<audio::MusicDeclaration> music;
@@ -230,7 +250,9 @@ struct GameAudio {
 /// Reads the mixer layout and sound declarations the game's `mixer` and
 /// `sound` lines name, from its files, and finds its
 /// components of `rawframe.sound`'s types (emitters, and a listener if it
-/// has one), whose layouts in `program` must be what this module reads.
+/// has one), whose layouts in `program` must be what this module reads, and
+/// the field each control's source names, which must be a number of a component
+/// the game declares.
 /// Refuses (`NotFound`) a game with no mixer line.
 [[nodiscard]] result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const kest::Program& program);
 

@@ -73,6 +73,7 @@ struct Command {
         Pan,
         BusVolume,
         BusMuted,
+        BusPitch,
         EffectParameter,
         Air,
         Occlusion,
@@ -87,7 +88,8 @@ struct Command {
     Stream* stream = nullptr;
     std::uint32_t bus = 0;
     /// Play and Volume: linear gain; Pitch: the ratio; Stop: fade frames;
-    /// BusVolume: linear gain; BusMuted: nonzero for muted.
+    /// BusVolume: linear gain; BusMuted: nonzero for muted; BusPitch: the
+    /// ratio its sounds' pitch is taken by.
     float value = 0;
     float pitch = 1;
     float pan = 0;
@@ -231,6 +233,8 @@ struct BusRuntime {
     float fader = 1;
     float currentFader = 1;
     bool muted = false;
+    /// What its controls and its parents' take its sounds' pitch by.
+    float pitch = 1;
 };
 
 /// A play's meters of air: none for nought, negative or not finite.
@@ -283,6 +287,11 @@ struct Mixer::State {
     /// Each bus's own volume, and each role's on top of it, in decibels.
     std::vector<float> busDecibels;
     std::array<float, 7> roleDecibels{};
+    /// What the controls drive on each bus: decibels, its own pitch, and
+    /// the pitch with its parents' last sent.
+    std::vector<float> driveDecibels;
+    std::vector<float> drivePitch;
+    std::vector<float> sentPitch;
     // The mix thread's.
     std::vector<Voice> voices;
     /// One a voice, made with the mixer.
@@ -334,6 +343,9 @@ struct Mixer::State {
             runtime.fader = gainOf(bus.volume);
             runtime.currentFader = runtime.fader;
             busDecibels.push_back(bus.volume);
+            driveDecibels.push_back(0);
+            drivePitch.push_back(1);
+            sentPitch.push_back(1);
             runtime.muted = bus.muted;
             for (const Effect& effect : bus.effects) {
                 runtime.effects.emplace_back(effect, settings.rate, settings.shortestFade, settings.blockFrames);
@@ -595,6 +607,9 @@ struct Mixer::State {
         case Command::Kind::BusMuted:
             buses[command.bus].muted = command.value != 0;
             break;
+        case Command::Kind::BusPitch:
+            buses[command.bus].pitch = command.value;
+            break;
         case Command::Kind::EffectParameter:
             buses[command.bus].effects[command.effect].set(command.parameter, command.band, command.value);
             break;
@@ -755,7 +770,7 @@ struct Mixer::State {
         }
         const Clip& clip = *voice.clip;
         const std::size_t kLength = clip.frames();
-        const double kStep = voice.pitch * static_cast<double>(clip.rate) / static_cast<double>(settings.rate);
+        const double kStep = pitchOf(voice) * static_cast<double>(clip.rate) / static_cast<double>(settings.rate);
         const float kFrom = voice.currentGain;
         const float kRamp = (voice.gain - kFrom) / static_cast<float>(frames);
         const std::size_t kSpan = voice.loopEnd - voice.loopStart;
@@ -814,6 +829,12 @@ struct Mixer::State {
         voice.currentGain = voice.gain;
     }
 
+    /// A voice's pitch with what its bus is driven by, which one that keeps its own
+    /// time does not follow.
+    [[nodiscard]] double pitchOf(const Voice& voice) const noexcept {
+        return static_cast<double>(voice.pitch) * (voice.keepsTime ? 1.0F : buses[voice.bus].pitch);
+    }
+
     /// One streaming voice into its bus: its position counts from the
     /// stream's next frame, and what it passes is consumed. A ring run dry
     /// is silent and counts each frame; the voice waits where it is, or goes on
@@ -825,7 +846,7 @@ struct Mixer::State {
                    const std::array<float, 2>& sides,
                    const std::array<float, 2>& turn) noexcept {
         Stream& stream = *voice.stream;
-        const double kStep = voice.pitch * static_cast<double>(stream.rate()) / static_cast<double>(settings.rate);
+        const double kStep = pitchOf(voice) * static_cast<double>(stream.rate()) / static_cast<double>(settings.rate);
         const float kFrom = voice.currentGain;
         const float kRamp = (voice.gain - kFrom) / static_cast<float>(frames);
         // A frame on: what it passes is let go of, as far as it is there.
@@ -1280,7 +1301,7 @@ void Mixer::setBusVolume(std::size_t bus, float decibels) {
         const float kRole = state.roleDecibels[static_cast<std::size_t>(state.layout.buses[bus].role)];
         state.send(Command{.kind = Command::Kind::BusVolume,
                            .bus = static_cast<std::uint32_t>(bus),
-                           .value = gainOf(decibels + kRole)});
+                           .value = gainOf(decibels + kRole + state.driveDecibels[bus])});
     }
 }
 
@@ -1293,11 +1314,48 @@ void Mixer::setRoleVolume(Role role, float decibels) {
     state.roleDecibels[kRole] = std::clamp(decibels, kQuietestRole, kLoudestRole);
     for (std::size_t bus = 0; bus < state.layout.buses.size(); ++bus) {
         if (state.layout.buses[bus].role == role) {
-            state.send(Command{.kind = Command::Kind::BusVolume,
-                               .bus = static_cast<std::uint32_t>(bus),
-                               .value = gainOf(state.busDecibels[bus] + state.roleDecibels[kRole])});
+            state.send(Command{
+                .kind = Command::Kind::BusVolume,
+                .bus = static_cast<std::uint32_t>(bus),
+                .value = gainOf(state.busDecibels[bus] + state.roleDecibels[kRole] + state.driveDecibels[bus])});
         }
     }
+}
+
+bool Mixer::setBusDrive(std::size_t bus, float decibels, float pitch) {
+    State& state = *state_;
+    if (bus >= state.layout.buses.size() || !std::isfinite(decibels) || !std::isfinite(pitch) || !(pitch > 0)) {
+        return false;
+    }
+    state.driveDecibels[bus] = decibels;
+    state.drivePitch[bus] = pitch;
+    const float kRole = state.roleDecibels[static_cast<std::size_t>(state.layout.buses[bus].role)];
+    bool sent = state.send(Command{.kind = Command::Kind::BusVolume,
+                                   .bus = static_cast<std::uint32_t>(bus),
+                                   .value = gainOf(state.busDecibels[bus] + kRole + decibels)});
+    // Each bus's parent comes before it, so its pitch is there to be taken; only
+    // what changed goes.
+    std::vector<float> through(state.layout.buses.size(), 1.0F);
+    for (std::size_t index = 0; index < through.size(); ++index) {
+        const std::size_t kParent = state.layout.buses[index].parent;
+        through[index] = std::clamp(state.drivePitch[index] * (kParent != index ? through[kParent] : 1.0F),
+                                    kLowestDrivenPitch,
+                                    kHighestDrivenPitch);
+        if (through[index] == state.sentPitch[index]) {
+            continue;
+        }
+        if (state.send(Command{
+                .kind = Command::Kind::BusPitch, .bus = static_cast<std::uint32_t>(index), .value = through[index]})) {
+            state.sentPitch[index] = through[index];
+        } else {
+            sent = false;
+        }
+    }
+    return sent;
+}
+
+float Mixer::busPitch(std::size_t bus) const noexcept {
+    return bus < state_->sentPitch.size() ? state_->sentPitch[bus] : 1.0F;
 }
 
 void Mixer::setBusMuted(std::size_t bus, bool muted) {

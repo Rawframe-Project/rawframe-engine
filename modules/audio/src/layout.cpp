@@ -2,6 +2,7 @@
 
 #include "coloring.h"
 #include "fields.h"
+#include "layout_reading.h"
 #include "rawframe/base/hex64.h"
 #include "rawframe/document/errors.h"
 #include "rawframe/document/json.h"
@@ -24,8 +25,8 @@ using document::invalid;
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 6> kDocumentFields = {
-    "kind", "formatVersion", "master", "concurrency", "snapshots", "headphones"};
+constexpr std::array<std::string_view, 7> kDocumentFields = {
+    "kind", "formatVersion", "master", "concurrency", "snapshots", "controls", "headphones"};
 constexpr std::array<std::string_view, 4> kSnapshotFields = {"snapshotId", "name", "buses", "effects"};
 constexpr std::array<std::string_view, 2> kSnapshotBusFields = {"bus", "volume"};
 constexpr std::array<std::string_view, 5> kSnapshotEffectFields = {"bus", "effect", "band", "parameter", "value"};
@@ -54,36 +55,6 @@ constexpr std::array<std::pair<std::string_view, Role>, 7> kRoles = {{
     {"voice", Role::Voice},
     {"ui", Role::Ui},
     {"ambience", Role::Ambience},
-}};
-
-/// The parameters a snapshot may move, by the name its document gives
-/// them: every one that may change while it plays but the bypass.
-constexpr std::array<std::pair<std::string_view, EffectParameter>, 25> kSnapshotParameters = {{
-    {"level", EffectParameter::Level},
-    {"cutoff", EffectParameter::Cutoff},
-    {"resonance", EffectParameter::Resonance},
-    {"feedback", EffectParameter::Feedback},
-    {"mix", EffectParameter::Mix},
-    {"frequency", EffectParameter::BandFrequency},
-    {"gain", EffectParameter::BandGain},
-    {"q", EffectParameter::BandQ},
-    {"threshold", EffectParameter::Threshold},
-    {"ratio", EffectParameter::Ratio},
-    {"attack", EffectParameter::Attack},
-    {"release", EffectParameter::Release},
-    {"makeup", EffectParameter::Makeup},
-    {"knee", EffectParameter::Knee},
-    {"decay", EffectParameter::Decay},
-    {"early", EffectParameter::Early},
-    {"late", EffectParameter::Late},
-    {"damping", EffectParameter::Damping},
-    {"rate", EffectParameter::Rate},
-    {"depth", EffectParameter::Depth},
-    {"center", EffectParameter::Center},
-    {"drive", EffectParameter::Drive},
-    {"bits", EffectParameter::Bits},
-    {"sampleRate", EffectParameter::SampleRate},
-    {"semitones", EffectParameter::Semitones},
 }};
 
 constexpr std::array<std::pair<std::string_view, Resolution>, 5> kResolutions = {{
@@ -491,63 +462,15 @@ public:
         return {};
     }
 
-    /// A bus by the identity a snapshot names it with.
-    result::Result<std::size_t> busNamed(const Record& record) const {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kText, record.text("bus"));
-        const auto kId = base::parseHex64(kText);
-        if (!kId) {
-            return invalid(record.pathOf("bus"), "an identity is 16 lowercase hexadecimal digits");
-        }
-        const auto kBus = layout.busWithId(*kId);
-        if (!kBus) {
-            return invalid(record.pathOf("bus"), "no bus has that identity");
-        }
-        return *kBus;
-    }
-
     /// One effect value of a snapshot: an effect the bus has, a parameter
     /// it may change while it plays, and a value in its range.
     result::Result<SnapshotEffect> snapshotEffect(const Record& record) const {
-        SnapshotEffect made;
-        RAWFRAME_TRY_ASSIGN(made.bus, busNamed(record));
-        RAWFRAME_TRY_ASSIGN(const std::int64_t kEffect, record.integer("effect", 0));
-        const Bus& kBus = layout.buses[made.bus];
-        if (kEffect < 0 || static_cast<std::uint64_t>(kEffect) >= kBus.effects.size()) {
-            return invalid(record.pathOf("effect"), "the bus has no effect at that place");
-        }
-        made.effect = static_cast<std::size_t>(kEffect);
-        const Effect& kWritten = kBus.effects[made.effect];
-        RAWFRAME_TRY_ASSIGN(const std::string_view kName, record.text("parameter"));
-        const auto kNamed =
-            std::ranges::find(kSnapshotParameters, kName, &std::pair<std::string_view, EffectParameter>::first);
-        if (kNamed == kSnapshotParameters.end() || !rangeOf(kWritten.type, kNamed->second).has_value()) {
-            return invalid(record.pathOf("parameter"), "the effect has no such parameter that moves while it plays");
-        }
-        made.parameter = kNamed->second;
-        if (made.parameter == EffectParameter::Ratio &&
-            (kWritten.dynamics.processor == Processor::Limiter || kWritten.dynamics.processor == Processor::Gate)) {
-            return invalid(record.pathOf("parameter"), "a limiter and a gate have no ratio");
-        }
-        const bool kBand = made.parameter == EffectParameter::BandFrequency ||
-                           made.parameter == EffectParameter::BandGain || made.parameter == EffectParameter::BandQ;
-        RAWFRAME_TRY_ASSIGN(const std::int64_t kBandAt, record.integer("band", 0));
-        if (kBandAt != 0 && !kBand) {
-            return invalid(record.pathOf("band"), "only an equalizer's band parameters have a band");
-        }
-        if (kBand) {
-            if (kBandAt < 0 || static_cast<std::uint64_t>(kBandAt) >= kWritten.bands.size()) {
-                return invalid(record.pathOf("band"), "the equalizer has no band at that place");
-            }
-            made.band = static_cast<std::size_t>(kBandAt);
-            if (made.parameter == EffectParameter::BandGain && kWritten.bands[made.band].shape == BandShape::Notch) {
-                return invalid(record.pathOf("parameter"), "a notch has no gain");
-            }
-        }
+        RAWFRAME_TRY_ASSIGN(SnapshotEffect made, effectPlace(record, layout));
         RAWFRAME_TRY_ASSIGN(made.value,
                             within(record,
                                    "value",
                                    std::nullopt,
-                                   kWritten.type,
+                                   layout.buses[made.bus].effects[made.effect].type,
                                    made.parameter,
                                    "the value is outside the parameter's range"));
         return made;
@@ -603,7 +526,7 @@ public:
                     RAWFRAME_TRY_ASSIGN(const Record kBus,
                                         Record::of(buses->items()[at], kSnapshotBusFields, kBusPath));
                     SnapshotBus bus;
-                    RAWFRAME_TRY_ASSIGN(bus.bus, busNamed(kBus));
+                    RAWFRAME_TRY_ASSIGN(bus.bus, busNamed(kBus, layout));
                     if (std::ranges::contains(made.buses, bus.bus, &SnapshotBus::bus)) {
                         return invalid(kBus.pathOf("bus"), "a snapshot moves each bus's fader once");
                     }
@@ -758,6 +681,7 @@ result::Result<Layout> readLayout(std::string_view text, const LayoutLimits& lim
         }
     }
     RAWFRAME_TRY(reader.snapshots(kRecord));
+    RAWFRAME_TRY(readControls(kRecord, reader.layout, limits));
     RAWFRAME_TRY_ASSIGN(const std::optional<std::string_view> kHeadphones, kRecord.optionalText("headphones"));
     if (kHeadphones.has_value()) {
         const base::Bits128Parse kParsed = base::parseBits128Hex(*kHeadphones);

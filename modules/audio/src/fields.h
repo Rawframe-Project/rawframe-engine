@@ -100,4 +100,24 @@ inline result::Result<float> within(const document::Record& record,
     return kNumber;
 }
 
+/// The result at `at` of a curve that runs straight from point to point,
+/// holding its first and last results beyond them.
+template <typename Point>
+float along(const std::vector<Point>& curve, float Point::* place, float Point::* result, float at) noexcept {
+    if (at <= curve.front().*place) {
+        return curve.front().*result;
+    }
+    for (std::size_t next = 1; next < curve.size(); ++next) {
+        const Point& kHigh = curve[next];
+        if (at <= kHigh.*place) {
+            const Point& kLow = curve[next - 1];
+            // In doubles: two places may lie farther apart than a float holds.
+            const double kFrom = kLow.*place;
+            return static_cast<float>(
+                std::lerp(double{kLow.*result}, double{kHigh.*result}, (at - kFrom) / (kHigh.*place - kFrom)));
+        }
+    }
+    return curve.back().*result;
+}
+
 } // namespace rawframe::audio

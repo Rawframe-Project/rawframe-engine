@@ -175,6 +175,9 @@ struct Sounds::State {
     /// want of voices.
     bool queueFull = false;
     bool noVoice = false;
+    /// What each bus takes its sounds' pitch by, as it was at the last update: what it was
+    /// from then on, whatever it goes to now.
+    std::vector<float> busPitch;
     /// The mixer's clock at the last update, and for how long it has stood there.
     std::uint64_t lastClock = 0;
     float stoodStill = 0;
@@ -614,12 +617,21 @@ struct Sounds::State {
         return enter(live, ofIts(live, seconds));
     }
 
+    void takeBusPitches() {
+        busPitch.resize(layout.buses.size());
+        for (std::size_t bus = 0; bus < busPitch.size(); ++bus) {
+            busPitch[bus] = mixer->busPitch(bus);
+        }
+    }
+
     /// Moves an instance's own count of frames `seconds` on, a loop's round; false
     /// where a sound that does not loop has run out.
     bool enter(Live& live, double seconds) noexcept {
         const LoadedSound& sound = sounds[live.sound];
         const auto [kFrames, kRate] = lengths[live.sound][live.variant];
-        live.frame += seconds * kRate * live.pitch * live.drivenPitch;
+        // One that keeps its own time does not follow its bus's pitch.
+        const float kBus = live.keepsTime ? 1.0F : busPitch[sound.declaration.bus];
+        live.frame += seconds * kRate * live.pitch * live.drivenPitch * kBus;
         const auto kLength = static_cast<double>(kFrames);
         if (!sound.declaration.loop) {
             return live.frame < kLength;
@@ -894,6 +906,7 @@ Sounds::create(Mixer& mixer, const Layout& layout, const SoundsSettings& setting
     state->settings = settings;
     state->random = world::deriveStream(world::RootSeed{settings.seed}, "rawframe.audio", "sounds");
     state->instances.resize(settings.maximumInstances);
+    state->takeBusPitches();
     if (!state->makeSpatializer()) {
         return refuse(result::ErrorClass::ResourceExhausted,
                       AudioError::NoVoice,
@@ -1264,6 +1277,7 @@ void Sounds::update(float seconds) {
             }
         }
     }
+    state.takeBusPitches();
     // An on-demand sound nothing has played for long enough is let go: an
     // instance still living, virtual or stopping, keeps it.
     for (std::size_t sound = 0; sound < state.sounds.size(); ++sound) {

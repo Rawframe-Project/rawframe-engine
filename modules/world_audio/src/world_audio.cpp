@@ -50,6 +50,50 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldAudioE
     return std::unexpected<result::Error>{result::fail(errorClass, kWorldAudioDomain, code(error), why).error()};
 }
 
+/// The number at `data`, one of `kind`.
+float numberAt(const std::byte* data, kest::FieldKind kind) noexcept {
+    const auto kAs = [data]<typename Number>(Number number) {
+        std::memcpy(&number, data, sizeof number);
+        return static_cast<float>(number);
+    };
+    switch (kind) {
+    case kest::FieldKind::I8:
+        return kAs(std::int8_t{});
+    case kest::FieldKind::I16:
+        return kAs(std::int16_t{});
+    case kest::FieldKind::I32:
+        return kAs(std::int32_t{});
+    case kest::FieldKind::I64:
+        return kAs(std::int64_t{});
+    case kest::FieldKind::U8:
+    case kest::FieldKind::Bool:
+        return kAs(std::uint8_t{});
+    case kest::FieldKind::U16:
+        return kAs(std::uint16_t{});
+    case kest::FieldKind::U32:
+        return kAs(std::uint32_t{});
+    case kest::FieldKind::U64:
+        return kAs(std::uint64_t{});
+    case kest::FieldKind::F32:
+        return kAs(float{});
+    case kest::FieldKind::F64:
+        return kAs(double{});
+    case kest::FieldKind::Tag:
+    case kest::FieldKind::Payload:
+    case kest::FieldKind::Other:
+        break;
+    }
+    return 0;
+}
+
+/// Whether `numberAt` reads it.
+bool isNumber(kest::FieldKind kind) noexcept {
+    return kind != kest::FieldKind::Tag && kind != kest::FieldKind::Payload && kind != kest::FieldKind::Other;
+}
+
+/// The most entities a listener is followed through by what it is attached to.
+constexpr int kLongestRide = 8;
+
 /// Where something heard or hearing was at the last update, and how often it
 /// had been put somewhere by then.
 struct Stood {
@@ -102,6 +146,15 @@ struct WorldAudio::State {
     std::vector<std::uint32_t> shapeMaterials;
     bool scened = false;
     std::optional<world::ColumnQuery> zones;
+    /// One a control field: every entity with its component, and that component;
+    /// none where this World has none of its type.
+    struct Source {
+        std::optional<world::ColumnQuery> holders;
+        schema::ComponentRuntimeId component;
+    };
+    std::vector<Source> sources;
+    std::optional<schema::ComponentRuntimeId> attach2d;
+    std::optional<schema::ComponentRuntimeId> attach3d;
     /// The snapshot of the zone the listener is heard in, nought for none,
     /// and the seconds it is taken out over.
     std::uint64_t zoned = 0;
@@ -364,6 +417,55 @@ struct WorldAudio::State {
         }
     }
 
+    /// What `entity` is attached to, null for nothing.
+    [[nodiscard]] world::EntityHandle carrierOf(const world::World& world, world::EntityHandle entity) const {
+        if (attach3d) {
+            if (const void* const kAttach = world.getErased(entity, *attach3d); kAttach != nullptr) {
+                return static_cast<const physics3d::Attach3D*>(kAttach)->parent;
+            }
+        }
+        if (attach2d) {
+            if (const void* const kAttach = world.getErased(entity, *attach2d); kAttach != nullptr) {
+                return static_cast<const physics2d::Attach2D*>(kAttach)->parent;
+            }
+        }
+        return {};
+    }
+
+    /// Gives each control with a source what the World says: the listener's own, or of
+    /// what it rides, or of the one entity there is with that component.
+    void hearControls(world::World& world, world::EntityHandle hears) {
+        if (settings.controls == nullptr) {
+            return;
+        }
+        for (std::size_t index = 0; index < sources.size(); ++index) {
+            Source& source = sources[index];
+            const ControlField& kField = settings.controlFields[index];
+            const void* said = nullptr;
+            std::size_t holders = 0;
+            if (source.holders.has_value()) {
+                world::EntityHandle at = hears;
+                for (int step = 0; step < kLongestRide && said == nullptr && !at.isNull() && world.alive(at); ++step) {
+                    said = world.getErased(at, source.component);
+                    at = carrierOf(world, at);
+                }
+                if (said == nullptr) {
+                    source.holders->forEachChunk(world, [&said, &holders](const world::ColumnChunk& chunk) {
+                        holders += chunk.entities.size();
+                        said = chunk.entities.empty() ? said : chunk.columns[0];
+                    });
+                    said = holders == 1 ? said : nullptr;
+                }
+            }
+            statistics.undecidedControls += !source.holders.has_value() || holders > 1 ? 1 : 0;
+            settings.controls->follow(
+                kField.control,
+                said != nullptr
+                    ? std::optional{numberAt(static_cast<const std::byte*>(said) + kField.offset, kField.kind)}
+                    : std::nullopt);
+        }
+    }
+
     void play(Tracked& follow,
               std::size_t sound,
               std::optional<audio::Position> at,
@@ -408,6 +510,7 @@ struct WorldAudio::State {
         settle(world, hears, heard, listened);
         sounds->setListener(heard);
         hearZones(world, heard);
+        hearControls(world, hears);
 
         for (auto& [entity, follow] : followed) {
             follow.seen = false;
@@ -641,6 +744,20 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
         const std::array<world::ColumnTerm, 1> kZones = {world::ColumnTerm{*zone, world::Access::Read}};
         RAWFRAME_TRY_ASSIGN(state->zones, world::ColumnQuery::resolve(kZones, registry));
     }
+    for (const ControlField& field : state->settings.controlFields) {
+        State::Source& source = state->sources.emplace_back();
+        if (const auto kComponent = registry.find(field.component)) {
+            source.component = *kComponent;
+            const std::array<world::ColumnTerm, 1> kHolders = {world::ColumnTerm{*kComponent, world::Access::Read}};
+            RAWFRAME_TRY_ASSIGN(source.holders, world::ColumnQuery::resolve(kHolders, registry));
+        }
+    }
+    if (const auto kAttach = registry.find(physics2d::Attach2D::kComponentTypeId)) {
+        state->attach2d = *kAttach;
+    }
+    if (const auto kAttach = registry.find(physics3d::Attach3D::kComponentTypeId)) {
+        state->attach3d = *kAttach;
+    }
     if (const auto kPose = registry.find(physics2d::Pose2D::kComponentTypeId)) {
         state->pose2d = *kPose;
     }
@@ -788,6 +905,35 @@ result::Result<GameAudio> loadGameAudio(const world_kest::GameFiles& game, const
         return std::unexpected<result::Error>{std::move(layout).error().withContext("name", kDescription.audio->mixer)};
     }
     loaded.layout = std::move(*layout);
+    for (std::size_t index = 0; index < loaded.layout.controls.size(); ++index) {
+        const std::optional<audio::ControlSource>& kSource = loaded.layout.controls[index].source;
+        if (!kSource.has_value()) {
+            continue;
+        }
+        const auto kComponent = std::ranges::find(
+            kDescription.components, schema::ComponentTypeId{kSource->component}, &world_kest::GameComponent::id);
+        std::optional<kest::Field> read;
+        if (kComponent != kDescription.components.end()) {
+            RAWFRAME_TRY_ASSIGN(const kest::TypeLayout kLaidOut,
+                                world_kest::componentLayout(kDescription, program, *kComponent));
+            const auto kField = std::ranges::find(kLaidOut.fields, kSource->field, &kest::Field::name);
+            if (kField != kLaidOut.fields.end() && isNumber(kField->kind)) {
+                read = *kField;
+            }
+        }
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{
+                refuse(result::ErrorClass::InvalidArgument,
+                       WorldAudioError::BadComponents,
+                       "a control's source is a number of a component the game declares")
+                    .error()
+                    .withContext("name", kDescription.audio->mixer)
+                    .withContext("control", loaded.layout.controls[index].name)
+                    .withContext("field", kSource->field)};
+        }
+        loaded.controlFields.push_back(
+            ControlField{.control = index, .component = kComponent->id, .offset = read->offset, .kind = read->kind});
+    }
     for (const world_kest::GameSound& sound : kDescription.audio->sounds) {
         RAWFRAME_TRY_ASSIGN(const std::string_view kDeclared, game.document(sound.path));
         auto declaration = audio::readSound(kDeclared, loaded.layout);

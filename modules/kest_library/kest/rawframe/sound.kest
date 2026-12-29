@@ -175,3 +175,15 @@ fn beatAt(tick: u64, from: u64, ticksPerSecond: u32, tempo: f64, beatsPerBar: u3
     let whole = u64(beats)
     return Beat(whole / u64(beatsPerBar), u32(whole % u64(beatsPerBar)), beats - f64(whole))
 }
+
+extern fn Sound.control(name: text, value: f32)
+
+// Sets the mixer document's control `name` (tension, how loud a menu's music
+// is) to `value`: it glides there over its document's glide, and the volumes,
+// pitches and effect values it drives follow its curves. A name the document
+// does not give, and a control that reads its number from the World by a
+// `source` of its own, change nothing. A client's present systems set it for
+// the client's own hearing; in every simulation it does nothing.
+fn control(name: text, value: f32) {
+    Sound.control(name, value)
+}

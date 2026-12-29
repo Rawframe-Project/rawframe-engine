@@ -5,6 +5,7 @@
 // in decibels on top of each
 // bus's own, the roles in `audio::Role`'s order, nought for none; and the
 // mixer's snapshots as `sound.snapshot` and `sound.release` last sent each;
+// its controls as `sound.control` last set each;
 // and the music as `sound.music` and `sound.silence` last asked for it,
 // with each stem's level as `sound.stem` last set it; and whether the player
 // hears through headphones.
@@ -62,6 +63,19 @@ struct PresentedStem {
 inline constexpr std::size_t kMostPresentedStems = 512;
 inline constexpr std::size_t kLongestMusicName = 64;
 
+/// A mixer control as a present system last set it, and the volumes'
+/// revision that set it.
+struct PresentedControl {
+    std::string name;
+    float value = 0;
+    std::uint64_t revision = 0;
+};
+
+/// The most controls set, and the longest name: a set past either changes
+/// nothing (a mixer document holds no more, nor longer names).
+inline constexpr std::size_t kMostPresentedControls = 32;
+inline constexpr std::size_t kLongestControlName = 64;
+
 struct PresentedVolumes {
     std::array<float, 7> decibels{};
     /// In the order first sent.
@@ -72,6 +86,8 @@ struct PresentedVolumes {
     /// Whether the player hears through headphones, as `sound.headphones` last said;
     /// none before it did.
     std::optional<bool> headphones;
+    /// In the order first set.
+    std::vector<PresentedControl> controls;
     /// Moved on by each change, so a reader applies only what changed.
     std::uint64_t revision = 0;
 };

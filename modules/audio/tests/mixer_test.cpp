@@ -632,6 +632,53 @@ RAWFRAME_TEST(ASoonerStopReplacesOneStillToCome) {
     RAWFRAME_EXPECT(mixer->state(kNearer) == PlaybackState::Finished && mixer->statistics().late == 0);
 }
 
+RAWFRAME_TEST(ABusDriveTakesItsSoundsLevelAndPitch) {
+    auto mixer = *Mixer::create(layout(), {});
+    // The master's pitch twice and the music 6 dB down: a sound on the
+    // music plays twice as fast at a quarter, once the fader has moved
+    // across the first block.
+    mixer->setBusDrive(kMaster, 0, 2);
+    mixer->setBusDrive(kMusic, -6.0206F, 1);
+    const auto kPlay = mixer->play(constant(0.5F, 1'000), {.bus = kMusic, .pan = -1});
+    RAWFRAME_EXPECT(kPlay.has_value());
+    auto out = render(*mixer, 1'024);
+    RAWFRAME_EXPECT(near(out[2 * 300], 0.25F) && near(out[2 * 499], 0.25F) && out[2 * 500] == 0);
+    mixer->collect();
+    RAWFRAME_EXPECT(kPlay.has_value() && mixer->state(*kPlay) == PlaybackState::Finished);
+    // The music's own pitch on top of the master's; its role's volume on
+    // top of its drive; a pitch not above nought or not finite, and a bus
+    // the layout lacks, change nothing.
+    mixer->setBusDrive(kMusic, -6.0206F, 0.5F);
+    mixer->setRoleVolume(Role::Music, -6.0206F);
+    mixer->setBusDrive(kMusic, 0, 0);
+    mixer->setBusDrive(kMusic, std::numeric_limits<float>::infinity(), 1);
+    mixer->setBusDrive(9, 0, 4);
+    static_cast<void>(mixer->play(constant(0.5F, 1'000), {.bus = kMusic, .pan = -1}));
+    out = render(*mixer, 1'280);
+    RAWFRAME_EXPECT(near(out[2 * 600], 0.125F) && near(out[2 * 999], 0.125F) && out[2 * 1'000] == 0);
+    // One that keeps its own time goes on by it.
+    mixer->setBusDrive(kMaster, 0, 4);
+    mixer->collect();
+    static_cast<void>(mixer->play(constant(0.5F, 1'000), {.bus = kMusic, .pan = -1, .keepsTime = true}));
+    out = render(*mixer, 1'280);
+    RAWFRAME_EXPECT(near(out[2 * 999], 0.125F) && out[2 * 1'000] == 0);
+    // Three octaves up is the most, with those above: a clip of 8000 frames in 1000.
+    mixer->setBusDrive(kMaster, 0, 8);
+    mixer->setBusDrive(kMusic, 0, 8);
+    mixer->collect();
+    static_cast<void>(mixer->play(constant(0.5F, 8'000), {.bus = kMusic, .pan = -1}));
+    out = render(*mixer, 1'280);
+    RAWFRAME_EXPECT(near(out[2 * 998], 0.25F) && out[2 * 1'001] == 0);
+    // Back to nought and one, it plays as declared.
+    mixer->setRoleVolume(Role::Music, 0);
+    mixer->setBusDrive(kMaster, 0, 1);
+    mixer->setBusDrive(kMusic, 0, 1);
+    mixer->collect();
+    static_cast<void>(mixer->play(constant(0.5F, 600), {.bus = kMusic, .pan = -1}));
+    out = render(*mixer, 768);
+    RAWFRAME_EXPECT(near(out[2 * 300], 0.5F) && near(out[2 * 599], 0.5F) && out[2 * 600] == 0);
+}
+
 RAWFRAME_TEST(SendsTapBeforeOrAfterTheFader) {
     auto mixer = *Mixer::create(layout(), {});
     RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000, 2), {.bus = kEffects}).has_value());

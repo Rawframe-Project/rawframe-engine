@@ -337,7 +337,8 @@ RAWFRAME_TEST(APresentationComponentStartsAsItsDocumentSays) {
 
 RAWFRAME_TEST(APresentSystemSetsThePlayersVolume) {
     // The effects at -12 decibels, paused brought in and under water taken
-    // out, each tick the same.
+    // out, and two of the mixer's controls set, each tick the same; and calls that
+    // change nothing.
     constexpr std::string_view kQuiet = R"(module quiet
 
 import rawframe.canvas
@@ -351,6 +352,11 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     sound.release("under_water", 1.0)
     sound.snapshot("paused", -1.0)
     sound.headphones(true)
+    sound.control("tension", 0.5)
+    sound.control("speed", 120.0)
+    sound.control("", 1.0)
+    sound.control("a_name_longer_than_any_mixer_document_gives_a_control_name_at_all", 1.0)
+    sound.control("speed", 0.0 / 0.0)
 }
 )";
     const auto kFiles =
@@ -395,7 +401,7 @@ fn quiet(count: i32, views: [canvas.Camera]) {
     // nothing; each snapshot sent once, a negative time changing nothing;
     // the same again moves no revision.
     RAWFRAME_EXPECT(volumes.decibels[3] == -12.0F && volumes.decibels[0] == 0 && volumes.headphones == true &&
-                    volumes.revision == 4);
+                    volumes.revision == 6);
     RAWFRAME_EXPECT(volumes.snapshots.size() == 2);
     if (volumes.snapshots.size() == 2) {
         const PresentedSnapshot& kPaused = volumes.snapshots[0];
@@ -404,8 +410,13 @@ fn quiet(count: i32, views: [canvas.Camera]) {
         RAWFRAME_EXPECT(kUnder.name == "under_water" && !kUnder.active && kUnder.seconds == 1.0F &&
                         kUnder.revision == 3);
     }
+    RAWFRAME_EXPECT(volumes.controls.size() == 2);
+    if (volumes.controls.size() == 2) {
+        RAWFRAME_EXPECT(volumes.controls[0].name == "tension" && volumes.controls[0].value == 0.5F &&
+                        volumes.controls[1].name == "speed" && volumes.controls[1].value == 120);
+    }
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(volumes.revision == 4);
+    RAWFRAME_EXPECT(volumes.revision == 6);
 }
 
 namespace {
