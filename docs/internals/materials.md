@@ -44,7 +44,7 @@ The cook compiles a surface material one of two ways:
 
 Without the shader toolchain, a program material is refused by the cook and everything else cooks as before. At run time nothing compiles a shader.
 
-A program reads the scene's blocks and slots as they lay when it was linked. So it carries the digest of the scene's shaders it was linked with (`program_scene.digest`, which `tools/gen_shaders.py` writes), and a renderer built of others draws its models as if it had no program and says so once a run (`scene_programs_of_another_scene`): how many materials, and both digests. Cooking the game again with that engine's shaders mends it.
+A program reads the scene's blocks and slots as they lay when it was linked. So it carries the digest of the scene's shaders it was linked with and of the cook that made it (`program_scene.digest`, which `tools/gen_shaders.py` writes), and a renderer built of others draws its models as if it had no program and says so once a run (`scene_programs_of_another_scene`): how many materials, and both digests. Cooking the game again with that engine's shaders mends it.
 
 ## Traps
 

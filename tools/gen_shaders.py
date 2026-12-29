@@ -85,6 +85,7 @@ import functools
 import glob
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import platform
@@ -98,6 +99,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import tokenize
 import urllib.request
 import uuid
 import zipfile
@@ -162,7 +164,8 @@ STAMP = "containers.stamp"
 SUFFIXES = ("", ".metal", ".d3d12")
 # Beside the engine's scene container, and beside a material `--material`
 # builds: the digest of the scene's sources a material's program is linked
-# with. The renderer draws none linked with others than its own.
+# with, and of the cook that made it. The renderer draws none linked with
+# others than its own.
 PROGRAM_SCENE = "program_scene.digest"
 
 
@@ -191,6 +194,20 @@ SHAPELESS = ("fetch_shader_tools.py", "gen_web_glue.py")
 
 # What `build` reaches that says when a tool runs, and shapes no container.
 WHEN = ("JOBS", "RUNNING", "beside")
+
+
+def codeOf(path):
+    """A script's text without its comments and empty lines, whose change makes
+    no other container. Not as Python's own tree of it, whose text differs from
+    one version of Python to the next."""
+    with open(path, encoding="utf-8") as file:
+        text = file.read()
+    lines = text.split("\n")
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type == tokenize.COMMENT:
+            row, column = token.start
+            lines[row - 1] = lines[row - 1][:column].rstrip()
+    return "\n".join(line for line in lines if line.strip())
 
 
 def cookOf(root):
@@ -222,11 +239,13 @@ def toolsDigest(root):
     RHI's tools, which hold the pins of DXC and SPIRV-Cross, the options
     they are run with, the Metal versions and the container's format; what
     its writer reads of the contract; and this script's own cook, with
-    Slang's pin and options."""
+    Slang's pin and options. A comment in any of them is no part of it."""
     folder = os.path.join(root, "third_party", "maul-rhi", "tools")
     whole = hashlib.sha256()
-    whole.update(digestOfSources(root, [path for path in glob.glob(os.path.join(folder, "*.py"))
-                                        if os.path.basename(path) not in SHAPELESS]).encode())
+    for path in sorted(glob.glob(os.path.join(folder, "*.py"))):
+        if os.path.basename(path) not in SHAPELESS:
+            code = codeOf(path)
+            whole.update(f"{os.path.basename(path)} {len(code)}\n{code}".encode())
     # The writer says which of the contract's values it reads.
     loaded = importlib.util.spec_from_file_location("mrhi_container", os.path.join(folder, "mrhi_container.py"))
     writer = importlib.util.module_from_spec(loaded)
@@ -329,8 +348,9 @@ def sourceDigests(root, directory):
 
 def programScene(root):
     """The digest of what every material's program is linked with: each
-    linked container's sources but the material's own, and its interface.
-    128 bits, as text."""
+    linked container's sources but the material's own, its interface, and the
+    cook that makes both: a depth tested for equal is no longer so between two
+    programs that were compiled or rewritten otherwise. 128 bits, as text."""
     shared = os.path.join(root, "modules", "render", "shaders")
     shaders = os.path.join(root, "modules", "render_scene_gpu", "shaders")
     files = set()
@@ -338,7 +358,7 @@ def programScene(root):
         files |= withImports(root, shared, shaders,
                              [moduleOf(shaders, each, shared) for each in (linked, *modules[1:])],
                              [os.path.join(shaders, f"{linked}.json")])
-    return digestOfSources(root, files)[:32]
+    return hashlib.sha256(f"{digestOfSources(root, files)} {toolsDigest(root)}".encode()).hexdigest()[:32]
 
 
 def writeProgramScene(directory):

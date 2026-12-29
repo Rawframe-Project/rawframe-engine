@@ -189,8 +189,8 @@ std::filesystem::path packagedTool(const std::filesystem::path& packaged, std::s
 }
 
 /// The digest of the scene a program is linked with, as the generator tells
-/// it: of the sources a program can import and of no other shader. Else what
-/// it said.
+/// it: of the sources a program can import, of no other shader, and of the
+/// tools that make a program. Else what it said.
 std::expected<std::string, std::string> programScene(const std::filesystem::path& python,
                                                      const std::filesystem::path& generator) {
     namespace fs = std::filesystem;
