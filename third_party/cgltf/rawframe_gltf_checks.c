@@ -50,3 +50,44 @@ int rawframe_gltf_accessors_aligned(const cgltf_data* data) {
     }
     return 1;
 }
+
+/* Whether `count` elements of `size` bytes, `stride` apart from `offset` on,
+ * lie in `view`. Nothing here is added or multiplied before it is known to
+ * fit. No elements read nothing, and a size of nought is of a type that
+ * cgltf_validate refuses. */
+static int holds(const cgltf_buffer_view* view, cgltf_size offset, cgltf_size stride, cgltf_size size,
+                 cgltf_size count) {
+    if (view == NULL || count == 0 || size == 0) {
+        return 1;
+    }
+    if (offset > view->size || size > view->size - offset) {
+        return 0;
+    }
+    return stride != 0 && count - 1 <= (view->size - offset - size) / stride;
+}
+
+int rawframe_gltf_accessors_fit(const cgltf_data* data) {
+    for (cgltf_size i = 0; i < data->buffer_views_count; ++i) {
+        const cgltf_buffer_view* const view = &data->buffer_views[i];
+        if (view->buffer != NULL &&
+            (view->offset > view->buffer->size || view->size > view->buffer->size - view->offset)) {
+            return 0;
+        }
+    }
+    for (cgltf_size i = 0; i < data->accessors_count; ++i) {
+        const cgltf_accessor* const accessor = &data->accessors[i];
+        const cgltf_size size = cgltf_calc_size(accessor->type, accessor->component_type);
+        if (!holds(accessor->buffer_view, accessor->offset, accessor->stride, size, accessor->count)) {
+            return 0;
+        }
+        if (accessor->is_sparse) {
+            const cgltf_accessor_sparse* const sparse = &accessor->sparse;
+            const cgltf_size index = cgltf_component_size(sparse->indices_component_type);
+            if (!holds(sparse->indices_buffer_view, sparse->indices_byte_offset, index, index, sparse->count) ||
+                !holds(sparse->values_buffer_view, sparse->values_byte_offset, size, size, sparse->count)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}

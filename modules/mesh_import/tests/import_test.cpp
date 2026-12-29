@@ -448,6 +448,40 @@ RAWFRAME_TEST(MisalignedAccessorsAreRefusedBeforeTheyAreRead) {
                         .has_value());
 }
 
+RAWFRAME_TEST(SparseAccessorsAreReadAsGltfPacksThemAndNeverPastTheirBuffers) {
+    Files files{.files = {{"triangle.bin", triangleBuffer()}}};
+    const auto kChanged = [](std::string_view from, std::string_view to) {
+        std::string text = gltf({});
+        text.replace(text.find(from), from.size(), to);
+        return text;
+    };
+    // Positions 36 bytes apart, two of them replaced by two that lie side by
+    // side.
+    const auto kReplaced =
+        importText(kChanged(R"({"buffer": 0, "byteOffset": 96, "byteLength": 6}], "accessors": [{"bufferView": 0, )"
+                            R"("byteOffset": 0, "componentType": 5126, "count": 3, "type": "VEC3", )"
+                            R"("min": [0, 0, 0], "max": [1, 1, 0]})",
+                            R"({"buffer": 0, "byteOffset": 96, "byteLength": 6}, )"
+                            R"({"buffer": 0, "byteOffset": 0, "byteLength": 96, "byteStride": 36}], "accessors": [)"
+                            R"({"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC3", )"
+                            R"("min": [0, 0, 0], "max": [1, 1, 1], "sparse": {"count": 2, )"
+                            R"("indices": {"bufferView": 1, "componentType": 5123}, )"
+                            R"("values": {"bufferView": 0, "byteOffset": 12}}})"),
+                   files);
+    const std::vector<std::array<float, 3>> kPlaces = {{1.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 1.0F}};
+    RAWFRAME_EXPECT(kReplaced.has_value() && std::ranges::equal(kReplaced->positions, kPlaces));
+    // So many of them that the bytes they take, counted in 64 bits, come to
+    // nought again.
+    const auto kWrapping =
+        importText(kChanged(R"("min": [0, 0, 0], "max": [1, 1, 0]})",
+                            R"("min": [0, 0, 0], "max": [1, 1, 0], "sparse": {"count": 9223372036854775807, )"
+                            R"("indices": {"bufferView": 1, "byteOffset": 2, "componentType": 5123}, )"
+                            R"("values": {"bufferView": 0, "byteOffset": 12}}})"),
+                   files);
+    RAWFRAME_EXPECT(refusedWith(kWrapping, MeshError::BadSource) &&
+                    kWrapping.error().description().find("holds") != std::string_view::npos);
+}
+
 RAWFRAME_TEST(DamagedSourcesAreRefusedWithoutACrash) {
     const std::vector<std::byte> kBuffer = triangleBuffer();
     Shape binary;
