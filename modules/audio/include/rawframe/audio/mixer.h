@@ -110,6 +110,14 @@ enum class PlaybackState : std::uint8_t {
     Finished
 };
 
+/// The octave bands `Mixer::bands` reads, centred on 31.25 Hz, 62.5 Hz
+/// and so on to 16 kHz, each from its centre over the square root of two
+/// to its centre times it.
+inline constexpr std::size_t kSpectrumBands = 10;
+
+/// What a band reads with nothing in it, in decibels.
+inline constexpr float kSilentBand = -200;
+
 /// A bus's level over the last rendered block, per channel, in linear
 /// amplitude.
 struct BusMeter {
@@ -117,6 +125,14 @@ struct BusMeter {
     float peakRight = 0;
     float rmsLeft = 0;
     float rmsRight = 0;
+};
+
+/// How loud a bus is to one who looks now and then, its louder channel in linear
+/// amplitude: the peak rises at once and falls over 0.3 s, so that a short sound between
+/// two looks shows, and the root mean square is evened out over a tenth of a second.
+struct BusLevel {
+    float peak = 0;
+    float rms = 0;
 };
 
 /// How much of the mix passed full scale since the mixer began, which a device
@@ -257,8 +273,22 @@ public:
     void collect();
     [[nodiscard]] PlaybackState state(Playback playback) const noexcept;
     [[nodiscard]] BusMeter meter(std::size_t bus) const noexcept;
+    /// Bus `bus`'s level; nought for a bus the layout lacks.
+    [[nodiscard]] BusLevel level(std::size_t bus) const noexcept;
     /// How many voices it has.
     [[nodiscard]] std::size_t voices() const noexcept;
+    /// Starts reading bus `bus`'s power in the kSpectrumBands octave bands,
+    /// after its fader, from the next block on. Asked again, nothing
+    /// changes. Refuses (`BadParameter`) a bus the layout lacks; a full
+    /// queue as `play` does.
+    [[nodiscard]] result::Status analyze(std::size_t bus);
+    /// Bus `bus`'s power in each octave band, in decibels of the bands'
+    /// mean square summed over both channels (a full-scale sine in one
+    /// channel reads -3 dB in its band), rising at once and falling over
+    /// 0.3 s, as of the last 2,048 frames analyzed every 1,024.
+    /// kSilentBand for a bus not analyzed, and for a band above half the
+    /// mixer's rate.
+    [[nodiscard]] std::array<float, kSpectrumBands> bands(std::size_t bus) const noexcept;
     [[nodiscard]] const MixerStatistics& statistics() const noexcept;
     [[nodiscard]] PastFullScale pastFullScale() const noexcept;
     /// The frames a second it renders.

@@ -605,6 +605,10 @@ void ClientPresentation::setVolumesIn(PresentedVolumes* volumes) noexcept {
     state_->soundDoor.volumes = volumes;
 }
 
+void ClientPresentation::hearLevelsIn(HeardLevels* heard) noexcept {
+    state_->soundDoor.heard = heard;
+}
+
 void ClientPresentation::setCursorIn(PresentedCursor* cursor) noexcept {
     state_->cursorDoor.cursor = cursor;
 }
@@ -644,6 +648,7 @@ constexpr std::uint64_t kMostTicksPerFrame = 4;
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 constexpr std::string_view kPresentedProvided[] = {world_animation::kPresentedPoses.name,
                                                    kPresentedVolumes.name,
+                                                   kHeardLevels.name,
                                                    kPresentedDrawings.name,
                                                    kPresentedCursor.name,
                                                    kShownRiders.name};
@@ -667,6 +672,7 @@ public:
             }
             presented.presentation->setVolumesIn(&volumes_);
             presented.presentation->recordOn(context.timeline());
+            presented.presentation->hearLevelsIn(&heard_);
             // One window, one cursor: the first player's present systems
             // ask for it.
             if (player == 0) {
@@ -722,6 +728,9 @@ public:
         }
         if (capability == kPresentedVolumes.name) {
             return composition::provideAs<PresentedVolumes>(volumes_);
+        }
+        if (capability == kHeardLevels.name) {
+            return composition::provideAs<HeardLevels>(heard_);
         }
         if (capability == kPresentedCursor.name) {
             return composition::provideAs<PresentedCursor>(cursor_);
@@ -876,6 +885,8 @@ private:
     const UiQueries* ui_ = nullptr;
     /// The player's volumes its present systems set.
     PresentedVolumes volumes_;
+    /// What the client hears: one mixer for every local player.
+    HeardLevels heard_;
     PresentedCursor cursor_;
     ShownRiders riders_;
     PresentedDrawings drawings_;

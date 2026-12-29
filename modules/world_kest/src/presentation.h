@@ -142,6 +142,9 @@ public:
     /// volumes; none, as in a simulation, for nowhere. `volumes`
     /// outlives it.
     void setVolumesIn(PresentedVolumes* volumes) noexcept;
+    /// Where `sound.peak`, `sound.rms` and `sound.band` read what the
+    /// player hears; none reads silence.
+    void hearLevelsIn(HeardLevels* heard) noexcept;
     /// Where its present systems' `rawframe.cursor` asks write the
     /// window's cursor; none for nowhere. `cursor` outlives it.
     void setCursorIn(PresentedCursor* cursor) noexcept;

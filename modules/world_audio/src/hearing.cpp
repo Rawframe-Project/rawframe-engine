@@ -73,10 +73,19 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_kest::kGameFiles.name,
                                        world_kest::kPresentedVolumes.name,
                                        world_kest::kShownRiders.name,
+                                       world_kest::kHeardLevels.name,
                                        world_kest::kClientStatics.name,
                                        view::kHeadsetEyes.name,
                                        kFrameSink.name};
 constexpr std::uint32_t kRecordingRate = 48'000;
+static_assert(world_kest::kHeardBands == audio::kSpectrumBands);
+static_assert(world_kest::kHeardSilence == audio::kSilentBand);
+
+/// A linear amplitude in decibels, kHeardSilence for none.
+float decibelsOf(float amplitude) noexcept {
+    return amplitude > 0 ? std::max(world_kest::kHeardSilence, 20.0F * std::log10(amplitude))
+                         : world_kest::kHeardSilence;
+}
 
 /// How long what a World made heard fades out as it goes away, in seconds.
 constexpr float kLeavingSeconds = 0.25F;
@@ -146,6 +155,10 @@ struct Hearing {
     const world_kest::PresentedVolumes* volumes = nullptr;
     const world_kest::ShownRiders* riders = nullptr;
     std::uint64_t volumesSeen = 0;
+    /// Where present systems read what the player hears, each bus a frame;
+    /// none without a presentation. Which buses the mixer reads in bands.
+    world_kest::HeardLevels* levels = nullptr;
+    std::vector<bool> analyzed;
     /// The static bodies a predicting client steps among, heard as walls;
     /// none for a game that predicts no 3D physics.
     const world_kest::ClientStatics* statics = nullptr;
@@ -207,6 +220,9 @@ struct Hearing {
         if (context.has(world_kest::kShownRiders.name)) {
             RAWFRAME_TRY_ASSIGN(riders, context.capability(world_kest::kShownRiders));
         }
+        if (context.has(world_kest::kHeardLevels.name)) {
+            RAWFRAME_TRY_ASSIGN(levels, context.capability(world_kest::kHeardLevels));
+        }
         if (context.has(world_kest::kClientStatics.name)) {
             RAWFRAME_TRY_ASSIGN(statics, context.capability(world_kest::kClientStatics));
         }
@@ -229,6 +245,13 @@ struct Hearing {
         RAWFRAME_TRY_ASSIGN(mixer, audio::Mixer::create(game.layout, {.rate = rate}));
         snapshots = std::make_unique<audio::Snapshots>(game.layout);
         controls = std::make_unique<audio::Controls>(game.layout);
+        if (levels != nullptr) {
+            levels->buses.clear();
+            for (const audio::Bus& bus : game.layout.buses) {
+                levels->buses.push_back(world_kest::HeardBus{.name = bus.name});
+            }
+            analyzed.assign(game.layout.buses.size(), false);
+        }
         execution::Executor* const kExecutor = live ? context.cpuExecutor() : nullptr;
         streamer = kExecutor != nullptr ? std::make_unique<audio::Streamer>(*kExecutor, context.owner())
                                         : std::make_unique<audio::Streamer>();
@@ -464,6 +487,28 @@ struct Hearing {
         emitter.log(diagnostics::Severity::Warning, kMusicUnknown, what, {diagnostics::field("name", name)});
     }
 
+    /// Writes each bus's level as the mixer last rendered it, and the bands
+    /// of each a present system asked for, which the mixer reads from the
+    /// first ask on.
+    void listen() noexcept {
+        if (levels == nullptr) {
+            return;
+        }
+        for (std::size_t bus = 0; bus < levels->buses.size(); ++bus) {
+            world_kest::HeardBus& heardBus = levels->buses[bus];
+            const audio::BusLevel kLevel = mixer->level(bus);
+            heardBus.peak = decibelsOf(kLevel.peak);
+            heardBus.rms = decibelsOf(kLevel.rms);
+            if (heardBus.banded) {
+                if (!analyzed[bus]) {
+                    // A full queue asks again next frame.
+                    analyzed[bus] = mixer->analyze(bus).has_value();
+                }
+                heardBus.bands = mixer->bands(bus);
+            }
+        }
+    }
+
     bool fail(const result::Error& error) noexcept {
         failed = true;
         emitter.log(diagnostics::Severity::Warning,
@@ -583,6 +628,7 @@ struct Hearing {
             }
         }
         weighMix();
+        listen();
         return kSeconds;
     }
 
@@ -612,6 +658,7 @@ struct Hearing {
         if (music != nullptr) {
             music->update(static_cast<float>(kSeconds));
         }
+        listen();
         return kSeconds;
     }
 

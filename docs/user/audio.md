@@ -192,6 +192,12 @@ The music plays by the clock of the player's sound device, the World by the serv
 
 The music then keeps its own bars, which is right for a game that does not count them: nothing jumps. A game played to the beat writes `"resync": true` at the end of the document. A clip then begins as far into its first bar as the World is, and once the World has gone on evenly for a second, a clip that has parted from it is taken up on the next beat, at the place where it would be: after a pause of five seconds, five seconds back. To give a new clip bars of its own, ask for it with the tick it is to begin on as `from`.
 
+## Reading what is heard
+
+A client's present systems read the mixer's buses by the names the mixer document gives them (the first, where two have one name), in decibels: `sound.peak(bus)` and `sound.rms(bus)` give the louder channel's peak and root mean square. The peak rises at once and falls over 0.3 s, so a short sound between two frames still shows; the root mean square is evened out over about a tenth of a second, which is nearer to how loud the bus seems. `sound.band(bus, index)` gives the bus's power in one of `sound.BANDS` (ten) octave bands: nought is centred on 31.25 Hz, and each next one is an octave up, to 16 kHz. A full-scale sine reads -3 in its band. A band too rises at once and falls over 0.3 s, as a music visual or a light that pulses with the score wants. The mixer reads a bus's bands from the first time a present system asks for them, so the first reads are silence.
+
+Silence reads -200: a bus the mixer lacks, a band past the last, a band above half the mixer's rate, and every simulation. What is heard belongs to the client alone, so gameplay never reads it.
+
 ## Walls
 
 A client's acoustic scene is its level's static 3D bodies, as its prediction steps the player among them: a game whose client predicts with 3D physics hears its sounds through them, and a game without client 3D physics has no occlusion. The scene is made again when a static body or a surface changes.

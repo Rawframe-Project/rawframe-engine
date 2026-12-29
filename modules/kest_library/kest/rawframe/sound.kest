@@ -83,6 +83,9 @@ const INTERFACE: u32 = 5
 const AMBIENCE: u32 = 6
 
 extern fn Sound.volume(role: u32, decibels: f32)
+extern fn Sound.peak(bus: text) -> f32
+extern fn Sound.rms(bus: text) -> f32
+extern fn Sound.band(bus: text, band: u32) -> f32
 
 // The player's volume for the bus of `role`, `decibels` on top of
 // the bus's own, from -80 to +12, as a settings slider sets it; nought, as
@@ -186,4 +189,31 @@ extern fn Sound.control(name: text, value: f32)
 // the client's own hearing; in every simulation it does nothing.
 fn control(name: text, value: f32) {
     Sound.control(name, value)
+}
+
+// A mixer bus's level as the player hears it, by the bus's name in the mixer
+// document (the first, where two have one), in decibels: its louder channel's
+// peak, which rises at once and falls over 0.3 s, so that a short sound between
+// two frames shows; and its root mean square, evened out over about a tenth of
+// a second. -200 for a bus the mixer lacks, and in every simulation: what is
+// heard is the client's alone, so only present systems read it.
+fn peak(bus: text) -> f32 {
+    return Sound.peak(bus)
+}
+
+fn rms(bus: text) -> f32 {
+    return Sound.rms(bus)
+}
+
+// The octave bands `band` reads: nought is centred on 31.25 Hz, each next
+// an octave up, to 16 kHz.
+const BANDS: u32 = 10
+
+// A mixer bus's power in octave band `index`, in decibels: a full-scale
+// sine reads -3 in its band. It rises at once and falls over 0.3 s, as
+// music visuals want. The mixer reads a bus's bands from when they are
+// first asked for, so the first reads, a band past BANDS, a bus the mixer
+// lacks, and every simulation read -200.
+fn band(bus: text, index: u32) -> f32 {
+    return Sound.band(bus, index)
 }

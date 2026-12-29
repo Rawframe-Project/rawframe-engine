@@ -19,6 +19,10 @@ constexpr std::array<kest::Parameter, 1> kSilenceTakes = {kest::Parameter{kest::
 constexpr std::array<kest::Parameter, 1> kHeadphonesTakes = {kest::Parameter{kest::Slot::Bool}};
 constexpr std::array<kest::Parameter, 3> kStemTakes = {
     kest::Parameter{kest::Slot::Text}, kest::Parameter{kest::Slot::F32}, kest::Parameter{kest::Slot::F32}};
+constexpr std::array<kest::Parameter, 1> kBusTakes = {kest::Parameter{kest::Slot::Text}};
+constexpr std::array<kest::Parameter, 2> kBandTakes = {kest::Parameter{kest::Slot::Text},
+                                                       kest::Parameter{kest::Slot::U32}};
+constexpr std::array<kest::Parameter, 1> kGivesDecibels = {kest::Parameter{kest::Slot::F32}};
 
 void volumeDoor(kest::DoorCall& call, void* context) noexcept {
     const auto* const kContext = static_cast<const SoundDoorContext*>(context);
@@ -170,6 +174,41 @@ void headphonesDoor(kest::DoorCall& call, void* context) noexcept {
     ++kVolumes->revision;
 }
 
+/// The bus named by the call's first argument, none for no levels or a
+/// name no bus has.
+HeardBus* heardBus(kest::DoorCall& call, void* context) noexcept {
+    const auto* const kContext = static_cast<const SoundDoorContext*>(context);
+    if (kContext == nullptr || kContext->heard == nullptr) {
+        return nullptr;
+    }
+    const auto kFound = std::ranges::find(kContext->heard->buses, call.text(0), &HeardBus::name);
+    return kFound != kContext->heard->buses.end() ? &*kFound : nullptr;
+}
+
+/// `Sound.peak(bus)`.
+void peakDoor(kest::DoorCall& call, void* context) noexcept {
+    const HeardBus* const kBus = heardBus(call, context);
+    call.answerReal(kBus != nullptr ? kBus->peak : kHeardSilence);
+}
+
+/// `Sound.rms(bus)`.
+void rmsDoor(kest::DoorCall& call, void* context) noexcept {
+    const HeardBus* const kBus = heardBus(call, context);
+    call.answerReal(kBus != nullptr ? kBus->rms : kHeardSilence);
+}
+
+/// `Sound.band(bus, band)`.
+void bandDoor(kest::DoorCall& call, void* context) noexcept {
+    HeardBus* const kBus = heardBus(call, context);
+    const auto kBand = static_cast<std::uint64_t>(call.integer(1));
+    if (kBus == nullptr || kBand >= kHeardBands) {
+        call.answerReal(kHeardSilence);
+        return;
+    }
+    kBus->banded = true;
+    call.answerReal(kBus->bands[kBand]);
+}
+
 } // namespace
 
 result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* context) {
@@ -212,6 +251,24 @@ result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* con
                                       .function = &controlDoor,
                                       .context = const_cast<SoundDoorContext*>(context),
                                       .takes = kSnapshotTakes,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.peak",
+                                      .function = &peakDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kBusTakes,
+                                      .gives = kGivesDecibels,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.rms",
+                                      .function = &rmsDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kBusTakes,
+                                      .gives = kGivesDecibels,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.band",
+                                      .function = &bandDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kBandTakes,
+                                      .gives = kGivesDecibels,
                                       .safeForUntrusted = true}));
     return {};
 }

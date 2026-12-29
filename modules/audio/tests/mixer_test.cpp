@@ -872,3 +872,64 @@ RAWFRAME_TEST(AMixerGivenItsHrtfSetLaterHearsTheFirstVoicesThroughIt) {
     auto other = *Mixer::create(layout(), {.rate = 44'100});
     RAWFRAME_EXPECT(!other->giveHrtf(*kSet).has_value() && !other->giveHrtf(nullptr).has_value() && !other->binaural());
 }
+
+RAWFRAME_TEST(ABusLevelShowsAShortSoundToWhoLooksLater) {
+    auto mixer = *Mixer::create(layout(), {});
+    RAWFRAME_EXPECT(mixer->level(kMusic).peak == 0 && mixer->level(99).peak == 0);
+    // A click of 48 frames to the left, and 0.3 s of silence after it: its last block tells
+    // nothing of it, its level that it fell to 1/e.
+    RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48), {.bus = kMusic, .pan = -1}).has_value());
+    static_cast<void>(render(*mixer, 14'400));
+    RAWFRAME_EXPECT(mixer->meter(kMusic).peakLeft == 0);
+    RAWFRAME_EXPECT(near(mixer->level(kMusic).peak, 0.5F / std::numbers::e_v<float>, 0.01F));
+    RAWFRAME_EXPECT(mixer->level(kMusic).rms < 0.02F);
+    // A level sound: its root mean square goes to it, by a tenth of a second at a time.
+    RAWFRAME_EXPECT(mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1}).has_value());
+    static_cast<void>(render(*mixer, 4'800));
+    RAWFRAME_EXPECT(near(mixer->level(kMusic).rms, 0.5F * std::sqrt(1 - (1 / std::numbers::e_v<float>)), 0.02F));
+    static_cast<void>(render(*mixer, 38'400));
+    RAWFRAME_EXPECT(near(mixer->level(kMusic).rms, 0.5F, 0.001F) && near(mixer->level(kMusic).peak, 0.5F));
+    // A bus turned up past what a float holds, for a moment: its level does not stay there.
+    mixer->setBusVolume(kMusic, 24);
+    RAWFRAME_EXPECT(mixer->play(constant(3e38F, 48), {.bus = kMusic, .pan = -1}).has_value());
+    static_cast<void>(render(*mixer, 48'000));
+    RAWFRAME_EXPECT(mixer->level(kMusic).peak < 1 && mixer->level(kMusic).rms < 1);
+}
+
+RAWFRAME_TEST(ABusIsReadInOctaveBands) {
+    auto mixer = *Mixer::create(layout(), {});
+    // Not asked for: every band silent. A bus the layout lacks is refused.
+    RAWFRAME_EXPECT(mixer->bands(kMusic)[5] == kSilentBand && mixer->bands(99)[0] == kSilentBand);
+    RAWFRAME_EXPECT(!mixer->analyze(99).has_value());
+    RAWFRAME_EXPECT(mixer->analyze(kMusic).has_value() && mixer->analyze(kMusic).has_value());
+    // A full-scale 1 kHz sine at the centre: half its power in each
+    // channel, -3 dB in all, in the band centred on 1 kHz.
+    RAWFRAME_EXPECT(mixer->play(sine(1'000, 48'000), {.bus = kMusic}).has_value());
+    static_cast<void>(render(*mixer, 4'800));
+    const auto kBands = mixer->bands(kMusic);
+    RAWFRAME_EXPECT(near(kBands[5], -3.01F, 0.1F));
+    // The others hold only what its first frame's step spread, falling
+    // since: each at least 20 dB under it.
+    for (std::size_t band = 0; band < kSpectrumBands; ++band) {
+        RAWFRAME_EXPECT(band == 5 || kBands[band] < kBands[5] - 20);
+    }
+    // Another bus, not asked for, stays silent.
+    RAWFRAME_EXPECT(mixer->bands(kEffects)[5] == kSilentBand);
+}
+
+RAWFRAME_TEST(BandsAboveHalfTheRateReadSilence) {
+    // At 8 kHz the band centred on 4 kHz is cut at 4 kHz, and the two
+    // above it are never read.
+    auto mixer = *Mixer::create(layout(), {.rate = 8'000});
+    RAWFRAME_EXPECT(mixer->analyze(kMusic).has_value());
+    auto clip = std::make_shared<Clip>();
+    clip->rate = 8'000;
+    for (std::size_t frame = 0; frame < 8'000; ++frame) {
+        clip->samples.push_back(
+            std::sin(2.0F * std::numbers::pi_v<float> * 3'000.0F * static_cast<float>(frame) / 8'000.0F));
+    }
+    RAWFRAME_EXPECT(mixer->play(clip, {.bus = kMusic}).has_value());
+    static_cast<void>(render(*mixer, 4'000));
+    const auto kBands = mixer->bands(kMusic);
+    RAWFRAME_EXPECT(near(kBands[7], -3.01F, 0.2F) && kBands[8] == kSilentBand && kBands[9] == kSilentBand);
+}
