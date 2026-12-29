@@ -70,6 +70,28 @@ RAWFRAME_TEST(ATransformGoesThroughTheWorldsAxes) {
                     kPlaced->source.contains("point.handedEven.xyz"));
     RAWFRAME_EXPECT(
         written(transformed("world", "object", "vector"), "toObject(point.spaces, point.position, kVector)"));
+    // With the rows there for such another, the place comes by them too, and nothing
+    // is handed on beside them.
+    const auto kInto = [](graph::NodeId id, std::string_view kind) {
+        return nodeOf(id,
+                      kTransformType,
+                      objectOf({{"from", Value::string("world")},
+                                {"kind", Value::string(std::string{kind})},
+                                {"to", Value::string("object")}}),
+                      objectOf({{"in", from(kPlace, "position")}}));
+    };
+    const auto kSplit = [](graph::NodeId id, graph::NodeId of) {
+        return nodeOf(id, kSeparate3Type, Value::object(), objectOf({{"in", from(of, "out")}}));
+    };
+    const auto kBoth = generateSlang(
+        surfaceOf(objectOf({{"base_metalness", from(kFirst, "r")}, {"specular_roughness", from(kParts, "r")}}),
+                  {nodeOf(kPlace, kWorldPositionType, Value::object(), Value::object()),
+                   kInto(kMoved, "point"),
+                   kSplit(kParts, kMoved),
+                   kInto(kSecond, "vector"),
+                   kSplit(kFirst, kSecond)}));
+    RAWFRAME_EXPECT(kBoth.has_value() && kBoth->bindings == "[{\"rows\": true}]\n" &&
+                    !kBoth->source.contains("handedEven"));
     RAWFRAME_EXPECT(
         written(transformed("object", "world", "vector"), "fromObject(point.spaces, point.position, kVector)"));
     RAWFRAME_EXPECT(written(transformed("view", "world", "normal"), "fromView(point.spaces, point.position, kNormal)"));

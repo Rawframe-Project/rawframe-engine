@@ -886,7 +886,11 @@ std::vector<TextureSlot> textureSlots(std::span<const ProgramTexture> textures) 
     return made;
 }
 
-result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Quality quality) {
+namespace {
+
+/// `document` written for its stages; with `handsPlace` where the pixel lies in its
+/// model may come from the vertex stage by itself.
+result::Result<GeneratedSlang> writtenFor(const graph::Document& document, Quality quality, bool handsPlace) {
     const surface_graph::Graph surface{document};
     RAWFRAME_TRY(validateSurface(surface));
     RAWFRAME_TRY_ASSIGN(const Material kStates, surface_graph::statesIn(surface_graph::statesOf(surface)));
@@ -897,7 +901,7 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     // Of a vertex the material moves, the place in the model is another; and what a
     // graph's own nodes hand on needs the room.
     writer.workedOutBy(placing,
-                       kInputs.find("position_offset") == nullptr &&
+                       handsPlace && kInputs.find("position_offset") == nullptr &&
                            std::ranges::none_of(document.nodes, [](const graph::Node& node) {
                                return surface_graph::typeOf(node) == kFromVertexType;
                            }));
@@ -963,6 +967,11 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
         } else {
             inputs[kName] = expression;
         }
+    }
+    // One that has the model's rows for something else finds the place by them, and
+    // the twelve bytes would come beside the rows and not in their stead.
+    if (handsPlace && writer.rows()) {
+        return writtenFor(document, quality, false);
     }
     GeneratedSlang made;
     // The functions either stage calls, once each, before the material.
@@ -1068,6 +1077,12 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
         }
     }
     return made;
+}
+
+} // namespace
+
+result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Quality quality) {
+    return writtenFor(document, quality, true);
 }
 
 } // namespace rawframe::material
