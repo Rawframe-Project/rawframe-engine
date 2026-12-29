@@ -398,7 +398,7 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
         return render_scene::engineMesh(id);
     };
     // Clear water a meter under the eye and four meters deep, and across its dark
-    // bed a strip that shines, from eight to ten meters ahead: four rows without the
+    // bed a strip that shines, from eight to ten meters ahead: sixteen rows without the
     // water. The bend moves it up; were it let go sooner than the picture goes on
     // toward its lower edge, the strip would be drawn out to twice as many.
     SceneFrame frame = looking();
@@ -423,15 +423,19 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
     water->transmits = true;
     water->reachesBehind = true;
     frame.programs = {nullptr, nullptr, water};
-    const auto kSeen =
-        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    // In a finer picture than the others', to tell a row from the next.
+    constexpr std::uint32_t kFine = 4 * kSide;
+    RAWFRAME_EXPECT(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn)
+            .has_value());
+    const auto kSeen = drawn(**framer, **made, frame, kMeshes, {}, kFine);
     RAWFRAME_EXPECT(kSeen.has_value());
     int rows = 0;
-    for (std::uint32_t row = 32; row < kSide && kSeen.has_value(); ++row) {
-        rows += at(*kSeen, 32, row)[1] > 100 ? 1 : 0;
+    for (std::size_t row = kFine / 2; row < kFine && kSeen.has_value(); ++row) {
+        rows += std::to_integer<int>((*kSeen)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100 ? 1 : 0;
     }
     std::printf("the strip under the water: %d rows\n", rows);
-    RAWFRAME_EXPECT(rows >= 2 && rows <= 5);
+    RAWFRAME_EXPECT(rows >= 8 && rows <= 24);
 }
 
 RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {
