@@ -55,7 +55,7 @@ Each library has an update script that replaces its folder from a checkout or ar
 |---|---|
 | Kest | `tools/update_kest.sh <checkout> <revision>` |
 | A Maul library | `tools/update_maul.sh <library> <release archive>`, with its `SHA256SUMS` beside it, or `tools/update_maul.sh <library> <checkout> <revision>` for one without a release; `<library>` is `maul2d`, `maul3d`, `maul-unicode`, `maul-window`, `maul-rhi`, `maul-ui`, `maul-tween`, `maul-nav`, `maul-audio` or `maul-vfx` |
-| MsQuic and OpenSSL | `tools/update_quic.sh <msquic revision> <openssl revision>`, then the two revisions in `third_party/quic.cmake` |
+| MsQuic and OpenSSL | `tools/update_quic.sh <msquic revision> <xdp-for-windows revision> <openssl revision>`, then the two revisions in `third_party/quic.cmake`, and OpenSSL's in `third_party/openssl_wasm.cmake` too |
 | astc-encoder, cgltf, etcpak, meshoptimizer, miniaudio, Opus, Wuffs, Zstandard | `tools/update_astcenc.sh`, `update_cgltf.sh`, `update_etcpak.sh`, `update_meshoptimizer.sh`, `update_miniaudio.sh`, `update_opus.sh`, `update_wuffs.sh`, `update_zstd.sh` with `<checkout> <revision>` |
 | FreeType and HarfBuzz | `tools/update_text_deps.sh`, checked against the SHA-256 Maul UI's `cmake/TextDependencies.cmake` pins |
 | OpenType Sanitizer | `tools/update_ots.sh`, from its release archive checked by SHA-256 |
