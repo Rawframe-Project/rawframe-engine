@@ -400,8 +400,8 @@ RAWFRAME_TEST(WhatAGameNamesIsDrawnWithNothingMoreAskedFor) {
         const std::array<int, 3> kSky = kShow(frame);
         const auto kSettle = [&](const render_scene::SceneFrame& now) {
             kShow(now);
-            for (int wait = 0; wait < 60'000 && !(*renderer)->settled(); ++wait) {
-                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            for (int wait = 0; wait < 6'000 && !(*renderer)->settled(); ++wait) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{10});
                 kShow(now);
             }
             RAWFRAME_EXPECT((*renderer)->settled());
@@ -430,9 +430,7 @@ RAWFRAME_TEST(WhatAGameNamesIsDrawnWithNothingMoreAskedFor) {
                                     .submit(kOwner,
                                             execution::Priority::Normal,
                                             [&held]() noexcept {
-                                                while (held) {
-                                                    std::this_thread::yield();
-                                                }
+                                                held.wait(true);
                                             })
                                     .has_value());
             }
@@ -477,6 +475,7 @@ RAWFRAME_TEST(WhatAGameNamesIsDrawnWithNothingMoreAskedFor) {
                 RAWFRAME_EXPECT((*renderer)->statistics().plantDraws >= 4);
             }
             held = false;
+            held.notify_all();
         }
     }
 }
