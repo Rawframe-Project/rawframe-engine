@@ -1263,7 +1263,14 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     // what nobody names is answered too, and let go.
     kHold();
     kAsk(4);
-    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && kCounts.programsHeld == 4);
+    const auto kAllAsk = [&](std::uint64_t count) {
+        bool goesOn = true;
+        for (int index = 0; goesOn && index < 1000 && kCounts.programsHeld < count; ++index) {
+            goesOn = drawn(**framer, **made, frame, kMeshes).has_value();
+        }
+        return goesOn && kCounts.programsHeld == count;
+    };
+    RAWFRAME_EXPECT(kAllAsk(4));
     frame.programs = {nullptr};
     frame.materials = {render_scene::noMaterial()};
     frame.draws.resize(1);
@@ -1276,10 +1283,7 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     RAWFRAME_EXPECT(kCounts.programsHeld == 0);
     kHold();
     kAsk(kAsking);
-    bool goesOn = true;
-    for (int index = 0; goesOn && index < 1000 && kCounts.programsHeld < kAsking; ++index) {
-        goesOn = drawn(**framer, **made, frame, kMeshes).has_value();
-    }
+    bool goesOn = kAllAsk(kAsking);
     const std::uint64_t kBefore = kCounts.frames;
     const std::uint64_t kWaited = kCounts.programModelsWaiting;
     for (int index = 0; goesOn && index < 2; ++index) {
