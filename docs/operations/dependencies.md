@@ -23,9 +23,9 @@ Every third-party library is vendored under `third_party/` at an exact revision 
 | Maul Nav 1.8.1 | `Rawframe-Project/maul-nav` release archive `maul-nav-1.8.1.tar.gz`, SHA-256 `9fba617c2661950a11d1f479c3998707601be90fd7a3232068480b5d1f35f156` | `c990e96321d4855c36d7c3e1e974888de04599ab` (`v1.8.1`) | MIT; parts under Apache-2.0 and Zlib | `include/`, `src/`, `cmake/`, `CMakeLists.txt`, `LICENSE`, `LICENSES/` |
 | Maul Audio 0.11.0 | `Rawframe-Project/maul-audio` release archive `maul-audio-0.11.0.tar.gz`, SHA-256 `d0e04df19a4fd5269877260d49df2de90315ecfe587a22e533d402fabe5bad4b` | `7462a86568201b7f1bf0b03c916bbee948448cdd` (`v0.11.0`) | MIT; parts under Apache-2.0, BSD-3-Clause, ISC, MIT of others, the Cephes notice and fdlibm's; the HRTF set Apache-2.0 | `include/`, `src/`, `cmake/`, `CMakeLists.txt`, `LICENSE`, `LICENSES/`, and of `data/hrtf/` the SADIE II KU100 set at 48 kHz (`sadie2-ku100-48k.maudhrtf`), its notice and the Apache-2.0 license |
 | Maul VFX 0.27.0 | `Rawframe-Project/maul-vfx` release archive `maul-vfx-0.27.0.tar.gz`, SHA-256 `818afa579f0e4ed8ef7b1833b0adfc925e8f9e39e4300aeec16e7836c625c85b` | `29d5031873aeba95180296891b53666ba30ecf68` (`v0.27.0`) | MIT | `include/`, `src/`, `cmake/`, `CMakeLists.txt`, `LICENSE`; not its GPU part |
-| FreeType 2.14.3 | release archive, SHA-256 `36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f` | 2.14.3 | FreeType License | the modules Maul UI builds, `LICENSE.TXT`, `docs/FTL.TXT` |
-| HarfBuzz 14.5.1 | release archive, SHA-256 `7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6` | 14.5.1 | MIT | `src/` without build files, scripts and generators, `COPYING` |
-| OpenType Sanitizer 9.3.0 | release archive, SHA-256 `23814f8e90ee77379f54e86a012c09bba2d133940e5257546b29cf087a73beec` | 9.3.0 | BSD-3-Clause | `include/`, `src/` without Graphite's tables, `LICENSE`, `README.md`; the build file and `rawframe/` are the engine's |
+| FreeType 2.14.3 | `freetype/freetype` release archive, SHA-256 `36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f` | `0a0221a1347e2f1e07c395263540026e9a0aa7c7` (`VER-2-14-3`) | FreeType License | the modules Maul UI builds, `LICENSE.TXT`, `docs/FTL.TXT` |
+| HarfBuzz 14.5.1 | `harfbuzz/harfbuzz` release archive, SHA-256 `7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6` | `eb033319fc2ebe723597fa497d4bb4331bab8b6b` (`14.5.1`) | MIT | `src/` without build files, scripts and generators, `COPYING` |
+| OpenType Sanitizer 9.3.0 | `khaledhosny/ots` release archive, SHA-256 `23814f8e90ee77379f54e86a012c09bba2d133940e5257546b29cf087a73beec` | `884861e0103b41d7e9845fdaf9fd1e3c12819103` (`v9.3.0`) | BSD-3-Clause | `include/`, `src/` without Graphite's tables, `LICENSE`, `README.md`; the build file and `rawframe/` are the engine's |
 | miniaudio 0.11.25 | `mackron/miniaudio` | `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d` | public domain or MIT-0 | `miniaudio.h`, `miniaudio.c`, `LICENSE`, `extras/stb_vorbis.c` with two [engine changes](#engine-changes-to-vendored-code) |
 | MsQuic 2.6.5 | `microsoft/msquic` | `a184457bfdc955bf06591583e8b95e0c84267bcb` | MIT | build files, `src/` without tests, tools or PGO data, notices; with `tools/msquic.patch` |
 | XDP for Windows | `microsoft/xdp-for-windows` | `d372b52577a724e04fa4c06acb90bbfa4719fc25`, MsQuic's pin | MIT | `published/external`, `LICENSE` |
@@ -50,6 +50,8 @@ Every third-party library is vendored under `third_party/` at an exact revision 
 ## Moving a pin
 
 Each library has an update script that replaces its folder from a checkout or archive. After it runs: build, run `tools/check.sh full`, update the table above, and commit both in one pull request with the `deps` scope.
+
+Every night `tools/advisories.py` asks OSV and the upstreams on GitHub for security advisories that cover a version in the table. A new one is told in an issue. Then move the library, or read whether it reaches the engine and give the reason in `tools/known_advisories.txt`. What does reach it is reported as [security.md](../internals/security.md#reporting) says, and not in that issue.
 
 | Library | Command |
 |---|---|

@@ -1,0 +1,16 @@
+# Published advisories that cover a version third_party holds and were read:
+# each with the reason it does not reach the engine. tools/advisories.py tells
+# of every other. An entry goes when its library has moved past it.
+CVE-2026-50811 FreeType: only FT_Get_Var_Design_Coordinates reads so, and nothing here calls it.
+CVE-2026-95512 FreeType: its loader of CID fonts is not vendored.
+CVE-2026-113679 HarfBuzz: its WebAssembly shaper is not compiled.
+CVE-2026-113680 HarfBuzz: its WebAssembly shaper is not compiled.
+GHSA-r62p-jr5f-3mjm HarfBuzz: nothing here makes subsets of fonts.
+GHSA-f6q6-4vjq-m6j7 HarfBuzz: a fault of its own fuzz target, which is not vendored.
+CVE-2026-150624 miniaudio: its reader of WAV is not compiled (modules/audio_import/src/decoders.c).
+CVE-2026-32837 miniaudio: its reader of WAV is not compiled (modules/audio_import/src/decoders.c).
+CVE-2026-112018 cgltf: both importers refuse such a file first (third_party/cgltf/rawframe_gltf_checks.c).
+CVE-2026-112019 cgltf: both importers refuse such a file first (third_party/cgltf/rawframe_gltf_checks.c).
+CVE-2026-32845 cgltf: both importers refuse such a file first (third_party/cgltf/rawframe_gltf_checks.c).
+CVE-2026-75148 cgltf: both importers refuse such a file first (third_party/cgltf/rawframe_gltf_checks.c).
+CVE-2026-72896 OpenSSL: CCM is reached through TLS alone, which sets its lengths before the key.

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "macos, linux-arm64, android, fuzz, or windows; empty for all"
+        description: "macos, linux-arm64, android, fuzz, windows, or advisories; empty for all"
         required: false
         default: ""
 
@@ -597,11 +597,56 @@ jobs:
     permissions:
       actions: write
 
+  # Published security advisories that cover what third_party holds and that
+  # nobody has read yet (tools/known_advisories.txt), told in one issue as a red
+  # night is. A dispatched run prints them alone.
+  advisories:
+    if: github.repository == 'Rawframe-Project/rawframe-engine' && (inputs.only == '' || inputs.only == null || inputs.only == 'advisories')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Published advisories cover what third_party holds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ask for them
+        run: |
+          set -euo pipefail
+          ended=0
+          python3 tools/advisories.py >"$RUNNER_TEMP/said" || ended=$?
+          cat "$RUNNER_TEMP/said"
+          [ "$ended" = 0 ] || [ "$ended" = 3 ]
+          [ "$ended" = 3 ] || : >"$RUNNER_TEMP/said"
+      - name: Tell what is new
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          said="$(cat "$RUNNER_TEMP/said")"
+          issue="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")] | first | .number // empty")"
+          if [ -z "$said" ]; then
+            [ -z "$issue" ] || gh issue close "$issue" --comment "None is left unread."
+            exit 0
+          fi
+          body="$(printf 'Each covers a version in third_party, by its text. Move the library, or read whether it reaches the engine and give the reason in tools/known_advisories.txt. If it does reach it, keep how out of this issue.\n\n%s\n' "$said")"
+          if [ -z "$issue" ]; then
+            gh issue create --title "$TITLE" --label "lane: net" --body "$body"
+            exit 0
+          fi
+          was="$(gh issue view "$issue" --json body --jq .body | tr -d '\r' | grep '^- ' || true)"
+          [ "$was" = "$said" ] || { gh issue edit "$issue" --body "$body"; gh issue comment "$issue" --body "$body"; }
+
   # What a night found is told in one issue: opened by the first red night,
   # kept to the last one's jobs, with a comment when they change, and closed
   # by a green night. A dispatched run says nothing.
   report:
-    needs: [macos, linux-arm64, android, fuzz, web-player, windows]
+    needs: [macos, linux-arm64, android, fuzz, web-player, windows, advisories]
     if: always() && github.event_name == 'schedule' && github.repository == 'Rawframe-Project/rawframe-engine'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
