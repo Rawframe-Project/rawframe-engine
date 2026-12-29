@@ -249,7 +249,9 @@ jobs:
       # What the shader toolchain made of the materials the tests cook, minutes
       # of a tree's tests. A folder is of one toolchain and one state of the
       # engine's shaders, and in it each program has the digest of its source
-      # for a name. The nightly check builds them all again and compares.
+      # for a name. The part that runs all of these tests, clang-development,
+      # saves them from main for every tree, and at night builds them all again
+      # and compares.
       - name: Name the folder of the materials' programs
         env:
           TOOLS: ${{ hashFiles('tools/gen_shaders.py', 'tools/setup_ci.sh', 'third_party/maul-rhi/tools/**', 'third_party/maul-rhi/contract/**', 'modules/*/shaders/**') }}
@@ -260,10 +262,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/programs
-          key: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ github.sha }}
-          restore-keys: programs-${{ matrix.part }}-${{ matrix.shard }}-
+          key: programs-${{ github.sha }}
+          restore-keys: programs-
       - name: See which programs are kept
-        if: steps.programs.outcome == 'success'
+        if: matrix.part == 'clang-development'
         env:
           TIER: ${{ needs.plan.outputs.tier }}
         run: |
@@ -349,7 +351,7 @@ jobs:
       # One that came out otherwise was kept under a name that leaves out
       # something it is built from.
       - name: Compare the materials' programs
-        if: needs.plan.outputs.tier == 'nightly' && steps.programs.outcome == 'success'
+        if: needs.plan.outputs.tier == 'nightly' && matrix.part == 'clang-development'
         run: |
           before=/home/runner/programs-before/${RAWFRAME_KEPT_PROGRAMS##*/}
           same=0 other=0
@@ -361,10 +363,11 @@ jobs:
           [ "$other" -eq 0 ]
       # Those of another toolchain go, and those this run did not use, whose
       # time is older than the list's: the cook sets it at each use. Where the
-      # same are left, what main saved before stands.
+      # same are left, what main saved before stands. A request's check run by
+      # hand reaches few tests or none, and would drop them all.
       - name: Look for new programs
         id: made
-        if: github.ref == 'refs/heads/main' && steps.programs.outcome == 'success'
+        if: github.ref == 'refs/heads/main' && matrix.part == 'clang-development' && needs.plan.outputs.tier != 'pr'
         run: |
           mkdir -p "$RAWFRAME_KEPT_PROGRAMS"
           find /home/runner/programs -mindepth 1 -maxdepth 1 ! -path "$RAWFRAME_KEPT_PROGRAMS" -exec rm -r {} +
@@ -375,7 +378,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/programs
-          key: programs-${{ matrix.part }}-${{ matrix.shard }}-${{ github.sha }}
+          key: programs-${{ github.sha }}
       - name: Save the browser
         if: >-
           !cancelled() && steps.install.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.shard != '2/2' &&
