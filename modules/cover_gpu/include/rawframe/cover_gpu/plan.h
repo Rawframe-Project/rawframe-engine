@@ -133,7 +133,7 @@ struct Samples {
 
 /// What the ground under each block is, kept from one plan to the next, since
 /// no view changes it: how low and high it lies, and the most there is of each
-/// layer. As many blocks as a ring reaches, by their place: one farther on
+/// layer. A ring has places for 32 by 32 blocks on a terrain: one farther on
 /// takes the place of one left behind.
 class BlockGrounds {
 public:
