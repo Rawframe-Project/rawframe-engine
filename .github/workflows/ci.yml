@@ -57,7 +57,7 @@ jobs:
       - id: exclude
         run: echo "paths=$(grep -v '^#' tools/docs-check-exclude.txt | tr '\n' ' ')" >>"$GITHUB_OUTPUT"
       - name: Documentation
-        uses: Rawframe-Project/.github/.github/actions/docs-check@ba1aebb307e18d2950f4072c434f5def84f96c2d # v0.0.79
+        uses: Rawframe-Project/.github/.github/actions/docs-check@b52118499e5e07c6cdd024bd4ac367916c60554f
         with:
           exclude: ${{ steps.exclude.outputs.paths }}
       - name: Workflows
