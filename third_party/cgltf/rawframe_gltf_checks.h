@@ -18,6 +18,16 @@ extern "C" {
  * cgltf_load_buffers and before cgltf_validate or any read. */
 int rawframe_gltf_accessors_aligned(const cgltf_data* data);
 
+/* Whether every buffer view lies in its buffer and every accessor's data in
+ * its view, and so a sparse accessor's indices and values. cgltf_validate
+ * asks the same by sums and products that wrap round for a count as large as
+ * a file may name, and reads through a sparse accessor's indices as it does.
+ * A sparse accessor's values are packed tightly, as glTF 2.0 says, and only a
+ * read that takes them so is bounded by this: cgltf_accessor_unpack_floats
+ * goes through them by the stride of the data they replace. Run after
+ * cgltf_load_buffers and before cgltf_validate or any read. */
+int rawframe_gltf_accessors_fit(const cgltf_data* data);
+
 #ifdef __cplusplus
 }
 #endif

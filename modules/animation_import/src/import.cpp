@@ -596,6 +596,9 @@ importGltf(std::span<const std::byte> source, const ReadFile& read, const Import
     if (rawframe_gltf_accessors_aligned(kData.get()) == 0) {
         return badSource("an accessor whose data is not aligned to its component's size, as glTF requires");
     }
+    if (rawframe_gltf_accessors_fit(kData.get()) == 0) {
+        return badSource("an accessor or a buffer view that names more than its buffer holds");
+    }
     if (cgltf_validate(kData.get()) != cgltf_result_success) {
         return badSource("a glTF whose accessors, views, or nodes are not consistent");
     }

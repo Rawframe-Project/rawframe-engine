@@ -220,6 +220,15 @@ RAWFRAME_TEST(RigsASkeletonCannotHoldAreRefused) {
     const auto kMisaligned = imported(misaligned);
     RAWFRAME_EXPECT(refusedWith(kMisaligned, AnimationError::BadSource) &&
                     kMisaligned.error().description().find("aligned") != std::string_view::npos);
+    // So many key times that their bytes, counted in 64 bits, come to nought.
+    std::string wrapping = arm();
+    constexpr std::string_view kCount = R"({"bufferView": 0, "componentType": 5126, "count": 3)";
+    wrapping.replace(wrapping.find(kCount),
+                     kCount.size(),
+                     R"({"bufferView": 0, "componentType": 5126, "count": 4611686018427387904)");
+    const auto kWrapping = imported(wrapping);
+    RAWFRAME_EXPECT(refusedWith(kWrapping, AnimationError::BadSource) &&
+                    kWrapping.error().description().find("holds") != std::string_view::npos);
     // A joint's name that is not UTF-8: no skeleton document holds it.
     std::string text = arm();
     text.replace(text.find("shoulder"), std::string_view{"shoulder"}.size(), "s\x91oulder");
