@@ -4,77 +4,77 @@ All notable changes to this project are recorded here, grouped as Added, Changed
 
 ## [0.14.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.13.0...v0.14.0) (2026-12-29)
 
+This release is about sound, smoke and what is seen on a poor line. A mix follows a number of the game's, takes eight more effects and can be heard from all round on headphones. Large smoke costs less, and a room keeps its light within its walls. Where a server has more to send than a player's line holds, what comes late is shown evenly and no longer in leaps. The libraries under the network move to their current security releases.
 
-### ⚠ BREAKING CHANGES
+**Security:** update every server that strangers reach, and the clients with it. This version has the current security releases of the two libraries that carry its connections, MsQuic 2.6.5 and OpenSSL 3.5.10 ([#1551](https://github.com/Rawframe-Project/rawframe-engine/pull/1551)). Those of 0.13.0 and before are behind them.
 
-* **render:** a game with material programs is to be cooked again, since its programs now also say which compilers, options and container format they were made with.
-* **render:** Maul RHI 0.52.0 refuses shader containers cooked before it, so cook the game with this version's tools. On Direct3D 12 a material's own shader code is compiled with free float math now, as on Metal: ask by `isnan` or `isinf` before any comparison, `min` or `max` of a value that may be no number or endless, mark it `precise` where the shader works it out, never ask by `v != v`, and make random numbers from whole numbers, not from the last digits of a sine.
-* **deps:** 2D worlds in which a ball, a capsule or a rounded polygon turns while it touches something give other results from the same start. Look again at wheels and balls that were tuned by how they rolled: they keep more of their speed. Players and their server need the same version of the engine; others are refused as they join.
-* **replication:** a replicated component may take 1,057 bytes on the wire and no longer 1,058, and a client must ask for datagrams of at least 43 bytes more than the largest component, not 42.
-* **render:** the scene's shaders go over the haze's rooms another way. Cook the game with this version's tools.
-* **render:** a scene's shaders are of a new generation. The programs of a game's own materials that were cooked before are refused, and their models are drawn without them, with a warning, until the game is cooked again.
-* **world:** a `castRayAt` with a `Perception` of tick 0 finds bodies where they are, not where they were at the oldest tick kept.
-* **physics:** a rider who is let out or given another seat has the new pose at the end of that tick, a tick earlier than before, and one whose vehicle is destroyed in it keeps the pose the game gave them, which was lost before. So the same inputs give another World from there.
-* **render:** the scene's shaders ask which closed room a surface lies in. Cook the game with this version's tools.
-* **deps:** particles of an effect with a `collision` move otherwise from the same document. A bounce is somewhat lower at 60 steps a second and the same at every rate: raise `bounce` where the old height is wanted. `friction` works by time and no longer by step: at 60 steps a second it takes what it took, at other rates look at it again.
-* **games:** Quarry draws another land from the same seed.
-* **deps:** worlds with 2D or 3D physics give other results from the same start. A 2D `bullet` body that is jointed to a body no longer stops at any of that body's shapes: set `collideConnected` on the joint where it is to.
-* **input:** a client whose window has no focus hears no gamepad, unless a headset shows it. Two clients on one screen that share the pads need `input.gamepads_unfocused = true`.
+**Updating a game from 0.13.0:**
+
+1. Cook the game again with this version's tools. Containers cooked before are refused, also those of a game's own materials.
+2. If a material has shader code of its own, ask there for a value that may be no number before anything else is done with it: `isnan(v) ? 0.0 : v`, and never `v == v ? v : 0.0` or `max(v, 0.0)`. **Breaking** below has the rest.
+3. Look again at 2D wheels and balls that were tuned by how they rolled, at particles that collide, and at worlds whose results you keep: physics gives other results from the same start.
+4. If the server's log says `connection_behind` where it was silent, send less or raise `replication.egress_bytes_per_second`.
+5. Build and export again, and update server and players together, as with every version.
 
 ### Added
 
-* **audio:** color a bus by eight more effects ([#1531](https://github.com/Rawframe-Project/rawframe-engine/issues/1531)) ([32dafa2](https://github.com/Rawframe-Project/rawframe-engine/commit/32dafa2ae05df50b7c09df73de5b39a13e3f18e5))
-* **audio:** drive buses by a number the World says ([#1541](https://github.com/Rawframe-Project/rawframe-engine/issues/1541)) ([223dc83](https://github.com/Rawframe-Project/rawframe-engine/commit/223dc83700d8053d17c47a13c80aca3c93103944))
-* **audio:** hide sounds behind walls at every device's rate ([#1466](https://github.com/Rawframe-Project/rawframe-engine/issues/1466)) ([66b19c0](https://github.com/Rawframe-Project/rawframe-engine/commit/66b19c087f7dcdbb03b3b7ef549b085cce2605ac))
-* **audio:** offer a player on headphones sound from all round ([#1525](https://github.com/Rawframe-Project/rawframe-engine/issues/1525)) ([408489d](https://github.com/Rawframe-Project/rawframe-engine/commit/408489d02de48f2ffc71eafcb784d0d5a9d04b26))
-* **audio:** read how loud a bus is and its octave bands ([#1552](https://github.com/Rawframe-Project/rawframe-engine/issues/1552)) ([4685acd](https://github.com/Rawframe-Project/rawframe-engine/commit/4685acdfdbf6e4d33fbabc79ca879f20b066a5b8))
-* **host:** write what each thread did and waited for to a file ([#1540](https://github.com/Rawframe-Project/rawframe-engine/issues/1540)) ([a83ad3f](https://github.com/Rawframe-Project/rawframe-engine/commit/a83ad3ff5b7140ea4cdf19ad4527f9523f379e50))
-* **physics:** tell where an entity was shown to who shoots ([#1514](https://github.com/Rawframe-Project/rawframe-engine/issues/1514)) ([86fbf9b](https://github.com/Rawframe-Project/rawframe-engine/commit/86fbf9bf497f65c5b724e5d0ac5e65aa2ddc6858))
-* **render:** cut a camera's picture where its entity's jump is counted ([#1479](https://github.com/Rawframe-Project/rawframe-engine/issues/1479)) ([615ac18](https://github.com/Rawframe-Project/rawframe-engine/commit/615ac18da9ca9f09cea1cd606426b1da57ce5689))
-* **render:** keep a room's light within its walls ([#1470](https://github.com/Rawframe-Project/rawframe-engine/issues/1470)) ([3729ac0](https://github.com/Rawframe-Project/rawframe-engine/commit/3729ac0d242f159df83fa103152ae27a26770d13))
-* **render:** shade leaves and stones in their effect's smoke ([#1493](https://github.com/Rawframe-Project/rawframe-engine/issues/1493)) ([3f9b0b9](https://github.com/Rawframe-Project/rawframe-engine/commit/3f9b0b9c7a94b6c7d1232015c08f9b1fa2132930))
-* **replication:** send a carrier's pose and not those that hang on it ([#1454](https://github.com/Rawframe-Project/rawframe-engine/issues/1454)) ([592abf5](https://github.com/Rawframe-Project/rawframe-engine/commit/592abf5961f15bbc424d0d5d3b4d650f114afcf1))
-* **ui:** tell a screen reader how far a game's loading is ([#1453](https://github.com/Rawframe-Project/rawframe-engine/issues/1453)) ([9326d98](https://github.com/Rawframe-Project/rawframe-engine/commit/9326d98602f2f47c21bcbc12509c5ac0bc1726ec))
-
-
-### Fixed
-
-* **audio:** a limiter lets nothing past its threshold ([#1464](https://github.com/Rawframe-Project/rawframe-engine/issues/1464)) ([fd820f6](https://github.com/Rawframe-Project/rawframe-engine/commit/fd820f6a8664e315597f097b2d4766d2a689680c))
-* **audio:** leave a device that begins to refuse for the default ([#1527](https://github.com/Rawframe-Project/rawframe-engine/issues/1527)) ([711fa9d](https://github.com/Rawframe-Project/rawframe-engine/commit/711fa9d64cc74264b3bba191bc34d1278cb9ba43))
-* **audio:** lose no stop while the output device is gone ([#1474](https://github.com/Rawframe-Project/rawframe-engine/issues/1474)) ([3ef66f8](https://github.com/Rawframe-Project/rawframe-engine/commit/3ef66f8e8174d10af0447ed830a8d1d6aa5ffdd0))
-* **audio:** play on the first device that takes the output ([#1480](https://github.com/Rawframe-Project/rawframe-engine/issues/1480)) ([4cb1ba0](https://github.com/Rawframe-Project/rawframe-engine/commit/4cb1ba0a959d2cd45d26032d1bdc11697fd7a586))
-* **build:** keep the root folder out of what a tree watches ([#1518](https://github.com/Rawframe-Project/rawframe-engine/issues/1518)) ([6c39daf](https://github.com/Rawframe-Project/rawframe-engine/commit/6c39daf8d2b8fd4e6975b067bbdc39166bc8db0b))
-* **content:** read no glTF past its buffers, and sparse data rightly ([#1555](https://github.com/Rawframe-Project/rawframe-engine/issues/1555)) ([da5db5a](https://github.com/Rawframe-Project/rawframe-engine/commit/da5db5a37cf749a58fff86bbdaab5ecfe7c6858d))
-* **deps:** move Maul VFX to 0.27.0 ([#1496](https://github.com/Rawframe-Project/rawframe-engine/issues/1496)) ([c69228d](https://github.com/Rawframe-Project/rawframe-engine/commit/c69228d10561c52db81e33e566754931ea444b85))
-* **deps:** move Maul Window, Maul2D and Maul3D to their new releases ([#1491](https://github.com/Rawframe-Project/rawframe-engine/issues/1491)) ([63a1f9b](https://github.com/Rawframe-Project/rawframe-engine/commit/63a1f9bcfd80560adcc0da29b4b8d8151d6dde99))
-* **deps:** move Maul2D to 1.15.0, whose fast balls roll on ([#1546](https://github.com/Rawframe-Project/rawframe-engine/issues/1546)) ([1c015a7](https://github.com/Rawframe-Project/rawframe-engine/commit/1c015a716d718d8a3f48cacd447ed850d24732c1))
-* **deps:** move MsQuic to 2.6.5 and OpenSSL to 3.5.10 ([#1551](https://github.com/Rawframe-Project/rawframe-engine/issues/1551)) ([480441a](https://github.com/Rawframe-Project/rawframe-engine/commit/480441a340440ab63486f65044200aa6569f354d))
-* **games:** draw Quarry's land and three pictures by PCG ([#1492](https://github.com/Rawframe-Project/rawframe-engine/issues/1492)) ([9cca4a5](https://github.com/Rawframe-Project/rawframe-engine/commit/9cca4a57f5c4f5df111507ee474747900d30b742))
-* **input:** let a gamepad play only the game its player is at ([#1475](https://github.com/Rawframe-Project/rawframe-engine/issues/1475)) ([93e2a9f](https://github.com/Rawframe-Project/rawframe-engine/commit/93e2a9faaed9a307a43c1179a209af85c8efa811))
-* **physics:** put who is let out of a vehicle there in that tick ([#1507](https://github.com/Rawframe-Project/rawframe-engine/issues/1507)) ([7d4ac6c](https://github.com/Rawframe-Project/rawframe-engine/commit/7d4ac6ccabad22a6050d38dec149a6f2bdf2187f))
-* **render:** ask for all pictures a camera's texture shows ([#1490](https://github.com/Rawframe-Project/rawframe-engine/issues/1490)) ([983960c](https://github.com/Rawframe-Project/rawframe-engine/commit/983960cbdf8e6b042f9c92b61b015c7d43b0d011))
-* **render:** give each view the same part of a frame's particles ([#1488](https://github.com/Rawframe-Project/rawframe-engine/issues/1488)) ([2b89006](https://github.com/Rawframe-Project/rawframe-engine/commit/2b89006fecdf1197931f0506b9ccd34e51d07c02))
-* **render:** keep no color of what stood before a place shown again ([#1512](https://github.com/Rawframe-Project/rawframe-engine/issues/1512)) ([5354454](https://github.com/Rawframe-Project/rawframe-engine/commit/5354454512ece241d941e8e7200439db32dcfc1c))
-* **render:** let clear glass show a lamp as it is drawn behind it ([#1508](https://github.com/Rawframe-Project/rawframe-engine/issues/1508)) ([e63e146](https://github.com/Rawframe-Project/rawframe-engine/commit/e63e146415d06f1b65e7cd4b10addf35d3e7861d))
-* **render:** refuse a program made by other tools or options than ours ([#1499](https://github.com/Rawframe-Project/rawframe-engine/issues/1499)) ([e733500](https://github.com/Rawframe-Project/rawframe-engine/commit/e73350035c33c79a0c63181f6a0baa18cc637f0e))
-* **render:** repeat a sprite's texture where its region leaves it ([#1524](https://github.com/Rawframe-Project/rawframe-engine/issues/1524)) ([01ebe95](https://github.com/Rawframe-Project/rawframe-engine/commit/01ebe95992eda663d082a30302a989c4aaea0e79))
-* **replication:** show what comes late further behind, and not in leaps ([#1529](https://github.com/Rawframe-Project/rawframe-engine/issues/1529)) ([57d2963](https://github.com/Rawframe-Project/rawframe-engine/commit/57d29632ca68241f78d60b8fdf75d75700db10ee)), refs [#1528](https://github.com/Rawframe-Project/rawframe-engine/issues/1528)
-* **window:** let the loading's color go where no loading covers the game ([#1465](https://github.com/Rawframe-Project/rawframe-engine/issues/1465)) ([03571b2](https://github.com/Rawframe-Project/rawframe-engine/commit/03571b2582d8d1a322340d1f283905c4eeb4f47c))
-* **world:** take nothing back for a command that saw nothing ([#1516](https://github.com/Rawframe-Project/rawframe-engine/issues/1516)) ([61adeac](https://github.com/Rawframe-Project/rawframe-engine/commit/61adeac535c997b0ddfe954927e40e65d38099a2))
-
+- **Sound that follows the game:** a mixer document names `controls`. Each reads a field of the World and moves the level and pitch of buses and the values of their effects by curves, so a tunnel is heard as far as the train is in it. `sound.control` sets one that only the client knows ([#1541](https://github.com/Rawframe-Project/rawframe-engine/pull/1541)).
+- **Seeing what is heard:** `sound.peak`, `sound.rms` and `sound.band` tell a client's present systems how loud a bus is and how loud each of its ten octave bands, so that a light pulses with the music ([#1552](https://github.com/Rawframe-Project/rawframe-engine/pull/1552)).
+- **Eight more effects for a bus:** `chorus`, `flanger`, `phaser`, `tremolo`, `distortion`, `waveshaper`, `bitcrusher` and `pitch_shift` ([#1531](https://github.com/Rawframe-Project/rawframe-engine/pull/1531)).
+- **Headphones:** a game may offer sound from above, below and behind for players who wear them, by `headphones` in its mixer document. The player turns it on, by `sound.headphones` or `audio.headphones`, and it is off until then ([#1525](https://github.com/Rawframe-Project/rawframe-engine/pull/1525)).
+- **Rooms that keep their light:** `rawframe.model.Walls` beside a `ReflectionProbe` stops lamps at the sides of its box, and `rawframe.model.Crossing` lets a lamp in a window light both sides. `rawframe-bake` names the lamps that a box cuts off from what they would light ([#1470](https://github.com/Rawframe-Project/rawframe-engine/pull/1470)).
+- **Shooting from a seat:** `poseAt` in `rawframe.physics2d` and `rawframe.physics3d` says where an entity was shown to who shoots, also one who rides in something ([#1514](https://github.com/Rawframe-Project/rawframe-engine/pull/1514)).
+- **Leaves and stones in smoke** are shaded by the smoke of their effect ([#1493](https://github.com/Rawframe-Project/rawframe-engine/pull/1493)).
+- **Cuts:** a camera whose entity counts a jump (`world.jumped`) begins its picture anew, however short the way was ([#1479](https://github.com/Rawframe-Project/rawframe-engine/pull/1479)).
+- **Loading, read aloud:** a screen reader is told how far a game's loading is ([#1453](https://github.com/Rawframe-Project/rawframe-engine/pull/1453)).
+- **What a slow frame waited for:** `timeline.file` writes what each thread did and waited for to a file that Perfetto opens ([#1540](https://github.com/Rawframe-Project/rawframe-engine/pull/1540)).
 
 ### Changed
 
-* **content:** name the game's files where a header only names them ([#1530](https://github.com/Rawframe-Project/rawframe-engine/issues/1530)) ([9db6857](https://github.com/Rawframe-Project/rawframe-engine/commit/9db6857772920affa16be369e2655bed3cee6d75))
-* **cook:** build shader containers side by side, and on GitHub ([#1497](https://github.com/Rawframe-Project/rawframe-engine/issues/1497)) ([b8548f0](https://github.com/Rawframe-Project/rawframe-engine/commit/b8548f02ed3bc77c8f972a3badd1529388c5dc47))
-* **render:** choose no scene for a window that shows nothing ([#1500](https://github.com/Rawframe-Project/rawframe-engine/issues/1500)) ([0e9872d](https://github.com/Rawframe-Project/rawframe-engine/commit/0e9872d1661e7379260946922c7b500ff34a8a84))
-* **render:** draw large puffs of smoke at half the side ([#1469](https://github.com/Rawframe-Project/rawframe-engine/issues/1469)) ([fccbe20](https://github.com/Rawframe-Project/rawframe-engine/commit/fccbe206025d24c0474cb8400070d9e24a6c13bd))
-* **render:** fit a pane's sun shadows to how far it shows ([#1511](https://github.com/Rawframe-Project/rawframe-engine/issues/1511)) ([1cee80a](https://github.com/Rawframe-Project/rawframe-engine/commit/1cee80a64ed8fc4129eb4a0011792f3394be277c))
-* **render:** free Direct3D 12's float math, over Maul RHI 0.52.0 ([#1539](https://github.com/Rawframe-Project/rawframe-engine/issues/1539)) ([6941c45](https://github.com/Rawframe-Project/rawframe-engine/commit/6941c4515e20cd25482046c67fb2495478022c7c))
-* **render:** pass over the haze's rooms once ([#1519](https://github.com/Rawframe-Project/rawframe-engine/issues/1519)) ([54fb9c0](https://github.com/Rawframe-Project/rawframe-engine/commit/54fb9c0da0bdf5e9cb9ae2c4bab210aed5a066e5))
-* **render:** work a body's sun cover out for its shadow alone ([#1477](https://github.com/Rawframe-Project/rawframe-engine/issues/1477)) ([8453b34](https://github.com/Rawframe-Project/rawframe-engine/commit/8453b34d40786597c4ffffe38c722f2fcad868d3))
-* **scene:** let a mesh go once the device has it ([#1467](https://github.com/Rawframe-Project/rawframe-engine/issues/1467)) ([3fed9f4](https://github.com/Rawframe-Project/rawframe-engine/commit/3fed9f41be8e61d3c2a0b6bf16e4687f4f7140ec))
-* **scene:** play the particles beside the rest of the choosing ([#1501](https://github.com/Rawframe-Project/rawframe-engine/issues/1501)) ([db6641c](https://github.com/Rawframe-Project/rawframe-engine/commit/db6641c1e1b086badb813c274655988be3d85797))
+- **Breaking:** cook every game again. The scene's shaders are new ([#1470](https://github.com/Rawframe-Project/rawframe-engine/pull/1470), [#1508](https://github.com/Rawframe-Project/rawframe-engine/pull/1508), [#1519](https://github.com/Rawframe-Project/rawframe-engine/pull/1519)), and containers cooked before are refused ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)). A game's own material programs now also say which tools and options made them, and those made by others than this version's are refused ([#1499](https://github.com/Rawframe-Project/rawframe-engine/pull/1499)).
+- **Breaking:** on Direct3D 12 the shader code of a game's own materials has free float math, as on Metal. Ask by `isnan` or `isinf` before any comparison, `min` or `max` of a value that may be no number or endless, and never by `v != v`. Mark such a value `precise` where the shader works it out. Make random numbers from whole numbers and not from the last digits of a sine, which differ from card to card ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)).
+- **Breaking:** what comes to a client late is shown further behind, by half a second at the most, and so moves evenly where it stood still and leaped. A shot still finds it where it was seen, within `replication.compensated_lag_ms`. `connection_behind` is logged once values wait for more than six ticks. A replicated component may take 1,057 bytes, one fewer than before, and a client of your own asks for datagrams of at least 43 bytes more than the largest component ([#1529](https://github.com/Rawframe-Project/rawframe-engine/pull/1529)).
+- **Breaking:** a train is sent as one pose. What hangs on a carrier by `Attach3D` or `Attach2D` is placed by the client, to the bit where the server has it, so it holds together and costs less to send ([#1454](https://github.com/Rawframe-Project/rawframe-engine/pull/1454)).
+- **Breaking:** 2D and 3D worlds give other results from the same start. In 3D what falls lands whole and does not sink in. In 2D contacts begin in time, and a `bullet` body jointed to a body no longer stops at that body's shapes: set `collideConnected` where it is to ([#1491](https://github.com/Rawframe-Project/rawframe-engine/pull/1491)). A 2D ball that rolls fast rolls on and does not stand still ([#1546](https://github.com/Rawframe-Project/rawframe-engine/pull/1546)).
+- **Breaking:** who is let out of a vehicle or gets another seat is there at the end of that tick, and not of the next. A script that waited a tick for it need not ([#1507](https://github.com/Rawframe-Project/rawframe-engine/pull/1507)).
+- **Breaking:** `castRayAt` with a `Perception` of tick 0 finds bodies where they are now. A changed client could say that it saw nothing and hit where people had stood a second before ([#1516](https://github.com/Rawframe-Project/rawframe-engine/pull/1516)).
+- **Breaking:** a gamepad plays only a game whose window has the focus, or that a headset shows. Two clients on one screen that share the pads need `input.gamepads_unfocused = true` ([#1475](https://github.com/Rawframe-Project/rawframe-engine/pull/1475)).
+- **Breaking:** particles that collide bounce to the same height at every frame rate, a little lower than before at 60 steps a second, and `friction` works by time ([#1496](https://github.com/Rawframe-Project/rawframe-engine/pull/1496)).
+- **Breaking:** the lands that Quarry draws, and those of games that draw theirs as it does, come out as others from the same seed. A finished save stays as it was ([#1492](https://github.com/Rawframe-Project/rawframe-engine/pull/1492)).
+- **Breaking, for a host of one's own that draws a scene:** `SceneFrames::meshes()` is `extents()`, and `SceneRenderer::expect` takes extents. A client that plays from an output somebody cooks into meanwhile sets `content.recooked` ([#1467](https://github.com/Rawframe-Project/rawframe-engine/pull/1467)).
+- **Faster pictures:** smoke that fills the picture is drawn at half the side where that is worth it ([#1469](https://github.com/Rawframe-Project/rawframe-engine/pull/1469)), the haze asks each room once ([#1519](https://github.com/Rawframe-Project/rawframe-engine/pull/1519)), a pane's sun shadows reach no farther than it shows ([#1511](https://github.com/Rawframe-Project/rawframe-engine/pull/1511)), Direct3D 12's shaders have free float math ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)), and particles are played beside the rest of the scene's work ([#1501](https://github.com/Rawframe-Project/rawframe-engine/pull/1501), [#1477](https://github.com/Rawframe-Project/rawframe-engine/pull/1477)).
+- **Less work and memory:** a mesh leaves the client's memory once the graphics card has it ([#1467](https://github.com/Rawframe-Project/rawframe-engine/pull/1467)). A window that is covered or minimized chooses nothing to draw ([#1500](https://github.com/Rawframe-Project/rawframe-engine/pull/1500)).
+- **Faster cooks:** the steps of a material's program run side by side. One of Gale's took 3.9 s in place of 6.9 on four cores, for 0.8 to 1.5 GB of memory in place of 0.4 ([#1497](https://github.com/Rawframe-Project/rawframe-engine/pull/1497), [#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)).
+
+### Fixed
+
+- **Sound:**
+  - A limiter lets nothing past its threshold. It hears 1.5 ms ahead for that, so the bus it stands on is that much later ([#1464](https://github.com/Rawframe-Project/rawframe-engine/pull/1464)).
+  - Walls hide sounds at every device's rate, also below 32 kHz ([#1466](https://github.com/Rawframe-Project/rawframe-engine/pull/1466)).
+  - A device that begins to refuse is left for the default until it takes the sound again ([#1527](https://github.com/Rawframe-Project/rawframe-engine/pull/1527)). A program that comes back finds the first device that does ([#1480](https://github.com/Rawframe-Project/rawframe-engine/pull/1480)).
+  - A stop is never lost while no device is there, so no sound plays on for good ([#1474](https://github.com/Rawframe-Project/rawframe-engine/pull/1474)).
+- **Rendering:**
+  - Clear glass no longer shows a lamp as a white spot where something hides it ([#1508](https://github.com/Rawframe-Project/rawframe-engine/pull/1508)).
+  - A lit surface keeps no color of what stood before it a moment ago, with `taa` ([#1512](https://github.com/Rawframe-Project/rawframe-engine/pull/1512)).
+  - A camera that draws into a texture shows the reflections and decals of its rooms ([#1490](https://github.com/Rawframe-Project/rawframe-engine/pull/1490)).
+  - Each view gets the same share of a frame's particles, so both eyes of a headset show the same smoke ([#1488](https://github.com/Rawframe-Project/rawframe-engine/pull/1488)).
+  - A sprite's texture repeats where its region leaves it ([#1524](https://github.com/Rawframe-Project/rawframe-engine/pull/1524)).
+- **Models:** a glTF that names more than its buffers hold is refused as it is cooked. Sparse vertex data over interleaved data is read rightly, where such a mesh came out wrong ([#1555](https://github.com/Rawframe-Project/rawframe-engine/pull/1555)).
+- **Window:** the color of the loading goes where no loading covers the game ([#1465](https://github.com/Rawframe-Project/rawframe-engine/pull/1465)). On Windows a program that is told to stop does so while its window is dragged or a file dialog is open ([#1491](https://github.com/Rawframe-Project/rawframe-engine/pull/1491)).
+- **Building the engine:** a fresh tree builds with Ninja 1.11.1 again ([#1518](https://github.com/Rawframe-Project/rawframe-engine/pull/1518)).
+
+### Known limits
+
+- **A body that is removed from the World while it stands in a 3D sensor** is not told as having left: `Contact3D.exited` stays 0. Count who is in a zone by `overlapping`, which is right. In 2D it is told ([#1554](https://github.com/Rawframe-Project/rawframe-engine/issues/1554)).
+- **More moving at once than a player's budget holds** is shown up to half a second behind. Past that it still leaps. A larger `replication.egress_bytes_per_second` ends it where the player's line holds more ([#1528](https://github.com/Rawframe-Project/rawframe-engine/issues/1528)).
+- **On a Mac's own screen** the engine's window has not been seen since 0.12.0 changed how pictures are handed over. What was built, tested and timed there ran without one.
+- **On a Mac that nobody is logged in to,** a client that draws without a window waits for ever and says nothing ([#1269](https://github.com/Rawframe-Project/rawframe-engine/issues/1269)).
+- **iOS** is built and played in the simulator only, which has no graphics device: what it draws was not seen, there or on a phone.
+- **A narrow line** cannot be tried by a setting. The settings for trials delay and lose what is sent, and hold it to no number of bytes a second ([#1455](https://github.com/Rawframe-Project/rawframe-engine/issues/1455)).
+
+### Libraries
+
+Kest 0.27.0, Maul 2D 1.15.0 ([#1546](https://github.com/Rawframe-Project/rawframe-engine/pull/1546)), Maul 3D 1.16.0 and Maul Window 0.18.3 ([#1491](https://github.com/Rawframe-Project/rawframe-engine/pull/1491)), Maul Audio 0.11.0, Maul Nav 1.8.1, Maul RHI 0.52.0 ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)), Maul Tween 1.4.0, Maul Unicode 1.3.9, Maul UI 1.4.0, Maul VFX 0.27.0 ([#1496](https://github.com/Rawframe-Project/rawframe-engine/pull/1496)). MsQuic 2.6.5 and OpenSSL 3.5.10 ([#1551](https://github.com/Rawframe-Project/rawframe-engine/pull/1551)).
 
 ## [0.13.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.12.0...v0.13.0) (2026-12-28)
 
