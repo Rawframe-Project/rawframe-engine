@@ -187,6 +187,27 @@ bool compared(Comparison comparison, double value, double with) {
 /// again and the end found no room yet.
 constexpr std::uint8_t kDue = 2;
 
+/// For each of `states` states, by each target: the move that begins the way there
+/// of the fewest moves, the first in order among equals.
+std::vector<std::optional<std::size_t>> waysOf(std::span<const CompiledGraph::Move> moves, std::size_t states) {
+    std::vector<std::optional<std::size_t>> made(states * states);
+    for (std::size_t from = 0; from < states; ++from) {
+        const std::span<std::optional<std::size_t>> kWays = std::span{made}.subspan(from * states, states);
+        std::vector<std::size_t> reached{from};
+        for (std::size_t next = 0; next < reached.size(); ++next) {
+            const std::size_t kAt = reached[next];
+            for (std::size_t move = 0; move < moves.size(); ++move) {
+                const std::size_t kTo = moves[move].to;
+                if (moves[move].from.value_or(kAt) == kAt && kTo != from && !kWays[kTo].has_value()) {
+                    kWays[kTo] = kAt == from ? move : kWays[kAt];
+                    reached.push_back(kTo);
+                }
+            }
+        }
+    }
+    return made;
+}
+
 } // namespace
 
 double eased(BlendCurve curve, double at) noexcept {
@@ -420,6 +441,10 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                     move.tests.push_back(test);
                 }
                 machineStep.moves.push_back(std::move(move));
+            }
+            if (machine.target.has_value()) {
+                machineStep.target = kParameter(ParameterRef{*machine.target});
+                machineStep.ways = waysOf(machineStep.moves, machine.states.size());
             }
             step.machine = std::move(machineStep);
         }
@@ -791,6 +816,18 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
     const std::span<const CompiledGraph::Step> kSteps = graph_->steps();
     const EvaluationLimits& limits = graph_->limits();
     delta = std::isfinite(delta) ? delta : 0.0;
+    for (std::size_t at = 0; at < kSteps.size() && !begun_; ++at) {
+        const std::optional<std::size_t> kTarget =
+            kSteps[at].machine.has_value() ? targetOf(*kSteps[at].machine) : std::nullopt;
+        // Only where those before it could have come to be.
+        if (kTarget.has_value() &&
+            kSteps[at]
+                .machine->ways[(machines_[at].current * kSteps[at].machine->clips.size()) + *kTarget]
+                .has_value()) {
+            machines_[at].current = *kTarget;
+        }
+    }
+    begun_ = true;
     weigh();
     lead();
     before_ = playheads_;
@@ -1022,13 +1059,33 @@ void GraphInstance::runMachine(std::size_t step,
             return;
         }
         std::optional<std::size_t> taken;
-        for (std::size_t at = 0; at < machine.moves.size(); ++at) {
+        const auto kFree = [&](const CompiledGraph::Move& move) {
+            return state.sinceLeft[move.to] >= move.cooldown &&
+                   (under == nullptr || under->interruption == Interruption::ByAny || move.priority > under->priority);
+        };
+        const std::optional<std::size_t> kTarget = targetOf(machine);
+        const std::optional<std::size_t> kWay =
+            kTarget.has_value() ? machine.ways[(state.current * machine.clips.size()) + *kTarget] : std::nullopt;
+        if (kTarget == state.current) {
+            return;
+        }
+        if (kWay.has_value()) {
+            // The target stands for what the game would say; the clip still has its say.
+            const CompiledGraph::Move& move = machine.moves[*kWay];
+            if (!kFree(move) || !std::ranges::all_of(move.tests, [&](const CompiledGraph::Test& test) {
+                    return std::holds_alternative<ParameterCondition>(test.condition) ||
+                           std::holds_alternative<EventCondition>(test.condition) ||
+                           holds(test, machine, state.current, heard);
+                })) {
+                return;
+            }
+            taken = kWay;
+        }
+        for (std::size_t at = 0; at < machine.moves.size() && !kWay.has_value(); ++at) {
             const CompiledGraph::Move& move = machine.moves[at];
-            const bool kCandidate =
-                (!move.from.has_value() || *move.from == state.current) && move.to != state.current &&
-                state.sinceLeft[move.to] >= move.cooldown &&
-                (under == nullptr || under->interruption == Interruption::ByAny || move.priority > under->priority) &&
-                (!taken.has_value() || move.priority > machine.moves[*taken].priority);
+            const bool kCandidate = (!move.from.has_value() || *move.from == state.current) &&
+                                    move.to != state.current && kFree(move) &&
+                                    (!taken.has_value() || move.priority > machine.moves[*taken].priority);
             if (kCandidate && std::ranges::all_of(move.tests, [&](const CompiledGraph::Test& test) {
                     return holds(test, machine, state.current, heard);
                 })) {
@@ -1055,6 +1112,16 @@ void GraphInstance::runMachine(std::size_t step,
         // Instant: the next may follow from where this one arrived.
         state.move.reset();
     }
+}
+
+std::optional<std::size_t> GraphInstance::targetOf(const CompiledGraph::Machine& machine) const {
+    if (!machine.target.has_value()) {
+        return std::nullopt;
+    }
+    const double kNamed = values_[machine.target->value][0];
+    return kNamed >= 1.0 && kNamed <= static_cast<double>(machine.clips.size())
+               ? std::optional{static_cast<std::size_t>(kNamed) - 1}
+               : std::nullopt;
 }
 
 bool GraphInstance::heardIn(std::uint64_t event,

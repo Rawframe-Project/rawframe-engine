@@ -550,6 +550,15 @@ int main(int argc, char** argv) {
                     static_cast<long long>((kSides.width + 3) / 4 * 4),
                     static_cast<long long>((kSides.height + 3) / 4 * 4));
     }
+    for (const auto& [kGraph, kStates] : kReport->deadEnds) {
+        for (const std::string& state : kStates) {
+            std::printf(
+                "%s: no transition leads out of a state of a machine with a target, node and state %s: a figure "
+                "there goes to no other, whatever the target says. Right for one that is taken away\n",
+                kGraph.c_str(),
+                state.c_str());
+        }
+    }
     for (const auto& [kGame, kClips] : kReport->soundsElsewhere) {
         for (const std::string& clip : kClips) {
             std::printf("%s: a sound plays %s, which is no sound clip among these sources: another Package has to "

@@ -1,6 +1,7 @@
 #include "rawframe/cook/cook.h"
 
 #include "carried.h"
+#include "dead_ends.h"
 #include "game_sounds.h"
 #include "put.h"
 #include "rawframe/base/threads.h"
@@ -956,6 +957,9 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         for (const auto& [kName, kCount] : artifact->report) {
             report.variants += kName == "variants" ? kCount : 0;
             sounds.take(planned.source, planned.id.value, kName, kCount);
+            if (kName.starts_with(kDeadEnd)) {
+                report.deadEnds[planned.source].push_back(kName.substr(kDeadEnd.size()));
+            }
             for (const auto& [kSide, kInto] : {std::pair{kUncompressedWidth, &CookReport::Uncompressed::width},
                                                std::pair{kUncompressedHeight, &CookReport::Uncompressed::height}}) {
                 if (kName.starts_with(kSide)) {

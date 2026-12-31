@@ -132,7 +132,7 @@ struct Played {
     Gait gait;
 };
 
-/// Each entity, in entity order, played for `ticks` ticks at 60 Hz in a
+/// Each entity with a gait, in entity order, played for `ticks` ticks at 60 Hz in a
 /// composition for `role`, `last` shown the World after the last; none
 /// when the game does not start.
 std::optional<std::vector<Played>> play(const std::filesystem::path& game,
@@ -168,8 +168,14 @@ std::optional<std::vector<Played>> play(const std::filesystem::path& game,
             composition::HostPhase::RunWorlds,
             composition::HostFrame{.iteration = static_cast<std::uint64_t>(tick), .now = clock.now()});
         world::World& world = *simulation->world();
+        if (tick + 1 == ticks && last) {
+            last(world);
+        }
         const auto kGait =
             world.registry().find(schema::ComponentTypeId::fromText("1c0ffee0-0000-4000-8000-00000000a001"));
+        if (!kGait.has_value()) {
+            continue;
+        }
         const auto kAnimator = world.registry().find(world_animation::Animator::kComponentTypeId);
         const std::array<world::ColumnTerm, 2> kTerms = {world::ColumnTerm{*kAnimator, world::Access::Read},
                                                          world::ColumnTerm{*kGait, world::Access::Read}};
@@ -189,9 +195,6 @@ std::optional<std::vector<Played>> play(const std::filesystem::path& game,
         played.resize(now.size());
         for (std::size_t at = 0; at < now.size(); ++at) {
             played[at] = Played{.events = played[at].events + now[at].second.events, .gait = now[at].second.gait};
-        }
-        if (tick + 1 == ticks && last) {
-            last(world);
         }
     }
     composition.stop();
@@ -249,6 +252,72 @@ RAWFRAME_TEST(AnAnimatorsParametersAreItsComponentsFields) {
     const std::filesystem::path kGame = writeGame("unrigged", "speed: f32");
     std::filesystem::remove(kGame / "rig" / "swing.rfanim.rfmeta");
     RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1).has_value());
+    std::filesystem::remove_all(kGame);
+}
+
+RAWFRAME_TEST(AProgramSendsAMachineToAStateAndIsToldItByTheSameNumber) {
+    // Away, drawn, and held, by transitions no condition of the game takes: one sword is
+    // asked for, one by nobody.
+    const std::filesystem::path kGame = writeGame("sent", "speed: f32");
+    using namespace animation;
+    const ParameterCondition kNever{.parameter = 9, .value = 99.0};
+    const Graph kSword{
+        .parameters = {Parameter{.name = "stance", .id = 9, .type = ParameterType::Int}},
+        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kSwingId}},
+                  GraphNode{.id = 3,
+                            .node = StateMachineNode{.states = {State{.name = "away", .from = {.node = 1}},
+                                                                State{.name = "drawn", .from = {.node = 1}},
+                                                                State{.name = "held", .from = {.node = 1}}},
+                                                     .entry = "away",
+                                                     .target = 9,
+                                                     .transitions = {Transition{.from = "away",
+                                                                                .to = "drawn",
+                                                                                .duration = 0.25,
+                                                                                .conditions = {kNever}},
+                                                                     Transition{
+                                                                         .from = "drawn",
+                                                                         .to = "held",
+                                                                         .conditions = {kNever, PhaseCondition{0.5}}},
+                                                                     Transition{.from = "held",
+                                                                                .to = "away",
+                                                                                .conditions = {kNever}}}}},
+                  GraphNode{.id = 4, .node = OutputNode{.pose = {.node = 3}}}},
+        .presentation = {}};
+    writeText(kGame / "sword.rfanim", *writeGraph(kSword));
+    writeText(kGame / "sword.rfanim.rfmeta", sidecar({0, 0xa6}));
+    std::filesystem::copy_file(std::filesystem::path{RAWFRAME_WORLD_KEST_GAMES} / "sword.kest", kGame / "sword.kest");
+    writeText(kGame / "swing.game",
+              "program sword.kest\n"
+              "component 1c0ffee0-0000-4000-8000-00000000a002 sword.arms Arms\n"
+              "system sword.watch simulation watch write sword.arms entities after rawframe.animation.step\n"
+              "animator 5a0000000000a002 sword.rfanim parameters sword.arms\n"
+              "spawn 1 sword.arms stance=3 rawframe.animation.animator graph=sword.rfanim relevance=1\n"
+              "spawn 1 sword.arms rawframe.animation.animator graph=sword.rfanim relevance=1\n");
+    /// sword.Arms as the program lays it out.
+    struct Arms {
+        std::uint32_t stance = 0;
+        std::uint32_t at = 0;
+        std::uint32_t ready = 0;
+    };
+    std::vector<Arms> arms;
+    const auto kPlayed = play(kGame, composition::TargetRole::DedicatedServer, 60, [&arms](world::World& world) {
+        const auto kComponent =
+            world.registry().find(schema::ComponentTypeId::fromText("1c0ffee0-0000-4000-8000-00000000a002"));
+        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kComponent, world::Access::Read}};
+        world::ColumnQuery::resolve(kTerms, world.registry())
+            ->forEachChunk(world, [&arms](const world::ColumnChunk& chunk) {
+                for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                    std::memcpy(&arms.emplace_back(), chunk.columns[0] + (row * sizeof(Arms)), sizeof(Arms));
+                }
+            });
+    });
+    RAWFRAME_EXPECT(kPlayed.has_value() && arms.size() == 2);
+    if (arms.size() == 2) {
+        std::ranges::sort(arms, std::ranges::greater{}, &Arms::stance);
+        RAWFRAME_EXPECT(arms[0].stance == 3 && arms[0].at == 3 && arms[0].ready > 0);
+        // Nobody asked, by a field left as it began: it stands where the machine enters.
+        RAWFRAME_EXPECT(arms[1].stance == 0 && arms[1].at == 1 && arms[1].ready == 0);
+    }
     std::filesystem::remove_all(kGame);
 }
 

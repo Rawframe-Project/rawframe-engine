@@ -277,6 +277,9 @@ struct CookReport {
     /// resources, which another Package has to bring. Without it no client starts,
     /// or a sound on demand goes unheard.
     std::map<std::string, std::vector<std::string>, std::less<>> soundsElsewhere;
+    /// The states of the graphs' machines that a figure sent by a `target` comes to
+    /// and never leaves, by source, each by its machine's node and its name.
+    std::map<std::string, std::vector<std::string>, std::less<>> deadEnds;
     /// Every failure, in source order; any at all publishes nothing.
     std::vector<result::Error> failures;
     /// What a compiler said of a source that failed, whole, by the source

@@ -86,9 +86,9 @@
 //                        `int` parameter. A shot is a clip node that feeds
 //                        nothing else and does not loop
 //
-// A one-shot node plays the shot at the place `which` (0; a whole number, or an
-// `int` parameter) among its shots in name order, from its start; pulled with a
-// `which` that is no shot's, it stops what plays. It shows on the bones that
+// A one-shot node plays the shot whose number `which` is (1; a whole number, or an
+// `int` parameter), counted from 1 among its shots in name order, from its start;
+// pulled with a `which` that is no shot's, as 0 is, it stops what plays. It shows on the bones that
 // `mask` weighs, or on all without one, and fades in over `fadeIn` seconds (0)
 // and out over `fadeOut` (0), by `curve` as a transition does, so that it is out
 // when its clip ends. Additive clips are added onto the base. A shot pulled while
@@ -123,6 +123,19 @@
 // `greater_or_equal`; `{"phase": p}`, the source state's phase reached;
 // `{"finished": true}`, its clip played out; or `{"event": id}`, fired in
 // it. Members at the defaults in parentheses are left out.
+//
+// A state machine may name an `int` parameter as its `target`: the state to be
+// in, by its number, counted from 1 among the states in name order. While it names
+// another state than the machine is in, the machine goes there by the fewest
+// transitions, the first in order among equals, for which the target stands in
+// place of their parameter and event conditions; phases, finishes, cooldowns, and
+// interruption hold as ever. It stays there until the target is another, or names
+// no state, as 0 does, when it moves by its conditions, as it does where no way
+// leads to the target. An instance starts in the target where a way leads there
+// from the entry.
+//
+// The parameter a `target` or a `which` names may say 0: its minimum, if any, is
+// not above it.
 //
 // A 2D blend space's triangles each name three of its points in name order,
 // are in order, and have area; no two overlap, and every point is in one.
@@ -391,6 +404,9 @@ struct State {
 struct StateMachineNode {
     std::vector<State> states;
     std::string entry;
+    /// The `int` parameter that names the state to be in, by its number from 1; none
+    /// for a machine that moves by its conditions alone.
+    std::optional<std::uint64_t> target;
     std::vector<Transition> transitions;
 
     friend bool operator==(const StateMachineNode&, const StateMachineNode&) = default;
@@ -404,8 +420,8 @@ struct OneShotNode {
     std::vector<State> shots;
     /// An `int` parameter.
     std::uint64_t trigger = 0;
-    /// A place among the shots, or an `int` parameter's value.
-    std::variant<std::int64_t, ParameterRef> which = std::int64_t{0};
+    /// A shot's number from 1, or an `int` parameter that names it.
+    std::variant<std::int64_t, ParameterRef> which = std::int64_t{1};
     /// Where a shot shows; none for everywhere.
     std::optional<base::Bits128> mask;
     double fadeIn = 0.0;
@@ -516,6 +532,11 @@ struct GraphLimits {
 
 /// Every mask the graph's mask and one-shot nodes name, each once, in identity order.
 [[nodiscard]] std::vector<base::Bits128> masksOf(const Graph& graph);
+
+/// The states that a machine with a target can come to and never leave, each by
+/// its machine's node and its name, in order: a figure in one goes to no target.
+/// Right for one that is taken away there, as the dead are, and else a mistake.
+[[nodiscard]] std::vector<std::pair<std::uint64_t, std::string>> deadEndsOf(const Graph& graph);
 
 /// The semantic hash: a Merkle digest from the output down, blind
 /// to node ids, node order, nodes the output does not reach, and

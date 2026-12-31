@@ -215,6 +215,11 @@ Value stateMachineParams(const Graph& graph, const StateMachineNode& node) {
     }
     Value made = Value::object();
     made.add("entry", Value::string(node.entry));
+    if (node.target.has_value()) {
+        Value target = Value::object();
+        target.add("parameter", hexValue(*node.target));
+        made.add("target", std::move(target));
+    }
     made.add("transitions", std::move(transitions));
     return made;
 }
@@ -228,11 +233,17 @@ Value stateMachineInputs(const StateMachineNode& node) {
 }
 
 result::Result<StateMachineNode> stateMachineOf(const Value& params, const Value& inputs) {
-    if (!hasMembers(params, {"entry", "transitions"}) || params.find("entry")->kind() != Value::Kind::String ||
+    const bool kTargeted = hasMembers(params, {"entry", "target", "transitions"});
+    const Value* const kTarget = kTargeted ? params.find("target") : nullptr;
+    const std::optional<std::uint64_t> kNamed =
+        kTargeted && hasMembers(*kTarget, {"parameter"}) ? bits64Of(kTarget->find("parameter")) : std::nullopt;
+    if ((!kTargeted && !hasMembers(params, {"entry", "transitions"})) || kTargeted != kNamed.has_value() ||
+        params.find("entry")->kind() != Value::Kind::String ||
         params.find("transitions")->kind() != Value::Kind::Array) {
-        return graphInvalid("a state machine's params are its entry and its transitions");
+        return graphInvalid("a state machine's params are its entry, its transitions, and optionally its target, a "
+                            "parameter");
     }
-    StateMachineNode made{.states = {}, .entry = *params.find("entry")->text(), .transitions = {}};
+    StateMachineNode made{.states = {}, .entry = *params.find("entry")->text(), .target = kNamed, .transitions = {}};
     for (std::size_t at = 0; at < inputs.names().size(); ++at) {
         const std::optional<Connection> kFrom = connectionOf(inputs.items()[at]);
         if (!kFrom.has_value()) {
@@ -245,6 +256,40 @@ result::Result<StateMachineNode> stateMachineOf(const Value& params, const Value
         made.transitions.push_back(std::move(transition));
     }
     return made;
+}
+
+bool namesOneOrNone(const Graph& graph, std::uint64_t id) {
+    const Parameter* const kParameter = parameterOf(graph, id);
+    return kParameter != nullptr && kParameter->type == ParameterType::Int && kParameter->minimum.value_or(0) <= 0;
+}
+
+std::vector<std::pair<std::uint64_t, std::string>> deadEndsOf(const Graph& graph) {
+    std::vector<std::pair<std::uint64_t, std::string>> found;
+    for (const GraphNode& node : graph.nodes) {
+        const auto* const kMachine = std::get_if<StateMachineNode>(&node.node);
+        if (kMachine == nullptr || !kMachine->target.has_value()) {
+            continue;
+        }
+        std::vector<std::string> reached{kMachine->entry};
+        for (std::size_t next = 0; next < reached.size(); ++next) {
+            const std::string kAt = reached[next];
+            bool leaves = false;
+            for (const Transition& transition : kMachine->transitions) {
+                if (transition.from.value_or(kAt) != kAt || transition.to == kAt) {
+                    continue;
+                }
+                leaves = true;
+                if (!std::ranges::contains(reached, transition.to)) {
+                    reached.push_back(transition.to);
+                }
+            }
+            if (!leaves) {
+                found.emplace_back(node.id, kAt);
+            }
+        }
+    }
+    std::ranges::sort(found);
+    return found;
 }
 
 result::Status stateMachineInForm(const Graph& graph, const StateMachineNode& node, const GraphLimits& limits) {
@@ -261,6 +306,11 @@ result::Status stateMachineInForm(const Graph& graph, const StateMachineNode& no
     }
     if (!kState(node.entry)) {
         return graphInvalid("a state machine enters one of its states");
+    }
+    if (node.target.has_value()) {
+        if (!namesOneOrNone(graph, *node.target)) {
+            return graphInvalid("a state machine's target is an int parameter that may be 0, for none");
+        }
     }
     for (std::size_t at = 0; at < node.transitions.size(); ++at) {
         const Transition& transition = node.transitions[at];

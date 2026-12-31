@@ -24,6 +24,10 @@ inline constexpr double kIntLimit = 2147483648.0;
 [[nodiscard]] std::unexpected<result::Error> graphInvalid(std::string_view why);
 [[nodiscard]] std::unexpected<result::Error> graphOverLimit(std::string_view why);
 
+/// Whether `id` is an `int` parameter that may name one of several from 1 on, or
+/// none by a 0.
+[[nodiscard]] bool namesOneOrNone(const Graph& graph, std::uint64_t id);
+
 /// The graph's parameter of that identity, if it has one.
 [[nodiscard]] const Parameter* parameterOf(const Graph& graph, std::uint64_t id);
 
