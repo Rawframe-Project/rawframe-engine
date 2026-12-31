@@ -51,7 +51,7 @@ void TextureViews::extract(world::World& world,
                            bool stands,
                            const SceneWind& wind,
                            const std::array<double, 2>& clouds,
-                           const world_animation::AnimationQueries* poses,
+                           const world_animation::ShownPoses* poses,
                            const GameCameras& cameras,
                            diagnostics::Emitter& emitter) {
     for (TextureView& each : views_) {

@@ -3,18 +3,29 @@
 // bone found by its target whatever the skeleton's order; one not played,
 // or whose skeleton lacks a joint's bone, is drawn as its mesh was bound;
 // a posed model carries the frame before's palette for its motion;
-// and the frame's palette has a limit.
+// the frame's palette has a limit; and only what a frame shows, or a shadow
+// or a mirror of it, is posed, from a copy that no step of the World touches.
 
+#include "rawframe/animation/instance.h"
+#include "rawframe/base/platform.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world_animation/figures.h"
 #include "scene_rig.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
+#include <set>
 #include <span>
+#include <utility>
 #include <vector>
+#if RAWFRAME_THREADS
+#include <thread>
+#endif
 
 using namespace rawframe;
 using namespace rawframe::render_scene;
@@ -39,35 +50,31 @@ std::shared_ptr<const mesh::Mesh> leg() {
     return std::make_shared<const mesh::Mesh>(*mesh::cooked(made));
 }
 
+constexpr std::uint64_t kSheet = 0x5E;
+
+/// A square a meter a side, flat, about its middle.
+std::shared_ptr<const mesh::Mesh> sheet() {
+    mesh::Mesh made{.positions = {{-0.5F, 0, -0.5F}, {0.5F, 0, -0.5F}, {0.5F, 0, 0.5F}, {-0.5F, 0, 0.5F}},
+                    .indices = {0, 2, 1, 0, 3, 2}};
+    made.parts.push_back({.firstIndex = 0, .indexCount = 6});
+    return std::make_shared<const mesh::Mesh>(std::move(made));
+}
+
 /// Poses as an animation would leave them, for the entities given one.
-class Poses final : public world_animation::AnimationQueries {
+class Poses final : public world_animation::ShownPoses {
 public:
     std::map<world::EntityHandle, animation::Pose> poses;
     std::vector<base::Bits128> skeleton;
+    /// Whose poses were asked for.
+    mutable std::set<world::EntityHandle> asked;
 
-    const animation::Pose* pose(world::EntityHandle entity) const noexcept override {
-        const auto kFound = poses.find(entity);
-        return kFound == poses.end() ? nullptr : &kFound->second;
-    }
     world_animation::ShownPose shown(world::EntityHandle entity) const noexcept override {
-        return {.last = pose(entity)};
+        asked.insert(entity);
+        const auto kFound = poses.find(entity);
+        return {.last = kFound == poses.end() ? nullptr : &kFound->second};
     }
     std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept override {
         return poses.contains(entity) ? std::span<const base::Bits128>{skeleton} : std::span<const base::Bits128>{};
-    }
-    std::span<const animation::GraphEvent> events(world::EntityHandle /*entity*/) const noexcept override {
-        return {};
-    }
-    std::optional<double> during(world::EntityHandle /*entity*/, std::uint64_t /*event*/) const noexcept override {
-        return std::nullopt;
-    }
-    std::optional<world_animation::MachineView> machine(world::EntityHandle /*entity*/,
-                                                        std::uint64_t /*node*/) const noexcept override {
-        return std::nullopt;
-    }
-    std::optional<animation::ShotView> shot(world::EntityHandle /*entity*/,
-                                            std::uint64_t /*node*/) const noexcept override {
-        return std::nullopt;
     }
 };
 
@@ -96,6 +103,10 @@ RAWFRAME_TEST(AJointIsItsBonePosedAfterItsInverseBind) {
     pose(poses, kLegged);
     scene->extract(rig.world, &poses);
     RAWFRAME_EXPECT(scene->extracted().size() == 1 && scene->extracted()[0].joints == 2);
+    // Its draws name the frame's palette, which holds it.
+    const SceneFrame& kFrame = scene->queue({.fovY = 1, .near = 0.1F, .aspect = 1});
+    RAWFRAME_EXPECT(kFrame.drawn == 1 && kFrame.skinned == 1 && kFrame.palette.size() == 2);
+    RAWFRAME_EXPECT(!kFrame.draws.empty() && kFrame.draws[0].palette == 0 && kFrame.draws[0].joints == 2);
     const std::span<const Matrix> kPalette = scene->extractedPalette();
     RAWFRAME_EXPECT(kPalette.size() == 2);
     if (kPalette.size() != 2) {
@@ -107,10 +118,6 @@ RAWFRAME_TEST(AJointIsItsBonePosedAfterItsInverseBind) {
     // point at the knee's bind stays where the posed knee is.
     RAWFRAME_EXPECT(near(kPalette[1][0], 0) && near(kPalette[1][1], 1) && near(kPalette[1][4], -1));
     RAWFRAME_EXPECT(near(kPalette[1][12], 1) && near(kPalette[1][13], 1) && near(kPalette[1][14], 0));
-    // Its draws name the frame's palette, which holds it.
-    const SceneFrame& kFrame = scene->queue({.fovY = 1, .near = 0.1F, .aspect = 1});
-    RAWFRAME_EXPECT(kFrame.drawn == 1 && kFrame.skinned == 1 && kFrame.palette.size() == 2);
-    RAWFRAME_EXPECT(!kFrame.draws.empty() && kFrame.draws[0].palette == 0 && kFrame.draws[0].joints == 2);
     RAWFRAME_EXPECT(kFrame.palette[1] == kPalette[1]);
 }
 
@@ -121,7 +128,7 @@ RAWFRAME_TEST(AModelNotPosedIsDrawnAsItsMeshWasBound) {
     auto scene = sceneOf(rig);
     // No animation; then one that played only the first.
     scene->extract(rig.world);
-    RAWFRAME_EXPECT(scene->extractedPalette().empty());
+    RAWFRAME_EXPECT(scene->extracted()[0].joints == 0);
     Poses poses;
     pose(poses, kLegged);
     scene->extract(rig.world, &poses);
@@ -136,12 +143,11 @@ RAWFRAME_TEST(AModelNotPosedIsDrawnAsItsMeshWasBound) {
     pose(kneeless, kLegged);
     kneeless.skeleton = {base::Bits128{9, 9}, kHip};
     scene->extract(rig.world, &kneeless);
-    RAWFRAME_EXPECT(scene->extractedPalette().empty());
     const SceneFrame& kFrame = scene->queue({.fovY = 1, .near = 0.1F, .aspect = 1});
     RAWFRAME_EXPECT(kFrame.drawn == 2 && kFrame.skinned == 0 && kFrame.palette.empty());
     // The same skeleton again finds the knee.
     scene->extract(rig.world, &poses);
-    RAWFRAME_EXPECT(scene->extractedPalette().size() == 2);
+    RAWFRAME_EXPECT(scene->queue({.fovY = 1, .near = 0.1F, .aspect = 1}).skinned == 1);
 }
 
 RAWFRAME_TEST(AFramesPaletteHasALimit) {
@@ -187,22 +193,168 @@ RAWFRAME_TEST(APosedModelCarriesThePaletteItWasPosedWithBefore) {
     RAWFRAME_EXPECT(kTight.paletteOverLimit == 1 && kTight.palette.empty());
 }
 
+RAWFRAME_TEST(AFigureIsPosedForThePictureThatShowsIt) {
+    // Before the eye; behind it, where the light comes from; and behind it out of reach.
+    Rig rig;
+    const world::EntityHandle kAhead = rig.spawn(Model{.mesh = kLeg}, physics3d::Pose3D{.z = -10, .qw = 1});
+    const world::EntityHandle kBehind = rig.spawn(Model{.mesh = kLeg}, physics3d::Pose3D{.z = 4, .qw = 1});
+    const world::EntityHandle kFar = rig.spawn(Model{.mesh = kLeg}, physics3d::Pose3D{.z = 900, .qw = 1});
+    Sun sun{.directionY = -0.5F, .directionZ = -1, .illuminance = 1000};
+    const world::EntityHandle kSun = *rig.world.create();
+    RAWFRAME_EXPECT(rig.world.insertErased(kSun, *rig.schema->find(kSunId), &sun).has_value());
+    const std::unique_ptr<Scene> kScene =
+        *Scene::create(*rig.schema,
+                       {.models = {kModelId},
+                        .sun = kSunId,
+                        .mirror = kMirrorId,
+                        .meshes = {{.id = kLeg, .mesh = leg()}, {.id = kSheet, .mesh = sheet()}}});
+    Poses poses;
+    for (const world::EntityHandle kEach : {kAhead, kBehind, kFar}) {
+        pose(poses, kEach);
+        poses.poses[kEach].bones[1].translation[0] = static_cast<double>(kEach.slot + 20);
+    }
+    // Whether each of `draws` that is `entity` is posed as its hip stands.
+    const auto kStands = [](const SceneFrame& frame, std::span<const SceneDraw> draws, world::EntityHandle entity) {
+        std::size_t found = 0;
+        for (const SceneDraw& kDraw : draws) {
+            if (kDraw.entity == entity) {
+                const bool kPosed = kDraw.joints == 2 && kDraw.previousPalette + 2 <= frame.palette.size() &&
+                                    near(frame.palette[kDraw.palette][12], static_cast<float>(entity.slot + 20));
+                found += kPosed ? 1 : 0;
+                RAWFRAME_EXPECT(kPosed);
+            }
+        }
+        return found > 0;
+    };
+    const SceneCamera kLooks{.fovY = 1, .near = 0.1F, .aspect = 1};
+    SceneCamera turned = kLooks;
+    turned.yaw = std::numbers::pi_v<float>;
+    turned.eye = {0.25, 0, 0};
+    kScene->extract(rig.world, &poses);
+    const SceneFrame& kFirst = kScene->queue(kLooks);
+    RAWFRAME_EXPECT(kFirst.drawn == 1 && kStands(kFirst, kFirst.draws, kAhead));
+    RAWFRAME_EXPECT(kStands(kFirst, kFirst.shadows.casters, kBehind));
+    RAWFRAME_EXPECT((poses.asked == std::set{kAhead, kBehind}));
+    // Where that picture had the far one, had it shown it: past its edge.
+    const std::array<float, 3> kWas = clipOf(kFirst.projection, clipOf(kFirst.view, {0, 0, 900}));
+    // Turned about, a step aside, it stands right in its first picture. It has not moved, by
+    // itself, and by the camera's motion it comes from where it would have been.
+    kScene->extract(rig.world, &poses);
+    const SceneFrame& kTurned = kScene->queue(turned);
+    RAWFRAME_EXPECT(kStands(kTurned, kTurned.draws, kFar) && kStands(kTurned, kTurned.draws, kBehind));
+    RAWFRAME_EXPECT(kTurned.temporal.history);
+    for (const SceneDraw& kDraw : kTurned.draws) {
+        RAWFRAME_EXPECT(kDraw.palette == kDraw.previousPalette && kDraw.previous == kDraw.model);
+        const std::array<float, 3> kFrom = clipOf(kTurned.temporal.previousViewProjection,
+                                                  {kDraw.previous[12], kDraw.previous[13], kDraw.previous[14]});
+        for (std::size_t axis = 0; axis < 3 && kDraw.entity == kFar; ++axis) {
+            RAWFRAME_EXPECT(std::abs(kFrom[axis] - kWas[axis]) < 0.01F);
+        }
+    }
+    // In the dark, only a mirror before the eye shows what is behind it.
+    RAWFRAME_EXPECT(rig.world.destroy(kSun).has_value() && rig.world.destroy(kFar).has_value());
+    const world::EntityHandle kGlass = rig.spawn({.mesh = kSheet, .scaleX = 4, .scaleZ = 4},
+                                                 physics3d::Pose3D{.z = -3, .qx = 0.70710678F, .qw = 0.70710678F});
+    Mirror mirror{.resolution = 0.5F};
+    RAWFRAME_EXPECT(rig.world.insertErased(kGlass, *rig.schema->find(kMirrorId), &mirror).has_value());
+    poses.asked.clear();
+    kScene->extract(rig.world, &poses);
+    const SceneFrame& kSeen = kScene->queue(kLooks);
+    RAWFRAME_EXPECT(kSeen.mirror.has_value() && !std::ranges::contains(kSeen.draws, kBehind, &SceneDraw::entity) &&
+                    kStands(*kSeen.mirror->frame, kSeen.mirror->frame->draws, kBehind));
+}
+
+RAWFRAME_TEST(AFrameIsQueuedBesideTheStepsThatFollowIt) {
+    // Walkers of two graphs, drawn between their steps, while the World goes on: it steps
+    // once or twice, gives some the other graph, and loses one now and then. The picture is
+    // that of a scene queued before the World went on.
+    using namespace animation;
+    const Skeleton kLegs{.bones = {Bone{.target = kHip, .name = "hip", .parent = std::nullopt, .bind = {}},
+                                   Bone{.target = kKnee, .name = "knee", .parent = BoneIndex{0}, .bind = {}}}};
+    constexpr base::Bits128 kSkeleton{7, 7};
+    const auto kGoing = [&kLegs, kSkeleton](double far, double seconds) {
+        const std::vector<NamedClip> kClips{
+            {{8, 8},
+             std::make_shared<const Clip>(
+                 Clip{.skeleton = kSkeleton,
+                      .duration = seconds,
+                      .loop = Loop::Loop,
+                      .tracks = {Track{.bone = kHip,
+                                       .channel = Channel::Translation,
+                                       .keys = {Key{.value = {}}, Key{.time = seconds / 2, .value = {far, 0, 0}}}}}})}};
+        return *CompiledGraph::compile(Graph{.parameters = {},
+                                             .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = {8, 8}}},
+                                                       GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
+                                             .presentation = {}},
+                                       kLegs,
+                                       kSkeleton,
+                                       kClips);
+    };
+    const std::unique_ptr<world_animation::WorldAnimation> kPlays = *world_animation::WorldAnimation::create(
+        {.animators = {{.id = 1, .graph = kGoing(0.5, 1.0)}, {.id = 2, .graph = kGoing(-0.3, 0.7)}}});
+    Rig rig;
+    RAWFRAME_EXPECT(kPlays->bind(*rig.schema).has_value());
+    std::vector<world::EntityHandle> walkers;
+    const auto kAnimator = *rig.schema->key<world_animation::Animator>();
+    for (int each = 0; each < 24; ++each) {
+        walkers.push_back(
+            rig.spawn(Model{.mesh = kLeg}, physics3d::Pose3D{.x = (each % 6) - 2.5, .z = -10.0 - (each / 6), .qw = 1}));
+        RAWFRAME_EXPECT(
+            rig.world.insert(walkers.back(), kAnimator, {.graph = 1U + (static_cast<unsigned>(each) % 2)}).has_value());
+    }
+    const auto kBeside = sceneOf(rig);
+    const auto kInRow = sceneOf(rig);
+    world_animation::Figures besideFigures;
+    world_animation::Figures inRowFigures;
+    const SceneCamera kLooks{.fovY = 1, .near = 0.1F, .aspect = 1};
+    const auto kStep = [&] {
+        RAWFRAME_EXPECT(kPlays->play(rig.world, *world::TickRate::of(60)).has_value());
+    };
+    kPlays->show(0.5);
+    kStep();
+    for (std::size_t frame = 0; frame < 40; ++frame) {
+        for (const auto& [kScene, kFigures] :
+             {std::pair{kBeside.get(), &besideFigures}, std::pair{kInRow.get(), &inRowFigures}}) {
+            kFigures->take(*kPlays);
+            kScene->extract(rig.world, kFigures);
+        }
+        const SceneFrame& kWanted = kInRow->queue(kLooks);
+        const SceneFrame* made = nullptr;
+        const auto kDraw = [&] {
+            made = &kBeside->queue(kLooks);
+        };
+#if RAWFRAME_THREADS
+        std::thread drawing{kDraw};
+#endif
+        if (frame % 4 == 3) {
+            RAWFRAME_EXPECT(rig.world.destroy(walkers.back()).has_value());
+            walkers.pop_back();
+        }
+        rig.world.get(walkers[frame % walkers.size()], kAnimator)->graph = 1 + (frame % 2);
+        for (std::size_t step = 0; step <= frame % 3; ++step) {
+            kStep();
+        }
+#if RAWFRAME_THREADS
+        drawing.join();
+#else
+        kDraw();
+#endif
+        RAWFRAME_EXPECT(made->skinned > 0 && made->palette == kWanted.palette && made->draws == kWanted.draws);
+    }
+}
+
 RAWFRAME_TEST(APosedWindowCountsAsFarAsItsBonesMayTakeIt) {
     // A pane with a reach, and past it glass on bones, whose sphere as bound stops
     // short of the pane's plane: posed, it may stand in that and show the picture too.
-    constexpr std::uint64_t kSheet = 0x5E;
     constexpr std::uint64_t kFilm = 0xF1;
-    mesh::Mesh sheet{.positions = {{-0.5F, 0, -0.5F}, {0.5F, 0, -0.5F}, {0.5F, 0, 0.5F}, {-0.5F, 0, 0.5F}},
-                     .indices = {0, 2, 1, 0, 3, 2}};
-    sheet.parts.push_back({.firstIndex = 0, .indexCount = 6});
     Rig rig;
-    const std::unique_ptr<Scene> kScene = *Scene::create(
-        *rig.schema,
-        {.models = {kModelId},
-         .sun = kSunId,
-         .mirror = kMirrorId,
-         .meshes = {{.id = kLeg, .mesh = leg()}, {.id = kSheet, .mesh = std::make_shared<const mesh::Mesh>(sheet)}},
-         .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
+    const std::unique_ptr<Scene> kScene =
+        *Scene::create(*rig.schema,
+                       {.models = {kModelId},
+                        .sun = kSunId,
+                        .mirror = kMirrorId,
+                        .meshes = {{.id = kLeg, .mesh = leg()}, {.id = kSheet, .mesh = sheet()}},
+                        .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
     const world::EntityHandle kPane = rig.spawn({.mesh = kSheet, .scaleX = 4, .scaleZ = 4, .material = kFilm},
                                                 physics3d::Pose3D{.z = -3, .qx = 0.70710678F, .qw = 0.70710678F});
     Mirror mirror{.resolution = 0.5F, .reach = 4};

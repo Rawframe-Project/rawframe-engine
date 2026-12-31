@@ -53,14 +53,8 @@ bool paletteInto(std::span<const Matrix> now,
     return true;
 }
 
-bool Skinning::pose(std::uint64_t mesh,
-                    std::span<const mesh::Joint> joints,
-                    std::span<const base::Bits128> bones,
-                    const animation::Pose& pose,
-                    std::vector<Matrix>& palette) {
-    if (pose.bones.size() != bones.size()) {
-        return false;
-    }
+const std::vector<std::uint32_t>*
+Skinning::bonesOf(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones) {
     // Found once; checked each time, as another skeleton's bones may come
     // to lie where a list that went lay. A skin naming a bone the skeleton
     // lacks is found again each time, and drawn unposed.
@@ -89,14 +83,24 @@ bool Skinning::pose(std::uint64_t mesh,
         }
         found = joints_.insert_or_assign(kKey, std::move(made)).first;
     }
-    const std::vector<std::uint32_t>& kBones = found->second;
-    if (std::ranges::any_of(kBones, [&](std::uint32_t bone) {
-            return bone >= bones.size();
-        })) {
+    const bool kAll = std::ranges::all_of(found->second, [&](std::uint32_t bone) {
+        return bone < bones.size();
+    });
+    return kAll ? &found->second : nullptr;
+}
+
+bool Skinning::pose(std::uint64_t mesh,
+                    std::span<const mesh::Joint> joints,
+                    std::span<const base::Bits128> bones,
+                    const animation::Pose& pose,
+                    std::vector<Matrix>& palette) {
+    const std::vector<std::uint32_t>* const kBones =
+        pose.bones.size() == bones.size() ? bonesOf(mesh, joints, bones) : nullptr;
+    if (kBones == nullptr) {
         return false;
     }
     for (std::size_t joint = 0; joint < joints.size(); ++joint) {
-        const Matrix kPosed = matrixOf(pose.bones[kBones[joint]]);
+        const Matrix kPosed = matrixOf(pose.bones[(*kBones)[joint]]);
         const std::array<float, 16>& kInverse = joints[joint].inverseBind;
         Matrix made{};
         for (std::size_t column = 0; column < 4; ++column) {

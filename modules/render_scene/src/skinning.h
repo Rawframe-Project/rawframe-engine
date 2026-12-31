@@ -33,11 +33,15 @@ bool paletteInto(std::span<const Matrix> now,
 
 class Skinning {
 public:
-    /// Appends `skin`'s palette posed by `pose`, whose bones are `bones` in
-    /// order, to `palette`; false, appending nothing, where a joint names a
-    /// bone not among them or the pose is not one transform a bone.
-    /// `mesh` names the skin, so which bone each joint is is found once
+    /// Whether every joint of a skin names one of `bones`: whether a pose of them
+    /// poses it. `mesh` names the skin, so which bone each joint is is found once
     /// for a mesh and a skeleton's bones.
+    bool fits(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones) {
+        return bonesOf(mesh, joints, bones) != nullptr;
+    }
+    /// Appends the skin's palette posed by `pose`, whose bones are `bones` in
+    /// order, to `palette`; false, appending nothing, where it does not fit
+    /// them or the pose is not one transform a bone.
     bool pose(std::uint64_t mesh,
               std::span<const mesh::Joint> joints,
               std::span<const base::Bits128> bones,
@@ -45,6 +49,10 @@ public:
               std::vector<Matrix>& palette);
 
 private:
+    /// The bone each joint names, by its place; null where one names none of them.
+    const std::vector<std::uint32_t>*
+    bonesOf(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones);
+
     /// Each joint's bone, by mesh and by the bones' list; none past it
     /// where a joint's bone is not among them.
     std::map<std::pair<std::uint64_t, const base::Bits128*>, std::vector<std::uint32_t>> joints_;

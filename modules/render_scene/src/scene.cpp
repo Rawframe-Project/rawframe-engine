@@ -216,6 +216,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.draws.clear();
     frame.named.clear();
     frame.palette.clear();
+    figures.clear();
     frame.skinned = 0;
     frame.paletteOverLimit = 0;
     frame.drawn = 0;
@@ -454,16 +455,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             return lastMaterial->second;
         };
-        // Its palette, the frame's from here, for its draws and its
-        // shadows' alike, and the frame before's; past the
-        // frame's room, drawn as bound.
-        if (instance->joints != 0 &&
-            !paletteInto(std::span{posed}.subspan(instance->palette, instance->joints),
-                         kWas != nullptr ? before.placed.paletteOf(*kWas) : std::span<const Matrix>{},
-                         settings.limits.maximumPalette,
-                         frame.palette,
-                         draw)) {
-            ++frame.paletteOverLimit;
+        // Posed once it is known to be drawn, or to cast.
+        if (instance->joints != 0) {
+            draw.joints = instance->joints;
+            draw.palette = static_cast<std::uint32_t>(figures.size());
+            figures.push_back({.model = static_cast<std::size_t>(instance - extracted.data()), .was = kWas});
         }
         seen.clear();
         const std::uint32_t kOwn = kPlaceOf(kModel.material);
@@ -682,6 +678,12 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
         }
         now.position = instance->position;
+        poseDraw(draw);
+        for (SceneDraw& each : seen) {
+            each.palette = draw.palette;
+            each.previousPalette = draw.previousPalette;
+            each.joints = draw.joints;
+        }
         latest.placed.add(now, std::span{frame.palette}.subspan(draw.palette, draw.joints));
         frame.skinned += draw.joints != 0 ? 1 : 0;
         frame.draws.insert(frame.draws.end(), seen.begin(), seen.end());
@@ -772,6 +774,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
+    std::ranges::for_each(frame.lightShadows.casters, [this](SceneDraw& caster) {
+        poseDraw(caster);
+    });
     if (kBeside) {
         beside->finishBeside();
     } else {
@@ -1054,6 +1059,9 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
         }
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }
+    std::ranges::for_each(shadows.casters, [this](SceneDraw& caster) {
+        poseDraw(caster);
+    });
     // The models are chosen; the plants are by what asks cell by cell.
     shadows.beside = litPieces(camera);
     const Vector kForward = axesOf(camera)[2];

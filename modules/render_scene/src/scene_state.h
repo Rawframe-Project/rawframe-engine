@@ -137,15 +137,34 @@ struct Scene::State {
     std::map<std::uint64_t, std::uint32_t> materials;
     std::vector<bool> translucent;
     std::vector<ModelInstance> extracted;
-    /// The extracted skinned models' palettes, and the joints each mesh's
-    /// skin names found among its skeleton's bones.
+    /// The extracted skinned models' palettes, those a frame asked for, and the
+    /// joints each mesh's skin names found among its skeleton's bones.
     std::vector<Matrix> posed;
+    /// What poses the extracted models, while they may ask it.
+    const world_animation::ShownPoses* poses = nullptr;
+    /// A skinned model that the frame may draw, which its draws name by `palette`
+    /// until `poseDraw`; where the frame before drew it; and its place among the
+    /// frame's palettes once something shows it.
+    struct AskedFigure {
+        std::size_t model = 0;
+        const Placements::Placement* was = nullptr;
+        bool answered = false;
+        std::uint32_t palette = 0;
+        std::uint32_t previousPalette = 0;
+        std::uint32_t joints = 0;
+    };
+    std::vector<AskedFigure> figures;
     /// The figure being posed, as the frame shows it.
     animation::Pose shownPose;
     Skinning skinning;
 
-    /// A skinned model's palette, if its entity was played.
-    void posePalette(const world_animation::AnimationQueries* poses, ModelInstance& instance);
+    /// How many joints of the model's mesh its entity's animation poses; none for
+    /// one that is not skinned or was not played.
+    [[nodiscard]] std::uint32_t jointsPosed(const ModelInstance& instance);
+    /// Makes a skinned model's palette, unless it is made.
+    void posePalette(ModelInstance& instance);
+    /// Gives a draw that is drawn, or cast into a shadow, its palettes of the frame.
+    void poseDraw(SceneDraw& draw);
     std::optional<Sun> sunNow;
     std::optional<Sky> skyNow;
     std::optional<SkyLight> skyLightNow;
