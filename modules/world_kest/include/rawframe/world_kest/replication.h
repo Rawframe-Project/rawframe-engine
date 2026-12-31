@@ -21,4 +21,10 @@ namespace rawframe::world_kest {
 [[nodiscard]] result::Result<world_replication::ComponentCodec>
 codecFor(schema::ComponentTypeId component, const kest::TypeLayout& layout, std::span<const std::string> entities);
 
+/// The form a server checks a value of `layout` by that a client sent as its
+/// bytes in memory. Refuses (`unsupported`) a type with a field whose bytes it
+/// cannot tell right from wrong: a set of flags, what a case carries, text, a
+/// handle.
+[[nodiscard]] result::Result<world_replication::ValueForm> formOf(const kest::TypeLayout& layout);
+
 } // namespace rawframe::world_kest

@@ -41,6 +41,45 @@ struct Push {
     by: f32
 }
 
+enum Way {
+    north
+    east
+    south
+}
+
+flags Marks: u8 {
+    red
+    blue
+}
+
+struct Inner {
+    on: bool
+    count: u16
+}
+
+// One of every kind of field that a command may hold.
+struct Every {
+    small: i8
+    flat: f32
+    inner: Inner
+    maybe: f32?
+    either: [bool; 2]
+    far: f64
+    perhaps: bool?
+}
+
+struct Turned {
+    way: Way
+}
+
+struct Marked {
+    marks: Marks
+}
+
+struct Saying {
+    text: text
+}
+
 struct Pointing {
     at: world.Entity
 }
@@ -74,7 +113,7 @@ fn obey(count: i32, positions: [Position], entities: [world.Entity]) {
     }
 }
 
-fn unused(pointing: Pointing, huge: Huge) -> f32 {
+fn unused(pointing: Pointing, huge: Huge, every: Every, marked: Marked, turned: Turned, saying: Saying) -> f32 {
     return 0.0
 }
 )";
@@ -160,7 +199,7 @@ RAWFRAME_TEST(AServersSystemsReadEachCommandOnceFromItsTick) {
     if (!doors.has_value()) {
         return;
     }
-    RAWFRAME_EXPECT((*doors)->sizes().size() == 1 && (*doors)->sizes()[0] == sizeof(float));
+    RAWFRAME_EXPECT((*doors)->forms().size() == 1 && (*doors)->forms()[0].size == sizeof(float));
     Run run{**doors, {1, 2, 3}};
     const std::array<world_replication::ReceivedCommand, 3> kDelivered = {
         push(run.entities[0], 10, 2), push(run.entities[2], 5, 2), push(run.entities[2], 1, 4)};
@@ -210,9 +249,38 @@ RAWFRAME_TEST(ACommandHoldsNoEntityAndStaysSmall) {
     RAWFRAME_EXPECT(kCompiled->layout("Pointing").has_value() && kCompiled->layout("Huge").has_value());
     RAWFRAME_EXPECT(!CommandDoors::create(game("Pointing"), *kCompiled, CommandDoors::Role::Read).has_value());
     RAWFRAME_EXPECT(!CommandDoors::create(game("Huge"), *kCompiled, CommandDoors::Role::Read).has_value());
+    // Nor what a server cannot tell right from wrong.
+    for (const std::string_view kUnchecked : {"Marked", "Turned", "Saying"}) {
+        RAWFRAME_EXPECT(kCompiled->layout(kUnchecked).has_value());
+        RAWFRAME_EXPECT(!CommandDoors::create(game(kUnchecked), *kCompiled, CommandDoors::Role::Read).has_value());
+    }
     // The game's own program must lay each out; a sample that never names
     // one sends none of it.
     RAWFRAME_EXPECT(!commandKindsOf(game("Absent"), *kCompiled, true).has_value());
     const auto kLeftOut = commandKindsOf(game("Absent"), *kCompiled, false);
     RAWFRAME_EXPECT(kLeftOut.has_value() && kLeftOut->empty());
+}
+
+RAWFRAME_TEST(ACommandsFormHasEachOfItsFields) {
+    // Those of a struct in it, of an array, and whether an optional is there.
+    using enum world_replication::WireKind;
+    const auto kKinds = commandKindsOf(game("Every"), *program(), true);
+    RAWFRAME_EXPECT(kKinds.has_value() && kKinds->size() == 1);
+    if (!kKinds.has_value() || kKinds->empty()) {
+        return;
+    }
+    const world_replication::ValueForm& kForm = kKinds->front().form;
+    std::vector<world_replication::WireKind> kinds;
+    std::vector<std::byte> value(kForm.size);
+    RAWFRAME_EXPECT(world_replication::wellFormed(kForm.fields, value));
+    for (const world_replication::WireField& field : kForm.fields) {
+        kinds.push_back(field.kind);
+        if (field.kind == Bool) {
+            value[field.offset] = std::byte{2};
+            RAWFRAME_EXPECT(!world_replication::wellFormed(kForm.fields, value));
+            value[field.offset] = std::byte{1};
+            RAWFRAME_EXPECT(world_replication::wellFormed(kForm.fields, value));
+        }
+    }
+    RAWFRAME_EXPECT((kinds == std::vector{I8, F32, Bool, U16, F32, Bool, Bool, Bool, F64, Bool, Bool}));
 }

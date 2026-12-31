@@ -14,7 +14,8 @@ RAWFRAME_TEST(APlayersCommandsReachTheServerCheckedAndBounded) {
     // commands one connection may have waiting each is dropped unread; one
     // of another kind or size strikes the connection; one whose player is
     // gone by the take is no one's.
-    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}, {.commandSizes = {4, 8}}};
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)},
+                      {.commandForms = {{.size = 4}, {.size = 8}}}};
     for (int step = 0; step < 30; ++step) {
         scenario.step(Steer{});
     }
@@ -70,10 +71,45 @@ RAWFRAME_TEST(APlayersCommandsReachTheServerCheckedAndBounded) {
     RAWFRAME_EXPECT(taken.empty() && scenario.server->statistics().commandsTaken == 36);
 }
 
+RAWFRAME_TEST(AMisshapenValueIsRefusedWholeAndStrikesItsSender) {
+    // A command with a truth of two and an input with a number that is not
+    // finite are never the game's to read, and strike who sent them; what is
+    // whole beside them is taken as ever.
+    using world_replication::WireKind;
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)},
+                      {.commandForms = {{.size = 1, .fields = {{0, WireKind::Bool}}}}}};
+    for (int step = 0; step < 30; ++step) {
+        scenario.step(Steer{});
+    }
+    RAWFRAME_EXPECT(scenario.client->admitted());
+    for (const std::uint8_t kTruth : {1, 2, 0}) {
+        RAWFRAME_EXPECT(scenario.client->sendCommand({.kind = 0, .value = {std::byte{kTruth}}}).has_value());
+    }
+    for (int step = 0; step < 5; ++step) {
+        scenario.step(Steer{});
+    }
+    std::vector<world_replication::ReceivedCommand> taken;
+    scenario.server->takeCommands(taken);
+    RAWFRAME_EXPECT(taken.size() == 2 && scenario.server->statistics().strikes == 1);
+    RAWFRAME_EXPECT(taken.size() == 2 && taken[0].value[0] == std::byte{1} && taken[1].value[0] == std::byte{0});
+
+    const std::uint64_t kRefused = scenario.server->statistics().inputsRefused;
+    scenario.step(Steer{.dx = 1, .dy = std::numeric_limits<float>::quiet_NaN()});
+    for (int step = 0; step < 10; ++step) {
+        scenario.step(Steer{});
+        // Not half of it either.
+        const Steer* const kHeld =
+            scenario.serverWorld.get(scenario.server->player(network::ConnectionId{1}), *scenario.schema->key<Steer>());
+        RAWFRAME_EXPECT(kHeld != nullptr && kHeld->dx == 0 && kHeld->dy == 0);
+    }
+    RAWFRAME_EXPECT(scenario.server->statistics().inputsRefused > kRefused &&
+                    scenario.server->statistics().strikes > 1);
+}
+
 RAWFRAME_TEST(MisshapenCommandsStrikeAPlayerOutOfTheWorld) {
     // The eighth misshapen command closes the connection
     // and takes its player out of the World, as misshapen input does.
-    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}, {.commandSizes = {4}}};
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}, {.commandForms = {{.size = 4}}}};
     for (int step = 0; step < 30; ++step) {
         scenario.step(Steer{});
     }
@@ -202,7 +238,7 @@ RAWFRAME_TEST(UnreliableMessagesAndCommandsAreTakenOnceAndOrderedOnesNeverGoBack
                        .jitter = MonotonicDuration::fromMilliseconds(30),
                        .datagramDuplicatePerMillion = 300'000,
                        .seed = 11},
-                      {.commandSizes = {4, 4, 4},
+                      {.commandForms = {{.size = 4}, {.size = 4}, {.size = 4}},
                        .messages = &heard,
                        .messageDeliveries = kDeliveries,
                        .commandDeliveries = kDeliveries}};

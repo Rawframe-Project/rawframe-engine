@@ -75,6 +75,36 @@ RAWFRAME_TEST(ValuesCrossFieldByFieldInNetworkOrder) {
     RAWFRAME_EXPECT(!outside.valid());
 }
 
+RAWFRAME_TEST(AValueIsTakenOnlyWhereEachFieldCanHoldIt) {
+    // As a client sends it, and as a command has it in memory.
+    ComponentCodec codec = sampleCodec();
+    codec.fields[0].cases = 3;
+    const auto kTakes = [&](const Sample& sample, std::size_t more = 0) {
+        std::array<std::byte, 32> out{};
+        network::Writer writer{out};
+        RAWFRAME_EXPECT(codec.encode(reinterpret_cast<const std::byte*>(&sample), writer).has_value());
+        const bool kInMemory = wellFormed(codec.fields, std::as_bytes(std::span{&sample, 1}));
+        const bool kOnTheWire = codec.takes(std::span{out}.first(writer.written().size() + more));
+        RAWFRAME_EXPECT(more != 0 || kInMemory == kOnTheWire);
+        return kOnTheWire;
+    };
+    constexpr float kEndless = std::numeric_limits<float>::infinity();
+    RAWFRAME_EXPECT(kTakes({.small = 2, .x = -1.5F, .on = true, .big = 7}));
+    RAWFRAME_EXPECT(!kTakes({.small = 3}) && !kTakes({.small = -1}));
+    RAWFRAME_EXPECT(!kTakes({.x = kEndless}) && !kTakes({.x = -kEndless}) &&
+                    !kTakes({.x = std::numeric_limits<float>::quiet_NaN()}));
+    RAWFRAME_EXPECT(!kTakes({}, 1));
+    // A truth of two, which no `bool` of ours can be made to hold.
+    std::array<std::byte, sizeof(Sample)> memory{};
+    memory[offsetof(Sample, on)] = std::byte{2};
+    RAWFRAME_EXPECT(!wellFormed(codec.fields, memory));
+    std::array<std::byte, 15> wire{};
+    wire[6] = std::byte{2};
+    RAWFRAME_EXPECT(!codec.takes(wire));
+    // Fields past the value's end.
+    RAWFRAME_EXPECT(!wellFormed(codec.fields, std::span{memory}.first(offsetof(Sample, big) + 4)));
+}
+
 RAWFRAME_TEST(MappingDeclarationsRoundTrip) {
     const MappingDeclaration kDeclaration{
         .replicationEpoch = 99, .run = {.first = NetEntityId{70000}, .count = 4096}, .ownedFirst = true};

@@ -34,11 +34,12 @@ std::optional<world_replication::WireKind> wireKind(kest::FieldKind kind) noexce
         return WireKind::F64;
     case kest::FieldKind::Bool:
         return WireKind::Bool;
-    // Both sides run one build, so a tag crosses as its number; the machine
-    // checks it names a case when it reads it.
+    // Both sides run one build, so a tag crosses as its number, which the
+    // codec checks names a case.
     case kest::FieldKind::Tag:
         return WireKind::I32;
     case kest::FieldKind::Payload:
+    case kest::FieldKind::Held:
     case kest::FieldKind::Other:
         return std::nullopt;
     }
@@ -46,6 +47,27 @@ std::optional<world_replication::WireKind> wireKind(kest::FieldKind kind) noexce
 }
 
 } // namespace
+
+result::Result<world_replication::ValueForm> formOf(const kest::TypeLayout& layout) {
+    world_replication::ValueForm form{.size = layout.size, .fields = {}};
+    for (const kest::Field& field : layout.fields) {
+        const auto kKind =
+            field.kind == kest::FieldKind::Held ? world_replication::WireKind::Bool : wireKind(field.kind);
+        if (!kKind) {
+            return std::unexpected<result::Error>{
+                result::fail(result::ErrorClass::Unsupported,
+                             world_replication::kReplicationDomain,
+                             world_replication::code(world_replication::ReplicationError::FieldUnsupported),
+                             "a value that a client sends has a field that cannot be checked: it may hold numbers, "
+                             "truths, cases that carry nothing, and optionals of these")
+                    .error()
+                    .withContext("field", field.name)};
+        }
+        form.fields.push_back(world_replication::WireField{
+            .offset = field.offset, .kind = *kKind, .cases = static_cast<std::uint32_t>(field.cases.size())});
+    }
+    return form;
+}
 
 result::Result<world_replication::ComponentCodec>
 codecFor(schema::ComponentTypeId component, const kest::TypeLayout& layout, std::span<const std::string> entities) {
@@ -75,7 +97,8 @@ codecFor(schema::ComponentTypeId component, const kest::TypeLayout& layout, std:
                     .error()
                     .withContext("field", field.name)};
         }
-        codec.fields.push_back(world_replication::WireField{.offset = field.offset, .kind = *kKind});
+        codec.fields.push_back(world_replication::WireField{
+            .offset = field.offset, .kind = *kKind, .cases = static_cast<std::uint32_t>(field.cases.size())});
     }
     if (layout.fields.empty() && layout.size != 0) {
         return result::fail(result::ErrorClass::Unsupported,

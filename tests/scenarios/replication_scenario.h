@@ -299,7 +299,7 @@ struct Options {
     /// How much time one step is.
     MonotonicDuration stepLength = MonotonicDuration::fromMilliseconds(16);
     /// The game's commands' sizes; the command lane is declared with any.
-    std::vector<std::size_t> commandSizes;
+    std::vector<world_replication::ValueForm> commandForms;
     /// Components sent to their holder's connection alone.
     std::vector<schema::ComponentTypeId> own;
     /// The server's own player's ticket, and what the client offers.
@@ -326,8 +326,9 @@ inline network::SessionProfile sessionsFor(const Options& options) {
 
 inline std::vector<network::EventLaneDeclaration> lanesFor(const Options& options) {
     std::vector<network::EventLaneDeclaration> lanes = {world_replication::engineLane()};
-    if (!options.commandSizes.empty()) {
-        lanes.push_back(world_replication::gameCommandLane(*std::ranges::max_element(options.commandSizes)));
+    if (!options.commandForms.empty()) {
+        lanes.push_back(world_replication::gameCommandLane(
+            std::ranges::max_element(options.commandForms, {}, &world_replication::ValueForm::size)->size));
     }
     if (options.messages != nullptr) {
         lanes.push_back(world_replication::gameMessageLane(4));
@@ -444,7 +445,7 @@ struct Scenario {
              .mappingBytesPerPublish = options.mappingBytesPerPublish,
              .mappingsPerPublish = options.mappingsPerPublish,
              .predicted = options.predicting ? playerOf(options) : std::vector<schema::ComponentTypeId>{},
-             .commandSizes = options.commandSizes,
+             .commandForms = options.commandForms,
              .commandDeliveries = options.commandDeliveries,
              .messageDeliveries = options.messageDeliveries,
              .own = std::move(options.own)});

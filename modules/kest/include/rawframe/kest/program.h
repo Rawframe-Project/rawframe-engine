@@ -51,8 +51,9 @@ struct CompileSettings {
 /// What one scalar of a laid-out type is. `Tag` is an enum's case, a
 /// four-byte whole number the machine checks names a case wherever it reads
 /// one; `Payload` is what a case carries, which only its tag says the
-/// kind of. `Other` covers what the engine does not read field by field
-/// yet: flags, handles, text.
+/// kind of. `Held` is the byte after an optional's value that says whether it
+/// is there, nought or one. `Other` covers what the engine does not read field
+/// by field yet: flags, handles, text.
 enum class FieldKind : std::uint8_t {
     I8,
     I16,
@@ -67,6 +68,7 @@ enum class FieldKind : std::uint8_t {
     Bool,
     Tag,
     Payload,
+    Held,
     Other
 };
 

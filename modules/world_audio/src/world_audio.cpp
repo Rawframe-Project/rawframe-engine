@@ -80,6 +80,7 @@ float numberAt(const std::byte* data, kest::FieldKind kind) noexcept {
         return kAs(double{});
     case kest::FieldKind::Tag:
     case kest::FieldKind::Payload:
+    case kest::FieldKind::Held:
     case kest::FieldKind::Other:
         break;
     }
@@ -88,7 +89,8 @@ float numberAt(const std::byte* data, kest::FieldKind kind) noexcept {
 
 /// Whether `numberAt` reads it.
 bool isNumber(kest::FieldKind kind) noexcept {
-    return kind != kest::FieldKind::Tag && kind != kest::FieldKind::Payload && kind != kest::FieldKind::Other;
+    return kind != kest::FieldKind::Tag && kind != kest::FieldKind::Payload && kind != kest::FieldKind::Held &&
+           kind != kest::FieldKind::Other;
 }
 
 /// The most entities a listener is followed through by what it is attached to.

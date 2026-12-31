@@ -82,6 +82,21 @@ public:
 struct WireField {
     std::size_t offset = 0;
     WireKind kind = WireKind::U8;
+    /// An enum's case, by its number: how many the enum has. Nought for any
+    /// other field.
+    std::uint32_t cases = 0;
+};
+
+/// Whether every field of a value in memory holds what its kind can: a truth
+/// is nought or one, a case is one its enum has, and a number is finite.
+/// A server asks this of a value that a client sent before it keeps it.
+/// Entities are not looked at. False for one a field lies outside of.
+[[nodiscard]] bool wellFormed(std::span<const WireField> fields, std::span<const std::byte> value) noexcept;
+
+/// The shape of a value that crosses as its bytes in memory, a command.
+struct ValueForm {
+    std::size_t size = 0;
+    std::vector<WireField> fields;
 };
 
 /// One replicated component: its identity, its in-memory size, and every
@@ -109,6 +124,9 @@ struct ComponentCodec {
     /// `names`, or as the null entity without.
     [[nodiscard]] result::Status
     decode(network::Reader& reader, std::byte* into, const EntityNames* names = nullptr) const;
+    /// Whether `wire` is a whole value and `wellFormed`: what a server asks of
+    /// an input before it keeps it.
+    [[nodiscard]] bool takes(std::span<const std::byte> wire) const;
 };
 
 } // namespace rawframe::world_replication

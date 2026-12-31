@@ -11,6 +11,7 @@
 #include "rawframe/test/test.h"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <span>
 #include <utility>
@@ -140,7 +141,7 @@ RAWFRAME_TEST(AClientIsAdmitted) {
 
     // Admitted, both lanes carry: frames both ways, datagrams by direction.
     const std::vector<std::byte> kPayload = {std::byte{1}, std::byte{2}};
-    RAWFRAME_EXPECT(world.client->sendFrame(*kConnection, network::ControlFrame::StateAck, kPayload).has_value());
+    RAWFRAME_EXPECT(world.client->sendFrame(*kConnection, network::ControlFrame::MappingAck, kPayload).has_value());
     RAWFRAME_EXPECT(world.client
                         ->sendDatagram(*kConnection,
                                        {.lane = network::DatagramLane::Input,
@@ -165,7 +166,7 @@ RAWFRAME_TEST(AClientIsAdmitted) {
     world.run(5);
     const SessionEvent* frame = world.find(world.serverEvents, SessionEventKind::Frame);
     RAWFRAME_EXPECT(frame != nullptr &&
-                    frame->frameType == static_cast<std::uint64_t>(network::ControlFrame::StateAck) &&
+                    frame->frameType == static_cast<std::uint64_t>(network::ControlFrame::MappingAck) &&
                     frame->payload == kPayload);
     const SessionEvent* input = world.find(world.serverEvents, SessionEventKind::Datagram);
     RAWFRAME_EXPECT(input != nullptr && input->lane == network::DatagramLane::Input && input->payloadType == 3);
@@ -771,4 +772,99 @@ RAWFRAME_TEST(AControlFrameGoesOutInTheIterationItIsSent) {
                         .has_value());
     RAWFRAME_EXPECT(kSent() > kGathered);
     RAWFRAME_EXPECT((kFrames() == Frames{bodyOf("one"), bodyOf("two"), bodyOf("three")}));
+}
+
+RAWFRAME_TEST(OneConnectionsFramesInAPumpAreBounded) {
+    // By their number, so whatever a frame costs. Each client's bytes arrive
+    // together, as after a server that stood still.
+    const auto kSend = [](World& world, ConnectionId connection, network::StreamId stream, std::vector<std::byte> all) {
+        for (std::span<const std::byte> rest = all; !rest.empty();) {
+            const std::size_t kPart = std::min(rest.size(), kTransport.maximumStreamSend);
+            RAWFRAME_EXPECT(world.clientTransport->send(connection, stream, rest.first(kPart)).has_value());
+            rest = rest.subspan(kPart);
+        }
+    };
+    const auto kRepeat = [](std::vector<std::byte> into, std::span<const std::byte> frame, std::size_t times) {
+        for (std::size_t each = 0; each < times; ++each) {
+            into.insert(into.end(), frame.begin(), frame.end());
+        }
+        return into;
+    };
+    // An event record of message type 7 with nothing in it.
+    std::array<std::byte, 16> bytes{};
+    network::Writer record{bytes};
+    RAWFRAME_EXPECT(network::writeFrame(record, network::kEventRecordFrame, std::array{std::byte{7}}).has_value());
+    const auto kLane = [&](std::uint64_t epoch, std::size_t records) {
+        std::array<std::byte, 32> preface{};
+        network::Writer writer{preface};
+        RAWFRAME_EXPECT(network::writePreface(
+                            writer, {.kind = network::StreamKind::EventLane, .eventLaneId = 0, .eventLaneEpoch = epoch})
+                            .has_value());
+        return kRepeat({writer.written().begin(), writer.written().end()}, record.written(), records);
+    };
+    constexpr std::size_t kMost = network::kMaximumFramesPerPump;
+
+    // Frames the server has no use for make no event, and count as read.
+    {
+        World world{0, kLanes};
+        const Admitted kPeer = admit(world);
+        world.serverEvents.clear();
+        std::array<std::byte, 8> beat{};
+        network::Writer writer{beat};
+        RAWFRAME_EXPECT(
+            network::writeFrame(writer, static_cast<std::uint64_t>(network::ControlFrame::Heartbeat), {}).has_value());
+        // The client's control stream is the first it opened.
+        kSend(world, kPeer.client, network::StreamId{0}, kRepeat({}, writer.written(), 20 * kMost));
+        world.run(5);
+        RAWFRAME_EXPECT(world.find(world.serverEvents, SessionEventKind::Frame) == nullptr);
+        world.run(5);
+        const SessionEvent* ended = world.find(world.serverEvents, SessionEventKind::Ended);
+        RAWFRAME_EXPECT(ended != nullptr && ended->reason == network::EndReason::ProtocolViolation);
+    }
+    // Three clients at once, each with three pumps' worth and one more: all of
+    // it is heard, no more than the bound of each in a pump, and none is out.
+    {
+        World world{0, kLanes};
+        std::array<ConnectionId, 3> clients{};
+        for (ConnectionId& client : clients) {
+            client = world.client->connect({"game"}, hello()).value_or(ConnectionId{});
+        }
+        world.run(20);
+        std::size_t next = 0;
+        for (const SessionEvent& event : world.clientEvents) {
+            if (event.kind == SessionEventKind::Admitted) {
+                const auto kStream = world.clientTransport->openStream(event.connection, true);
+                RAWFRAME_EXPECT(kStream.has_value());
+                kSend(world, event.connection, *kStream, kLane(event.accept.connectionEpoch, (3 * kMost) + 1));
+                ++next;
+            }
+        }
+        RAWFRAME_EXPECT(next == clients.size());
+        std::size_t heard = 0;
+        std::size_t most = 0;
+        for (int pump = 0; pump < 12; ++pump) {
+            world.serverEvents.clear();
+            world.run(1);
+            most = std::max(most, world.serverEvents.size());
+            heard += world.serverEvents.size();
+            RAWFRAME_EXPECT(std::ranges::all_of(world.serverEvents, [](const SessionEvent& event) {
+                return event.kind == SessionEventKind::Event && event.payloadType == 7;
+            }));
+        }
+        RAWFRAME_EXPECT(most == clients.size() * kMost && heard == clients.size() * ((3 * kMost) + 1));
+        RAWFRAME_EXPECT(world.server->struckOut() == 0);
+    }
+    // One that goes on past it is struck out.
+    {
+        World world{0, kLanes};
+        const Admitted kPeer = admit(world);
+        const auto kStream = world.clientTransport->openStream(kPeer.client, true);
+        RAWFRAME_EXPECT(kStream.has_value());
+        world.serverEvents.clear();
+        kSend(world, kPeer.client, *kStream, kLane(kPeer.epoch, 12 * kMost));
+        world.run(12);
+        RAWFRAME_EXPECT(world.server->struckOut() == 1);
+        RAWFRAME_EXPECT(std::ranges::count(world.serverEvents, SessionEventKind::Event, &SessionEvent::kind) ==
+                        static_cast<std::ptrdiff_t>(network::kMaximumStrikes * kMost));
+    }
 }

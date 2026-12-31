@@ -27,6 +27,13 @@ namespace rawframe::network {
 inline constexpr std::size_t kMaximumStrikes = 8;
 inline constexpr execution::MonotonicDuration kStrikeWindow = execution::MonotonicDuration::fromSeconds(10);
 
+/// Frames and event records that a server reads of one connection in one pump,
+/// on all its streams together. The rest wait for the next pump, and the
+/// connection is struck. Two seconds and more of a client that sends eight
+/// commands sixty times a second, so that one heard late, after the server
+/// itself stood still, is struck once at most and has every frame read.
+inline constexpr std::size_t kMaximumFramesPerPump = 1024;
+
 /// Every bound a session side keeps. All are required.
 struct SessionProfile {
     /// Connections admitting or admitted at once.
@@ -70,7 +77,8 @@ enum class SessionEventKind : std::uint8_t {
     Admitted,
     /// The server said no (client side only).
     Rejected,
-    /// A control frame after admission.
+    /// A control frame after admission. A server makes none of a `StateAck`, a
+    /// `Heartbeat` or a `GracefulClose`, for which it has no use.
     Frame,
     /// A datagram record on the lane this side receives.
     Datagram,

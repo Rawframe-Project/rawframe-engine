@@ -62,10 +62,10 @@ public:
     virtual void takeTerminations(std::vector<PostedTermination>& into) noexcept {
         static_cast<void>(into);
     }
-    /// Each of the game's commands' exact size, by its place among them,
+    /// The form of each of the game's commands, by its place among them,
     /// which a server checks every command it takes by; none for a game
     /// without commands.
-    [[nodiscard]] virtual std::span<const std::size_t> commandSizes() const noexcept {
+    [[nodiscard]] virtual std::span<const ValueForm> commandForms() const noexcept {
         return {};
     }
     /// How each of the game's messages and commands travels, by its place

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <deque>
 #include <map>
+#include <utility>
 
 namespace rawframe::network {
 
@@ -73,6 +74,10 @@ struct Connection {
     /// Its event lanes could not keep their promise: it ends at the next
     /// pump.
     bool exhausted = false;
+    /// Frames and records read since the pump began, and whether some that
+    /// arrived wait for the next.
+    std::size_t framesRead = 0;
+    bool waiting = false;
     /// Control frames sent since the last flush, not yet the transport's:
     /// sent together, as one stream send of each kStreamPiece.
     std::vector<std::byte> unsent;
@@ -310,6 +315,51 @@ public:
         }
     }
 
+    /// Whether one more frame may be read of a connection in this pump. If
+    /// not, what it sent waits for the next.
+    bool mayRead(Connection& state) const noexcept {
+        if (server_ && state.framesRead >= kMaximumFramesPerPump) {
+            state.waiting = true;
+            return false;
+        }
+        return true;
+    }
+
+    /// What the connections had waiting from the pump before.
+    void readWaiting(std::vector<SessionEvent>& into) {
+        std::vector<std::uint64_t> behind;
+        for (auto& [id, state] : connections_) {
+            state.framesRead = 0;
+            if (std::exchange(state.waiting, false)) {
+                behind.push_back(id);
+            }
+        }
+        for (const std::uint64_t kId : behind) {
+            Event none{.kind = EventKind::StreamBytes, .connection = ConnectionId{kId}};
+            std::vector<StreamId> streams{*connections_.at(kId).control};
+            for (const LaneStream& lane : connections_.at(kId).incoming) {
+                streams.push_back(lane.stream);
+            }
+            for (const StreamId kStream : streams) {
+                none.stream = kStream;
+                onStreamBytes(none, into);
+            }
+        }
+    }
+
+    /// A strike for each connection that has more waiting than a pump reads.
+    void strikeWaiting(std::vector<SessionEvent>& into) {
+        std::vector<std::uint64_t> out;
+        for (auto& [id, state] : connections_) {
+            if (state.waiting && struckOut(state)) {
+                out.push_back(id);
+            }
+        }
+        for (const std::uint64_t kId : out) {
+            end(ConnectionId{kId}, EndReason::ProtocolViolation, into);
+        }
+    }
+
     /// The lane `id` if this side receives it.
     const EventLaneDeclaration* laneFrom(std::uint64_t id) const noexcept {
         const auto kFound = std::ranges::find(lanes_, id, &EventLaneDeclaration::id);
@@ -363,7 +413,7 @@ public:
             lane->lane = preface->eventLaneId;
             lane->prefaced = true;
         }
-        while (true) {
+        while (reader.remaining() != 0 && mayRead(state)) {
             auto frame = readFrame(reader, declared->maximumRecord + varintSize(kMaximumVarint));
             if (!frame.has_value()) {
                 if (frame.error().code() != code(NetworkError::Truncated)) {
@@ -372,6 +422,7 @@ public:
                 }
                 break;
             }
+            ++state.framesRead;
             if (!criticalFrame(frame->type)) {
                 continue; // an extension this side does not use
             }
@@ -388,7 +439,7 @@ public:
                                         .payloadType = *kType,
                                         .payload = {record.rest().begin(), record.rest().end()}});
         }
-        if (kHeldPast(reader.remaining())) {
+        if (!state.waiting && kHeldPast(reader.remaining())) {
             end(event.connection, EndReason::ProtocolViolation, into);
             return;
         }
@@ -443,7 +494,7 @@ public:
             }
             state.prefaced = true;
         }
-        while (true) {
+        while (reader.remaining() != 0 && mayRead(state)) {
             // A peer not yet admitted is kept cheap: no frame of its may pass
             // the pre-admission bound, though several may arrive together.
             // The bound leaves room for a frame's type and length and the
@@ -465,11 +516,12 @@ public:
                 }
                 break;
             }
+            ++state.framesRead;
             if (!onFrame(event.connection, state, *frame, into)) {
                 return;
             }
         }
-        if (kHeldPast(reader.remaining())) {
+        if (!state.waiting && kHeldPast(reader.remaining())) {
             end(event.connection, EndReason::ProtocolViolation, into);
             return;
         }
@@ -497,6 +549,10 @@ public:
                 frame.type > static_cast<std::uint64_t>(ControlFrame::GracefulClose)) {
                 end(connection, EndReason::ProtocolViolation, into);
                 return false;
+            }
+            if (server_ && (kType == ControlFrame::StateAck || kType == ControlFrame::Heartbeat ||
+                            kType == ControlFrame::GracefulClose)) {
+                return true;
             }
             into.push_back(SessionEvent{.kind = SessionEventKind::Frame,
                                         .connection = connection,
@@ -752,11 +808,13 @@ void Sessions::pump(std::vector<SessionEvent>& into) {
     // What the owner sent since its last flush, if it made none: no frame
     // waits past the owner's next pump.
     core_->flushAll();
+    core_->readWaiting(into);
     core_->events_.clear();
     core_->provider_->poll(core_->events_, 4096);
     for (const Event& event : core_->events_) {
         core_->onTransport(event, into);
     }
+    core_->strikeWaiting(into);
     core_->expire(into);
 }
 

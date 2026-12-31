@@ -5,6 +5,7 @@
 // is exact, so a payload any of them accepts must write back to the very
 // same bytes.
 
+#include "rawframe/world_replication/codec.h"
 #include "rawframe/world_replication/records.h"
 
 #include <algorithm>
@@ -42,6 +43,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     exact(kBytes, decodeMappingRetirement, encodeMappingRetirement);
     exact(kBytes, decodePace, encodePace);
     exact(kBytes, decodeGameRecord, encodeGameRecord);
+    // An input's value or a command's: what is taken is written back as it was,
+    // and holds in memory what its fields can.
+    using enum WireKind;
+    static const ComponentCodec kInput{
+        .component = {}, .size = 32, .fields = {{0, Bool}, {4, I32, 3}, {8, F32}, {16, F64}, {24, U16}, {28, F32}}};
+    if (kInput.takes(kBytes)) {
+        std::array<std::byte, 32> value{};
+        network::Reader whole{kBytes};
+        std::array<std::byte, 32> written{};
+        network::Writer writer{written};
+        if (!kInput.decode(whole, value.data()).has_value() || !wellFormed(kInput.fields, value) ||
+            !kInput.encode(value.data(), writer).has_value() || !std::ranges::equal(writer.written(), kBytes)) {
+            std::abort();
+        }
+    }
+    static_cast<void>(wellFormed(kInput.fields, kBytes));
     // A state payload: its header, then as many record heads as it reads, each
     // written back as it was.
     network::Reader reader{kBytes};

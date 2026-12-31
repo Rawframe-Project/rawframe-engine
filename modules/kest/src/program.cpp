@@ -40,6 +40,8 @@ FieldKind fieldKind(std::uint8_t kind) noexcept {
         return FieldKind::Tag;
     case KEST_L_PAYLOAD:
         return FieldKind::Payload;
+    case KEST_L_HELD:
+        return FieldKind::Held;
     default:
         return FieldKind::Other;
     }
