@@ -12,28 +12,21 @@
 #include "x11_drop.h"
 #include "x11_icon.h"
 #include "x11_input.h"
+#include "x11_mode.h"
 #include "x11_output.h"
 #include "x11_reply.h"
 
 #include <math.h>
 #include <string.h>
 
-#define MODE_DEADLINE_NS 500000000u
-
 // WM_NORMAL_HINTS: its flags and the places of its fields.
 enum
 {
+    hintUserPosition = 1 << 0,
     hintMinimumSize = 1 << 4,
     hintMaximumSize = 1 << 5,
     hintAspect = 1 << 7,
     HINT_FIELDS = 18,
-};
-
-// _NET_WM_STATE client message actions.
-enum
-{
-    stateRemove = 0,
-    stateAdd = 1,
 };
 
 static mwinX11Platform* PlatformOf(const mwinContext* context)
@@ -106,11 +99,20 @@ static void SetNormalHints(const mwinX11Platform* platform, const mwinX11Window*
                            mwinWindowStyle style)
 {
     uint32_t hints[HINT_FIELDS] = {0};
-    bool fixed = (style & mwin_styleResizable) == 0;
-    uint32_t minimumWidth = fixed ? window->width : window->minimumWidth;
-    uint32_t minimumHeight = fixed ? window->height : window->minimumHeight;
-    uint32_t maximumWidth = fixed ? window->width : window->maximumWidth;
-    uint32_t maximumHeight = fixed ? window->height : window->maximumHeight;
+    bool fixed = (style & mwin_styleResizable) == 0 && !window->unbounded;
+    uint32_t minimumWidth = fixed ? window->fixedWidth : window->minimumWidth;
+    uint32_t minimumHeight = fixed ? window->fixedHeight : window->minimumHeight;
+    uint32_t maximumWidth = fixed ? window->fixedWidth : window->maximumWidth;
+    uint32_t maximumHeight = fixed ? window->fixedHeight : window->maximumHeight;
+    if (window->placed)
+    {
+        // The window's own place holds; the fields for it are obsolete.
+        hints[0] |= hintUserPosition;
+    }
+    if (window->unbounded)
+    {
+        minimumWidth = minimumHeight = maximumWidth = maximumHeight = 0;
+    }
     if (minimumWidth > 0 || minimumHeight > 0)
     {
         hints[0] |= hintMinimumSize;
@@ -123,7 +125,7 @@ static void SetNormalHints(const mwinX11Platform* platform, const mwinX11Window*
         hints[7] = maximumWidth > 0 ? maximumWidth : INT16_MAX;
         hints[8] = maximumHeight > 0 ? maximumHeight : INT16_MAX;
     }
-    if (window->aspectWidth > 0)
+    if (window->aspectWidth > 0 && !window->unbounded)
     {
         hints[0] |= hintAspect;
         hints[11] = hints[13] = window->aspectWidth;
@@ -147,34 +149,6 @@ static void SetDecorated(const mwinX11Platform* platform, xcb_window_t window, b
     uint32_t hints[5] = {1u << 1, 0, decorated ? 1u : 0u, 0, 0};
     xcb_atom_t atom = platform->atoms[mwin_atomMotifWmHints];
     SetProperty(platform, window, atom, atom, 32, 5, hints);
-}
-
-static void ChangeState(const mwinX11Platform* platform, xcb_window_t window, uint32_t action,
-                        xcb_atom_t first, xcb_atom_t second)
-{
-    const uint32_t data[5] = {action, first, second, 1, 0};
-    mwinX11SendToRoot(platform, window, platform->atoms[mwin_atomNetWmState], data);
-}
-
-// The _NET_WM_STATE atoms of a mode, before a window is mapped.
-static uint32_t StateAtoms(const mwinX11Platform* platform, mwinWindowMode mode, bool above,
-                           xcb_atom_t atoms[4])
-{
-    uint32_t count = 0;
-    if (mode == mwin_modeBorderlessFullscreen)
-    {
-        atoms[count++] = platform->atoms[mwin_atomNetWmStateFullscreen];
-    }
-    if (mode == mwin_modeMaximized)
-    {
-        atoms[count++] = platform->atoms[mwin_atomNetWmStateMaximizedVert];
-        atoms[count++] = platform->atoms[mwin_atomNetWmStateMaximizedHorz];
-    }
-    if (above)
-    {
-        atoms[count++] = platform->atoms[mwin_atomNetWmStateAbove];
-    }
-    return count;
 }
 
 MWIN_NODISCARD static bool IsPopup(const mwinX11Platform* platform, uint32_t slot)
@@ -227,14 +201,7 @@ static void SetInitialProperties(const mwinX11Platform* platform, const mwinWind
     {
         SetDecorated(platform, window->window, false);
     }
-    xcb_atom_t states[4];
-    uint32_t count = StateAtoms(platform, core->def.mode,
-                                (core->def.style & mwin_styleAlwaysOnTop) != 0, states);
-    if (count > 0)
-    {
-        SetProperty(platform, window->window, platform->atoms[mwin_atomNetWmState], XCB_ATOM_ATOM,
-                    32, count, states);
-    }
+    mwinX11SetStates(platform, window);
 }
 
 // The pixel of a background, or black, which the X server paints where the
@@ -270,9 +237,11 @@ static void Establish(mwinX11Platform* platform, mwinX11Window* window)
     scale.data.scale = (mwinScaleChange){platform->scale, context->windows[window->slot].def.size};
     Post(platform, window->slot, scale);
     PostSize(platform, window);
-    // The window manager tells of another mode when it applies one.
+    // The window manager tells of another mode when it applies one, and
+    // has no say while the window is hidden.
     mwinEvent mode = {.kind = mwin_eventModeChanged};
-    mode.data.mode = mwin_modeWindowed;
+    mode.data.mode =
+        context->windows[window->slot].def.visible ? mwin_modeWindowed : window->hiddenMode;
     Post(platform, window->slot, mode);
     if (IsPopup(platform, window->slot))
     {
@@ -300,9 +269,18 @@ void mwinX11CreateWindow(mwinContext* context, uint32_t slot)
     const mwinX11Api* api = &platform->api;
     const mwinWindow* core = &context->windows[slot];
     mwinX11Window* window = &platform->windows[slot];
-    *window = (mwinX11Window){.platform = platform, .slot = slot, .monitor = -1, .modeRequest = -1};
+    *window = (mwinX11Window){
+        .platform = platform, .slot = slot, .monitor = -1, .modeRequest = -1, .askedMode = -1};
     window->width = ToPixels(platform, core->def.size.width);
     window->height = ToPixels(platform, core->def.size.height);
+    window->fixedWidth = window->width;
+    window->fixedHeight = window->height;
+    window->ownWidth = window->width;
+    window->ownHeight = window->height;
+    window->withdrawn = true;
+    window->hiddenMode = core->def.mode;
+    window->above = (core->def.style & mwin_styleAlwaysOnTop) != 0;
+    window->unbounded = core->def.mode == mwin_modeBorderlessFullscreen;
     window->window = api->generateId(platform->connection);
     bool popup = IsPopup(platform, slot);
     if (popup)
@@ -339,11 +317,11 @@ void mwinX11CreateWindow(mwinContext* context, uint32_t slot)
     SetInitialProperties(platform, core, window);
     mwinX11SelectPointer(platform, window->window);
     Establish(platform, window);
+    mwinComplete(context, slot, (uint32_t)request, mwin_outcomeDone);
     if (core->def.visible)
     {
-        api->mapWindow(platform->connection, window->window);
+        mwinX11Show(platform, window);
     }
-    mwinComplete(context, slot, (uint32_t)request, mwin_outcomeDone);
 }
 
 void mwinX11DestroyWindow(mwinContext* context, uint32_t slot)
@@ -357,94 +335,13 @@ void mwinX11DestroyWindow(mwinContext* context, uint32_t slot)
     {
         platform->api.destroyWindow(platform->connection, window->window);
     }
-    *window = (mwinX11Window){.monitor = -1, .modeRequest = -1};
+    *window = (mwinX11Window){.monitor = -1, .modeRequest = -1, .askedMode = -1};
     mwinX11FollowRawMotion(platform);
     if (platform->keyboard.focus == (int32_t)slot)
     {
         platform->keyboard.focus = -1;
         mwinX11FollowIme(platform);
     }
-}
-
-// Moves a window onto a monitor, by its slot, for the window manager to
-// make it fullscreen there: one fullscreen on another monitor leaves
-// that state first, as a window manager keeps a fullscreen window where
-// it is.
-static void MoveToMonitor(mwinX11Platform* platform, mwinX11Window* window, int32_t monitor)
-{
-    if (monitor < 0 || window->monitor == monitor)
-    {
-        return;
-    }
-    if (platform->context->windows[window->slot].state.mode == mwin_modeBorderlessFullscreen)
-    {
-        ChangeState(platform, window->window, stateRemove,
-                    platform->atoms[mwin_atomNetWmStateFullscreen], 0);
-    }
-    // Centered, so that the window manager finds it on that monitor.
-    mwinPixelRect area = platform->context->monitors[monitor].info.bounds;
-    int64_t x = (int64_t)area.x + ((int64_t)area.width - (int64_t)window->width) / 2;
-    int64_t y = (int64_t)area.y + ((int64_t)area.height - (int64_t)window->height) / 2;
-    const uint32_t place[2] = {(uint32_t)(int32_t)(x > area.x ? x : area.x),
-                               (uint32_t)(int32_t)(y > area.y ? y : area.y)};
-    platform->api.configureWindow(platform->connection, window->window,
-                                  XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, place);
-}
-
-// Asks the window manager for a mode, and for borderless fullscreen on
-// a monitor moves the window there first; _NET_WM_STATE answers.
-static int RequestMode(mwinX11Platform* platform, mwinX11Window* window, uint32_t index,
-                       mwinWindowMode mode, int32_t monitor)
-{
-    const xcb_atom_t* atoms = platform->atoms;
-    if (!platform->windowManager)
-    {
-        return mwin_outcomeUnsupported;
-    }
-    if (mode == mwin_modeBorderlessFullscreen)
-    {
-        MoveToMonitor(platform, window, monitor);
-    }
-    if (mode == mwin_modeMinimized)
-    {
-        // ICCCM's IconicState.
-        const uint32_t data[5] = {3, 0, 0, 0, 0};
-        mwinX11SendToRoot(platform, window->window, atoms[mwin_atomWmChangeState], data);
-    }
-    else
-    {
-        bool fullscreen = mode == mwin_modeBorderlessFullscreen;
-        bool maximized = mode == mwin_modeMaximized;
-        ChangeState(platform, window->window, fullscreen ? stateAdd : stateRemove,
-                    atoms[mwin_atomNetWmStateFullscreen], 0);
-        ChangeState(platform, window->window, maximized ? stateAdd : stateRemove,
-                    atoms[mwin_atomNetWmStateMaximizedVert],
-                    atoms[mwin_atomNetWmStateMaximizedHorz]);
-    }
-    window->modeRequest = (int32_t)index;
-    window->modeDeadlineNs = mwinMonotonicNow() + MODE_DEADLINE_NS;
-    return -1;
-}
-
-static void Configure(const mwinX11Platform* platform, const mwinX11Window* window, uint16_t mask,
-                      const uint32_t* values)
-{
-    platform->api.configureWindow(platform->connection, window->window, mask, values);
-}
-
-// Focus through the window manager, or directly without one or for a
-// popup, which the window manager does not see.
-static void Focus(const mwinX11Platform* platform, const mwinX11Window* window)
-{
-    if (platform->windowManager && !IsPopup(platform, window->slot))
-    {
-        const uint32_t data[5] = {1, XCB_CURRENT_TIME, 0, 0, 0};
-        mwinX11SendToRoot(platform, window->window, platform->atoms[mwin_atomNetActiveWindow],
-                          data);
-        return;
-    }
-    platform->api.setInputFocus(platform->connection, XCB_INPUT_FOCUS_POINTER_ROOT, window->window,
-                                XCB_CURRENT_TIME);
 }
 
 static void SetOpacity(const mwinX11Platform* platform, const mwinX11Window* window, float opacity)
@@ -462,10 +359,26 @@ static void SetOpacity(const mwinX11Platform* platform, const mwinX11Window* win
 static void SetStyle(mwinX11Platform* platform, mwinX11Window* window, mwinWindowStyle style)
 {
     SetDecorated(platform, window->window, IsDecorated(style));
+    const mwinWindowState* state = &platform->context->windows[window->slot].state;
+    if ((state->style & mwin_styleResizable) != 0 && state->mode == mwin_modeWindowed)
+    {
+        // One that stops resizing keeps the size it has.
+        window->fixedWidth = window->width;
+        window->fixedHeight = window->height;
+    }
     SetNormalHints(platform, window, style);
-    ChangeState(platform, window->window,
-                (style & mwin_styleAlwaysOnTop) != 0 ? stateAdd : stateRemove,
-                platform->atoms[mwin_atomNetWmStateAbove], 0);
+    mwinX11KeepAbove(platform, window, (style & mwin_styleAlwaysOnTop) != 0);
+}
+
+// Tells the window manager that the window has a place of its own, the
+// first time it has one.
+static void SetPlaced(const mwinX11Platform* platform, mwinX11Window* window, bool placed)
+{
+    if (placed && !window->placed)
+    {
+        window->placed = true;
+        SetNormalHints(platform, window, platform->context->windows[window->slot].state.style);
+    }
 }
 
 // Carries out the requests that change the window's geometry.
@@ -476,14 +389,17 @@ static int CarryOutGeometry(mwinX11Platform* platform, mwinX11Window* window,
     {
         const uint32_t size[2] = {ToPixels(platform, request->value.size.width),
                                   ToPixels(platform, request->value.size.height)};
-        Configure(platform, window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+        window->fixedWidth = window->ownWidth = size[0];
+        window->fixedHeight = window->ownHeight = size[1];
+        // The bounds of a window that does not resize are its size.
+        SetNormalHints(platform, window, platform->context->windows[window->slot].state.style);
+        mwinX11SizeWindow(platform, window, size[0], size[1]);
         return mwin_outcomeDone;
     }
     if (request->kind == mwin_requestPosition && IsPopup(platform, window->slot))
     {
         PlacePopup(platform, window, request->value.position);
-        const uint32_t place[2] = {(uint32_t)window->x, (uint32_t)window->y};
-        Configure(platform, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, place);
+        mwinX11PlaceWindow(platform, window, window->x, window->y);
         // Its own configure event then finds it where it was put.
         mwinEvent moved = {.kind = mwin_eventMoved};
         moved.data.position = request->value.position;
@@ -492,10 +408,10 @@ static int CarryOutGeometry(mwinX11Platform* platform, mwinX11Window* window,
     }
     if (request->kind == mwin_requestPosition)
     {
-        const uint32_t place[2] = {
-            (uint32_t)(int32_t)lroundf(request->value.position.x * platform->scale),
-            (uint32_t)(int32_t)lroundf(request->value.position.y * platform->scale)};
-        Configure(platform, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, place);
+        mwinX11PlaceWindow(platform, window,
+                           (int32_t)lroundf(request->value.position.x * platform->scale),
+                           (int32_t)lroundf(request->value.position.y * platform->scale));
+        SetPlaced(platform, window, true);
         return mwin_outcomeDone;
     }
     if (request->kind == mwin_requestSizeLimits)
@@ -539,13 +455,97 @@ static int CarryOutLook(mwinX11Platform* platform, mwinX11Window* window,
     return mwin_outcomeDone;
 }
 
+// Lifts the window's size bounds, or sets them again: a window manager keeps
+// a fullscreen window to them too, or refuses to make it fullscreen.
+static void LiftBounds(const mwinX11Platform* platform, mwinX11Window* window, bool lift)
+{
+    if (window->unbounded != lift)
+    {
+        window->unbounded = lift;
+        SetNormalHints(platform, window, platform->context->windows[window->slot].state.style);
+    }
+}
+
+// Keeps the size of a window that is windowed: a window manager may size one
+// before it says that it is not any more, so a size counts that stays.
+static void KeepOwnSize(mwinX11Window* window, mwinWindowMode mode)
+{
+    bool settled = !window->withdrawn && !window->unsettled && window->askedMode < 0;
+    if (settled && mode == mwin_modeWindowed && window->width == window->seenWidth &&
+        window->height == window->seenHeight)
+    {
+        window->ownWidth = window->width;
+        window->ownHeight = window->height;
+    }
+    window->seenWidth = window->width;
+    window->seenHeight = window->height;
+}
+
+void mwinX11KeepBounds(mwinX11Platform* platform)
+{
+    for (uint32_t i = 0; i < platform->context->limits.windows; i++)
+    {
+        mwinX11Window* window = &platform->windows[i];
+        const mwinWindow* core = &platform->context->windows[i];
+        if (window->window == 0)
+        {
+            continue;
+        }
+        bool asked =
+            window->askedMode == (int32_t)mwin_modeBorderlessFullscreen ||
+            (window->modeRequest >= 0 &&
+             core->requests[window->modeRequest].value.mode.kind == mwin_modeBorderlessFullscreen);
+        bool waits = (window->withdrawn || window->unsettled) &&
+                     window->hiddenMode == mwin_modeBorderlessFullscreen;
+        LiftBounds(platform, window,
+                   asked || waits || core->state.mode == mwin_modeBorderlessFullscreen);
+        KeepOwnSize(window, core->state.mode);
+    }
+}
+
+// Carries out a mode request, which places the window when it is for another
+// monitor.
+static int SetMode(mwinX11Platform* platform, mwinX11Window* window, uint32_t index)
+{
+    const mwinRequest* request = &platform->context->windows[window->slot].requests[index];
+    int32_t monitor = mwinFullscreenMonitor(platform->context, request);
+    SetPlaced(platform, window, monitor >= 0 && monitor != window->monitor);
+    if (request->value.mode.kind == mwin_modeBorderlessFullscreen)
+    {
+        LiftBounds(platform, window, true);
+    }
+    return mwinX11RequestMode(platform, window, index, request->value.mode.kind, monitor);
+}
+
+// Shows or hides the window, which shows again where it was hidden.
+static void SetVisible(mwinX11Platform* platform, mwinX11Window* window, bool visible)
+{
+    if (visible)
+    {
+        mwinX11Show(platform, window);
+        return;
+    }
+    const mwinWindowState* state = &platform->context->windows[window->slot].state;
+    // A mode in flight may have moved it already; minimizing moves nothing.
+    bool moves = window->askedMode >= 0 && window->askedMode != (int32_t)mwin_modeMinimized;
+    mwinWindowMode mode = moves ? (mwinWindowMode)window->askedMode : state->mode;
+    bool full = mode == mwin_modeMaximized || mode == mwin_modeBorderlessFullscreen;
+    if (state->visible && full && window->placed)
+    {
+        // The screen's corner is no place of its own.
+        window->placed = false;
+        SetNormalHints(platform, window, state->style);
+    }
+    SetPlaced(platform, window, state->visible && !full && state->mode == mwin_modeWindowed);
+    mwinX11Hide(platform, window);
+}
+
 // Carries out a request: its outcome, or -1 for one the window manager
 // answers later.
 static int CarryOut(mwinX11Platform* platform, mwinX11Window* window, mwinWindow* core,
                     uint32_t index)
 {
     const mwinRequest* request = &core->requests[index];
-    const mwinX11Api* api = &platform->api;
     switch (request->kind)
     {
     case mwin_requestTitle:
@@ -559,18 +559,16 @@ static int CarryOut(mwinX11Platform* platform, mwinX11Window* window, mwinWindow
     case mwin_requestAspectRatio:
         return CarryOutGeometry(platform, window, request);
     case mwin_requestMode:
-        return RequestMode(platform, window, index, request->value.mode.kind,
-                           mwinFullscreenMonitor(platform->context, request));
+        return SetMode(platform, window, index);
     case mwin_requestVisible:
-        (request->value.visible ? api->mapWindow : api->unmapWindow)(platform->connection,
-                                                                     window->window);
+        SetVisible(platform, window, request->value.visible);
         return mwin_outcomeDone;
     case mwin_requestFocus:
         if (core->def.kind == mwin_windowTooltip)
         {
             return mwin_outcomeDenied;
         }
-        Focus(platform, window);
+        mwinX11FocusWindow(platform, window);
         return mwin_outcomeDone;
     case mwin_requestStyle:
     case mwin_requestOpacity:
@@ -659,20 +657,19 @@ static void Locate(const mwinX11Platform* platform, mwinX11Window* window,
 }
 
 // The popups of a window that moved keep their places against it.
-static void MovePopups(const mwinX11Platform* platform, const mwinX11Window* window)
+static void MovePopups(mwinX11Platform* platform, const mwinX11Window* window)
 {
     const mwinContext* context = platform->context;
     mwinWindowId id = mwinWindowIdOf(context, window->slot);
     for (uint32_t slot = 0; slot < context->limits.windows; slot++)
     {
-        const mwinX11Window* popup = &platform->windows[slot];
+        mwinX11Window* popup = &platform->windows[slot];
         mwinWindowId owner = context->windows[slot].def.owner;
         if (popup->window != 0 && IsPopup(platform, slot) && owner.index1 == id.index1 &&
             owner.generation == id.generation)
         {
-            const uint32_t place[2] = {(uint32_t)(window->x + popup->offsetX),
-                                       (uint32_t)(window->y + popup->offsetY)};
-            Configure(platform, popup, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, place);
+            mwinX11PlaceWindow(platform, popup, window->x + popup->offsetX,
+                               window->y + popup->offsetY);
         }
     }
 }
@@ -724,58 +721,6 @@ static void OnConfigure(mwinX11Platform* platform, const xcb_configure_notify_ev
         Post(platform, window->slot, moved);
     }
     PostMonitor(platform, window);
-}
-
-// The mode _NET_WM_STATE gives a window.
-static mwinWindowMode ReadMode(const mwinX11Platform* platform, const mwinX11Window* window)
-{
-    const mwinX11Api* api = &platform->api;
-    const xcb_atom_t* atoms = platform->atoms;
-    xcb_get_property_reply_t* reply = mwinX11CheckProperty(
-        api,
-        api->getPropertyReply(platform->connection,
-                              api->getProperty(platform->connection, 0, window->window,
-                                               atoms[mwin_atomNetWmState], XCB_ATOM_ATOM, 0, 64),
-                              nullptr));
-    if (reply == nullptr)
-    {
-        return mwin_modeWindowed;
-    }
-    const xcb_atom_t* states = api->getPropertyValue(reply);
-    size_t count = mwinX11PropertyBytes(reply) / sizeof(xcb_atom_t);
-    bool fullscreen = false;
-    bool hidden = false;
-    int maximized = 0;
-    for (size_t i = 0; i < count; i++)
-    {
-        fullscreen |= states[i] == atoms[mwin_atomNetWmStateFullscreen];
-        hidden |= states[i] == atoms[mwin_atomNetWmStateHidden];
-        maximized += states[i] == atoms[mwin_atomNetWmStateMaximizedVert] ||
-                     states[i] == atoms[mwin_atomNetWmStateMaximizedHorz];
-    }
-    mwinReleaseSystemMemory(reply);
-    return hidden ? mwin_modeMinimized
-                  : (fullscreen ? mwin_modeBorderlessFullscreen
-                                : (maximized == 2 ? mwin_modeMaximized : mwin_modeWindowed));
-}
-
-// The window manager changed the window's state.
-static void OnState(mwinX11Platform* platform, uint32_t slot)
-{
-    mwinX11Window* window = &platform->windows[slot];
-    mwinWindow* core = &platform->context->windows[slot];
-    mwinWindowMode mode = ReadMode(platform, window);
-    if (mode != core->state.mode)
-    {
-        mwinEvent event = {.kind = mwin_eventModeChanged};
-        event.data.mode = mode;
-        Post(platform, slot, event);
-    }
-    if (window->modeRequest >= 0 && core->requests[window->modeRequest].value.mode.kind == mode)
-    {
-        mwinComplete(platform->context, slot, (uint32_t)window->modeRequest, mwin_outcomeDone);
-        window->modeRequest = -1;
-    }
 }
 
 static void OnClientMessage(mwinX11Platform* platform, const xcb_client_message_event_t* event)
@@ -834,6 +779,10 @@ static void OnFocus(mwinX11Platform* platform, const xcb_focus_in_event_t* event
 static void OnMap(mwinX11Platform* platform, uint32_t slot, bool shown)
 {
     PostType(platform, slot, shown ? mwin_eventShown : mwin_eventHidden);
+    if (shown)
+    {
+        mwinX11OnMapped(platform, slot);
+    }
     if (shown && platform->context->windows[slot].def.kind == mwin_windowMenu)
     {
         platform->api.setInputFocus(platform->connection, XCB_INPUT_FOCUS_PARENT,
@@ -896,24 +845,15 @@ bool mwinX11HandleWindowEvent(mwinX11Platform* platform, const xcb_generic_event
         int32_t slot = mwinX11SlotOf(platform, property->window);
         if (slot >= 0 && property->atom == platform->atoms[mwin_atomNetWmState])
         {
-            OnState(platform, (uint32_t)slot);
+            mwinX11OnState(platform, (uint32_t)slot);
+        }
+        if (slot >= 0 && property->atom == platform->atoms[mwin_atomWmState])
+        {
+            mwinX11OnManaged(platform, (uint32_t)slot);
         }
         return true;
     }
     default:
         return false;
-    }
-}
-
-void mwinX11CheckDeadlines(mwinX11Platform* platform, uint64_t now)
-{
-    for (uint32_t i = 0; i < platform->context->limits.windows; i++)
-    {
-        mwinX11Window* window = &platform->windows[i];
-        if (window->modeRequest >= 0 && now >= window->modeDeadlineNs)
-        {
-            mwinComplete(platform->context, i, (uint32_t)window->modeRequest, mwin_outcomeDenied);
-            window->modeRequest = -1;
-        }
     }
 }

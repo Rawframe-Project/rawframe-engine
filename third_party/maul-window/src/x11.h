@@ -108,10 +108,50 @@ typedef struct mwinX11Window
     uint32_t aspectHeight;
     // The monitor slot it is on, or -1.
     int32_t monitor;
-    // A mode request waits for the window manager's _NET_WM_STATE, or
-    // -1, until its deadline.
+    // The mode request waiting for its answer, or -1, and its monitor's
+    // slot, or -1. The window manager is asked for one mode at a time, the
+    // last asked for next, and has until the deadline to show it in
+    // _NET_WM_STATE; 0 before the request to it was sent.
     int32_t modeRequest;
+    int32_t modeMonitor;
+    int32_t askedMode;
     uint64_t modeDeadlineNs;
+    // Whether the program keeps it hidden, ICCCM's withdrawn, and the mode
+    // it then shows in, which it keeps until the window manager took the
+    // window (unsettled) and says itself.
+    bool withdrawn;
+    bool unsettled;
+    mwinWindowMode hiddenMode;
+    // Whether a window manager has been given the window and not let go of
+    // it yet; and what WM_STATE said since the window was last mapped: that
+    // it is held, and minimized.
+    bool managed;
+    bool held;
+    bool iconic;
+    // What waits for the window manager to take the window or to let go of
+    // it, a bit for each mwinX11Ask, until the deadline; 0 before what it
+    // waits for was sent. The place and size asked for last, in pixels, and
+    // whether the window is to stay above the others.
+    uint32_t waits;
+    uint64_t waitDeadlineNs;
+    uint32_t askedPlace[2];
+    uint32_t askedSize[2];
+    bool above;
+    // The size of a window that does not resize, windowed.
+    uint32_t fixedWidth;
+    uint32_t fixedHeight;
+    // The window's size while it is windowed, once a pump found it the same
+    // twice, and whether a hidden one is to have it again as it shows.
+    uint32_t seenWidth;
+    uint32_t seenHeight;
+    uint32_t ownWidth;
+    uint32_t ownHeight;
+    bool restoresSize;
+    // Whether the size bounds are lifted, as fullscreen needs.
+    bool unbounded;
+    // Whether the program chose its place, or it was hidden at one, so that
+    // the window manager looks for none as it maps the window.
+    bool placed;
     // The cursor the program asked for over the window: a shape, or a
     // cursor made from images when cursorImage is live; and
     // whether the pointer is grabbed to keep it inside.

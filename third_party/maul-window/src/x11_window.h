@@ -3,10 +3,8 @@
 //
 // X11 windows, with the ICCCM and EWMH properties a window manager
 // reads. The X server reports sizes and places in ConfigureNotify, and
-// the window manager the modes in _NET_WM_STATE; a mode request waits
-// for it, half a second at most, and without a window manager is
-// answered unsupported. Sizes are logical: pixels over the Xft.dpi
-// scale.
+// the window manager the modes in _NET_WM_STATE (x11_mode.h). Sizes are
+// logical: pixels over the Xft.dpi scale.
 
 #ifndef MAUL_WINDOW_SRC_X11_WINDOW_H
 #define MAUL_WINDOW_SRC_X11_WINDOW_H
@@ -22,8 +20,9 @@ void mwinX11Submit(mwinContext* context, uint32_t slot, uint32_t request);
 MWIN_NODISCARD bool mwinX11HandleWindowEvent(mwinX11Platform* platform,
                                              const xcb_generic_event_t* event);
 
-// Answers the mode requests the window manager left unanswered past
-// their deadline, at the time now.
-void mwinX11CheckDeadlines(mwinX11Platform* platform, uint64_t now);
+// Keeps the size bounds a window manager reads to windows that are not
+// fullscreen, and are not to be, and the size of windowed ones: called at
+// each pump.
+void mwinX11KeepBounds(mwinX11Platform* platform);
 
 #endif // MAUL_WINDOW_SRC_X11_WINDOW_H

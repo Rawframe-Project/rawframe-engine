@@ -121,11 +121,18 @@ typedef struct mwinWaylandWindow
     int32_t bufferScale;
     // The first configure made the window (mwin_eventWindowCreated).
     bool configured;
+    // The program shows it, by its def or since: the compositor shows a
+    // window once the program's renderer gives it a picture.
+    bool shown;
     // Minimized on request. No configure says so, nor that the window
     // came back; its next activation does.
     bool minimized;
     // A mode request waits for the compositor's next configure, or -1.
     int32_t modeRequest;
+    // Comes once the compositor has read the mode request, and the time by
+    // which a configure is to answer it, 0 before it came.
+    struct wl_callback* modeRead;
+    uint64_t modeDeadlineNs;
     // The cursor the program asked for over the window: a shape, or a
     // cursor made from images when cursorImage is live; and
     // the pointer constraint its mode needs.

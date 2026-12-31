@@ -431,6 +431,7 @@ static void Pump(mwinContext* context)
     }
     (void)api->displayDispatchPending(display);
     mwinWaylandRepeatKeys(platform);
+    mwinWaylandCheckModes(platform, mwinMonotonicNow());
     mwinWaylandPumpClipboard(platform, mwinMonotonicNow());
     mwinWaylandPumpDrag(platform, mwinMonotonicNow());
     mwinLinuxServicesPump(&platform->services, mwinMonotonicNow(),

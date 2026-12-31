@@ -13,6 +13,7 @@
 #include "win32_icon.h"
 #include "win32_ime.h"
 #include "win32_input.h"
+#include "win32_mode.h"
 #include "win32_occlusion.h"
 #include "win32_output.h"
 #include "win32_pointer.h"
@@ -49,24 +50,6 @@ static void Post(mwinWin32Window* window, mwinEvent event)
 static void PostType(mwinWin32Window* window, mwinEventKind type)
 {
     Post(window, (mwinEvent){.kind = type});
-}
-
-// The window styles of a window style and mode. Custom chrome keeps a
-// caption's styles, with which Windows snaps, animates and shadows the
-// window, and draws none of it.
-static DWORD StyleOf(mwinWindowStyle style, bool fullscreen)
-{
-    if (fullscreen)
-    {
-        return WS_POPUP;
-    }
-    DWORD resizable = (style & mwin_styleResizable) != 0 ? WS_THICKFRAME | WS_MAXIMIZEBOX : 0;
-    if ((style & mwin_styleCustomChrome) != 0)
-    {
-        return WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | resizable;
-    }
-    return (style & mwin_styleDecorated) != 0 ? WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | resizable
-                                              : WS_POPUP | resizable;
 }
 
 // The window size that has a client area of a size, at a DPI.
@@ -138,6 +121,7 @@ static void OnSize(mwinWin32Window* window, WPARAM kind, LPARAM size)
     mwinWindowMode mode = window->fullscreen       ? mwin_modeBorderlessFullscreen
                           : kind == SIZE_MAXIMIZED ? mwin_modeMaximized
                           : kind == SIZE_MINIMIZED ? mwin_modeMinimized
+                          : window->hiddenAsked    ? window->hiddenMode
                                                    : mwin_modeWindowed;
     if (mode != CoreOf(window)->state.mode)
     {
@@ -420,6 +404,10 @@ MWIN_NODISCARD static bool HandleWindowMessage(mwinWin32Window* window, UINT mes
         }
         return true;
     case WM_SHOWWINDOW:
+        if (mwinWin32FollowOwner(window, lParam))
+        {
+            return true;
+        }
         // Windows drops what a window showed as it hides, the program's
         // picture too, so all of it is painted when it shows again. One
         // that shows already may be told so again, and keeps its picture.
@@ -577,13 +565,6 @@ static void Establish(mwinWin32Window* window)
     }
 }
 
-// Shows a window: a tooltip without taking the keyboard.
-static void Show(const mwinWin32Window* window, int show)
-{
-    bool tooltip = CoreOf(window)->def.kind == mwin_windowTooltip;
-    ShowWindow(window->hwnd, tooltip ? SW_SHOWNA : show);
-}
-
 // Makes the window: a popup undecorated at its place against its
 // owner, an owned window in front of its owner and off the taskbar.
 static HWND Make(mwinWin32Window* window, const mwinWindow* core, DWORD style)
@@ -609,8 +590,6 @@ static HWND Make(mwinWin32Window* window, const mwinWindow* core, DWORD style)
                            nullptr, platform->instance, window);
 }
 
-static void EnterFullscreen(mwinWin32Window* window, int32_t monitor);
-
 void mwinWin32CreateWindow(mwinContext* context, uint32_t slot)
 {
     mwinWin32Platform* platform = PlatformOf(context);
@@ -621,7 +600,7 @@ void mwinWin32CreateWindow(mwinContext* context, uint32_t slot)
                                 .monitor = -1,
                                 .background = context->windows[slot].def.background};
     window->dpi = GetDpiForSystem();
-    DWORD style = IsPopup(window) ? WS_POPUP : StyleOf(core->def.style, false);
+    DWORD style = IsPopup(window) ? WS_POPUP : mwinWin32StyleOf(core->def.style);
     window->customChrome = (core->def.style & mwin_styleCustomChrome) != 0 && !IsPopup(window);
     HWND hwnd = Make(window, core, style);
     int32_t request =
@@ -650,19 +629,7 @@ void mwinWin32CreateWindow(mwinContext* context, uint32_t slot)
     mwinWin32ApplyTheme(window);
     Establish(window);
     mwinWin32WatchOcclusion(window);
-    if (core->def.mode == mwin_modeBorderlessFullscreen)
-    {
-        EnterFullscreen(window, -1);
-    }
-    static const int shows[] = {SW_SHOWNORMAL, SW_SHOWNORMAL, SW_SHOWMINIMIZED, SW_SHOWMAXIMIZED};
-    if (core->def.visible)
-    {
-        Show(window, shows[core->def.mode]);
-    }
-    else if (core->def.mode == mwin_modeMaximized || core->def.mode == mwin_modeMinimized)
-    {
-        window->firstShow = shows[core->def.mode];
-    }
+    mwinWin32ShowFirst(window);
     mwinComplete(context, slot, (uint32_t)request, mwin_outcomeDone);
 }
 
@@ -697,80 +664,6 @@ void mwinWin32DestroyWindow(mwinContext* context, uint32_t slot)
         DestroyWindow(hwnd);
     }
     mwinWin32ReleaseIcons(&icons);
-}
-
-// A popup covering a monitor, by its slot, or the window's own for -1;
-// the windowed placement is kept from the first time. A fullscreen
-// window asked for another monitor moves to it.
-static void EnterFullscreen(mwinWin32Window* window, int32_t monitor)
-{
-    if (window->fullscreen && monitor < 0)
-    {
-        return;
-    }
-    if (!window->fullscreen)
-    {
-        window->restore.length = sizeof(window->restore);
-        GetWindowPlacement(window->hwnd, &window->restore);
-    }
-    RECT bounds = {0};
-    if (monitor >= 0)
-    {
-        mwinPixelRect area = window->platform->context->monitors[monitor].info.bounds;
-        bounds = (RECT){area.x, area.y, area.x + (LONG)area.width, area.y + (LONG)area.height};
-    }
-    else
-    {
-        MONITORINFO info = {.cbSize = sizeof(info)};
-        GetMonitorInfoW(MonitorFromWindow(window->hwnd, MONITOR_DEFAULTTONEAREST), &info);
-        bounds = info.rcMonitor;
-    }
-    bool entering = !window->fullscreen;
-    window->fullscreen = true;
-    DWORD visible = CurrentStyle(window) & WS_VISIBLE;
-    SetWindowLongPtrW(window->hwnd, GWL_STYLE, (LONG_PTR)(WS_POPUP | visible));
-    SetWindowPos(window->hwnd, HWND_TOP, bounds.left, bounds.top, bounds.right - bounds.left,
-                 bounds.bottom - bounds.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-    if (entering)
-    {
-        PostMode(window, mwin_modeBorderlessFullscreen);
-    }
-}
-
-static void LeaveFullscreen(mwinWin32Window* window)
-{
-    if (!window->fullscreen)
-    {
-        return;
-    }
-    window->fullscreen = false;
-    DWORD visible = CurrentStyle(window) & WS_VISIBLE;
-    SetWindowLongPtrW(window->hwnd, GWL_STYLE,
-                      (LONG_PTR)(StyleOf(CoreOf(window)->state.style, false) | visible));
-    SetWindowPlacement(window->hwnd, &window->restore);
-    SetWindowPos(window->hwnd, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
-    PostMode(window, mwin_modeWindowed);
-}
-
-// A mode, and for borderless fullscreen the monitor's slot, -1 for the
-// window's own. It shows a hidden window, in the mode asked for now.
-static mwinOutcome SetMode(mwinWin32Window* window, mwinWindowMode mode, int32_t monitor)
-{
-    window->firstShow = 0;
-    if (mode == mwin_modeBorderlessFullscreen)
-    {
-        if (IsZoomed(window->hwnd) || IsIconic(window->hwnd))
-        {
-            ShowWindow(window->hwnd, SW_RESTORE);
-        }
-        EnterFullscreen(window, monitor);
-        return mwin_outcomeDone;
-    }
-    LeaveFullscreen(window);
-    static const int shows[] = {SW_RESTORE, SW_RESTORE, SW_MINIMIZE, SW_MAXIMIZE};
-    ShowWindow(window->hwnd, shows[mode]);
-    return mwin_outcomeDone;
 }
 
 // Sizes the client area, a windowed window's only.
@@ -818,7 +711,7 @@ static mwinOutcome SetStyle(mwinWin32Window* window, mwinWindowStyle style)
     if (!window->fullscreen)
     {
         DWORD visible = CurrentStyle(window) & (WS_VISIBLE | WS_MAXIMIZE | WS_MINIMIZE);
-        DWORD next = StyleOf(style, false);
+        DWORD next = mwinWin32StyleOf(style);
         window->customChrome = (style & mwin_styleCustomChrome) != 0 && !IsPopup(window);
         ExtendFrame(window);
         SetWindowLongPtrW(window->hwnd, GWL_STYLE, (LONG_PTR)(next | visible));
@@ -898,18 +791,10 @@ static int CarryOut(mwinWin32Window* window, mwinWindow* core, uint32_t index)
     case mwin_requestPosition:
         return SetPosition(window, request->value.position);
     case mwin_requestMode:
-        return SetMode(window, request->value.mode.kind,
-                       mwinFullscreenMonitor(window->platform->context, request));
+        return mwinWin32SetMode(window, request->value.mode.kind,
+                                mwinFullscreenMonitor(window->platform->context, request));
     case mwin_requestVisible:
-        if (request->value.visible)
-        {
-            Show(window, window->firstShow != 0 ? window->firstShow : SW_SHOW);
-            window->firstShow = 0;
-        }
-        else
-        {
-            ShowWindow(window->hwnd, SW_HIDE);
-        }
+        mwinWin32SetVisible(window, request->value.visible);
         return mwin_outcomeDone;
     case mwin_requestFocus:
         // Windows lets a process take the foreground only in some cases.
