@@ -8,6 +8,7 @@
 #include "rawframe/test/test.h"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -61,6 +62,18 @@ RAWFRAME_TEST(AFileIsReplacedWhole) {
     beside.join();
     RAWFRAME_EXPECT(failed == 0);
     RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kDirectory}, {}) == 1);
+    // What a process left that ended in the middle goes after an hour, and
+    // nothing else that is old.
+    const auto kOld = std::filesystem::file_time_type::clock::now() - std::chrono::hours{2};
+    for (const char* name : {"kept.json.partial-12", "kept.json.partial-34", "kept.json.partial-notes"}) {
+        RAWFRAME_EXPECT(base::writeWholeFile(kDirectory / name, bytesOf("half")));
+    }
+    for (const char* name : {"kept.json", "kept.json.partial-12", "kept.json.partial-notes"}) {
+        std::filesystem::last_write_time(kDirectory / name, kOld);
+    }
+    base::clearUnfinished(kDirectory);
+    RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "kept.json.partial-12"));
+    RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kDirectory}, {}) == 3);
     // Nothing at all is a file too.
     RAWFRAME_EXPECT(base::replaceFile(kPath, {}));
     RAWFRAME_EXPECT(std::filesystem::file_size(kPath) == 0);

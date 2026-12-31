@@ -46,8 +46,13 @@ void flushDirectory(const std::filesystem::path& directory) noexcept;
 /// replaced, not followed. A file a handle other than readWholeFile's
 /// holds open cannot be replaced on Windows for that moment, so the move is
 /// tried again for up to half a second. Whether it is in place; the partial file is gone
-/// either way, unless the process ends in between. The directory must exist.
+/// either way, unless the process ends in between: `clearUnfinished` takes away such. The directory must exist.
 [[nodiscard]] bool replaceFile(const std::filesystem::path& path, std::span<const std::byte> bytes) noexcept;
+
+/// Takes away what processes that ended in the middle of a replaceFile left in
+/// `directory`: files of such a name that nothing wrote to for an hour, since
+/// another process may be writing one now.
+void clearUnfinished(const std::filesystem::path& directory) noexcept;
 
 } // namespace rawframe::base
 
