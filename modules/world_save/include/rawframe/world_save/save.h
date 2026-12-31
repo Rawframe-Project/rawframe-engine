@@ -153,6 +153,9 @@ struct Applied {
     /// made for identities it did not hold.
     std::size_t updated = 0;
     std::size_t created = 0;
+    /// References to what neither the save nor the World holds, which became
+    /// none (`applyTo` alone).
+    std::size_t forgotten = 0;
 };
 
 /// Applies `staged` to `world`, whose structure must be unlocked: an entity
@@ -167,8 +170,10 @@ apply(const StagedSave& staged, const SaveDeclaration& declaration, world::World
 
 /// Applies a save of one entity, captured by `captureEntity` under `as`, to
 /// the live `entity`, which takes its values as `apply` would have an entity
-/// holding `as`. Refused (`mismatch`) for a save holding another entity or
-/// more than one.
+/// holding `as`. A reference to what this World does not hold, gone or left
+/// in another World, becomes none and is counted: it keeps nobody from the
+/// rest of their save. Refused (`mismatch`) for a save holding another entity
+/// or more than one.
 [[nodiscard]] result::Result<Applied> applyTo(const StagedSave& staged,
                                               const SaveDeclaration& declaration,
                                               world::World& world,

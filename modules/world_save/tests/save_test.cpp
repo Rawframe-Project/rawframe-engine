@@ -303,6 +303,27 @@ RAWFRAME_TEST(OneEntityIsSavedAndAppliedUnderAnIdentityItNeedNotCarry) {
     const Door* door = joined.get(kNewcomer, kKeys.door);
     RAWFRAME_EXPECT(door != nullptr && door->open == 4 && door->key == kHereKey);
     RAWFRAME_EXPECT(!joined.has(kNewcomer, kKeys.persistent) && joined.entityCount() == 2);
+    // Where the key is gone, they keep all but the key.
+    world::World keyless{kRegistry};
+    const world::EntityHandle kReturned = *keyless.create();
+    const auto kWithoutKey = applyTo(*kStaged, declaration(), keyless, kReturned, kPlayer);
+    RAWFRAME_EXPECT(kWithoutKey.has_value() && kWithoutKey->forgotten == 1);
+    const Door* bare = keyless.get(kReturned, kKeys.door);
+    RAWFRAME_EXPECT(bare != nullptr && bare->open == 4 && bare->key.isNull());
+    // A door that names its holder names them again, and another player,
+    // who has no identity a save could name, none.
+    const world::EntityHandle kFriend = *played.create();
+    for (const auto& [kNamed, kKept] : {std::pair{kHero, true}, std::pair{kFriend, false}}) {
+        RAWFRAME_EXPECT(played.insert(kHero, kKeys.door, Door{.open = 4, .key = kNamed}).has_value());
+        const auto kAlone = captureEntity(played, declaration(), kSpace, kHero, kPlayer);
+        RAWFRAME_EXPECT(kAlone.has_value());
+        if (!kAlone.has_value()) {
+            continue;
+        }
+        const auto kBack = read(*kAlone, declaration(), *kRegistry, kSpace);
+        RAWFRAME_EXPECT(applyTo(*kBack, declaration(), keyless, kReturned, kPlayer).has_value());
+        RAWFRAME_EXPECT(keyless.get(kReturned, kKeys.door)->key == (kKept ? kReturned : world::EntityHandle{}));
+    }
     // Under another identity, it is not this player's.
     RAWFRAME_EXPECT(
         refusedWith(applyTo(*kStaged, declaration(), joined, kNewcomer, kDoorName.id()), SaveError::Mismatch));

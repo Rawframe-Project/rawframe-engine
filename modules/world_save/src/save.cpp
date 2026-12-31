@@ -686,6 +686,10 @@ result::Result<Applied> applyWith(const StagedSave& staged,
     for (std::size_t index = 0; index < staged.entities.size(); ++index) {
         saved.emplace(staged.entities[index].id, index);
     }
+    const auto kHolds = [&](const world::PersistentEntityId& named) {
+        return named.value == base::Bits128{} || saved.contains(named) || kHeld.contains(named);
+    };
+    Applied applied;
     // Every reference names something before anything changes.
     std::size_t valueBytes = 0;
     std::size_t commands = 0;
@@ -697,7 +701,9 @@ result::Result<Applied> applyWith(const StagedSave& staged,
                 valueBytes += kResolved[component].descriptor->size + alignof(std::max_align_t);
             }
             for (const world::PersistentEntityId& named : entity.references[component]) {
-                if (named.value != base::Bits128{} && !saved.contains(named) && !kHeld.contains(named)) {
+                if (!kHolds(named) && bound.has_value()) {
+                    ++applied.forgotten;
+                } else if (!kHolds(named)) {
                     return fail(result::ErrorClass::FailedPrecondition,
                                 SaveError::UnknownReference,
                                 "a save names an identity neither it nor the World holds");
@@ -708,7 +714,6 @@ result::Result<Applied> applyWith(const StagedSave& staged,
 
     world::CommandBuffer buffer{
         world::CommandBufferSettings{.maximumCommands = commands, .maximumValueBytes = valueBytes}};
-    Applied applied;
     // Every new entity first, so a value may name any of them.
     std::vector<world::CommandTarget> targets;
     targets.reserve(staged.entities.size());
@@ -726,7 +731,7 @@ result::Result<Applied> applyWith(const StagedSave& staged,
     // What a reference becomes: nothing, an entity the save updates or
     // makes, or one the World holds that the save does not.
     const auto kHandleOf = [&](const world::PersistentEntityId& named) {
-        if (named.value == base::Bits128{}) {
+        if (named.value == base::Bits128{} || !kHolds(named)) {
             return world::EntityHandle{};
         }
         const auto kSaved = saved.find(named);
