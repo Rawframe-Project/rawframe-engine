@@ -182,9 +182,9 @@ struct KestType {
     bool writes;
     // Whether it was too big or held itself, and so holds nothing now.
     bool refused;
-    // A copy of a shape only: something was wrong with it while nothing was
-    // said, so nobody was told.
-    bool unsaid;
+    // What is wrong with it and was said to nobody, where a quiet question had
+    // it made. NULL where it was said as it was made.
+    struct KestUnsaid *unsaid;
     // INT and FLOAT.
     uint8_t width;
     // PARAM only: what the generic this one stands in for says it can do,
@@ -285,18 +285,49 @@ typedef struct {
 // said once rather than at every call past it: one copy too many, and one over
 // a type too deep or written with too many. What was said while a question was
 // quiet was said to nobody, so whoever asks quietly puts back what stood here.
-typedef struct {
-    bool copies;
-    bool again;
-    bool depth;
-    bool size;
+typedef enum {
+    KEST_PAST_NONE,
+    KEST_PAST_COPIES,
+    KEST_PAST_AGAIN,
+    KEST_PAST_DEPTH,
+    KEST_PAST_SIZE,
     // And on what the types of the program are together: the ones after the
     // first that is refused are over it for what is left, which says nothing
     // about them.
-    bool spread;
+    KEST_PAST_SPREAD,
     // And on how deep values stand one inside another.
-    bool deep;
+    KEST_PAST_DEEP,
+    KEST_CEILING_COUNT
+} KestCeiling;
+
+typedef struct {
+    bool past[KEST_CEILING_COUNT];
 } KestCeilings;
+
+// What is wrong with a type that a quiet question had made, kept to be said
+// where it is asked for out loud. A type is made once, so it is the same
+// whoever asks and in whatever order.
+typedef struct KestUnsaid {
+    struct KestHeldWord *words;
+    // And the types it was made of, which have their own to say. Never the ones
+    // that are made of it.
+    struct KestHeldType *holds;
+    bool said;
+    // The ceilings that one of its words is about.
+    KestCeilings past;
+    // The next that is about to be said.
+    struct KestUnsaid *then;
+} KestUnsaid;
+
+typedef struct KestHeldWord {
+    KestDiag word;
+    struct KestHeldWord *next;
+} KestHeldWord;
+
+typedef struct KestHeldType {
+    KestUnsaid *of;
+    struct KestHeldType *next;
+} KestHeldType;
 
 // A set of names in scope, as the one it was made from and the name that was
 // added. A body read twice adds the same names to the same sets, and is among
@@ -578,10 +609,8 @@ typedef struct {
     KestType **unsettled;
     uint32_t unsettled_count;
     uint32_t unsettled_capacity;
-    // How many errors had gone unheard when the first of those was begun, and
-    // how many copies are `unsaid`.
-    uint32_t heard;
-    uint32_t unsaid;
+    // Whether anything was found wrong with a type and said to nobody.
+    bool unsaid;
     // Whether anything in it opens a block of working memory.
     bool scratches;
 } KestProgram;
@@ -824,6 +853,12 @@ KEST_MUST_READ KestType *kest_resolve_type_ref(KestProgram *program,
 // asked for first.
 void kest_say_unsaid(KestProgram *program, KestType *type);
 
+// Whether every type of the program stands after what it holds, those with a
+// name and the runs and optionals of them, so that none holds itself and a walk
+// of one ends. One that does not is said
+// to be a fault of the compiler, and is refused, and then holds nothing.
+KEST_MUST_READ bool kest_types_stand(KestProgram *program);
+
 // In a build that checks itself, that every type has the size of what it
 // holds.
 void kest_types_hold_together(const KestProgram *program);
@@ -1030,7 +1065,7 @@ uint64_t kest_mix(uint64_t bits);
 // an indirect branch of its own beside the one that reached the instruction.
 // Out of it, an `i32` add checks in a compare and a sign extension, which was
 // a tenth of the instructions `bench/control.kest` runs.
-#if defined(__GNUC__)
+#if KEST_GNU_C
 #define KEST_NARROW_INLINE __attribute__((always_inline))
 #define KEST_LIKELY(test) __builtin_expect(!!(test), 1)
 #else
@@ -1140,7 +1175,7 @@ static inline KEST_NARROW_INLINE bool kest_arith_fits(uint16_t scalar,
     }
     switch (scalar) {
     case KEST_L_I64:
-#if defined(__GNUC__)
+#if KEST_GNU_C
         switch (arith) {
         case KEST_ARITH_ADD:
             return !__builtin_add_overflow(a, b, out);

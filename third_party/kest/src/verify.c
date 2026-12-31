@@ -258,6 +258,55 @@ static const char *names_only_what_is_there(const KestModule *module,
     return NULL;
 }
 
+// How many slots the instruction at `at` moves that no budget would hear of, or
+// nought: more than a step is worth, and paid for neither by itself nor by a
+// `weigh` in front of it.
+static uint32_t moves_unpaid(const KestModule *module, const KestChunk *chunk,
+                             uint32_t at, uint32_t weighed) {
+    uint32_t moved = 0;
+    uint32_t gives = 0;
+    switch ((KestOp)chunk->code[at]) {
+    // What these take and give stays where it is, or is only let go.
+    case KEST_OP_POPN:
+    case KEST_OP_CALL:
+    case KEST_OP_CALL_VALUE:
+    // And these pay for the slots with the texts in them.
+    case KEST_OP_EQ_T:
+    case KEST_OP_NE_T:
+    case KEST_OP_EQ_VALUE:
+    case KEST_OP_NE_VALUE:
+    case KEST_OP_HASH_VALUE:
+    case KEST_OP_TEXT_VALUE:
+        return 0;
+    // An element that goes into the body's own slots and past the stack.
+    case KEST_OP_INDEX_TO:
+    case KEST_OP_INDEX_TO_LL:
+    case KEST_OP_INDEX_TO_LL_W:
+    case KEST_OP_ELEM_FROM_LL_W:
+        moved = module->layouts[kest_chunk_u16(chunk, at + 1)].slots;
+        break;
+    case KEST_OP_ELEM_FROM:
+    case KEST_OP_ELEM_FROM_LL:
+        moved = module->layouts[kest_chunk_u16(chunk, at + 3)].slots;
+        break;
+    // What these take says where the element is, and stays under it.
+    case KEST_OP_LOAD_ELEM:
+    case KEST_OP_LOAD_ELEM_RUN:
+        if (kest_op_stack(module, chunk, at, &gives, &moved) != NULL) {
+            return 0;
+        }
+        moved -= gives;
+        break;
+    default:
+        if (kest_op_stack(module, chunk, at, &moved, &gives) != NULL) {
+            return 0;
+        }
+        moved = moved > gives ? moved : gives;
+        break;
+    }
+    return moved > kest_moved_freely() && moved > weighed ? moved : 0;
+}
+
 // Where the operand stack stands at every instruction a body can reach, by
 // walking every path from the first: an instruction is reached at one depth
 // or it is refused, never takes more than is there, never leaves more than the
@@ -279,6 +328,12 @@ static const char *stack_on_every_path(const KestModule *module,
     }
     uint32_t waiting = 0;
     if (chunk->code_count > 0) {
+        uint32_t unpaid = moves_unpaid(module, chunk, 0, 0);
+        if (unpaid > 0) {
+            snprintf(said, room, "the first instruction moves %u slots unpaid",
+                     unpaid);
+            return "K0410";
+        }
         depth[0] = 0;
         work[waiting++] = 0;
     }
@@ -336,6 +391,14 @@ static const char *stack_on_every_path(const KestModule *module,
                 }
             }
             if (lands != UINT32_MAX) {
+                uint32_t unpaid = moves_unpaid(module, chunk, lands, 0);
+                if (unpaid > 0) {
+                    snprintf(said, room,
+                             "`%s` at %u goes past what the %u slots moved at "
+                             "%u cost",
+                             name, at, unpaid, lands);
+                    return "K0410";
+                }
                 if (depth[lands] == unknown) {
                     depth[lands] = after;
                     work[waiting++] = lands;
@@ -353,6 +416,16 @@ static const char *stack_on_every_path(const KestModule *module,
             uint32_t next = at + wide;
             if (next >= chunk->code_count) {
                 snprintf(said, room, "`%s` at %u runs off the end", name, at);
+                return "K0410";
+            }
+            uint32_t unpaid = moves_unpaid(
+                module, chunk, next,
+                op == KEST_OP_WEIGH ? kest_chunk_u16(chunk, at + 1) : 0);
+            if (unpaid > 0) {
+                snprintf(said, room,
+                         "`%s` at %u moves %u slots and nothing in front of it "
+                         "says what that costs",
+                         kest_op_name(chunk->code[next]), next, unpaid);
                 return "K0410";
             }
             if (depth[next] != unknown) {
@@ -2342,8 +2415,12 @@ static void ask_the_rule(Verifying *v, const Kind *held, uint32_t slots,
                 fprintf(stderr, "a slot is read through a tag that went\n");
                 abort();
             }
+            // The slots of a value beside this one, which ask the same of the
+            // ones beside them, so that all of it is asked and each slot once
+            // or twice.
             const KestType *type = enum_of(v, ENUM_OF(held[s]));
-            for (uint32_t of = 1; type != NULL && of < type->slots; of++) {
+            for (uint32_t of = k == 1 ? k + 1 : k - 1;
+                 type != NULL && of < type->slots && of <= k + 1; of += 2) {
                 uint32_t at = s - k + of;
                 if (at < live && (at < slots) == (s < slots) &&
                     (HOLDS_OF(held[at]) != HOLDS_PAYLOAD ||
@@ -5052,6 +5129,8 @@ static const char *kinds_step(Kinds *w) {
             return wrong;
         }
         put(w, u[0], HOLDS_NUMBER);
+        return NULL;
+    case KEST_OP_WEIGH:
         return NULL;
     case KEST_OP_SCRATCH:
         if (w->region == MOST_REGIONS) {

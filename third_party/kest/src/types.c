@@ -2843,6 +2843,8 @@ static uint64_t spread_of(const KestType *type) {
 }
 
 static bool settle_later(KestProgram *program, KestType *type);
+static bool held_since(KestProgram *program, uint32_t from, uint32_t errors);
+static bool unsaid_of(KestProgram *program, KestType *made);
 static void settle_made(KestProgram *program);
 
 // `type` where a value of it is held, taken or carried. A type name may stand
@@ -3016,7 +3018,9 @@ static KestType *compose_at(KestProgram *program, KestTypeTag tag,
     }
     uint32_t slot = composed_slot(program, tag, element, count);
     if (program->composed_by_shape[slot] != 0) {
-        return program->composed[program->composed_by_shape[slot] - 1u];
+        KestType *made =
+            program->composed[program->composed_by_shape[slot] - 1u];
+        return unsaid_of(program, made) ? made : NULL;
     }
     if (program->composed_count == program->composed_capacity) {
         void *moved =
@@ -3046,7 +3050,7 @@ static KestType *compose_at(KestProgram *program, KestTypeTag tag,
     if (tag == KEST_T_OPTIONAL || tag == KEST_T_FIXED) {
         type->declared_in = where;
         type->span = span;
-        if (!settle_later(program, type)) {
+        if (!settle_later(program, type) || !unsaid_of(program, type)) {
             return NULL;
         }
         settle_made(program);
@@ -3499,6 +3503,17 @@ bool kest_type_mentions_error(const KestType *type) {
     return mentions_tag(type, KEST_T_ERROR);
 }
 
+// Whether a ceiling is to be said now, which is once. What is held is said
+// later or never, so it is held once for each type and told apart when it is
+// said.
+static bool first_past(KestProgram *program, KestCeiling which) {
+    KestUnsaid *about = program->diags->about;
+    bool *past = about != NULL ? about->past.past : program->said.past;
+    bool first = !past[which];
+    past[which] = true;
+    return first;
+}
+
 // One copy of a generic struct per set of types. The copy is a struct like any
 // other by the time anything else sees it: fields resolved, laid out, and
 // measured, so nothing downstream knows it came from a shape.
@@ -3509,14 +3524,14 @@ static KestType *copy_of(KestProgram *program, KestType *shape, KestType **args,
     // else here ends that.
     for (uint32_t i = 0; i < count; i++) {
         if (kest_type_depth(args[i]) > KEST_MOST_TYPE_DEPTH) {
-            if (!program->said.depth) {
-                program->said.depth = true;
+            if (first_past(program, KEST_PAST_DEPTH)) {
                 kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0375",
                                shape->span,
                                "`%s` is copied here over a type more than %d "
                                "deep, which is past the most a generic is "
                                "copied over",
                                shape->name, KEST_MOST_TYPE_DEPTH);
+                kest_diags_past(program->diags, KEST_PAST_DEPTH);
                 kest_diags_suggest(program->diags,
                                    "a struct that holds a copy of itself over "
                                    "a bigger type asks for copies without end");
@@ -3524,14 +3539,14 @@ static KestType *copy_of(KestProgram *program, KestType *shape, KestType **args,
             return kest_error_type(program);
         }
         if (kest_type_size(args[i]) > KEST_MOST_TYPE_SIZE) {
-            if (!program->said.size) {
-                program->said.size = true;
+            if (first_past(program, KEST_PAST_SIZE)) {
                 kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0377",
                                shape->span,
                                "`%s` is copied here over a type written with "
                                "more than %d types, which is past the most a "
                                "generic is copied over",
                                shape->name, KEST_MOST_TYPE_SIZE);
+                kest_diags_past(program->diags, KEST_PAST_SIZE);
                 kest_diags_suggest(program->diags,
                                    "a struct that holds a copy of itself over "
                                    "a pair of what it was given doubles it at "
@@ -3600,27 +3615,18 @@ static KestType *copy_of(KestProgram *program, KestType *shape, KestType **args,
                              "was given");
             return kest_error_type(program);
         }
-        // Made by a question nobody was told the answer of, and something was
-        // wrong with it: made again where it is asked for out loud, so that it
-        // is said there. Asked quietly again, whoever holds it has the same to
-        // say.
-        if (made->unsaid && program->diags->muted) {
-            program->diags->unheard++;
-        } else if (made->unsaid && !fill_copy(program, made)) {
-            return kest_error_type(program);
-        }
-        return made;
+        return unsaid_of(program, made) ? made : kest_error_type(program);
     }
 
     if (program->instance_count + program->struct_copies >= KEST_MOST_COPIES) {
         program->copies_full = true;
-        if (!program->said.copies) {
-            program->said.copies = true;
+        if (first_past(program, KEST_PAST_COPIES)) {
             kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0376",
                            shape->span,
                            "`%s` would be one copy of a generic more than "
                            "the %u a program may make",
                            shape->name, KEST_MOST_COPIES);
+            kest_diags_past(program->diags, KEST_PAST_COPIES);
             kest_diags_suggest(program->diags,
                                "a generic that asks for more than one bigger "
                                "copy of itself asks for copies without end");
@@ -3658,7 +3664,9 @@ static KestType *copy_of(KestProgram *program, KestType *shape, KestType **args,
         made->type_args[i] = args[i];
     }
     made->type_arg_count = count;
-    return fill_copy(program, made) ? made : kest_error_type(program);
+    return fill_copy(program, made) && unsaid_of(program, made)
+               ? made
+               : kest_error_type(program);
 }
 
 // What is wrong with a copy is said of the shape, in the file that is in.
@@ -3799,6 +3807,7 @@ static bool fill_made(KestProgram *program) {
         KestType *made = program->unsettled[i];
         if (made->shape != NULL) {
             kest_diags_in(program->diags, made->declared_in);
+            program->diags->about = made->unsaid;
             ok = filled(program, made);
         }
     }
@@ -3808,37 +3817,113 @@ static bool fill_made(KestProgram *program) {
 
 // And their sizes, once everything they hold has one. While the program is read
 // the shape may have no cases yet, so a copy made then is filled in after: see
-// `settle_read`. Whatever is wrong with it is said while it is made and at no
-// other time, so one that is made while nothing is said is marked for it: see
-// `kest_say_unsaid`.
+// `settle_read`. A copy is made and given its size once, whoever asks. Where a
+// quiet question does, what is wrong with it is held and said where it is asked
+// for out loud: see `KestUnsaid`.
 static bool fill_copy(KestProgram *program, KestType *made) {
-    if (!program->reading) {
-        program->unsaid -= made->unsaid ? 1 : 0;
-        made->unsaid = false;
-        made->refused = false;
-        program->spread -= made->spread;
-        made->spread = 0;
-        made->slots = 0;
-    }
     if (program->reading || program->filling) {
         return settle_later(program, made);
     }
+    KestDiags *diags = program->diags;
+    bool quiet = diags->muted;
+    uint32_t from = diags->count;
+    uint32_t errors = diags->error_count;
+    if (quiet) {
+        made->unsaid = KEST_ARENA_NEW(program->arena, KestUnsaid);
+        if (made->unsaid == NULL) {
+            return false;
+        }
+        *made->unsaid = (KestUnsaid){0};
+        diags->about = made->unsaid;
+        kest_diags_mute(diags, false);
+    }
     program->filling = true;
-    program->heard = program->diags->unheard;
     bool ok = settle_later(program, made) && fill_made(program);
     program->filling = false;
     settle_made(program);
+    if (quiet) {
+        diags->about = NULL;
+        kest_diags_mute(diags, true);
+        ok = held_since(program, from, errors) && ok;
+    }
     return ok;
+}
+
+// Takes back what was said since then and keeps each with the type it is about.
+static bool held_since(KestProgram *program, uint32_t from, uint32_t errors) {
+    KestDiags *diags = program->diags;
+    bool ok = true;
+    program->unsaid = program->unsaid || diags->count > from;
+    for (uint32_t i = diags->count; ok && i-- > from;) {
+        KestHeldWord *one = KEST_ARENA_NEW(program->arena, KestHeldWord);
+        ok = one != NULL;
+        if (ok) {
+            KestUnsaid *about = diags->items[i].about;
+            *one = (KestHeldWord){diags->items[i], about->words};
+            one->word.about = NULL;
+            about->words = one;
+        }
+    }
+    kest_diags_take_back(diags, from, errors);
+    return ok;
+}
+
+// Says what is wrong with a type where it is asked for out loud, if that was
+// said to nobody, and what is wrong with those it was made of. Asked quietly it
+// is said later: by the type being made, which holds it, or by whoever asks.
+static bool unsaid_of(KestProgram *program, KestType *made) {
+    KestDiags *diags = program->diags;
+    KestUnsaid *first = made->unsaid;
+    if (first == NULL || first->said) {
+        return true;
+    }
+    if (diags->about != NULL) {
+        KestHeldType *one = KEST_ARENA_NEW(program->arena, KestHeldType);
+        if (one == NULL) {
+            return false;
+        }
+        *one = (KestHeldType){first, diags->about->holds};
+        diags->about->holds = one;
+        return true;
+    }
+    if (!program->unsaid) {
+        return true;
+    }
+    if (diags->muted) {
+        diags->unheard++;
+        return true;
+    }
+    first->said = true;
+    first->then = NULL;
+    while (first != NULL) {
+        KestUnsaid *now = first;
+        first = now->then;
+        for (KestHeldWord *one = now->words; one != NULL; one = one->next) {
+            bool *past = &program->said.past[one->word.ceiling];
+            if (one->word.ceiling == KEST_PAST_NONE || !*past) {
+                *past = one->word.ceiling != KEST_PAST_NONE;
+                kest_diags_say_again(diags, &one->word);
+            }
+        }
+        for (KestHeldType *one = now->holds; one != NULL; one = one->next) {
+            if (!one->of->said) {
+                one->of->said = true;
+                one->of->then = first;
+                first = one->of;
+            }
+        }
+    }
+    return true;
 }
 
 // What was wrong with a copy that a quiet question made, said where a type it
 // is in is what something is, found out loud. A value handed on as the type
 // that was wanted asks for no copy, so nothing else would say it.
 void kest_say_unsaid(KestProgram *program, KestType *type) {
-    if (program->unsaid == 0 || type == NULL || program->diags->muted) {
+    if (!program->unsaid || type == NULL || program->diags->muted) {
         return;
     }
-    if (type->unsaid && !fill_copy(program, type)) {
+    if (!unsaid_of(program, type)) {
         kest_diags_starve(program->diags);
     }
     kest_say_unsaid(program, type->element);
@@ -5189,6 +5274,17 @@ static bool declare_structs(KestProgram *program, const KestUnit *unit) {
     return true;
 }
 
+// The type `decl` declared, and nothing where its name was another's already:
+// that one has parts of its own, and may be of another kind.
+static KestType *declared_by(KestProgram *program, const KestDecl *decl,
+                             const char *name) {
+    KestType *type = kest_find_type(program, name, strlen(name));
+    return type != NULL && type->declared_in == program->source &&
+                   type->span.offset == decl->name.offset
+               ? type
+               : NULL;
+}
+
 static bool resolve_struct_fields(KestProgram *program, const KestUnit *unit) {
     for (uint32_t i = 0; i < unit->count; i++) {
         const KestDecl *decl = unit->items[i];
@@ -5201,7 +5297,7 @@ static bool resolve_struct_fields(KestProgram *program, const KestUnit *unit) {
         if (name == NULL) {
             return false;
         }
-        KestType *type = kest_find_type(program, name, strlen(name));
+        KestType *type = declared_by(program, decl, name);
         if (type == NULL || type->members != NULL) {
             continue;
         }
@@ -5339,10 +5435,9 @@ static bool sized_within(KestProgram *program, KestType *type, uint64_t bytes,
                            ? kest_type_name_read(program->arena, type)
                            : kest_type_name(program->arena, type);
     refuse_type(program, type);
-    if (fits && program->said.spread) {
+    if (fits && !first_past(program, KEST_PAST_SPREAD)) {
         return false;
     }
-    program->said.spread = program->said.spread || fits;
     // Said about the file it was written in, and the file reports were going
     // to be said about afterwards is put back: the checker reports into the
     // one it was set to, and a copy asked for in one file is refused here
@@ -5362,6 +5457,7 @@ static bool sized_within(KestProgram *program, KestType *type, uint64_t bytes,
                        "and they are at most %u",
                        what, (unsigned long long)spread,
                        (unsigned long long)(others + spread), KEST_MOST_SPREAD);
+        kest_diags_past(program->diags, KEST_PAST_SPREAD);
         kest_diags_suggest(program->diags,
                            "an enum two of whose cases hold another is twice "
                            "that one, and a `[T; N]` is that many: hold it "
@@ -5556,14 +5652,14 @@ static void refuse_deep(KestProgram *program, KestType *type,
                            ? kest_type_name_read(program->arena, type)
                            : kest_type_name(program->arena, type);
     refuse_type(program, type);
-    if (program->said.deep) {
+    if (!first_past(program, KEST_PAST_DEEP)) {
         return;
     }
-    program->said.deep = true;
     const KestSource *was = program->diags->source;
     kest_diags_in(program->diags, where);
     kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0215", span,
                    "values nest more than %u deep at `%s`", MOST_VALUES, what);
+    kest_diags_past(program->diags, KEST_PAST_DEEP);
     kest_diags_suggest(program->diags,
                        "hold one of them as a `[T]` or a `ref<T>`, which is a "
                        "handle and holds nothing itself");
@@ -5588,10 +5684,14 @@ static bool settle(KestProgram *program, KestType *type) {
     // Kept, since a run and an optional are declared nowhere once measured.
     const KestSource *where = type->declared_in;
     KestSpan span = type->span;
+    // What is said of it from here is about it.
+    KestUnsaid *about = program->diags->about;
+    program->diags->about = type->unsaid;
     // As deep as this in what holds it is past the bound for the one at the
     // top.
     if (program->sizing == MOST_VALUES) {
         refuse_deep(program, type, where, span);
+        program->diags->about = about;
         return true;
     }
     type->sizing = true;
@@ -5609,7 +5709,38 @@ static bool settle(KestProgram *program, KestType *type) {
             type->deep = (uint8_t)deep;
         }
     }
+    program->diags->about = about;
     return ok;
+}
+
+// Whether a type stands after everything it holds by value, counted by how
+// deep each is. Then none holds itself, however it came to be, and a walk of
+// one ends. `settle` sees to it for what it measures, and this asks of every
+// type, since one that had a size from elsewhere is taken for measured. The
+// language's own vectors are: they hold numbers alone.
+static bool stands_after(const KestType *type) {
+    bool holds = type->tag == KEST_T_STRUCT || type->tag == KEST_T_ENUM ||
+                 type->tag == KEST_T_FIXED || type->tag == KEST_T_OPTIONAL;
+    return !holds || type->vector || type->refused ||
+           type->type_param_count > 0 || type->deep >= deep_of(type);
+}
+
+// Refuses one that does not, so that nothing walks it. False where it did.
+static bool stand(KestProgram *program, KestType *type) {
+    if (stands_after(type)) {
+        return true;
+    }
+    // Named before it is refused, since what it holds is part of its name.
+    const char *what = type->name != NULL
+                           ? kest_type_name_read(program->arena, type)
+                           : kest_type_name(program->arena, type);
+    refuse_type(program, type);
+    const KestSource *was = program->diags->source;
+    kest_diags_in(program->diags, type->declared_in);
+    kest_diags_disagree(program->diags, type->span,
+                        "`%s` does not stand after what it holds", what);
+    kest_diags_in(program->diags, was);
+    return false;
 }
 
 static bool settle_later(KestProgram *program, KestType *type) {
@@ -5623,6 +5754,15 @@ static bool settle_later(KestProgram *program, KestType *type) {
         program->unsettled = moved;
     }
     program->unsettled[program->unsettled_count++] = type;
+    // One that is made while nothing is said has a place for what is wrong with
+    // it.
+    if (program->diags->about != NULL && type->unsaid == NULL) {
+        type->unsaid = KEST_ARENA_NEW(program->arena, KestUnsaid);
+        if (type->unsaid == NULL) {
+            return false;
+        }
+        *type->unsaid = (KestUnsaid){0};
+    }
     return true;
 }
 
@@ -5646,14 +5786,11 @@ static void settle_made(KestProgram *program) {
     for (uint32_t i = 0; i < program->unsettled_count; i++) {
         settle(program, program->unsettled[i]);
     }
-    // Which of the copies made together it was about is not told apart: one
-    // made again out loud with nothing wrong says nothing.
-    for (uint32_t i = 0; program->diags->unheard != program->heard &&
-                         i < program->unsettled_count;
-         i++) {
-        KestType *made = program->unsettled[i];
-        program->unsaid += made->shape != NULL && !made->unsaid ? 1 : 0;
-        made->unsaid = made->shape != NULL;
+    // Each is made after what it holds and once, so it is asked here and what
+    // was made before is not asked again.
+    for (uint32_t i = 0; i < program->unsettled_count; i++) {
+        program->diags->about = program->unsettled[i]->unsaid;
+        stand(program, program->unsettled[i]);
     }
     program->unsettled_count = 0;
 }
@@ -5671,7 +5808,19 @@ static bool settle_read(KestProgram *program) {
         settle(program, program->types[i]);
     }
     settle_made(program);
-    return true;
+    // Asked before the constants are worked out, which walks types too.
+    return kest_types_stand(program);
+}
+
+bool kest_types_stand(KestProgram *program) {
+    bool stood = true;
+    for (uint32_t i = 0; i < program->type_count; i++) {
+        stood = stand(program, program->types[i]) && stood;
+    }
+    for (uint32_t i = 0; i < program->composed_count; i++) {
+        stood = stand(program, program->composed[i]) && stood;
+    }
+    return stood;
 }
 
 #if KEST_CHECKED
@@ -5852,7 +6001,7 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
         if (name == NULL) {
             return false;
         }
-        KestType *type = kest_find_type(program, name, strlen(name));
+        KestType *type = declared_by(program, decl, name);
         if (type == NULL || type->cases != NULL) {
             continue;
         }
@@ -6014,7 +6163,7 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
         if (name == NULL) {
             return false;
         }
-        KestType *type = kest_find_type(program, name, strlen(name));
+        KestType *type = declared_by(program, decl, name);
         if (type == NULL || type->cases != NULL) {
             continue;
         }

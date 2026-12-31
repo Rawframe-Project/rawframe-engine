@@ -217,10 +217,10 @@ static bool too_deep(Checker *checker, KestSpan where, KestType **bindings,
                      uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
         if (kest_type_depth(bindings[i]) > KEST_MOST_TYPE_DEPTH) {
-            if (checker->program->said.depth) {
+            if (checker->program->said.past[KEST_PAST_DEPTH]) {
                 return true;
             }
-            checker->program->said.depth = true;
+            checker->program->said.past[KEST_PAST_DEPTH] = true;
             report(checker, where, "K0375",
                    "this copies a generic over a type more than %d deep, "
                    "which is past the most a generic is copied over",
@@ -230,10 +230,10 @@ static bool too_deep(Checker *checker, KestSpan where, KestType **bindings,
             return true;
         }
         if (kest_type_size(bindings[i]) > KEST_MOST_TYPE_SIZE) {
-            if (checker->program->said.size) {
+            if (checker->program->said.past[KEST_PAST_SIZE]) {
                 return true;
             }
-            checker->program->said.size = true;
+            checker->program->said.past[KEST_PAST_SIZE] = true;
             report(checker, where, "K0377",
                    "this copies a generic over a type written with more than "
                    "%d types, which is past the most a generic is copied over",
@@ -258,10 +258,10 @@ static bool too_deep(Checker *checker, KestSpan where, KestType **bindings,
 // and one line says why.
 static void too_many(Checker *checker, KestSpan where) {
     KestProgram *program = checker->program;
-    if (program->said.copies) {
+    if (program->said.past[KEST_PAST_COPIES]) {
         return;
     }
-    program->said.copies = true;
+    program->said.past[KEST_PAST_COPIES] = true;
     report(checker, where, "K0376",
            "this would be one copy of a generic more than the %u a program "
            "may make",
@@ -280,8 +280,8 @@ static bool one_too_many(Checker *checker, KestSpan where) {
         }
         return program->copies_full;
     }
-    if (!program->said.again) {
-        program->said.again = true;
+    if (!program->said.past[KEST_PAST_AGAIN]) {
+        program->said.past[KEST_PAST_AGAIN] = true;
         report(checker, where, "K0378",
                "this would be one more than the %u copies of itself a generic "
                "may ask for from within its own copies",
@@ -7691,6 +7691,11 @@ static bool is_called(const KestSymbol *symbol, const char *name) {
 }
 
 bool kest_check_bodies(KestProgram *program, KestUnits *units) {
+    // Every walk below rests on this, and the constants may have made copies.
+    // Where it does not hold it is said, and no body is read.
+    if (!kest_types_stand(program)) {
+        return true;
+    }
     program->declared_types = program->type_count;
     // The file that was named, kept because `program->source` is whichever
     // unit was last worked on and the warnings at the end of this are about

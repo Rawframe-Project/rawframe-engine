@@ -69,6 +69,10 @@ typedef struct {
     // Whether it is said only because nothing was wanted of what it is about:
     // `none` has no type until something says what it is the absence of.
     bool unwanted;
+    // Which ceiling it is about, counted from one, and nought for none.
+    uint8_t ceiling;
+    // The type it is about, where that is made while nothing is said.
+    struct KestUnsaid *about;
 } KestDiag;
 
 // A source file, with its line offsets precomputed so a byte offset can be
@@ -104,6 +108,9 @@ typedef struct {
     bool muted;
     // How many errors were not kept because of that.
     uint32_t unheard;
+    // The type that is being made while nothing is said, which what is said of
+    // it is held for. NULL where none is.
+    struct KestUnsaid *about;
     // Whether something could not be said for want of memory. A diagnostic is
     // written into the arena, so a run with none of it left records nothing,
     // says nothing, and answers with a count of nought -- which every caller
@@ -250,7 +257,7 @@ void kest_diags_drop_unwanted(KestDiags *diags, uint32_t from, bool otherwise);
 // is a sentence either way. The compilers this is built with can say so, and
 // what they say is an error like any other; a compiler that cannot is one this
 // project is not built with.
-#if defined(__GNUC__)
+#if KEST_GNU_C
 #define KEST_SAYS(words, first) __attribute__((format(printf, words, first)))
 #else
 #define KEST_SAYS(words, first)
@@ -422,6 +429,13 @@ void kest_diags_starve(KestDiags *diags);
 // stays said: with it taken back, a build that stopped half way answered as
 // though it had compiled.
 void kest_diags_take_back(KestDiags *diags, uint32_t count, uint32_t errors);
+
+// Says again what was taken back, as it was said then.
+void kest_diags_say_again(KestDiags *diags, const KestDiag *held);
+
+// Says of the last one that it is about a ceiling, and which, so that it is
+// said once wherever it is said.
+void kest_diags_past(KestDiags *diags, uint8_t ceiling);
 
 // A file that is nobody's, for what is said to be read back: `tmpfile`, and
 // nothing where WebAssembly's system interface has none. Every caller says

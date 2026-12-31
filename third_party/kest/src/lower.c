@@ -199,6 +199,30 @@ static uint16_t load_before(const Lower *lower, uint16_t *slot) {
     return (uint32_t)*slot + 1 == second ? 2 : 0;
 }
 
+// Says what moving so many slots costs, in front of the instruction that moves
+// them. Few cost nothing beside the step and have nothing in front of them, so
+// that only a wide value pays for the asking.
+static void emit_weight(Lower *lower, uint32_t moved, KestSpan origin) {
+    if (moved <= kest_moved_freely()) {
+        return;
+    }
+    uint16_t slots = moved > UINT16_MAX ? UINT16_MAX : (uint16_t)moved;
+    if (lower->last_op == KEST_OP_WEIGH &&
+        lower->last_at >= lower->pointed_at &&
+        lower->last_at + 3 == lower->chunk->code_count) {
+        // One that nothing was written after, for what turned out to need no
+        // instruction, may say less than this one moves.
+        uint8_t *said = lower->chunk->code + lower->last_at + 1;
+        if ((uint32_t)(said[0] | (said[1] << 8)) < slots) {
+            said[0] = (uint8_t)slots;
+            said[1] = (uint8_t)(slots >> 8);
+        }
+        return;
+    }
+    emit(lower, KEST_OP_WEIGH, origin);
+    emit_u16(lower, slots, origin);
+}
+
 // Two loads of slots that sit next to each other are one load of both. A struct
 // built out of locals is written as a load for each field, and the machine
 // already has an instruction that takes a run of slots in one go -- `load.n`,
@@ -209,7 +233,7 @@ static void emit_load(Lower *lower, uint16_t slot, uint16_t size,
     uint16_t before = 0;
     uint16_t took = load_before(lower, &before);
     if (took > 0 && (uint32_t)before + took == slot &&
-        (uint32_t)took + size <= UINT16_MAX) {
+        (uint32_t)took + size <= kest_moved_freely()) {
         take_back(lower);
         slot = before;
         size = (uint16_t)(took + size);
@@ -233,6 +257,7 @@ static void emit_load(Lower *lower, uint16_t slot, uint16_t size,
         emit_u16(lower, (uint16_t)(slot + 1), origin);
         return;
     }
+    emit_weight(lower, size, origin);
     emit(lower, size == 1 ? KEST_OP_LOAD : KEST_OP_LOADN, origin);
     emit_u16(lower, slot, origin);
     if (size != 1) {
@@ -503,6 +528,7 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
         emit_u16(lower, from, origin);
         return;
     }
+    emit_weight(lower, size, origin);
     emit(lower, size == 1 ? KEST_OP_STORE : KEST_OP_STOREN, origin);
     emit_u16(lower, slot, origin);
     if (size != 1) {
@@ -1071,6 +1097,7 @@ static const struct {
     {KEST_OP_SUB_MUL_F32_SELF, {A_SLOT}},
     {KEST_OP_ROTATE, {A_NUMBER}},
     {KEST_OP_POPN, {A_NUMBER}},
+    {KEST_OP_WEIGH, {A_NUMBER}},
     {KEST_OP_POP, {NO_OPERAND}},
     {KEST_OP_TRUE, {NO_OPERAND}},
     {KEST_OP_FALSE, {NO_OPERAND}},
@@ -2421,6 +2448,36 @@ static void sum_in_place(Lower *lower, const KestIrOp *op) {
     lower->sums_at = UINT32_MAX;
 }
 
+// Says what an operation costs that moves a wide value.
+static void weigh(Lower *lower, const KestIrOp *op) {
+    switch ((KestIrKind)op->kind) {
+    // Nothing is written for these, or nothing is moved: what a call takes and
+    // gives stays where it is, and its `return` is what moves the answer.
+    case KEST_IR_MAKE:
+    case KEST_IR_MEET:
+    case KEST_IR_NOTHING:
+    case KEST_IR_DROP:
+    case KEST_IR_CALL:
+    case KEST_IR_CALL_VALUE:
+    // And these pay for the slots with the texts in them.
+    case KEST_IR_EQ:
+    case KEST_IR_NE:
+    case KEST_IR_HASH:
+    case KEST_IR_TEXT_OF:
+        return;
+    default:
+        break;
+    }
+    const KestIrBody *body = lower->body;
+    uint32_t takes = 0;
+    for (uint32_t i = 0; i < op->arg_count; i++) {
+        takes += body->values[body->args[op->first_arg + i]].slots;
+    }
+    uint32_t leaves =
+        op->dest == KEST_IR_NONE ? 0 : body->values[op->dest].slots;
+    emit_weight(lower, takes > leaves ? takes : leaves, op->span);
+}
+
 static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
     KestSpan span = op->span;
     (void)index;
@@ -3094,6 +3151,7 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
         if (lower->landed_on[i]) {
             lower->pointed_at = chunk->code_count;
         }
+        weigh(lower, &body->ops[i]);
         if (place_left_in_locals(lower, i)) {
             i++;
             lower->at[i] = chunk->code_count;

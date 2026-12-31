@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 28
+#define KEST_VERSION_MINOR 29
 // x-release-please-end
 // x-release-please-start-patch
-#define KEST_VERSION_PATCH 0
+#define KEST_VERSION_PATCH 2
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.28.0"
+#define KEST_VERSION_STRING "0.29.2"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -2327,7 +2327,9 @@ KestRuntime *kest_held_runtime(KestHeld *held);
 // two. A name no one function has is refused with what `kest_entry` says of it
 // or `K0624`. Another number, and an `args` of NULL with a `count` above
 // nought, are refused for this and the doors below, with `K0636` written to
-// `errors`, before anything is called.
+// `errors`, before anything is called. So is a begin while a reload goes on,
+// from a function that `save` or `restore` calls: the world would be lost to
+// the one that is carried over.
 bool kest_held_begin(KestHeld *held, const char *entry, const KestValue *args,
                      uint32_t count);
 

@@ -239,6 +239,7 @@ void kest_diags_init(KestDiags *diags, KestArena *arena) {
     diags->source = NULL;
     diags->muted = false;
     diags->unheard = 0;
+    diags->about = NULL;
     diags->starved = false;
     // Kept, counted, and what was held back: a run of diagnostics keeps
     // everything until somebody says otherwise, which is what compiling does
@@ -358,6 +359,15 @@ static bool diags_reserve(KestDiags *diags) {
     return true;
 }
 
+void kest_diags_say_again(KestDiags *diags, const KestDiag *held) {
+    if (!diags_reserve(diags)) {
+        kest_diags_starve(diags);
+        return;
+    }
+    diags->items[diags->count++] = *held;
+    diags->error_count += held->severity == KEST_SEVERITY_ERROR ? 1 : 0;
+}
+
 // One place a diagnostic is recorded, so the two ways of formatting its
 // message meet before anything is written down.
 // Whether there is room to keep another. A machine holds what nobody has asked
@@ -394,6 +404,8 @@ static void add_formatted(KestDiags *diags, KestSeverity severity,
     diag->counted_in = 0;
     diag->after_the_room = after_the_room;
     diag->unwanted = false;
+    diag->ceiling = 0;
+    diag->about = diags->about;
 
     if (severity == KEST_SEVERITY_ERROR) {
         diags->error_count++;
@@ -724,6 +736,12 @@ void kest_diags_unwanted(KestDiags *diags) {
         return;
     }
     diags->items[diags->count - 1].unwanted = true;
+}
+
+void kest_diags_past(KestDiags *diags, uint8_t ceiling) {
+    if (!says_nothing(diags) && !diags->held_back && diags->count > 0) {
+        diags->items[diags->count - 1].ceiling = ceiling;
+    }
 }
 
 void kest_diags_drop_unwanted(KestDiags *diags, uint32_t from, bool otherwise) {
