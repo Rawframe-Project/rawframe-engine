@@ -71,6 +71,9 @@ public:
         MessageDoors* owner = nullptr;
         std::uint32_t kind = 0;
         std::size_t size = 0;
+        /// Where its truths are, and whether its optionals are there: each a
+        /// byte, nought or one.
+        std::vector<std::size_t> truths;
         std::string kestType;
         std::string send;
         std::string everyone;
