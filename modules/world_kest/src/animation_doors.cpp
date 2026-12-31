@@ -44,11 +44,22 @@ struct MachineState {
     float progress = 0;
 };
 
+/// rawframe.animation's ShotState.
+struct ShotState {
+    bool found = false;
+    bool playing = false;
+    std::uint32_t shot = 0;
+    float progress = 0;
+    float weight = 0;
+};
+
 constexpr std::array<kest::Parameter, 2> kStateTakes = {kest::Parameter{kest::Slot::Value, "rawframe.world.Entity"},
                                                         kest::Parameter{kest::Slot::U64}};
 constexpr std::array<kest::Parameter, 1> kStateGives = {
     kest::Parameter{kest::Slot::Value, "rawframe.animation.MachineState"}};
 
+constexpr std::array<kest::Parameter, 1> kShotGives = {
+    kest::Parameter{kest::Slot::Value, "rawframe.animation.ShotState"}};
 constexpr std::array<kest::Parameter, 1> kDuringGives = {
     kest::Parameter{kest::Slot::Value, "rawframe.animation.Lasting"}};
 
@@ -159,6 +170,25 @@ void stateDoor(kest::DoorCall& call, void* context) noexcept {
     }
 }
 
+void shotDoor(kest::DoorCall& call, void* context) noexcept {
+    world::EntityHandle entity;
+    const world_animation::AnimationQueries* const kQueries = asked(call, context, entity);
+    if (kQueries == nullptr) {
+        return;
+    }
+    ShotState answer;
+    if (const auto kView = kQueries->shot(entity, static_cast<std::uint64_t>(call.integer(1)))) {
+        answer = ShotState{.found = true,
+                           .playing = kView->playing,
+                           .shot = static_cast<std::uint32_t>(kView->shot),
+                           .progress = static_cast<float>(kView->progress),
+                           .weight = static_cast<float>(kView->weight)};
+    }
+    if (!call.answerValue(std::as_bytes(std::span{&answer, 1}))) {
+        call.fail("the program's ShotState is not the engine's");
+    }
+}
+
 } // namespace
 
 result::Status addAnimationDoors(kest::DoorTable& doors, const AnimationDoorContext* context) {
@@ -180,6 +210,12 @@ result::Status addAnimationDoors(kest::DoorTable& doors, const AnimationDoorCont
                                       .context = kContext,
                                       .takes = kStateTakes,
                                       .gives = kDuringGives,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Animation.shot",
+                                      .function = &shotDoor,
+                                      .context = kContext,
+                                      .takes = kStateTakes,
+                                      .gives = kShotGives,
                                       .safeForUntrusted = true}));
     return doors.add(kest::Door{.name = "Animation.state",
                                 .function = &stateDoor,

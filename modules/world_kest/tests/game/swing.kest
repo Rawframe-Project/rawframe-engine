@@ -25,6 +25,7 @@ const CUT: u64 = 67
 fn asked(entity: world.Entity) -> bool {
     return animation.bone(entity, u32(0)).posed || animation.bone(entity, FAR).posed ||
            animation.event(entity, u32(0)).found || animation.during(entity, CUT).found ||
+           animation.shot(entity, u64(1)).found ||
            animation.state(entity, u64(1)).found ||
            animation.state(entity, u64(18446744073709551615)).found
 }

@@ -136,3 +136,21 @@ extern fn Animation.state(entity: world.Entity, node: u64) -> MachineState
 fn state(entity: world.Entity, node: u64) -> MachineState {
     return Animation.state(entity, node)
 }
+
+// A one-shot node of the entity's graph as the last step left it, by its node
+// id: whether a shot plays, which by its place among the node's shots, how far
+// through its clip it is (0 to 1), and how much it counts where it shows. Not
+// `found` for an entity not played here, or a node that is no one-shot.
+struct ShotState {
+    found: bool
+    playing: bool
+    shot: u32
+    progress: f32
+    weight: f32
+}
+
+extern fn Animation.shot(entity: world.Entity, node: u64) -> ShotState
+
+fn shot(entity: world.Entity, node: u64) -> ShotState {
+    return Animation.shot(entity, node)
+}

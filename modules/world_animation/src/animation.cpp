@@ -638,4 +638,13 @@ std::optional<MachineView> WorldAnimation::machine(world::EntityHandle entity, s
     return view;
 }
 
+std::optional<animation::ShotView> WorldAnimation::shot(world::EntityHandle entity, std::uint64_t node) const noexcept {
+    const auto kFound = state_->playing.find(entity);
+    if (kFound == state_->playing.end()) {
+        return std::nullopt;
+    }
+    const std::optional<std::size_t> kStep = kFound->second.instance.graph().step(node);
+    return kStep.has_value() ? kFound->second.instance.shot(*kStep) : std::nullopt;
+}
+
 } // namespace rawframe::world_animation

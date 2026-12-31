@@ -161,6 +161,21 @@ public:
         std::vector<Shared<std::size_t>> clips;
     };
 
+    /// A one-shot node as it plays: the step's inputs are its base, then its
+    /// shots.
+    struct OneShot {
+        ParameterIndex trigger;
+        /// The shot's place: `whichParameter`'s value when it names one, else
+        /// this literal.
+        double which = 0.0;
+        std::optional<ParameterIndex> whichParameter;
+        double fadeIn = 0.0;
+        double fadeOut = 0.0;
+        BlendCurve curve = BlendCurve::Linear;
+        /// Whether its shots are differences, added onto the base.
+        bool added = false;
+    };
+
     /// One node as it plays: a clip, a blend of earlier nodes, or a state
     /// machine over them.
     struct Step {
@@ -180,8 +195,13 @@ public:
         std::vector<std::optional<ParameterIndex>> weightParameters;
         /// A state machine's own; none for a clip or a blend.
         std::optional<Machine> machine;
-        /// A mask's weight for each bone, its inputs inside then outside;
-        /// none for any other step.
+        /// A one-shot's own; none for any other step.
+        std::optional<OneShot> oneShot;
+        /// A shot's clip: the one-shot's step it plays for, and its place among
+        /// that one's inputs.
+        std::optional<std::pair<std::size_t, std::size_t>> shotOf;
+        /// A mask's weight for each bone, its inputs inside then outside, or a
+        /// one-shot's, where its shots show; none for any other step.
         Shared<double> mask;
         /// A blend space's place for each input (a line's uses the first
         /// number), empty for any other step; a plane's triangles, by
@@ -291,6 +311,20 @@ struct GraphEvent {
     friend bool operator==(const GraphEvent&, const GraphEvent&) = default;
 };
 
+/// How a one-shot node stands: whether a shot plays, its place among the shots, how
+/// far through its clip it is (0 to 1), and how much it counts where it shows.
+struct ShotView {
+    bool playing = false;
+    std::size_t shot = 0;
+    double progress = 0.0;
+    double weight = 0.0;
+
+    friend bool operator==(const ShotView&, const ShotView&) = default;
+};
+
+/// How far a blend is at the share `at` of its way.
+[[nodiscard]] double eased(BlendCurve curve, double at) noexcept;
+
 /// One entity's playing of a compiled graph: its parameters, each clip's
 /// playhead, and each step's weight.
 class GraphInstance {
@@ -340,6 +374,8 @@ public:
         return machines_[step].current;
     }
     [[nodiscard]] std::optional<std::pair<std::size_t, double>> transition(std::size_t step) const noexcept;
+    /// None for a step that is no one-shot's.
+    [[nodiscard]] std::optional<ShotView> shot(std::size_t step) const;
     [[nodiscard]] double weight(std::size_t step) const noexcept {
         return weights_[step];
     }
@@ -367,15 +403,47 @@ private:
     /// Puts a clip step's playhead at `time`, to play from there: the one way a
     /// playhead is moved that is neither an advance nor its leader's.
     void restart(std::size_t clip, double time);
-    /// The events that step `at` crossed, as told; and its lasting ones that it
-    /// is in now or no longer, if it `counts`. False when they were too many.
-    /// It moved from `from`; one started again first ends what it was in.
-    bool tell(std::size_t at,
+    /// A one-shot node's typed runtime state.
+    struct ShotState {
+        /// The trigger's last value; none before the first advance.
+        std::optional<double> pulled;
+        /// The shot that plays, by its place among the step's inputs, for how many
+        /// seconds, and how many since it was told to stop.
+        std::optional<std::size_t> playing;
+        double elapsed = 0.0;
+        std::optional<double> stopping;
+        /// The clip step and the time in it that the shot fades over from, held
+        /// still, and how much that counted.
+        std::optional<std::pair<std::size_t, double>> over;
+        double overWeight = 0.0;
+    };
+
+    /// How much a one-shot's shot counts over its base, and the pose it fades over
+    /// from.
+    struct Overlay {
+        double shot = 0.0;
+        double over = 0.0;
+    };
+
+    [[nodiscard]] Overlay overlayOf(std::size_t step) const;
+    /// How many seconds the clip step `clip` has yet to play.
+    [[nodiscard]] double shotLeft(std::size_t clip) const;
+    void runShot(std::size_t step, double delta);
+
+    /// How much a clip step counts for its events: a shot's as much as its node does,
+    /// however far it is faded in, until it is told to stop.
+    [[nodiscard]] double countOf(std::size_t clip) const noexcept;
+    /// Says the events that step `at` crossed, and its lasting ones that it is in now
+    /// or no longer, if it `counts`: once to the game, and once to the machines, each
+    /// with what it was told last in `within`. `say` is false where it has no room.
+    /// The step moved from `from`; one started again first ends what it was in.
+    template <typename Say>
+    void tell(std::size_t at,
               bool counts,
               double from,
               std::span<const EventCrossing> crossed,
-              std::vector<GraphEvent>& events,
-              std::vector<std::pair<std::size_t, std::uint64_t>>& heard);
+              std::vector<std::uint8_t>& within,
+              const Say& say);
     void weigh();
     /// Each synced step's leader, from the shares the advance began with.
     void lead();
@@ -399,8 +467,12 @@ private:
     std::vector<ParameterValue> values_;
     std::vector<double> playheads_;
     std::vector<double> weights_;
-    /// Of each clip step with an event that lasts, which of its events it is in.
+    /// How much each counts beneath the shots that cover it: what machines go by.
+    std::vector<double> beneath_;
+    /// Of each clip step with an event that lasts, which of its events it is in, as
+    /// the game was told; and as the machines were, for a graph with any.
     std::vector<std::vector<std::uint8_t>> within_;
+    std::vector<std::vector<std::uint8_t>> under_;
     /// Whether each clip step was started, or started again, since the last advance.
     std::vector<std::uint8_t> fresh_;
     /// Each blend's and machine's inputs' shares of it, as the last
@@ -409,6 +481,7 @@ private:
     /// Each clip step's speed at the last advance.
     std::vector<double> speeds_;
     std::vector<MachineState> machines_;
+    std::vector<ShotState> shots_;
     /// Transition requests for the next advance, oldest first.
     std::vector<std::uint64_t> requests_;
     /// Each synced step's leader in the current advance, and every
@@ -444,6 +517,10 @@ public:
 
 private:
     std::vector<Pose> poses_;
+    /// The poses one step reads.
+    std::vector<const Pose*> taken_;
+    /// What a shot fades over from.
+    Pose over_;
     Pose model_;
     std::vector<std::pair<double, double>> sums_;
 };

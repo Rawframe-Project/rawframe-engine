@@ -80,6 +80,24 @@
 //                        of differences (an additive clip, or nodes of
 //                        them), added on in name order by its entry in
 //                        `weights` (default 1), not normalized
+//   `rawframe/one_shot@1`
+//                        its input `base`, over which one of its other inputs,
+//                        the shots, plays once each time `trigger` goes up, an
+//                        `int` parameter. A shot is a clip node that feeds
+//                        nothing else and does not loop
+//
+// A one-shot node plays the shot at the place `which` (0; a whole number, or an
+// `int` parameter) among its shots in name order, from its start; pulled with a
+// `which` that is no shot's, it stops what plays. It shows on the bones that
+// `mask` weighs, or on all without one, and fades in over `fadeIn` seconds (0)
+// and out over `fadeOut` (0), by `curve` as a transition does, so that it is out
+// when its clip ends. Additive clips are added onto the base. A shot pulled while
+// one plays fades over from the pose that one stood at. The first value of its
+// trigger that an instance sees plays nothing, nor does a lower one. A shot's
+// events count as its node does, however far it is faded, and no more once it is
+// told to stop. What stands beneath a shot goes on as though there were none: a
+// state machine's phases, finishes, and events pass over shots, and it hears its
+// own clips, though the game is told no event of a clip that a shot hides whole.
 //
 // A blend or a blend space may declare `phaseSync`: its inputs that
 // are clip nodes play at one phase, a leader's, `weight_leader` taking the
@@ -378,6 +396,25 @@ struct StateMachineNode {
     friend bool operator==(const StateMachineNode&, const StateMachineNode&) = default;
 };
 
+/// The `one_shot`: a clip played once over its base each time its trigger goes
+/// up.
+struct OneShotNode {
+    Connection base;
+    /// In name order, none named `base`; each a clip node of its own.
+    std::vector<State> shots;
+    /// An `int` parameter.
+    std::uint64_t trigger = 0;
+    /// A place among the shots, or an `int` parameter's value.
+    std::variant<std::int64_t, ParameterRef> which = std::int64_t{0};
+    /// Where a shot shows; none for everywhere.
+    std::optional<base::Bits128> mask;
+    double fadeIn = 0.0;
+    double fadeOut = 0.0;
+    BlendCurve curve = BlendCurve::Linear;
+
+    friend bool operator==(const OneShotNode&, const OneShotNode&) = default;
+};
+
 /// A node of a type this engine does not know, as it was read.
 struct QuarantinedNode {
     std::string type;
@@ -396,6 +433,7 @@ struct GraphNode {
                  BlendSpace1DNode,
                  BlendSpace2DNode,
                  AdditiveNode,
+                 OneShotNode,
                  QuarantinedNode>
         node;
 
@@ -476,7 +514,7 @@ struct GraphLimits {
 /// the clips it must be compiled with.
 [[nodiscard]] std::vector<base::Bits128> clipsOf(const Graph& graph);
 
-/// Every mask the graph's mask nodes name, each once, in identity order.
+/// Every mask the graph's mask and one-shot nodes name, each once, in identity order.
 [[nodiscard]] std::vector<base::Bits128> masksOf(const Graph& graph);
 
 /// The semantic hash: a Merkle digest from the output down, blind

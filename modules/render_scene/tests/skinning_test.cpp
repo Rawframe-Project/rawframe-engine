@@ -65,6 +65,10 @@ public:
                                                         std::uint64_t /*node*/) const noexcept override {
         return std::nullopt;
     }
+    std::optional<animation::ShotView> shot(world::EntityHandle /*entity*/,
+                                            std::uint64_t /*node*/) const noexcept override {
+        return std::nullopt;
+    }
 };
 
 /// The knee first, a meter up and turned a quarter about z; the hip five
