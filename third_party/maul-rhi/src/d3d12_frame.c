@@ -939,8 +939,13 @@ static size_t Describe(char* message, HRESULT result)
 
 void mrhiD3d12LossReport(const mrhiD3d12Frames* frames, mrhiDeviceLossReport* reportOut)
 {
+    // A call that failed may have found the loss before a frame did, and noted
+    // no reason.
+    const HRESULT removed = frames->removed != S_OK
+                                ? frames->removed
+                                : ID3D12Device_GetDeviceRemovedReason(frames->device);
     mrhiDeviceLossReason reason = mrhi_lossUnknown;
-    switch (frames->removed)
+    switch (removed)
     {
     case DXGI_ERROR_DEVICE_HUNG:
         reason = mrhi_lossHung;
@@ -958,5 +963,5 @@ void mrhiD3d12LossReport(const mrhiD3d12Frames* frames, mrhiDeviceLossReport* re
         break;
     }
     *reportOut = (mrhiDeviceLossReport){.reason = reason};
-    reportOut->messageLength = Describe(reportOut->message, frames->removed);
+    reportOut->messageLength = Describe(reportOut->message, removed);
 }

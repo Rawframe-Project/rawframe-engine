@@ -67,6 +67,16 @@ static void Destroy(void* self)
     mrhiRelease(&allocator, device, device->bytes, alignof(D3d12Device));
 }
 
+// What a call that failed answers. A removed device refuses every object and
+// every byte, which looks like a lack of memory until D3D12 is asked: a program
+// told so would let go of what it holds, for nothing.
+static mrhiResult AnswerOf(const D3d12Device* device, mrhiResult status)
+{
+    return status != mrhi_success && FAILED(ID3D12Device_GetDeviceRemovedReason(device->device))
+               ? mrhi_errorDeviceLost
+               : status;
+}
+
 static mrhiResult CreateSampler(void* self, const mrhiSamplerDef* def, uint64_t* handleOut)
 {
     D3d12Device* device = self;
@@ -76,26 +86,26 @@ static mrhiResult CreateSampler(void* self, const mrhiSamplerDef* def, uint64_t*
 static mrhiResult CreateBuffer(void* self, const mrhiBufferDef* def, uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateBuffer(&device->objects, def, handleOut);
+    return AnswerOf(device, mrhiD3d12CreateBuffer(&device->objects, def, handleOut));
 }
 
 static mrhiResult CreateTexture(void* self, const mrhiTextureDef* def, uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateTexture(&device->objects, def, handleOut);
+    return AnswerOf(device, mrhiD3d12CreateTexture(&device->objects, def, handleOut));
 }
 
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12ExportTexture(&device->objects, texture, sharedOut);
+    return AnswerOf(device, mrhiD3d12ExportTexture(&device->objects, texture, sharedOut));
 }
 
 static mrhiResult ImportTexture(void* self, const mrhiSharedTexture* shared,
                                 const mrhiTextureDef* def, uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12ImportTexture(&device->objects, shared, def, handleOut);
+    return AnswerOf(device, mrhiD3d12ImportTexture(&device->objects, shared, def, handleOut));
 }
 
 MRHI_NODISCARD static bool SharedReady(void* self, uint64_t texture, uint64_t value)
@@ -149,7 +159,7 @@ static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfa
         mrhiD3d12EndTiming(&device->timing, oldSwapchain);
         mrhiD3d12ReleaseSwapchain(&device->swapchains, oldSwapchain);
     }
-    return mrhiD3d12Configure(&device->swapchains, surface, config, swapchainOut);
+    return AnswerOf(device, mrhiD3d12Configure(&device->swapchains, surface, config, swapchainOut));
 }
 
 static void UnconfigureSurface(void* self, uint64_t swapchain)
@@ -164,7 +174,7 @@ static mrhiResult CreateShader(void* self, const mrhiShaderDef* def, const mrhiC
                                uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateShader(&device->pipelines, def, container, handleOut);
+    return AnswerOf(device, mrhiD3d12CreateShader(&device->pipelines, def, container, handleOut));
 }
 
 static void DestroyShader(void* self, uint64_t handle)
@@ -199,7 +209,7 @@ static mrhiResult CreateComputePipeline(void* self, const mrhiDriverComputePipel
     {
         MakeKernelFor(device, *handleOut, true);
     }
-    return status;
+    return AnswerOf(device, status);
 }
 
 static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPipeline* pipeline,
@@ -211,7 +221,7 @@ static mrhiResult CreateGraphicsPipeline(void* self, const mrhiDriverGraphicsPip
     {
         MakeKernelFor(device, *handleOut, false);
     }
-    return status;
+    return AnswerOf(device, status);
 }
 
 static mrhiResult BuildPipeline(void* self, uint64_t handle,
@@ -224,7 +234,7 @@ static mrhiResult BuildPipeline(void* self, uint64_t handle,
     {
         MakeKernelFor(device, handle, compute != nullptr);
     }
-    return status;
+    return AnswerOf(device, status);
 }
 
 static void DestroyPipeline(void* self, uint64_t handle)
@@ -255,7 +265,7 @@ static void ReleaseImage(void* self, uint64_t swapchain, uint64_t image)
 static mrhiResult CreateQuerySet(void* self, const mrhiQuerySetDef* def, uint64_t* handleOut)
 {
     D3d12Device* device = self;
-    return mrhiD3d12CreateQuerySet(&device->objects, def, handleOut);
+    return AnswerOf(device, mrhiD3d12CreateQuerySet(&device->objects, def, handleOut));
 }
 
 // Nanoseconds per tick of the queue's timestamps.
@@ -316,13 +326,7 @@ static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
             made = made && kernels[i]->state != nullptr;
         }
     }
-    if (made)
-    {
-        return mrhi_success;
-    }
-    // A removed device refuses every program too.
-    return FAILED(ID3D12Device_GetDeviceRemovedReason(device->device)) ? mrhi_errorDeviceLost
-                                                                       : mrhi_errorUnsupported;
+    return made ? mrhi_success : AnswerOf(device, mrhi_errorUnsupported);
 }
 
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
@@ -332,13 +336,17 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
         [mrhiD3d12PoolBuffers] = bufferBytes,
         [mrhiD3d12PoolTextures] = textureBytes,
     };
-    return mrhiD3d12KeepHeaps(&device->objects.memory, bytes);
+    return AnswerOf(device, mrhiD3d12KeepHeaps(&device->objects.memory, bytes));
 }
 
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const D3d12Device* device = self;
     mrhiD3d12ReportMemory(&device->objects.memory, memoryOut);
+    for (uint32_t i = 0; i < device->frames.slotCount; ++i)
+    {
+        mrhiCountBlocks(&device->frames.slots[i].transients.blocks, memoryOut);
+    }
 }
 
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,

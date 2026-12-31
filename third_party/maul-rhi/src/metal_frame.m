@@ -613,7 +613,7 @@ size_t mrhiMetalPollFrames(mrhiMetalFrames* frames, mrhiDriverEvent* events, siz
         Finish(slot);
         mrhiMetalGiveSet(slot->commits.transients);
         ++frames->reported;
-        mrhiMetalTrimSets(frames->sets, MRHI_METAL_FRAMES, frames->reported);
+        mrhiMetalTrimSets(frames->sets, MRHI_METAL_FRAMES);
     }
     return moved;
 }

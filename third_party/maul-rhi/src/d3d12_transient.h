@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// A D3D12 frame slot's transients: the heap the core's plan places them
+// A D3D12 frame slot's transients: the heaps the core's plan places them
 // in, the resources the slot's running frame made, and those of its
 // frames before, kept to be used again. Included by the driver's files
 // only.
@@ -10,16 +10,14 @@
 #define MAUL_RHI_SRC_D3D12_TRANSIENT_H
 
 #include "d3d12_state.h"
-
-// The slot's frames in a row that leave a kept transient unused before
-// it is released.
-#define MRHI_D3D12_IDLE_FRAMES 8
+#include "transient_blocks.h"
 
 // A transient, with its number as a buffer's (d3d12_resource.h): what it
-// was made from, by which a later frame knows it,
+// was made from and the block it lies in, by which a later frame knows it,
 // the state a texture was left in whole, whether a later frame may use
 // it, whether another transient of its frame lay over its bytes (none
-// where it was not placed), the slot's frames since one used it, and the
+// where it was not placed), whether the slot's last frame left it unused,
+// when one last used it, and the
 // frame slot of the one placed before it, plus 1, while they are compared.
 typedef struct mrhiD3d12Transient
 {
@@ -28,8 +26,10 @@ typedef struct mrhiD3d12Transient
     D3D12_RESOURCE_DESC desc;
     uint64_t offset;
     uint64_t bytes;
+    uint32_t block;
     D3D12_RESOURCE_STATES state;
-    uint32_t idle;
+    bool idle;
+    uint64_t usedNs;
     uint32_t before;
     bool keep;
     bool shared;
@@ -37,20 +37,23 @@ typedef struct mrhiD3d12Transient
 
 typedef struct mrhiD3d12Transients
 {
-    // The heap they are placed in, kept while large enough, with its
-    // bytes, whether it takes multisampled textures, and whether a frame
-    // was placed in it before.
-    ID3D12Heap* heap;
-    uint64_t heapBytes;
-    bool heapSamples;
-    bool heapUsed;
+    // The blocks they are placed in, each with its heap and whether a frame
+    // was placed in it before, and whether the heaps take multisampled
+    // textures.
+    mrhiFrameBlocks blocks;
+    ID3D12Heap* heaps[MRHI_FRAME_BLOCKS];
+    bool heapsUsed[MRHI_FRAME_BLOCKS];
+    bool samples;
+    // The host's clock as the slot's last frame took its transients.
+    uint64_t nowNs;
     // The frame's, by frame slot, null where it has none. Where each lay
     // stays there after the frame, for placedCount slots, so that a frame
     // placed the same knows which of its transients share memory.
     mrhiD3d12Transient* used;
     uint32_t usedCount;
     uint32_t placedCount;
-    // Those kept, the last frame's last and in its order, from next on; a
+    // Those kept, in the order of their last use, the last frame's last and
+    // in its order, from next on; a
     // frame like it finds each where it looks first. Both tables have a
     // place for each resource a frame may have.
     mrhiD3d12Transient* kept;
@@ -81,7 +84,7 @@ void mrhiD3d12KeepTransients(mrhiD3d12Transients* set);
 // and finished.
 void mrhiD3d12DropTransients(mrhiD3d12Transients* set);
 
-// Releases every transient and the heap.
+// Releases every transient and the heaps.
 void mrhiD3d12CloseTransients(mrhiD3d12Transients* set);
 
 #endif // MAUL_RHI_SRC_D3D12_TRANSIENT_H
