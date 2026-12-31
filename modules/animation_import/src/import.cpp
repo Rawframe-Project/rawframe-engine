@@ -395,6 +395,44 @@ result::Status difference(animation::Track& track, const animation::Transform& b
     return {};
 }
 
+/// What the values that a file's clips read may come to, four bytes a number:
+/// four times the bytes its buffers hold, and `kReadAnyway` for a small one.
+constexpr std::size_t kTimesHeld = 4;
+constexpr std::size_t kReadAnyway = std::size_t{64} << 20U;
+
+result::Status withinHeld(const cgltf_data& data, const Rig& rig) {
+    // Buffers that name one file hold it once.
+    std::map<const void*, std::size_t> held;
+    for (const cgltf_buffer& kBuffer : std::span{data.buffers, data.buffers_count}) {
+        if (kBuffer.data != nullptr) {
+            held[kBuffer.data] = std::max(held[kBuffer.data], kBuffer.size);
+        }
+    }
+    std::size_t bytes = 0;
+    for (const auto& [kData, kSize] : held) {
+        bytes += kSize;
+    }
+    std::size_t left = std::max(kReadAnyway, bytes * kTimesHeld) / sizeof(cgltf_float);
+    for (const cgltf_animation& kAnimation : std::span{data.animations, data.animations_count}) {
+        for (const cgltf_animation_channel& kChannel : std::span{kAnimation.channels, kAnimation.channels_count}) {
+            const bool kTurns = kChannel.target_path == cgltf_animation_path_type_rotation;
+            if (!rig.bones.contains(kChannel.target_node) ||
+                (!kTurns && kChannel.target_path != cgltf_animation_path_type_translation &&
+                 kChannel.target_path != cgltf_animation_path_type_scale)) {
+                continue;
+            }
+            const std::size_t kNumbers = kTurns ? 4 : 3;
+            const std::size_t kValues = kChannel.sampler->output->count;
+            if (kValues > left / kNumbers) {
+                return overLimit("a glTF whose animations read more than 64 MiB of values and four times what its "
+                                 "buffers hold");
+            }
+            left -= kValues * kNumbers;
+        }
+    }
+    return {};
+}
+
 struct Counts {
     std::size_t skipped = 0;
     std::size_t flattened = 0;
@@ -642,6 +680,7 @@ importGltf(std::span<const std::byte> source, const ReadFile& read, const Import
     }
     RAWFRAME_TRY_ASSIGN(Rig rig, rigOf(kData->skins[0]));
     RAWFRAME_TRY(animation::validate(rig.skeleton, settings.skeletonLimits));
+    RAWFRAME_TRY(withinHeld(*kData, rig));
     ImportedAnimation made{.skeleton = rig.skeleton, .clips = {}, .channelsSkipped = 0, .rotationsFlattened = 0};
     Counts counts;
     for (cgltf_size i = 0; i < kData->animations_count; ++i) {

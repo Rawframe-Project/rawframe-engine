@@ -314,6 +314,43 @@ constexpr std::string_view kImages =
 
 } // namespace
 
+RAWFRAME_TEST(ImagesThatNameTheSameBytesAreBounded) {
+    // Images that are all one buffer view of 17 MiB: four of them, then five.
+    Files files{
+        .files = {{"triangle.bin", triangleBuffer()}, {"large.bin", std::vector<std::byte>(std::size_t{17} << 20U)}}};
+    const auto kDrawing = [&files](std::string_view second) {
+        Shape shape;
+        shape.primitive = R"("indices": 3, "material": 0}, {"attributes": {)" + shape.attributes +
+                          R"(}, "indices": 3, "material": 1)";
+        std::string images;
+        std::string textures;
+        for (int each = 0; each < 5; ++each) {
+            const std::string kBefore = each == 0 ? "" : ", ";
+            images +=
+                kBefore + R"({"name": "I)" + std::to_string(each) + R"(", "bufferView": 2, "mimeType": "image/png"})";
+            textures += kBefore + R"({"source": )" + std::to_string(each) + "}";
+        }
+        shape.extras = R"("images": [)" + images + R"(], "textures": [)" + textures +
+                       R"(], "materials": [{"name": "A", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, )"
+                       R"("metallicRoughnessTexture": {"index": 1}}, "normalTexture": {"index": 2}, )"
+                       R"("emissiveFactor": [1, 1, 1], "emissiveTexture": {"index": 3}}, )" +
+                       std::string{second} + "], ";
+        std::string text = gltf(shape);
+        for (const auto& [kFrom, kTo] :
+             {std::pair{R"("byteLength": 104}])",
+                        R"("byteLength": 104}, {"uri": "large.bin", "byteLength": 17825792}])"},
+              std::pair{R"("byteLength": 6}])", R"("byteLength": 6}, {"buffer": 1, "byteLength": 17825792}])"}}) {
+            text.replace(text.find(kFrom), std::string_view{kFrom}.size(), kTo);
+        }
+        return importWhole(text, files);
+    };
+    const auto kFour = kDrawing(R"({"name": "B"})");
+    RAWFRAME_EXPECT(kFour.has_value() && kFour->textures.size() == 4);
+    RAWFRAME_EXPECT(
+        refusedWith(kDrawing(R"({"name": "B", "pbrMetallicRoughness": {"baseColorTexture": {"index": 4}}})"),
+                    MeshError::OverLimit));
+}
+
 RAWFRAME_TEST(MaterialsAndTheirImagesAreSubassetsThePartsName) {
     Files files{
         .files = {{"triangle.bin", triangleBuffer()}, {"wood.png", bytesOf("wood")}, {"bumps.png", bytesOf("bumps")}}};

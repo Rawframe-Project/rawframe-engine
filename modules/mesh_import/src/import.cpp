@@ -510,7 +510,7 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
         return badSource("a glTF with no scene places no mesh");
     }
     Gathered gathered;
-    MaterialMaker materials{read, identify};
+    MaterialMaker materials{read, identify, {kData->buffers, kData->buffers_count}};
     // Depth first, children in order; validation has refused cycles, and
     // the visit count bounds a node reached twice.
     std::vector<const cgltf_node*> pending;

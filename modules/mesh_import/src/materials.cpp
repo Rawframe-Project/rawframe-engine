@@ -17,6 +17,11 @@ using mesh::MeshError;
 /// unit, and Rawframe's is nits.
 constexpr float kEmissionNits = 1000.0F;
 
+/// The bytes a glTF's images may take: four times what they are copied from,
+/// and `kTakenAnyway` of a small one.
+constexpr std::size_t kTimesHeld = 4;
+constexpr std::size_t kTakenAnyway = std::size_t{64} << 20U;
+
 std::unexpected<result::Error> unsupported(std::string_view why) {
     return result::fail(
         result::ErrorClass::Unsupported, mesh::kMeshDomain, mesh::code(MeshError::UnsupportedMaterial), why);
@@ -24,6 +29,11 @@ std::unexpected<result::Error> unsupported(std::string_view why) {
 
 std::unexpected<result::Error> badSource(std::string_view why) {
     return result::fail(result::ErrorClass::InvalidArgument, mesh::kMeshDomain, mesh::code(MeshError::BadSource), why);
+}
+
+std::unexpected<result::Error> overLimit(std::string_view why) {
+    return result::fail(
+        result::ErrorClass::ResourceExhausted, mesh::kMeshDomain, mesh::code(MeshError::OverLimit), why);
 }
 
 /// A name a subasset key can end with: some characters, none a control.
@@ -101,16 +111,42 @@ std::optional<std::vector<std::byte>> base64(std::string_view text) {
     return out;
 }
 
+} // namespace
+
+MaterialMaker::MaterialMaker(const ReadFile& read, const Identify& identify, std::span<const cgltf_buffer> buffers)
+    : read_(&read), identify_(&identify) {
+    for (const cgltf_buffer& kBuffer : buffers) {
+        holds(kBuffer.data, kBuffer.data != nullptr ? kBuffer.size : 0);
+    }
+}
+
+void MaterialMaker::holds(const void* data, std::size_t size) {
+    std::size_t& counted = sources_[data];
+    if (size > counted) {
+        held_ += size - counted;
+        counted = size;
+    }
+}
+
 /// An image's bytes as the glTF holds them: in a buffer view, a data URI,
 /// or a file beside it.
-result::Result<std::vector<std::byte>> bytesOf(const cgltf_image& image, const ReadFile& read) {
+result::Result<std::vector<std::byte>> MaterialMaker::bytesOf(const cgltf_image& image) {
+    // Each image has its own copy, and all together four times what they are
+    // copied from, or 64 MiB.
+    const auto kCopied = [this](std::span<const std::byte> bytes) -> result::Result<std::vector<std::byte>> {
+        if (bytes.size() > std::max(kTakenAnyway, held_ * kTimesHeld) - taken_) {
+            return overLimit("a glTF whose images take more than 64 MiB and four times what its buffers and their "
+                             "files hold");
+        }
+        taken_ += bytes.size();
+        return std::vector<std::byte>{bytes.begin(), bytes.end()};
+    };
     if (image.buffer_view != nullptr) {
         const std::uint8_t* data = cgltf_buffer_view_data(image.buffer_view);
         if (data == nullptr) {
             return badSource("an image whose buffer view holds nothing");
         }
-        const auto* kFirst = reinterpret_cast<const std::byte*>(data);
-        return std::vector<std::byte>{kFirst, kFirst + image.buffer_view->size};
+        return kCopied({reinterpret_cast<const std::byte*>(data), image.buffer_view->size});
     }
     if (image.uri == nullptr) {
         return badSource("an image with neither a URI nor a buffer view");
@@ -128,14 +164,13 @@ result::Result<std::vector<std::byte>> bytesOf(const cgltf_image& image, const R
     }
     std::string path{kUri};
     path.resize(cgltf_decode_uri(path.data()));
-    const auto kBytes = read(path);
+    const auto kBytes = (*read_)(path);
     if (!kBytes.has_value()) {
         return badSource("the glTF's image " + path + " cannot be read");
     }
-    return std::vector<std::byte>{kBytes->begin(), kBytes->end()};
+    holds(kBytes->data(), kBytes->size());
+    return kCopied(*kBytes);
 }
-
-} // namespace
 
 result::Result<std::uint64_t> MaterialMaker::imageOf(const cgltf_image& image, bool color) {
     if (const auto kFound = images_.find(&image); kFound != images_.end()) {
@@ -158,7 +193,7 @@ result::Result<std::uint64_t> MaterialMaker::imageOf(const cgltf_image& image, b
         return unsupported("two images named " + kName);
     }
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kId, (*identify_)(key));
-    RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, bytesOf(image, *read_));
+    RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, bytesOf(image));
     textures_.push_back(ImportedTexture{.key = std::move(key), .image = std::move(bytes), .color = color});
     images_.emplace(&image, std::pair{kId, color});
     return kId;
