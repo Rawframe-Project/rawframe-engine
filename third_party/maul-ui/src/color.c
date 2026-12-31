@@ -14,6 +14,7 @@
 
 #include "color.h"
 
+#include "minmax.h"
 #include "motion_math.h"
 
 #include <math.h>
@@ -30,7 +31,7 @@ static double FromLinear(double c)
 
 static double Unit(double value)
 {
-    return fmin(fmax(value, 0.0), 1.0);
+    return muiMinDouble(muiMaxDouble(value, 0.0), 1.0);
 }
 
 void muiColorToChannels(muiColor color, float channelsOut[4])

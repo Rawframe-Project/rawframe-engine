@@ -15,6 +15,7 @@
 #include "invariant.h"
 #include "layer.h"
 #include "layout_node.h"
+#include "minmax.h"
 #include "paint.h"
 #include "place.h"
 #include "tree.h"
@@ -61,10 +62,10 @@ MUI_NODISCARD static bool IsInsidePadding(const muiLayoutNode* layout, float x, 
     float left = layout->rtl ? border->end : border->start;
     float right = layout->rtl ? border->start : border->end;
     const muiCorners inner = {
-        fmaxf(radii.topLeft - fmaxf(left, border->top), 0.0f),
-        fmaxf(radii.topRight - fmaxf(right, border->top), 0.0f),
-        fmaxf(radii.bottomRight - fmaxf(right, border->bottom), 0.0f),
-        fmaxf(radii.bottomLeft - fmaxf(left, border->bottom), 0.0f),
+        muiMax(radii.topLeft - muiMax(left, border->top), 0.0f),
+        muiMax(radii.topRight - muiMax(right, border->top), 0.0f),
+        muiMax(radii.bottomRight - muiMax(right, border->bottom), 0.0f),
+        muiMax(radii.bottomLeft - muiMax(left, border->bottom), 0.0f),
     };
     return IsInside(x - left, y - border->top, layout->rect.width - left - right,
                     layout->rect.height - border->top - border->bottom, inner);

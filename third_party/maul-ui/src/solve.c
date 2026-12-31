@@ -18,6 +18,7 @@
 #include "flex.h"
 #include "fpenv.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "sizing.h"
 
 #include <math.h>
@@ -115,12 +116,17 @@ static const muiCacheEntry* FindCached(const muiSolver* solver, uint32_t node,
     for (int i = 0; i < MUI_CACHE_ENTRIES; i++)
     {
         const muiCacheEntry* entry = &layout->cache.entries[i];
+        // Entries fill in order.
+        if (!entry->valid)
+        {
+            break;
+        }
         bool sameExtents = !keyExtents || (entry->input.parentWidth == input->parentWidth &&
                                            entry->input.parentHeight == input->parentHeight);
         // Direction is part of the key: a safe area on a start or end edge
         // below can change a size with it, though most direction moves
         // children alone; so is whether a height is the content's own.
-        if (entry->valid && sameExtents && entry->input.rtl == input->rtl &&
+        if (sameExtents && entry->input.rtl == input->rtl &&
             (entry->input.contentHeight == input->contentHeight ||
              (openAnswers && entry->input.height.mode != mui_measureExact)) &&
             entry->input.contentOnly == input->contentOnly &&
@@ -149,7 +155,7 @@ static muiMeasureAxis ContentAxis(muiMeasureAxis axis, float box)
 {
     if (IsSized(axis.mode))
     {
-        return (muiMeasureAxis){fmaxf(axis.size - box, 0.0f), axis.mode};
+        return (muiMeasureAxis){muiMax(axis.size - box, 0.0f), axis.mode};
     }
     return axis;
 }
@@ -214,11 +220,11 @@ static muiSize SizeLeaf(const muiSolver* solver, uint32_t node, const muiSizingI
         // its minimum floors and its maximum caps: text measured in other
         // space would keep the height of other lines than it shows.
         muiMeasureAxis across = input->width;
-        float floor = fmaxf(width.minimum, boxWidth);
-        float cap = fmaxf(width.maximum, floor);
+        float floor = muiMax(width.minimum, boxWidth);
+        float cap = muiMax(width.maximum, floor);
         if (across.mode == mui_measureAtMost)
         {
-            across.size = fminf(fmaxf(across.size, floor), cap);
+            across.size = muiMin(muiMax(across.size, floor), cap);
         }
         else if (across.mode == mui_measureMaxContent && cap < INFINITY)
         {
@@ -292,10 +298,10 @@ static void Unite(Reach* reach, float left, float top, muiRect rect)
 {
     if (rect.width > 0.0f && rect.height > 0.0f)
     {
-        reach->left = fminf(reach->left, left);
-        reach->right = fmaxf(reach->right, left + rect.width);
-        reach->top = fminf(reach->top, top);
-        reach->bottom = fmaxf(reach->bottom, top + rect.height);
+        reach->left = muiMin(reach->left, left);
+        reach->right = muiMax(reach->right, left + rect.width);
+        reach->top = muiMin(reach->top, top);
+        reach->bottom = muiMax(reach->bottom, top + rect.height);
     }
 }
 
@@ -357,9 +363,9 @@ static void AddChild(const muiSolver* solver, uint32_t c, Extents* e)
         // (as Chrome and Firefox).
         muiEdges margins = muiMarginsOf(&child->style, e->rtl);
         e->flowX =
-            fmaxf(e->flowX, x + fmaxf(width + (e->farStart ? margins.start : margins.end), 0.0f));
+            muiMax(e->flowX, x + muiMax(width + (e->farStart ? margins.start : margins.end), 0.0f));
         e->flowY =
-            fmaxf(e->flowY, y + fmaxf(height + (e->bottom ? margins.top : margins.bottom), 0.0f));
+            muiMax(e->flowY, y + muiMax(height + (e->bottom ? margins.top : margins.bottom), 0.0f));
     }
     // What is below the child is in physical coordinates: from the right
     // or the bottom, its far end is its leftmost or topmost box.
@@ -369,8 +375,8 @@ static void AddChild(const muiSolver* solver, uint32_t c, Extents* e)
     {
         ReachBelow(solver, c, 0.0f, 0.0f, &reach);
     }
-    e->boxX = fmaxf(e->boxX, x + (e->right ? width - reach.left : reach.right));
-    e->boxY = fmaxf(e->boxY, y + (e->bottom ? height - reach.top : reach.bottom));
+    e->boxX = muiMax(e->boxX, x + (e->right ? width - reach.left : reach.right));
+    e->boxY = muiMax(e->boxY, y + (e->bottom ? height - reach.top : reach.bottom));
 }
 
 // A scroll container's extent: the furthest end of its flow children's
@@ -429,15 +435,23 @@ static void MeasureExtent(const muiSolver* solver, uint32_t node, muiSize size, 
         flowX = edgeX;
         flowY = edgeY;
     }
-    scroll->reachWidth = fmaxf(flowX, e.boxX) - nearX;
-    scroll->reachHeight = fmaxf(flowY, e.boxY) - nearY;
+    scroll->reachWidth = muiMax(flowX, e.boxX) - nearX;
+    scroll->reachHeight = muiMax(flowY, e.boxY) - nearY;
     // A virtual list's items reach as far as they need, realized or not.
-    scroll->extentWidth = fmaxf(scroll->reachWidth, padding->start + scroll->listX + padding->end);
+    scroll->extentWidth = muiMax(scroll->reachWidth, padding->start + scroll->listX + padding->end);
     scroll->extentHeight =
-        fmaxf(scroll->reachHeight, padding->top + scroll->listY + padding->bottom);
-    // At the size given here: its parent sets its rectangle after this.
-    scroll->x = fminf(scroll->x, muiScrollLimit(style, size, scroll, true));
-    scroll->y = fminf(scroll->y, muiScrollLimit(style, size, scroll, false));
+        muiMax(scroll->reachHeight, padding->top + scroll->listY + padding->bottom);
+    // At the size given here: its parent sets its rectangle after this. A
+    // virtual list's offset along it is first moved by what changed above,
+    // then held within (src/virtual.c).
+    if (scroll->listX == 0.0f)
+    {
+        scroll->x = muiMin(scroll->x, muiScrollLimit(style, size, scroll, true));
+    }
+    if (scroll->listY == 0.0f)
+    {
+        scroll->y = muiMin(scroll->y, muiScrollLimit(style, size, scroll, false));
+    }
 }
 
 void muiMeasureExtentAbove(const muiSolver* solver, uint32_t root, uint32_t node)
@@ -568,11 +582,11 @@ static muiMeasureAxis RatioAxis(const muiSolver* solver, uint32_t node, const mu
             float ceiling = muiAxisCeiling(&height, box);
             if (input->height.mode == mui_measureExact && !solver->nodes[node - 1].absolute)
             {
-                ceiling = fminf(ceiling, input->height.size);
+                ceiling = muiMin(ceiling, input->height.size);
             }
-            floor = fminf(floor, ceiling * style->sizing.aspectRatio);
+            floor = muiMin(floor, ceiling * style->sizing.aspectRatio);
         }
-        size = fmaxf(size, floor);
+        size = muiMax(size, floor);
     }
     return muiExact(muiClampSize(size, axis.minimum, axis.maximum,
                                  muiBoxSum(&solver->paddings[node - 1], style, horizontal)));
@@ -609,7 +623,8 @@ static void ApplyAspectRatio(const muiSolver* solver, uint32_t node, muiSizingIn
             // and Firefox); the maximum width still clamps it.
             muiSizingInput probe = *input;
             probe.width = (muiMeasureAxis){0.0f, mui_measureMinContent};
-            input->width.size = fmaxf(input->width.size, ContentAnswer(solver, node, &probe).width);
+            input->width.size =
+                muiMax(input->width.size, ContentAnswer(solver, node, &probe).width);
         }
     }
     else if (!exactWidth && !exactHeight && !width.definite && !height.definite)
@@ -620,8 +635,8 @@ static void ApplyAspectRatio(const muiSolver* solver, uint32_t node, muiSizingIn
         const muiLayoutStyle* style = &solver->nodes[node - 1].style;
         float box = muiBoxSum(&solver->paddings[node - 1], style, false);
         float size = ContentAnswer(solver, node, input).width;
-        size = fminf(fmaxf(size, fmaxf(height.minimum, box) * ratio),
-                     muiAxisCeiling(&height, box) * ratio);
+        size = muiMin(muiMax(size, muiMax(height.minimum, box) * ratio),
+                      muiAxisCeiling(&height, box) * ratio);
         size = muiClampSize(size, width.minimum, width.maximum,
                             muiBoxSum(&solver->paddings[node - 1], style, true));
         input->width = muiExact(size);
@@ -757,8 +772,8 @@ static float LeafBaseline(const muiSolver* solver, uint32_t node, const muiSizin
     }
     const muiEdges padding = muiPaddingOf(style, &solver->safeArea, input->rtl);
     float top = muiEdgeStart(&padding, false) + muiEdgeStart(&style->border, false);
-    float width = fmaxf(input->width.size - muiBoxSum(&padding, style, true), 0.0f);
-    float height = fmaxf(input->height.size - muiBoxSum(&padding, style, false), 0.0f);
+    float width = muiMax(input->width.size - muiBoxSum(&padding, style, true), 0.0f);
+    float height = muiMax(input->height.size - muiBoxSum(&padding, style, false), 0.0f);
     muiNodeId id = muiTreeIdOf(solver->tree, node);
     uint64_t hostKey = muiTreeAt(solver->tree, node)->hostKey;
     float baseline = HostBaseline(solver, id, hostKey, width, height);
@@ -784,7 +799,7 @@ float muiSolveBaseline(const muiSolver* solver, uint32_t node, const muiSizingIn
         return input->height.size;
     }
     return solver->nodes[node - 1].style.scrollAxes != mui_scrollNone
-               ? fminf(fmaxf(baseline, 0.0f), input->height.size)
+               ? muiMin(muiMax(baseline, 0.0f), input->height.size)
                : baseline;
 }
 
@@ -797,7 +812,7 @@ void muiRatioRootWidth(const muiSolver* solver, uint32_t root, muiSizingInput* i
         muiSizingInput probe = *input;
         probe.width = (muiMeasureAxis){0.0f, mui_measureMinContent};
         input->width.size =
-            fmaxf(input->width.size, muiSolveNode(solver, root, &probe, false).width);
+            muiMax(input->width.size, muiSolveNode(solver, root, &probe, false).width);
     }
 }
 

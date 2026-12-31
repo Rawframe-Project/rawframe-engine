@@ -11,6 +11,7 @@
 #include "fpenv.h"
 #include "invariant.h"
 #include "layout_node.h"
+#include "minmax.h"
 #include "notify.h"
 #include "popup.h"
 #include "popup_store.h"
@@ -257,7 +258,7 @@ static double Clamp(double start, double size, Span bounds, bool reversed)
     {
         return reversed ? bounds.end - size : bounds.start;
     }
-    return fmin(fmax(start, bounds.start), bounds.end - size);
+    return muiMinDouble(muiMaxDouble(start, bounds.start), bounds.end - size);
 }
 
 // The side a flip along an axis leaves.

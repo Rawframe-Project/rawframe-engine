@@ -9,6 +9,7 @@
 #include "color.h"
 #include "invariant.h"
 #include "layout_node.h"
+#include "minmax.h"
 
 #include "maul-ui/draw.h"
 
@@ -88,12 +89,12 @@ static float SnapWidth(float width, float scale)
 // both of which are at least 0, held to half that side.
 static float Radius(muiDimension radius, float shorter)
 {
-    return fminf(radius.scale * shorter + radius.offset, shorter * 0.5f);
+    return muiMin(radius.scale * shorter + radius.offset, shorter * 0.5f);
 }
 
 static muiCorners Radii(const muiCornerRadii* radii, muiRect rect, bool rtl)
 {
-    float shorter = fminf(rect.width, rect.height);
+    float shorter = muiMin(rect.width, rect.height);
     float topStart = Radius(radii->topStart, shorter);
     float topEnd = Radius(radii->topEnd, shorter);
     float bottomEnd = Radius(radii->bottomEnd, shorter);
@@ -280,12 +281,12 @@ static void PaddingBox(muiRect* rect, muiCorners* radii, const muiSides* widths)
 {
     rect->x += widths->left;
     rect->y += widths->top;
-    rect->width = fmaxf(rect->width - widths->left - widths->right, 0.0f);
-    rect->height = fmaxf(rect->height - widths->top - widths->bottom, 0.0f);
-    radii->topLeft = fmaxf(radii->topLeft - fmaxf(widths->left, widths->top), 0.0f);
-    radii->topRight = fmaxf(radii->topRight - fmaxf(widths->right, widths->top), 0.0f);
-    radii->bottomRight = fmaxf(radii->bottomRight - fmaxf(widths->right, widths->bottom), 0.0f);
-    radii->bottomLeft = fmaxf(radii->bottomLeft - fmaxf(widths->left, widths->bottom), 0.0f);
+    rect->width = muiMax(rect->width - widths->left - widths->right, 0.0f);
+    rect->height = muiMax(rect->height - widths->top - widths->bottom, 0.0f);
+    radii->topLeft = muiMax(radii->topLeft - muiMax(widths->left, widths->top), 0.0f);
+    radii->topRight = muiMax(radii->topRight - muiMax(widths->right, widths->top), 0.0f);
+    radii->bottomRight = muiMax(radii->bottomRight - muiMax(widths->right, widths->bottom), 0.0f);
+    radii->bottomLeft = muiMax(radii->bottomLeft - muiMax(widths->left, widths->bottom), 0.0f);
 }
 
 // A clip of a rounded rect for the node's children, inside the clip it is

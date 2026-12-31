@@ -15,8 +15,8 @@
 
 include(FetchContent)
 
-set(MAUL_UI_FREETYPE_VERSION 2.14.3)
-set(MAUL_UI_HARFBUZZ_VERSION 14.5.1)
+set(MAUL_UI_FREETYPE_VERSION 2.15.0)
+set(MAUL_UI_HARFBUZZ_VERSION 15.2.0)
 
 if(MAUL_UI_TEXT_SYSTEM_LIBRARIES)
     find_package(Freetype REQUIRED)
@@ -46,14 +46,14 @@ else()
     FetchContent_Declare(maul_ui_freetype
         URL https://downloads.sourceforge.net/project/freetype/freetype2/${ft_version}/freetype-${ft_version}.tar.xz
             https://download.savannah.gnu.org/releases/freetype/freetype-${ft_version}.tar.xz
-        URL_HASH SHA256=36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f
+        URL_HASH SHA256=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
         ${kept}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_SUBDIR maul-ui-builds-it)
     FetchContent_Declare(maul_ui_harfbuzz
         URL https://github.com/harfbuzz/harfbuzz/releases/download/${hb_version}/harfbuzz-${hb_version}.tar.xz
             https://ftp.osuosl.org/pub/blfs/conglomeration/harfbuzz/harfbuzz-${hb_version}.tar.xz
-        URL_HASH SHA256=7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6
+        URL_HASH SHA256=e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
         ${kept}
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SOURCE_SUBDIR maul-ui-builds-it)
@@ -83,11 +83,30 @@ else()
         PUBLIC ${PROJECT_SOURCE_DIR}/cmake/text ${ft}/include)
     target_compile_definitions(maul_ui_freetype PRIVATE FT2_BUILD_LIBRARY)
 
-    # HarfBuzz: its one-unit build, lean with variable fonts, without its
-    # Unicode tables or default Unicode functions (Maul Unicode supplies
-    # them to every buffer), exceptions or RTTI.
+    # HarfBuzz: lean with variable fonts, without its Unicode tables or
+    # default Unicode functions (Maul Unicode supplies them to every
+    # buffer), exceptions or RTTI. The sources its one-unit build lists
+    # compile as two units, shaping and the rest: as one, a cold build
+    # waits for it alone at the end, and more than two take as long as
+    # two, since hb-ot-layout.cc is most of the longest. What the pattern
+    # does not know is the rest's, so a new source is never left out.
     set(hb ${maul_ui_harfbuzz_SOURCE_DIR})
-    add_library(maul_ui_harfbuzz STATIC ${hb}/src/harfbuzz.cc)
+    file(STRINGS ${hb}/src/harfbuzz.cc hb_rest REGEX "^#")
+    set(hb_shaping ${hb_rest})
+    list(FILTER hb_shaping INCLUDE REGEX "hb-(aat-|ot-layout|ot-shap)")
+    list(FILTER hb_rest EXCLUDE REGEX "hb-(aat-|ot-layout|ot-shap)")
+    if(NOT hb_shaping OR NOT hb_rest)
+        message(FATAL_ERROR "HarfBuzz ${hb_version} lists its sources in src/harfbuzz.cc another way")
+    endif()
+    set(hb_units)
+    foreach(unit shaping rest)
+        list(JOIN hb_${unit} "\n" hb_includes)
+        # Written only when it changes, so configuring again builds nothing.
+        file(CONFIGURE OUTPUT ${PROJECT_BINARY_DIR}/harfbuzz/harfbuzz_${unit}.cc
+            CONTENT "${hb_includes}\n" @ONLY)
+        list(APPEND hb_units ${PROJECT_BINARY_DIR}/harfbuzz/harfbuzz_${unit}.cc)
+    endforeach()
+    add_library(maul_ui_harfbuzz STATIC ${hb_units})
     target_include_directories(maul_ui_harfbuzz SYSTEM PUBLIC ${hb}/src)
     target_include_directories(maul_ui_harfbuzz PRIVATE ${PROJECT_SOURCE_DIR}/cmake/text/harfbuzz)
     target_compile_definitions(maul_ui_harfbuzz PRIVATE HB_LEAN HB_MINI HB_NO_UCD HB_NO_UNICODE_FUNCS HAVE_CONFIG_OVERRIDE_H)

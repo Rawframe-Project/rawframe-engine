@@ -11,6 +11,7 @@
 #include "flex_item.h"
 #include "flex_resolve.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "sizing.h"
 
 #include <math.h>
@@ -78,7 +79,7 @@ static void RatioExtent(muiFlexFrame* frame, const muiLayoutStyle* style,
     float box = frame->row ? frame->boxCross : frame->boxMain;
     float ratioHeight = muiClampSize(input->width.size / style->sizing.aspectRatio, height.minimum,
                                      height.maximum, box);
-    float extent = fmaxf(ratioHeight - box, 0.0f);
+    float extent = muiMax(ratioHeight - box, 0.0f);
     if (input->ratioPercent)
     {
         *(frame->row ? &frame->extentCross : &frame->extentMain) = extent;
@@ -144,12 +145,12 @@ static muiFlexFrame Setup(const muiSolver* solver, uint32_t node, const muiSizin
     bool crossDefinite = !(input->contentHeight && frame.row);
     if (frame.mainIn.mode == mui_measureExact)
     {
-        frame.innerMain = fmaxf(frame.mainIn.size - frame.boxMain, 0.0f);
+        frame.innerMain = muiMax(frame.mainIn.size - frame.boxMain, 0.0f);
         frame.extentMain = mainDefinite ? frame.innerMain : -1.0f;
     }
     if (frame.crossIn.mode == mui_measureExact)
     {
-        frame.innerCross = fmaxf(frame.crossIn.size - frame.boxCross, 0.0f);
+        frame.innerCross = muiMax(frame.crossIn.size - frame.boxCross, 0.0f);
         frame.extentCross = crossDefinite ? frame.innerCross : -1.0f;
     }
     bool own = muiResolveAxis(&style->sizing, false, input->parentHeight).definite;
@@ -177,7 +178,7 @@ static float LongestLine(const muiFlexFrame* frame, float length)
         {
             used += ItemOf(frame, first)->hypothetical + ItemOf(frame, first)->marginMain;
         }
-        longest = fmaxf(longest, used);
+        longest = muiMax(longest, used);
     }
     return longest;
 }
@@ -190,7 +191,7 @@ static float WidestMinContribution(const muiFlexFrame* frame)
     for (uint32_t c = muiFirstFlowChild(frame->solver->tree, frame->solver->nodes, frame->node);
          c != 0; c = muiNextFlowChild(frame->solver->tree, frame->solver->nodes, c))
     {
-        widest = fmaxf(widest, muiFlexMinContribution(frame, c));
+        widest = muiMax(widest, muiFlexMinContribution(frame, c));
     }
     return widest;
 }
@@ -205,7 +206,7 @@ static void SizeMain(muiFlexFrame* frame)
     {
         float alone = 0.0f;
         sum += muiFlexPrepareItem(frame, c, &alone);
-        widest = fmaxf(widest, alone);
+        widest = muiMax(widest, alone);
         frame->count++;
     }
     if (frame->mainIn.mode != mui_measureExact)
@@ -220,7 +221,7 @@ static void SizeMain(muiFlexFrame* frame)
         // the row is then as wide as its min-content width (as Chrome and
         // Firefox).
         content =
-            wraps && content < widest ? fmaxf(content, WidestMinContribution(frame)) : content;
+            wraps && content < widest ? muiMax(content, WidestMinContribution(frame)) : content;
         // A wrapping column longer than its maximum height breaks its lines
         // there, as Chrome and Firefox do, also for a base from its content
         // alone, unclamped after (as Chrome); the ratio's height breaks
@@ -229,7 +230,7 @@ static void SizeMain(muiFlexFrame* frame)
         if (breakAt < 0.0f && !frame->row && frame->multiLine &&
             content + frame->boxMain > frame->lineMaximum)
         {
-            breakAt = fmaxf(frame->lineMaximum - frame->boxMain, 0.0f);
+            breakAt = muiMax(frame->lineMaximum - frame->boxMain, 0.0f);
         }
         content = breakAt >= 0.0f ? LongestLine(frame, breakAt) : content;
         float outer = muiClampSize(content + frame->boxMain, frame->mainLimits.minimum,
@@ -241,7 +242,7 @@ static void SizeMain(muiFlexFrame* frame)
     // than they run. One a maximum or its container shrank below them
     // breaks there (section 9.3, as Chrome and Firefox).
     float breakLength = frame->innerMain;
-    float fits = frame->innerMain + fmaxf(fabsf(frame->innerMain), 1.0f) * 1.0e-5f;
+    float fits = frame->innerMain + muiMax(fabsf(frame->innerMain), 1.0f) * 1.0e-5f;
     if (!frame->row && frame->extentMain < 0.0f && sum + Gaps(frame->gap, frame->count) <= fits)
     {
         breakLength = INFINITY;
@@ -296,8 +297,8 @@ static float HypotheticalCross(const muiFlexFrame* frame, uint32_t first, uint32
             // It takes the line's height; only its minimum, padding and
             // border among it, holds the line.
             const muiEdges padding = muiFlexChildPadding(frame, style);
-            item->cross = fmaxf(item->minCross, muiBoxSum(&padding, style, !frame->row));
-            line = fmaxf(line, item->cross + item->marginCross);
+            item->cross = muiMax(item->minCross, muiBoxSum(&padding, style, !frame->row));
+            line = muiMax(line, item->cross + item->marginCross);
             continue;
         }
         if (exactLine && style->sizing.aspectRatio <= 0.0f && muiFlexIsStretched(frame, style))
@@ -327,7 +328,7 @@ static float HypotheticalCross(const muiFlexFrame* frame, uint32_t first, uint32
                 // stretched, it is so unless given or from its ratio).
                 muiSizingInput at =
                     muiFlexChildInput(frame, muiExact(item->target), muiExact(item->cross));
-                bool given = muiResolveAxis(&style->sizing, false, frame->extentCross).definite;
+                bool given = muiIsDefinite(style->sizing.height, frame->extentCross);
                 at.contentHeight = style->sizing.aspectRatio <= 0.0f && !given;
                 // Its ratio's height holds its percentages, as when it is
                 // laid out (FinalInput).
@@ -336,16 +337,16 @@ static float HypotheticalCross(const muiFlexFrame* frame, uint32_t first, uint32
             }
             muiEdges margins = muiMarginsOf(style, frame->rtl);
             item->ascent = muiEdgeStart(&margins, !frame->row) + own;
-            ascent = fmaxf(ascent, item->ascent);
-            descent = fmaxf(descent, outer - item->ascent);
+            ascent = muiMax(ascent, item->ascent);
+            descent = muiMax(descent, outer - item->ascent);
             ItemOf(frame, first)->lineBaselines = true;
         }
         else
         {
-            line = fmaxf(line, outer);
+            line = muiMax(line, outer);
         }
     }
-    return ItemOf(frame, first)->lineBaselines ? fmaxf(line, ascent + descent) : line;
+    return ItemOf(frame, first)->lineBaselines ? muiMax(line, ascent + descent) : line;
 }
 
 // Where a line's baseline-aligned children put its baseline, from its
@@ -361,8 +362,8 @@ static float LineBaseline(const muiFlexFrame* frame, uint32_t first, uint32_t co
         if (IsBaselineAligned(frame, &frame->solver->nodes[c - 1].style))
         {
             const muiFlexItemState* item = ItemOf(frame, c);
-            ascent = fmaxf(ascent, item->ascent);
-            descent = fmaxf(descent, item->cross + item->marginCross - item->ascent);
+            ascent = muiMax(ascent, item->ascent);
+            descent = muiMax(descent, item->cross + item->marginCross - item->ascent);
         }
     }
     float line = ItemOf(frame, first)->lineCross;
@@ -381,16 +382,17 @@ static void Stretch(muiFlexFrame* frame, uint32_t first, uint32_t count)
     {
         const muiLayoutStyle* style = &frame->solver->nodes[c - 1].style;
         muiFlexItemState* item = ItemOf(frame, c);
-        muiAxisSizing cross = muiResolveAxis(&style->sizing, !frame->row, frame->extentCross);
-        const muiEdges padding = muiFlexChildPadding(frame, style);
+        bool definite = muiIsDefinite(frame->row ? style->sizing.height : style->sizing.width,
+                                      frame->extentCross);
         float measured = item->cross;
-        if (!cross.definite && muiFlexIsStretched(frame, style))
+        if (!definite && muiFlexIsStretched(frame, style))
         {
+            const muiEdges padding = muiFlexChildPadding(frame, style);
             item->cross = muiClampSize(line - item->marginCross, item->minCross, item->maxCross,
                                        muiBoxSum(&padding, style, !frame->row));
             item->resized = item->cross != measured;
         }
-        else if (!cross.definite && !frame->row && frame->multiLine &&
+        else if (!definite && !frame->row && frame->multiLine &&
                  (!IsBaselineAligned(frame, style) || frame->rtl == frame->wrapReverse) &&
                  line - item->marginCross > item->cross)
         {
@@ -403,6 +405,7 @@ static void Stretch(muiFlexFrame* frame, uint32_t first, uint32_t count)
             muiSizingInput input = muiFlexChildInput(frame, muiExact(item->target), space);
             input.contentHeight = ColumnContentHeight(frame, style);
             float size = frame->solver->solve(frame->solver, c, &input, false).width;
+            const muiEdges padding = muiFlexChildPadding(frame, style);
             item->cross = muiClampSize(size, item->minCross, item->maxCross,
                                        muiBoxSum(&padding, style, true));
         }
@@ -475,7 +478,7 @@ static float LineContribution(const muiFlexFrame* frame, uint32_t first, uint32_
     for (uint32_t c = first, i = 0; c != 0 && i < count;
          c = muiNextFlowChild(frame->solver->tree, frame->solver->nodes, c), i++)
     {
-        widest = fmaxf(widest, ItemContribution(frame, c, narrowest));
+        widest = muiMax(widest, ItemContribution(frame, c, narrowest));
     }
     return widest;
 }
@@ -527,9 +530,9 @@ static void SizeCross(muiFlexFrame* frame)
         // A wrapping column is as wide as its lines' contributions; past
         // its space, as wide as the space but no narrower than its
         // min-content width (CSS Sizing 3 fit-content).
-        float space = fmaxf(frame->crossIn.size - frame->boxCross, 0.0f);
+        float space = muiMax(frame->crossIn.size - frame->boxCross, 0.0f);
         float most = LinesContribution(frame);
-        total = most > space ? fmaxf(space, ColumnContribution(frame, true)) : most;
+        total = most > space ? muiMax(space, ColumnContribution(frame, true)) : most;
     }
     if (frame->crossIn.mode != mui_measureExact)
     {
@@ -584,8 +587,8 @@ static float AutoCrossOffset(const muiFlexFrame* frame, const muiLayoutStyle* st
 static float CrossOffset(const muiFlexFrame* frame, const muiLayoutStyle* style,
                          const muiFlexItemState* item, float line, float baseline)
 {
-    if (muiIsMarginAutoStart(style, !frame->row, frame->rtl) ||
-        muiIsMarginAutoEnd(style, !frame->row, frame->rtl))
+    if (style->marginAuto != 0 && (muiIsMarginAutoStart(style, !frame->row, frame->rtl) ||
+                                   muiIsMarginAutoEnd(style, !frame->row, frame->rtl)))
     {
         return AutoCrossOffset(frame, style, item, line);
     }
@@ -640,7 +643,7 @@ static muiSizingInput FinalInput(const muiFlexFrame* frame, uint32_t child)
     // replaces (both as in Chrome). Otherwise it is its content's.
     if (frame->row)
     {
-        bool given = muiResolveAxis(&style->sizing, false, frame->extentCross).definite;
+        bool given = muiIsDefinite(style->sizing.height, frame->extentCross);
         input.contentHeight =
             !muiFlexIsStretched(frame, style) && style->sizing.aspectRatio <= 0.0f && !given;
         // Its ratio's height holds its percentages unless stretched: a
@@ -703,6 +706,17 @@ typedef struct Offsets
     float cross;
 } Offsets;
 
+// How many of a child's margins along the main axis are automatic.
+static uint32_t AutoMargins(const muiFlexFrame* frame, const muiLayoutStyle* style)
+{
+    if (style->marginAuto == 0)
+    {
+        return 0;
+    }
+    return (uint32_t)muiIsMarginAutoStart(style, frame->row, frame->rtl) +
+           (uint32_t)muiIsMarginAutoEnd(style, frame->row, frame->rtl);
+}
+
 // Section 9.5 and 9.6: justifies one line and places its children; with
 // a probe, places none and returns where the probe goes.
 static Offsets PlaceLine(const muiFlexFrame* frame, uint32_t first, uint32_t count, uint32_t probe)
@@ -716,8 +730,7 @@ static Offsets PlaceLine(const muiFlexFrame* frame, uint32_t first, uint32_t cou
     {
         const muiLayoutStyle* style = &frame->solver->nodes[c - 1].style;
         used += ItemOf(frame, c)->target + ItemOf(frame, c)->marginMain;
-        autoMargins += (uint32_t)muiIsMarginAutoStart(style, frame->row, frame->rtl) +
-                       (uint32_t)muiIsMarginAutoEnd(style, frame->row, frame->rtl);
+        autoMargins += AutoMargins(frame, style);
     }
     float freeSpace = frame->innerMain - used;
     float lead = 0.0f;
@@ -743,10 +756,13 @@ static Offsets PlaceLine(const muiFlexFrame* frame, uint32_t first, uint32_t cou
         const muiLayoutStyle* style = &frame->solver->nodes[c - 1].style;
         const muiFlexItemState* item = ItemOf(frame, c);
         muiEdges margins = muiMarginsOf(style, frame->rtl);
-        bool autoStart = muiIsMarginAutoStart(style, frame->row, frame->rtl);
-        bool autoEnd = muiIsMarginAutoEnd(style, frame->row, frame->rtl);
-        float start = muiEdgeStart(&margins, frame->row) + (autoStart ? autoShare : 0.0f);
-        float end = muiEdgeEnd(&margins, frame->row) + (autoEnd ? autoShare : 0.0f);
+        float start = muiEdgeStart(&margins, frame->row);
+        float end = muiEdgeEnd(&margins, frame->row);
+        if (style->marginAuto != 0)
+        {
+            start += muiIsMarginAutoStart(style, frame->row, frame->rtl) ? autoShare : 0.0f;
+            end += muiIsMarginAutoEnd(style, frame->row, frame->rtl) ? autoShare : 0.0f;
+        }
         // In a reversed container the flow starts at the physical end.
         flow += frame->reverse ? end : start;
         float main = frame->reverse ? frame->innerMain - flow - item->target : flow;
@@ -902,7 +918,7 @@ static muiMeasureAxis FitMain(const muiSolver* solver, uint32_t node, const muiS
     if (size > space)
     {
         probe.width = (muiMeasureAxis){0.0f, mui_measureMinContent};
-        size = fmaxf(solver->solve(solver, node, &probe, false).width, space);
+        size = muiMax(solver->solve(solver, node, &probe, false).width, space);
     }
     return muiExact(size);
 }

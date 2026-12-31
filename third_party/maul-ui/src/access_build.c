@@ -13,6 +13,7 @@
 #include "fpenv.h"
 #include "invariant.h"
 #include "layer.h"
+#include "minmax.h"
 #include "place.h"
 #include "range.h"
 #include "scroll_store.h"
@@ -262,24 +263,32 @@ MUI_NODISCARD static bool IsSame(const muiAccessNode* a, const muiAccessNode* b)
            muiAccessSameValues(&a->values, &b->values);
 }
 
-// FNV-1a over bytes, on from print.
-static uint64_t Fingerprint(uint64_t print, const unsigned char* bytes, size_t length)
-{
-    for (size_t i = 0; i < length; i++)
-    {
-        print = (print ^ bytes[i]) * 1099511628211ULL;
-    }
-    return print;
-}
-
-// FNV-1a over a word's bytes, low first, on from print.
+// A fingerprint on from print over a word. Every step can be undone, so for
+// one print two words never give the same, nor for one word two prints. A
+// multiplication carries a change only upward: after one alone, a change of
+// a word's high bits stays in few bits, where the next word can cancel it.
+// The shift brings it down, and the second one spreads it.
 static uint64_t FoldWord(uint64_t print, uint64_t word)
 {
-    for (uint32_t b = 0; b < 8; b++)
+    uint64_t mixed = (print ^ word) * 0x9E3779B97F4A7C15u;
+    mixed = (mixed ^ mixed >> 32) * 0xBF58476D1CE4E5B9u;
+    return mixed ^ mixed >> 29;
+}
+
+// A fingerprint of bytes, eight at a time, and of how many they are.
+static uint64_t Fingerprint(const unsigned char* bytes, size_t length)
+{
+    uint64_t print = FoldWord(14695981039346656037u, length);
+    size_t at = 0;
+    for (; length - at >= 8; at += 8)
     {
-        print = (print ^ ((word >> (8 * b)) & 0xFF)) * 1099511628211ULL;
+        uint64_t word;
+        memcpy(&word, bytes + at, sizeof word);
+        print = FoldWord(print, word);
     }
-    return print;
+    uint64_t rest = 0;
+    memcpy(&rest, bytes + at, length - at);
+    return FoldWord(print, rest);
 }
 
 // The marks the host gave that fit its text (src/access_text.h): the
@@ -363,10 +372,10 @@ static muiRect ShownOf(const muiContext* context, uint32_t slot)
         double x1 = ((double)layout->rect.width - offsetX) / scaleX;
         double y0 = (0.0 - offsetY) / scaleY;
         double y1 = ((double)layout->rect.height - offsetY) / scaleY;
-        left = fmax(left, fmin(x0, x1));
-        right = fmin(right, fmax(x0, x1));
-        top = fmax(top, fmin(y0, y1));
-        bottom = fmin(bottom, fmax(y0, y1));
+        left = muiMaxDouble(left, muiMinDouble(x0, x1));
+        right = muiMinDouble(right, muiMaxDouble(x0, x1));
+        top = muiMaxDouble(top, muiMinDouble(y0, y1));
+        bottom = muiMinDouble(bottom, muiMaxDouble(y0, y1));
     }
     right = right > left ? right : left;
     bottom = bottom > top ? bottom : top;
@@ -427,8 +436,7 @@ static uint64_t ReadContent(muiContext* context, uint32_t slot, bool boundaries,
     }
     // A changed text whose fingerprint matches the last, one in 2^64, is
     // not sent again.
-    uint64_t print =
-        Fingerprint(14695981039346656037ULL, (const unsigned char*)content.text, content.length);
+    uint64_t print = Fingerprint((const unsigned char*)content.text, content.length);
     return node->marks.selected
                ? FoldWord(print, (uint64_t)node->marks.anchor << 32 | node->marks.focus)
                : print;
@@ -549,12 +557,12 @@ static void Settle(muiContext* context, uint32_t nodeCount)
 }
 
 // A fingerprint of the layers under root, in order: each one's id, kind
-// and whether it exits, FNV-1a over their bytes. Opening, closing,
-// raising or exiting a modal layer changes which nodes it covers.
+// and whether it exits. Opening, closing, raising or exiting a modal layer
+// changes which nodes it covers.
 static uint64_t LayersOf(const muiContext* context, uint32_t root)
 {
     const muiTree* tree = &context->tree;
-    uint64_t print = 14695981039346656037ULL;
+    uint64_t print = 14695981039346656037u;
     for (uint32_t i = 0; i < context->layers.count; i++)
     {
         uint32_t layer = muiLayerAt(context, i);

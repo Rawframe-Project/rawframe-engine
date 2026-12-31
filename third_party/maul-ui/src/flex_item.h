@@ -115,8 +115,8 @@ MUI_NODISCARD static inline bool muiFlexIsStretched(const muiFlexFrame* frame,
 {
     muiDimension cross = frame->row ? child->sizing.height : child->sizing.width;
     return muiFlexAlignOf(frame, child) == mui_alignStretch && cross.kind == mui_dimensionAuto &&
-           !muiIsMarginAutoStart(child, !frame->row, frame->rtl) &&
-           !muiIsMarginAutoEnd(child, !frame->row, frame->rtl);
+           (child->marginAuto == 0 || (!muiIsMarginAutoStart(child, !frame->row, frame->rtl) &&
+                                       !muiIsMarginAutoEnd(child, !frame->row, frame->rtl)));
 }
 
 // A child's padding with the safe area, in the direction it lays out in.

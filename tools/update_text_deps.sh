@@ -5,17 +5,17 @@
 # then finds them through FETCHCONTENT_SOURCE_DIR_* (third_party/maul_ui.cmake)
 # and nothing is fetched. Maul Unicode is vendored on its own.
 #
-# usage: tools/update_text_deps.sh <freetype-2.14.3.tar.xz> <harfbuzz-14.5.1.tar.xz>
+# usage: tools/update_text_deps.sh <freetype-2.15.0.tar.xz> <harfbuzz-15.2.0.tar.xz>
 #
 # Moving Maul UI's pin may move these: read its TextDependencies.cmake, change
 # the versions and hashes below, and run this again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-freetype_version=2.14.3
-freetype_sha256=36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f
-harfbuzz_version=14.5.1
-harfbuzz_sha256=7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6
+freetype_version=2.15.0
+freetype_sha256=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+harfbuzz_version=15.2.0
+harfbuzz_sha256=e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
 
 check() {
     local archive="$1" expected="$2"

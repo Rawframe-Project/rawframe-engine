@@ -11,6 +11,7 @@
 #include "fpenv.h"
 #include "invariant.h"
 #include "layout_node.h"
+#include "minmax.h"
 #include "notify.h"
 #include "scroll_store.h"
 #include "tree.h"
@@ -149,7 +150,7 @@ MUI_NODISCARD [[maybe_unused]] static bool PlaceAgrees(const muiVirtualStore* st
     double place = end - muiVirtualOffset(store, entry, i);
     double size = (double)store->sizes[entry->base + i] + (double)entry->list.gap;
     return !isfinite(end) || !isfinite(place) ||
-           fabs(place - size) <= 1e-9 * fmax(fmax(fabs(end), fabs(size)), 1.0);
+           fabs(place - size) <= 1e-9 * muiMaxDouble(muiMaxDouble(fabs(end), fabs(size)), 1.0);
 }
 
 // Whether the tree's total, every item's extent and gap, is the sum of
@@ -275,7 +276,8 @@ static uint32_t IndexAt(const muiVirtualStore* store, const muiVirtualEntry* ent
     return at;
 }
 
-// Sets the content the list's items need on its scroll state.
+// Sets the length the list at slot's items need on its scroll state, 0 for
+// a NULL entry.
 static void SetLength(muiContext* context, uint32_t slot, const muiVirtualEntry* entry)
 {
     muiScrollState* scroll = &context->scrolls[slot - 1];
@@ -289,27 +291,33 @@ double muiVirtualViewStart(const muiContext* context, uint32_t slot, const muiVi
 {
     const muiScrollState* scroll = &context->scrolls[slot - 1];
     const muiEdges* padding = &context->paddings[slot - 1];
-    return entry->list.axis == mui_axisHorizontal ? (double)scroll->x - (double)padding->start
-                                                  : (double)scroll->y - (double)padding->top;
+    double offset = entry->list.axis == mui_axisHorizontal
+                        ? (double)scroll->x - (double)padding->start
+                        : (double)scroll->y - (double)padding->top;
+    return offset + entry->pending;
 }
 
-void muiVirtualShift(muiContext* context, uint32_t slot, const muiVirtualEntry* entry, double delta)
+// Moves the list at slot's offset along its axis by delta, not below 0,
+// and a step, a fling or a drag under way with it.
+static void Shift(muiContext* context, uint32_t slot, const muiVirtualEntry* entry, double delta)
 {
     muiScrollState* scroll = &context->scrolls[slot - 1];
     float* offset = entry->list.axis == mui_axisHorizontal ? &scroll->x : &scroll->y;
-    float moved = fmaxf((float)((double)*offset + delta), 0.0f);
+    float moved = muiMax((float)((double)*offset + delta), 0.0f);
     if (moved != *offset)
     {
+        muiScrollCarry(&context->scrolling, slot, entry->list.axis == mui_axisHorizontal,
+                       moved - *offset);
         *offset = moved;
         muiNoteScrolled(context, slot);
     }
 }
 
 // The bound item of the list at slot that the viewport shows first, and
-// how far it begins past the viewport's start; false for none.
+// where it begins; false for none.
 MUI_NODISCARD static bool FirstShown(const muiContext* context, uint32_t slot,
                                      const muiVirtualEntry* entry, muiNodeId* nodeOut,
-                                     double* shiftOut)
+                                     double* placeOut)
 {
     const muiVirtualStore* store = &context->lists;
     const muiTree* tree = &context->tree;
@@ -333,8 +341,27 @@ MUI_NODISCARD static bool FirstShown(const muiContext* context, uint32_t slot,
             found = true;
         }
     }
-    *shiftOut = best - viewStart;
+    *placeOut = best;
     return found;
+}
+
+// Notes on next, which entry's list at slot is set anew as, the first item
+// shown, as a bound node, and where it was; set twice before a layout, as
+// it was at first.
+static void SetAnchor(const muiContext* context, uint32_t slot, const muiVirtualEntry* entry,
+                      muiVirtualEntry* next)
+{
+    if (entry->anchoring)
+    {
+        next->anchoring = true;
+        next->anchor = entry->anchor;
+        next->anchorPlace = entry->anchorPlace;
+        next->pending = entry->pending;
+    }
+    else if (entry->windowed)
+    {
+        next->anchoring = FirstShown(context, slot, entry, &next->anchor, &next->anchorPlace);
+    }
 }
 
 static muiResult NodeSetVirtualList(muiContext* context, muiNodeId nodeId,
@@ -383,21 +410,16 @@ static muiResult NodeSetVirtualList(muiContext* context, muiNodeId nodeId,
             return mui_errorCapacity;
         }
     }
-    // Set anew: the first item shown, as a bound node, and where it was.
-    muiNodeId anchor = {0, 0};
-    double anchorShift = 0.0;
-    bool anchoring = entry != nullptr && entry->windowed &&
-                     FirstShown(context, slot, entry, &anchor, &anchorShift);
+    muiVirtualEntry next = {.node = muiTreeIdOf(&context->tree, slot), .list = *list, .base = base};
+    if (entry != nullptr)
+    {
+        SetAnchor(context, slot, entry, &next);
+    }
     if (entry == nullptr)
     {
         entry = &store->entries[store->count++];
     }
-    *entry = (muiVirtualEntry){.node = muiTreeIdOf(&context->tree, slot),
-                               .list = *list,
-                               .base = base,
-                               .anchoring = anchoring,
-                               .anchor = anchor,
-                               .anchorShift = anchorShift};
+    *entry = next;
     if (muiVirtualStores(entry))
     {
         for (uint32_t i = 0; i < list->itemCount; i++)
@@ -687,41 +709,30 @@ static void Position(muiContext* context, uint32_t slot, const muiVirtualEntry* 
     }
 }
 
-// Measures, places and sizes one list at slot. Measured first, so that
-// every place reads every extent.
-static void PlaceList(muiContext* context, uint32_t slot, muiVirtualEntry* entry)
+// Sets the extent of the list at slot along its axis: the length its items
+// need, with what its children reached at its last layout.
+static void SetExtent(muiContext* context, uint32_t slot, const muiVirtualEntry* entry)
 {
-    const muiVirtualStore* store = &context->lists;
-    double viewStart = muiVirtualViewStart(context, slot, entry);
-    double shift = Measure(context, slot, entry, viewStart);
-    // A list set anew keeps the item it showed first where it was, once
-    // its node is bound again.
-    uint32_t anchor = entry->anchoring ? muiTreeResolve(&context->tree, entry->anchor) : 0;
-    uint32_t held = anchor != 0 ? store->items[anchor - 1] : 0;
-    if (held != 0 && held <= entry->list.itemCount)
-    {
-        shift = muiVirtualOffset(store, entry, held - 1) - entry->anchorShift - viewStart;
-    }
-    entry->anchoring = false;
-    muiVirtualShift(context, slot, entry, shift);
-    Position(context, slot, entry);
-    SetLength(context, slot, entry);
-    // The length its items now need, longer or shorter, with what its
-    // children reached at its last layout; its offset brought within.
     const muiEdges* padding = &context->paddings[slot - 1];
-    const muiLayoutNode* layout = &context->layout[slot - 1];
     muiScrollState* scroll = &context->scrolls[slot - 1];
-    bool horizontal = entry->list.axis == mui_axisHorizontal;
-    if (horizontal)
+    if (entry->list.axis == mui_axisHorizontal)
     {
         scroll->extentWidth =
-            fmaxf(scroll->reachWidth, padding->start + scroll->listX + padding->end);
+            muiMax(scroll->reachWidth, padding->start + scroll->listX + padding->end);
     }
     else
     {
         scroll->extentHeight =
-            fmaxf(scroll->reachHeight, padding->top + scroll->listY + padding->bottom);
+            muiMax(scroll->reachHeight, padding->top + scroll->listY + padding->bottom);
     }
+}
+
+// Brings the offset of the list at slot along its axis within its extent.
+static void HoldWithin(muiContext* context, uint32_t slot, const muiVirtualEntry* entry)
+{
+    const muiLayoutNode* layout = &context->layout[slot - 1];
+    muiScrollState* scroll = &context->scrolls[slot - 1];
+    bool horizontal = entry->list.axis == mui_axisHorizontal;
     muiSize size = {layout->rect.width, layout->rect.height};
     float* offset = horizontal ? &scroll->x : &scroll->y;
     float limit = muiScrollLimit(&layout->style, size, scroll, horizontal);
@@ -730,6 +741,61 @@ static void PlaceList(muiContext* context, uint32_t slot, muiVirtualEntry* entry
         *offset = limit;
         muiNoteScrolled(context, slot);
     }
+}
+
+void muiVirtualEdited(muiContext* context, uint32_t slot, muiVirtualEntry* entry, double delta)
+{
+    if (entry->anchoring)
+    {
+        // The offset, the extent and the rectangles are still those of the
+        // list as it was before it was set anew. Its length is not: layout
+        // reads it before it places the list.
+        SetLength(context, slot, entry);
+        entry->pending += delta;
+        return;
+    }
+    const muiScrollState* scroll = &context->scrolls[slot - 1];
+    bool horizontal = entry->list.axis == mui_axisHorizontal;
+    if (TotalOf(&context->lists, entry) > (double)(horizontal ? scroll->listX : scroll->listY))
+    {
+        SetLength(context, slot, entry);
+        SetExtent(context, slot, entry);
+    }
+    Shift(context, slot, entry, delta);
+    Position(context, slot, entry);
+}
+
+// Measures, places and sizes one list at slot. Measured first, so that
+// every place reads every extent.
+static void PlaceList(muiContext* context, uint32_t slot, muiVirtualEntry* entry)
+{
+    const muiVirtualStore* store = &context->lists;
+    // A list set anew keeps the item it showed first where it was, once
+    // its node is bound again: it moves by as much as the item did. No
+    // other knows what became of what it showed.
+    uint32_t anchor = entry->anchoring ? muiTreeResolve(&context->tree, entry->anchor) : 0;
+    uint32_t held = anchor != 0 ? store->items[anchor - 1] : 0;
+    bool holds = held != 0 && held <= entry->list.itemCount;
+    double pending = entry->pending;
+    entry->anchoring = false;
+    entry->pending = 0.0;
+    if (!holds)
+    {
+        Shift(context, slot, entry, pending);
+        HoldWithin(context, slot, entry);
+    }
+    double shift = Measure(context, slot, entry, muiVirtualViewStart(context, slot, entry));
+    if (holds)
+    {
+        shift = muiVirtualOffset(store, entry, held - 1) - entry->anchorPlace;
+    }
+    Shift(context, slot, entry, shift);
+    Position(context, slot, entry);
+    // The length its items now need, longer or shorter, and its offset
+    // brought within.
+    SetLength(context, slot, entry);
+    SetExtent(context, slot, entry);
+    HoldWithin(context, slot, entry);
 }
 
 void muiVirtualPlace(muiContext* context, uint32_t root)

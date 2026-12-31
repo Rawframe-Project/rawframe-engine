@@ -11,6 +11,7 @@
 #include "absolute.h"
 
 #include "invariant.h"
+#include "minmax.h"
 #include "sizing.h"
 
 #include <math.h>
@@ -41,9 +42,9 @@ static Span SpanOf(const muiLayoutStyle* container, const muiEdges* padding, flo
     float border = muiEdgeSum(&container->border, horizontal);
     return (Span){
         .paddingStart = borderStart,
-        .paddingSize = fmaxf(size - border, 0.0f),
+        .paddingSize = muiMax(size - border, 0.0f),
         .contentStart = borderStart + muiEdgeStart(padding, horizontal),
-        .contentSize = fmaxf(size - muiBoxSum(padding, container, horizontal), 0.0f),
+        .contentSize = muiMax(size - muiBoxSum(padding, container, horizontal), 0.0f),
     };
 }
 
@@ -138,7 +139,7 @@ static float StaticRoom(const muiLayoutStyle* container, const muiLayoutStyle* c
     float after = span->paddingSize - before - span->contentSize;
     if (share == 0.5f)
     {
-        return 2.0f * fminf(before, after) + span->contentSize;
+        return 2.0f * muiMin(before, after) + span->contentSize;
     }
     return span->paddingSize - (share == 0.0f ? before : after);
 }
@@ -177,7 +178,7 @@ static float AlignBetweenInsets(muiAlign align, float padding, const Insets* ins
         return insets->start;
     }
     float start = insets->start;
-    float end = fmaxf(padding - insets->end, start);
+    float end = muiMax(padding - insets->end, start);
     float free = end - start - outer;
     float place =
         start + (align == mui_alignEnd ? free : (align == mui_alignCenter ? free / 2.0f : 0.0f));
@@ -185,15 +186,15 @@ static float AlignBetweenInsets(muiAlign align, float padding, const Insets* ins
     {
         return place;
     }
-    float limitStart = fminf(start, 0.0f);
-    float limitEnd = fmaxf(end, padding);
+    float limitStart = muiMin(start, 0.0f);
+    float limitEnd = muiMax(end, padding);
     if (outer > limitEnd - limitStart)
     {
         return limitStart;
     }
-    float low = fmaxf(end - outer, limitStart);
-    float high = fminf(start, limitEnd - outer);
-    return fminf(fmaxf(place, low), high);
+    float low = muiMax(end - outer, limitStart);
+    float high = muiMin(start, limitEnd - outer);
+    return muiMin(muiMax(place, low), high);
 }
 
 // The child's offset from the container's border box along an axis.
@@ -208,13 +209,13 @@ static float Offset(const muiLayoutStyle* container, const muiLayoutStyle* child
         // Automatic margins share what the insets leave, none when they
         // cross (as in Chrome), as CSS solves an over-constrained box;
         // without them the end inset gives way.
-        float space = fmaxf(span->paddingSize - insets->start - insets->end, 0.0f);
+        float space = muiMax(span->paddingSize - insets->start - insets->end, 0.0f);
         float freeSpace = space - size - start - end;
         bool autoStart = muiIsMarginAutoStart(child, horizontal, rtl);
         bool autoEnd = muiIsMarginAutoEnd(child, horizontal, rtl);
         if (autoStart && autoEnd && horizontal)
         {
-            start += fmaxf(freeSpace, 0.0f) / 2.0f;
+            start += muiMax(freeSpace, 0.0f) / 2.0f;
         }
         else if (autoStart && autoEnd)
         {
@@ -288,8 +289,8 @@ MUI_NODISCARD static bool RatioTakesHeight(const muiLayoutStyle* style, const mu
         // Its own limits hold over what the height carries, and it is
         // never below its padding and border (as Chrome and Firefox).
         float box = muiBoxSum(padding, style, false);
-        *width = muiClampSize(fminf(fmaxf(*width, fmaxf(down.minimum, box) * ratio),
-                                    muiAxisCeiling(&down, box) * ratio),
+        *width = muiClampSize(muiMin(muiMax(*width, muiMax(down.minimum, box) * ratio),
+                                     muiAxisCeiling(&down, box) * ratio),
                               across.minimum, across.maximum, muiBoxSum(padding, style, true));
     }
     if (!fixedHeight || down.definite)
@@ -297,10 +298,10 @@ MUI_NODISCARD static bool RatioTakesHeight(const muiLayoutStyle* style, const mu
         return false;
     }
     float box = muiBoxSum(padding, style, true);
-    *height = fminf(fmaxf(*height, fmaxf(across.minimum, box) / ratio),
-                    muiAxisCeiling(&across, box) / ratio);
+    *height = muiMin(muiMax(*height, muiMax(across.minimum, box) / ratio),
+                     muiAxisCeiling(&across, box) / ratio);
     // Its own maximum holds over what the width carries (as Chrome).
-    *height = fminf(*height, muiAxisCeiling(&down, muiBoxSum(padding, style, false)));
+    *height = muiMin(*height, muiAxisCeiling(&down, muiBoxSum(padding, style, false)));
     return *fixedWidth;
 }
 
@@ -326,7 +327,7 @@ MUI_NODISCARD static bool RatioHeightFloor(const muiSolver* solver, uint32_t chi
     input->height = (muiMeasureAxis){0.0f, mui_measureMaxContent};
     float content = solver->solve(solver, child, input, false).height;
     bool grown = content > *height;
-    *height = fmaxf(*height, content);
+    *height = muiMax(*height, content);
     return grown;
 }
 
@@ -391,7 +392,7 @@ static void PlaceChild(const muiSolver* solver, const muiLayoutStyle* container,
         muiEdges margins = muiMarginsOf(style, rtl);
         float room = WidthRoom(container, style, spanX, &insetX);
         float space = room - muiEdgeSum(&margins, true);
-        input.width = (muiMeasureAxis){fmaxf(space, 0.0f), mui_measureAtMost};
+        input.width = (muiMeasureAxis){muiMax(space, 0.0f), mui_measureAtMost};
         input.height =
             fixedHeight ? muiExact(height) : (muiMeasureAxis){0.0f, mui_measureMaxContent};
         width = solver->solve(solver, child, &input, false).width;
@@ -402,7 +403,7 @@ static void PlaceChild(const muiSolver* solver, const muiLayoutStyle* container,
         // Its ratio may give it a minimum width (src/solve.c).
         input.width = (muiMeasureAxis){0.0f, mui_measureMinContent};
         input.height = muiExact(height);
-        width = fmaxf(width, solver->solve(solver, child, &input, false).width);
+        width = muiMax(width, solver->solve(solver, child, &input, false).width);
     }
     bool grown = fixedHeight && RatioHeightFloor(solver, child, &input, spanY, width, &height);
     if (!fixedHeight)

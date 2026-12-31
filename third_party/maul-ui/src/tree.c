@@ -100,6 +100,12 @@ void muiTreeMark(muiTree* tree, uint32_t node, muiStages stages)
     MarkSubtree(tree, node, stages);
 }
 
+void muiTreeNoteInsets(muiTree* tree, uint32_t node)
+{
+    muiTreeAt(tree, node)->dirty.request |= mui_stageInsets;
+    MarkSubtree(tree, node, mui_stageInsets);
+}
+
 void muiTreeMarkAll(muiTree* tree, muiStages stages)
 {
     for (uint32_t slot = 1; slot <= tree->used; slot++)

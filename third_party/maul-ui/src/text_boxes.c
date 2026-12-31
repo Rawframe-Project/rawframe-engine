@@ -8,6 +8,7 @@
 #include "text_boxes.h"
 
 #include "invariant.h"
+#include "minmax.h"
 #include "text_lines.h"
 #include "text_mask.h"
 
@@ -90,8 +91,8 @@ bool muiFollowCaret(muiLaidText* laid, float height)
     float scrollY = Show(editing->scrollY, line->top, line->top + line->height, height);
     float bottom = muiParagraphHeight(laid->lines, laid->lineCount);
     // Room past the text's end for the caret there.
-    scrollX = Clamp(scrollX, fminf(left, 0.0f), fmaxf(right + 1.0f - laid->width, 0.0f));
-    scrollY = Clamp(scrollY, 0.0f, fmaxf(bottom - height, 0.0f));
+    scrollX = Clamp(scrollX, muiMin(left, 0.0f), muiMax(right + 1.0f - laid->width, 0.0f));
+    scrollY = Clamp(scrollY, 0.0f, muiMax(bottom - height, 0.0f));
     editing->scrollX = scrollX;
     editing->scrollY = scrollY;
     paragraph->scrollX = scrollX;

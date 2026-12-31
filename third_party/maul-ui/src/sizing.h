@@ -8,6 +8,7 @@
 #ifndef MAUL_UI_SRC_SIZING_H
 #define MAUL_UI_SRC_SIZING_H
 
+#include "minmax.h"
 #include "outline.h"
 
 #include "maul-ui/layout.h"
@@ -48,33 +49,41 @@ MUI_NODISCARD static inline MUI_SIZE_OUTLINE bool muiResolveDimension(muiDimensi
     return true;
 }
 
+// Whether muiResolveDimension gives a dimension a value.
+MUI_NODISCARD static inline bool muiIsDefinite(muiDimension dimension, float extent)
+{
+    return dimension.kind == mui_dimensionValue && (dimension.scale == 0.0f || !(extent < 0.0f));
+}
+
 // A node's size and limits on one axis, against its parent's extent.
 static inline muiAxisSizing muiResolveAxis(const muiSizing* sizing, bool horizontal, float extent)
 {
-    muiAxisSizing axis = {.maximum = INFINITY};
-    muiDimension size = horizontal ? sizing->width : sizing->height;
-    muiDimension minimum = horizontal ? sizing->minWidth : sizing->minHeight;
-    muiDimension maximum = horizontal ? sizing->maxWidth : sizing->maxHeight;
-    axis.definite = muiResolveDimension(size, extent, &axis.size);
-    axis.minimumAuto = minimum.kind == mui_dimensionAuto;
-    if (!muiResolveDimension(minimum, extent, &axis.minimum))
+    const muiDimension* size = horizontal ? &sizing->width : &sizing->height;
+    const muiDimension* minimum = horizontal ? &sizing->minWidth : &sizing->minHeight;
+    const muiDimension* maximum = horizontal ? &sizing->maxWidth : &sizing->maxHeight;
+    // Most sizes and limits are automatic.
+    float length = 0.0f;
+    bool definite = size->kind == mui_dimensionValue && muiResolveDimension(*size, extent, &length);
+    float least = 0.0f;
+    if (minimum->kind == mui_dimensionValue && !muiResolveDimension(*minimum, extent, &least))
     {
         // A scale against an indefinite extent resolves against 0, its
         // offset kept (CSS Sizing 3 section 5.2.1), as in Chrome.
-        axis.minimum = minimum.kind == mui_dimensionValue ? fmaxf(minimum.offset, 0.0f) : 0.0f;
+        least = muiMax(minimum->offset, 0.0f);
     }
-    if (!muiResolveDimension(maximum, extent, &axis.maximum))
+    float most = INFINITY;
+    if (maximum->kind == mui_dimensionValue && !muiResolveDimension(*maximum, extent, &most))
     {
-        axis.maximum = INFINITY;
+        most = INFINITY;
     }
-    return axis;
+    return (muiAxisSizing){length, least, most, definite, minimum->kind == mui_dimensionAuto};
 }
 
 // An axis's maximum as it holds: under its minimum and its box, which
 // win over it (CSS 2.1 section 10.4), for carrying through a ratio.
 static inline MUI_SIZE_OUTLINE float muiAxisCeiling(const muiAxisSizing* axis, float box)
 {
-    return fmaxf(fmaxf(axis->maximum, axis->minimum), box);
+    return muiMax(muiMax(axis->maximum, axis->minimum), box);
 }
 
 static inline muiMeasureAxis muiExact(float size)
@@ -133,10 +142,13 @@ static inline MUI_SIZE_OUTLINE muiEdges muiMarginsOf(const muiLayoutStyle* style
 {
     muiEdges margins = style->margin;
     muiEdgeMask mask = style->marginAuto;
-    margins.start = (mask & mui_edgeStart) != 0 ? 0.0f : margins.start;
-    margins.end = (mask & mui_edgeEnd) != 0 ? 0.0f : margins.end;
-    margins.top = (mask & mui_edgeTop) != 0 ? 0.0f : margins.top;
-    margins.bottom = (mask & mui_edgeBottom) != 0 ? 0.0f : margins.bottom;
+    if (mask != 0)
+    {
+        margins.start = (mask & mui_edgeStart) != 0 ? 0.0f : margins.start;
+        margins.end = (mask & mui_edgeEnd) != 0 ? 0.0f : margins.end;
+        margins.top = (mask & mui_edgeTop) != 0 ? 0.0f : margins.top;
+        margins.bottom = (mask & mui_edgeBottom) != 0 ? 0.0f : margins.bottom;
+    }
     if (muiAgainstParent(style, parentRtl))
     {
         float start = margins.start;
@@ -170,19 +182,19 @@ static inline MUI_SIZE_OUTLINE muiEdges muiPaddingOf(const muiLayoutStyle* style
     }
     if ((mask & mui_edgeStart) != 0)
     {
-        padding.start = fmaxf(padding.start, rtl ? safe->right : safe->left);
+        padding.start = muiMax(padding.start, rtl ? safe->right : safe->left);
     }
     if ((mask & mui_edgeEnd) != 0)
     {
-        padding.end = fmaxf(padding.end, rtl ? safe->left : safe->right);
+        padding.end = muiMax(padding.end, rtl ? safe->left : safe->right);
     }
     if ((mask & mui_edgeTop) != 0)
     {
-        padding.top = fmaxf(padding.top, safe->top);
+        padding.top = muiMax(padding.top, safe->top);
     }
     if ((mask & mui_edgeBottom) != 0)
     {
-        padding.bottom = fmaxf(padding.bottom, safe->bottom);
+        padding.bottom = muiMax(padding.bottom, safe->bottom);
     }
     return padding;
 }
@@ -198,7 +210,7 @@ static inline float muiBoxSum(const muiEdges* padding, const muiLayoutStyle* sty
 static inline MUI_SIZE_OUTLINE float muiClampSize(float size, float minimum, float maximum,
                                                   float box)
 {
-    return fmaxf(fmaxf(fminf(size, maximum), minimum), box);
+    return muiMax(muiMax(muiMin(size, maximum), minimum), box);
 }
 
 // Whether a box given both sizes keeps its content's min-content width:

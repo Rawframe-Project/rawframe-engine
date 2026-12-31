@@ -12,6 +12,7 @@
 #include "fpenv.h"
 #include "invariant.h"
 #include "layout_node.h"
+#include "minmax.h"
 #include "tree.h"
 
 #include "maul-ui/draw.h"
@@ -104,8 +105,8 @@ muiResult muiDrawSink_AddGlyphRun(muiDrawSink* sink, const muiGlyphRun* run, con
 // Narrows a span from low up to high to where it meets one.
 static void Meet(float* low, float* high, float otherLow, float otherHigh)
 {
-    *low = fmaxf(*low, otherLow);
-    *high = fminf(*high, otherHigh);
+    *low = muiMax(*low, otherLow);
+    *high = muiMin(*high, otherHigh);
 }
 
 static MUI_NOINLINE muiResult DrawSinkGetVisibleRectWorker(const muiDrawSink* sink,

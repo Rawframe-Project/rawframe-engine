@@ -11,6 +11,8 @@
 
 #include "colr_composite.h"
 
+#include "minmax.h"
+
 #include <math.h>
 
 // COLR's CompositeMode numbers.
@@ -123,7 +125,7 @@ static float ColorDodge(float b, float s)
     {
         return 0.0f;
     }
-    return s == 1.0f ? 1.0f : fminf(1.0f, b / (1.0f - s));
+    return s == 1.0f ? 1.0f : muiMin(1.0f, b / (1.0f - s));
 }
 
 static float ColorBurn(float b, float s)
@@ -132,7 +134,7 @@ static float ColorBurn(float b, float s)
     {
         return 1.0f;
     }
-    return s == 0.0f ? 0.0f : 1.0f - fminf(1.0f, (1.0f - b) / s);
+    return s == 0.0f ? 0.0f : 1.0f - muiMin(1.0f, (1.0f - b) / s);
 }
 
 // A separable mode's blend of one channel.
@@ -145,9 +147,9 @@ static float Separable(uint32_t mode, float b, float s)
     case OVERLAY:
         return HardLight(s, b);
     case DARKEN:
-        return fminf(b, s);
+        return muiMin(b, s);
     case LIGHTEN:
-        return fmaxf(b, s);
+        return muiMax(b, s);
     case COLOR_DODGE:
         return ColorDodge(b, s);
     case COLOR_BURN:
@@ -173,8 +175,8 @@ static float Lum(const float c[3])
 static void ClipColor(float c[3])
 {
     float l = Lum(c);
-    float n = fminf(fminf(c[0], c[1]), c[2]);
-    float x = fmaxf(fmaxf(c[0], c[1]), c[2]);
+    float n = muiMin(muiMin(c[0], c[1]), c[2]);
+    float x = muiMax(muiMax(c[0], c[1]), c[2]);
     for (int i = 0; i < 3 && n < 0.0f; i++)
     {
         c[i] = l + (c[i] - l) * l / (l - n);
@@ -197,7 +199,7 @@ static void SetLum(float c[3], float l)
 
 static float Sat(const float c[3])
 {
-    return fmaxf(fmaxf(c[0], c[1]), c[2]) - fminf(fminf(c[0], c[1]), c[2]);
+    return muiMax(muiMax(c[0], c[1]), c[2]) - muiMin(muiMin(c[0], c[1]), c[2]);
 }
 
 static void SetSat(float c[3], float s)
@@ -299,7 +301,7 @@ void muiComposite(uint32_t mode, const float* source, float* backdrop, size_t co
         {
             for (int i = 0; i < 4; i++)
             {
-                b[i] = fminf(1.0f, s[i] + b[i]);
+                b[i] = muiMin(1.0f, s[i] + b[i]);
             }
         }
         else if (mode < PLUS)

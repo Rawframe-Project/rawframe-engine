@@ -6,9 +6,11 @@
 #include "access_text.h"
 
 #include "allocator.h"
+#include "minmax.h"
 
 #include <math.h>
 #include <stdalign.h>
+#include <string.h>
 
 // Whether offset is within the text at a character's start: the end, or
 // a byte that does not continue a UTF-8 sequence.
@@ -259,10 +261,10 @@ bool muiAccessTextBox(const muiAccessTree* tree, uint64_t id, uint32_t start, ui
     for (uint32_t i = 0; i < got.count; i++)
     {
         const muiRect* r = &got.rects[i];
-        left = fminf(left, r->x);
-        top = fminf(top, r->y);
-        right = fmaxf(right, r->x + r->width);
-        bottom = fmaxf(bottom, r->y + r->height);
+        left = muiMin(left, r->x);
+        top = muiMin(top, r->y);
+        right = muiMax(right, r->x + r->width);
+        bottom = muiMax(bottom, r->y + r->height);
     }
     bool found = got.count != 0;
     muiAccessFreeRects(&got);
@@ -503,6 +505,25 @@ MUI_NODISCARD static bool AreTrailing(const unsigned char* bytes, unsigned char 
     return valid;
 }
 
+// The first byte from at on that starts no run of eight ASCII bytes
+// without a NUL.
+static size_t SkipAscii(const unsigned char* text, size_t at, size_t length)
+{
+    while (length - at >= 8)
+    {
+        uint64_t word;
+        memcpy(&word, text + at, sizeof word);
+        // Taking 1 from each byte sets the top bit of a NUL, the lowest
+        // of them whatever borrows follow.
+        if (((word | (word - 0x0101010101010101u)) & 0x8080808080808080u) != 0)
+        {
+            break;
+        }
+        at += 8;
+    }
+    return at;
+}
+
 // Whether text is well-formed UTF-8, by Unicode's table of well-formed
 // byte sequences, without a NUL.
 bool muiAccessIsUtf8(const unsigned char* text, size_t length)
@@ -511,6 +532,11 @@ bool muiAccessIsUtf8(const unsigned char* text, size_t length)
     while (i < length)
     {
         unsigned char lead = text[i];
+        if (lead != 0 && lead < 0x80)
+        {
+            i = SkipAscii(text, i + 1, length);
+            continue;
+        }
         size_t more = Trailing(lead);
         if (lead == 0 || more == 4 || length - i <= more || !AreTrailing(text + i + 1, lead, more))
         {
