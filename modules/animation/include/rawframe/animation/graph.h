@@ -102,10 +102,16 @@
 // A blend or a blend space may declare `phaseSync`: its inputs that
 // are clip nodes play at one phase, a leader's, `weight_leader` taking the
 // one weighed most (the first of equals) and `declared_leader` the input
-// its `leader` names, which must be a clip node. A follower moves as far
-// through its clip as the leader through its own, at the leader's speed,
-// and fires the events it crosses; a clip following two nodes follows the
-// first in evaluation order.
+// its `leader` names, which must be a clip node. A follower stands between
+// the sync markers that all of them share by the same share of the way as the
+// leader does, and where none has markers by the share of its length; it fires
+// the events it crosses, and a clip following two nodes follows the first in
+// evaluation order. A clip without a marker beside ones that have them, such as
+// one that stands, is no gait and plays by itself. Under `weight_leader` they go
+// round as fast as they would alone, by their weights: the root goes exactly the
+// weighed sum of their speeds where each of them goes somewhere, and where one
+// does not, by their speeds over their lengths. Under `declared_leader` they go as
+// fast as the leader.
 //   `rawframe/state_machine@1`
 //                        one of its inputs, each a state, at a time,
 //                        starting at `entry` and moving by `transitions`

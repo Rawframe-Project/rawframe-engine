@@ -7,7 +7,7 @@ Animation is part of the simulation: the server plays what gameplay reads (a swo
 Animation is authored as `.rfanim` documents, each with a sidecar:
 
 - a **skeleton**: bones in order, each with a stable identity and a bind pose;
-- a **clip**: tracks of keys over a duration, events and sync markers, and property tracks and flipbooks. Sync markers are kept and do nothing yet: clips blended in phase go by the share of their length, so begin the clips of a walk and a run on the same foot;
+- a **clip**: tracks of keys over a duration, events and sync markers, and property tracks and flipbooks. Sync markers name the moments that clips blended in phase have in common, such as `left_down` and `right_down`: give them to each gait and to none that stands, and feet fall together whatever the clips' lengths;
 - a **graph**: what plays, driven by typed parameters: clips, blends, blend spaces, additive layers, one-shots, state machines with transitions, masks, two-bone IK and look-at, and root motion;
 - a **variant**: a graph with other clips;
 - a **mask**: the bones a part of a graph owns.
