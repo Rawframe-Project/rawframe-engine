@@ -889,6 +889,9 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # Styles, limits, ratio and opacity read back from Windows.
         maul_add_test(win32_window_props)
         target_link_libraries(test_win32_window_props PRIVATE user32)
+        # A window made hidden, shown as its def asked.
+        maul_add_test(win32_hidden_mode)
+        target_link_libraries(test_win32_hidden_mode PRIVATE user32)
         # A program stopped, and a window destroyed, while Windows sizes it.
         maul_add_test(win32_size_move)
         target_link_libraries(test_win32_size_move PRIVATE user32)
@@ -902,12 +905,13 @@ if(MAUL_WINDOW_BUILD_TESTS)
                              win32_clipboard win32_drop win32_services win32_dialog win32_owned
                              win32_chrome win32_touch_keyboard win32_message_box
                              win32_window_props win32_size_move win32_dialog_prompt
+                             win32_hidden_mode
                              PROPERTIES RESOURCE_LOCK desktop)
         mwin_integration_tests(win32 win32_background win32_input win32_pointer win32_ime win32_system
                                win32_clipboard win32_services win32_dialog win32_owned
                                win32_chrome win32_message_box win32_window_props win32_icon
                                win32_class_icon win32_accessibility win32_size_move
-                               win32_dialog_prompt)
+                               win32_dialog_prompt win32_hidden_mode)
     endif()
     maul_add_header_tests()
     # The program defines mwinAndroidMain; the library only declares it.

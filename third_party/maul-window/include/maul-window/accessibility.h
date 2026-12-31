@@ -33,9 +33,12 @@ extern "C"
     ///
     /// On Win32 the root is an IRawElementProviderSimple*. The window
     /// answers WM_GETOBJECT for UiaRootObjectId with it, and UI
-    /// Automation takes references of its own. The provider must stay
-    /// valid while it is the window's root. When the window is destroyed,
-    /// UI Automation is told to let go of it.
+    /// Automation takes references of its own. A window that has the focus
+    /// tells screen readers of a root set, changed or taken away, so that
+    /// they ask again. NVDA reads one given before the window shows from
+    /// the start, and may miss one given in the half second after. The
+    /// provider must stay valid while it is the window's root. When the
+    /// window is destroyed, UI Automation is told to let go of it.
     ///
     /// On macOS the root is an object of the NSAccessibility protocol (an
     /// NSAccessibilityElement, say), whose accessibility parent is the
