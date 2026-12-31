@@ -25,13 +25,14 @@ using document::invalid;
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 7> kDocumentFields = {
-    "kind", "formatVersion", "master", "concurrency", "snapshots", "controls", "headphones"};
+constexpr std::array<std::string_view, 8> kDocumentFields = {
+    "kind", "formatVersion", "master", "concurrency", "snapshots", "controls", "headphones", "background"};
+constexpr std::array<std::string_view, 2> kBackgroundFields = {"unfocused", "unseen"};
 constexpr std::array<std::string_view, 4> kSnapshotFields = {"snapshotId", "name", "buses", "effects"};
 constexpr std::array<std::string_view, 2> kSnapshotBusFields = {"bus", "volume"};
 constexpr std::array<std::string_view, 5> kSnapshotEffectFields = {"bus", "effect", "band", "parameter", "value"};
-constexpr std::array<std::string_view, 8> kBusFields = {
-    "busId", "name", "role", "volume", "muted", "effects", "sends", "children"};
+constexpr std::array<std::string_view, 9> kBusFields = {
+    "busId", "name", "role", "volume", "muted", "playsInBackground", "effects", "sends", "children"};
 constexpr std::array<std::string_view, 3> kSendFields = {"target", "level", "position"};
 constexpr std::array<std::string_view, 3> kGainFields = {"type", "bypass", "level"};
 constexpr std::array<std::string_view, 6> kFilterFields = {"type", "bypass", "shape", "cutoff", "resonance", "slope"};
@@ -367,6 +368,7 @@ public:
         }
         RAWFRAME_TRY_ASSIGN(made.volume, decibels(kRecord, "volume"));
         RAWFRAME_TRY_ASSIGN(made.muted, kRecord.truth("muted", false));
+        RAWFRAME_TRY_ASSIGN(made.playsInBackground, kRecord.truth("playsInBackground", false));
         RAWFRAME_TRY_ASSIGN(const Value* effects, kRecord.optional("effects", Value::Kind::Array));
         if (effects != nullptr) {
             if (effects->items().empty()) {
@@ -690,6 +692,23 @@ result::Result<Layout> readLayout(std::string_view text, const LayoutLimits& lim
                            "an HRTF set is a resource identity of 32 lowercase hexadecimal digits, not nought");
         }
         reader.layout.headphones = kParsed.value;
+    }
+    RAWFRAME_TRY_ASSIGN(const Value* background, kRecord.optional("background", Value::Kind::Object));
+    if (background != nullptr) {
+        RAWFRAME_TRY_ASSIGN(const Record kLevels,
+                            Record::of(*background, kBackgroundFields, kRecord.pathOf("background")));
+        if (background->names().empty()) {
+            return document::notCanonical(kRecord.pathOf("background"), "a field at its default is omitted");
+        }
+        for (const auto& [kField, kLevel] :
+             {std::pair{"unfocused", &Background::unfocused}, std::pair{"unseen", &Background::unseen}}) {
+            float& level = reader.layout.background.*kLevel;
+            RAWFRAME_TRY_ASSIGN(const double kRead, kLevels.real(kField, level));
+            if (!(kRead >= kSilentBackground && kRead <= 0)) {
+                return invalid(kLevels.pathOf(kField), "a background's level is -80 to 0 decibels, -80 for silence");
+            }
+            level = static_cast<float>(kRead);
+        }
     }
     return std::move(reader.layout);
 }

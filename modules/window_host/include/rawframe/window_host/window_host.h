@@ -261,6 +261,7 @@ private:
     std::vector<std::vector<std::uint8_t>> iconPixels_;
     /// Either, as the Host's frames tell its participants.
     std::atomic<bool> suspended_{false};
+    std::atomic<composition::Shown> shown_{composition::Shown::InFront};
     std::vector<composition::LentCapability> lent_;
     std::optional<input_window::Bridge> bridge_;
     std::unique_ptr<host::Host> host_;

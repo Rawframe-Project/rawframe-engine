@@ -569,6 +569,26 @@ RAWFRAME_TEST(EveryLayoutRuleIsRefusedAtItsField) {
     }
 }
 
+RAWFRAME_TEST(HowLoudAGameIsInTheBackgroundIsRead) {
+    const auto kRead = [](std::string_view background, std::string_view plays) {
+        std::string text{kLayout};
+        text.replace(text.rfind("\n}\n"), 3, ",\n  \"background\": " + std::string{background} + "\n}\n");
+        const std::string_view kMuted = "\"muted\": true,\n";
+        text.insert(text.find(kMuted) + kMuted.size(), plays);
+        return readLayout(text);
+    };
+    const auto kSet =
+        kRead("{\n    \"unfocused\": -12,\n    \"unseen\": 0\n  }", "        \"playsInBackground\": true,\n");
+    RAWFRAME_EXPECT(kSet.has_value() && kSet->background.unfocused == -12 && kSet->background.unseen == 0 &&
+                    kSet->buses[4].playsInBackground && !kSet->buses[0].playsInBackground);
+    const auto kUnsaid = readLayout(kLayout);
+    RAWFRAME_EXPECT(kUnsaid.has_value() && kUnsaid->background.unfocused == 0 && kUnsaid->background.unseen == -80);
+    for (const std::string_view kWrong :
+         {"{\n    \"unfocused\": 3\n  }", "{\n    \"unseen\": -81\n  }", "{\n    \"unseen\": -80\n  }", "{}"}) {
+        RAWFRAME_EXPECT(!kRead(kWrong, "").has_value());
+    }
+}
+
 RAWFRAME_TEST(EqualizersDynamicsAndReverbsAreRead) {
     const auto kRead = readLayout(kEffects);
     RAWFRAME_EXPECT(kRead.has_value());

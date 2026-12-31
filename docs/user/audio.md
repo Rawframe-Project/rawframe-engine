@@ -277,4 +277,25 @@ The cook keeps the document with the game and refuses one that does not read.
 
 `audio.headphones` says that the player wears [headphones](#headphones). A client plays sound when `audio.play` is set; exported games set it. `audio.record` records what a client heard to a file instead, for tests.
 
+## A game in the background
+
+A player who goes to another window leaves the game playing. `background` in the mixer document says how loud, in decibels on top of everything else, from 0 to -80, which is silence. These are what a game has that says nothing:
+
+```json
+"background": { "unfocused": 0, "unseen": -80 }
+```
+
+- **`unfocused`**: another window has the focus, and the game may be seen beside it, as on a second screen. It goes on.
+- **`unseen`**: another window has the focus, and the game's is minimized or wholly covered. It is silent.
+
+A field at its default is left out, as everywhere. The level changes by a fade of 0.3 s, down once the window has stood so for half a second and up at once. The sounds and the music play on unheard, so they come back where they would be. A window with the focus is never turned down, whatever lies over it.
+
+A bus with `"playsInBackground": true` is heard as ever, with every bus under it: a call that a match is ready, or a voice chat.
+
+`audio.unfocused` and `audio.unseen` in the client's configuration are the player's own choice, in whole decibels, and go before the game's.
+
+What a system tells differs. A minimized window is told on Windows, macOS and X11, and on Wayland where the compositor says that it is out of sight. One wholly covered by another is told on macOS, on Wayland by the same word, and on X11 where no compositor draws the windows. Windows tells it of a window on another desktop, a locked session and a screen that is off, and not of one that lies under another: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too.
+
+## The player's device
+
 Sound plays on the system's default output and follows it: plugging in headphones that become the default moves it there. `audio.device` in the client's configuration on the player's machine names another device by its key, which stays the same when the device is unplugged and plugged again; while that device is away the default plays, and sound returns to it when it comes back. A chosen device that another program takes for itself is left for the default after two seconds, and sound returns to it once that program lets it go. Each move is logged (`audio.output_moved`).

@@ -33,6 +33,10 @@ namespace rawframe::world_audio {
 ///                          output returns to it when it comes back
 ///   audio.headphones       whether the player wears headphones, until the
 ///                          game's own setting says (false)
+///   audio.unfocused        how loud the game is while another window has the
+///                          focus, and while its own is minimized or wholly
+///   audio.unseen           covered then too: whole decibels, -80 (silence) to
+///                          0, before what the game's mixer says
 ///   audio.client           which of the process's clients to hear (0)
 ///
 /// The game is the Runtime's game files (`rawframe.world_kest.game_files`),

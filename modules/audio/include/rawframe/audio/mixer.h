@@ -246,6 +246,11 @@ public:
     /// +12; nought, as at first, leaves the bus as it is. A role no bus
     /// has, `None`, and a volume not finite change nothing.
     void setRoleVolume(Role role, float decibels);
+    /// Turns everything down by `decibels`, at most 0, and to silence at -80, but for the
+    /// buses that play in the background and what is under them: over 0.3 seconds from
+    /// where it is, so one that turns back on its way goes on from there. The sounds play
+    /// on unheard. What is not finite changes nothing.
+    void setBackground(float decibels);
     /// What the layout's controls drive on bus `bus` (`Controls`):
     /// `decibels` on top of its fader and its role's volume, and `pitch`
     /// times that of every sound played into it or into a bus under it,

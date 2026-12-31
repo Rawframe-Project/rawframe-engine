@@ -671,11 +671,13 @@ struct Host::State {
         if (request.stopRequested != nullptr && request.stopRequested->load(std::memory_order_acquire)) {
             return false;
         }
-        const composition::HostFrame kFrame{.iteration = loadingIteration++,
-                                            .now = participantsNow(),
-                                            .suspended = request.suspended != nullptr &&
-                                                         request.suspended->load(std::memory_order_acquire),
-                                            .loading = true};
+        const composition::HostFrame kFrame{
+            .iteration = loadingIteration++,
+            .now = participantsNow(),
+            .suspended = request.suspended != nullptr && request.suspended->load(std::memory_order_acquire),
+            .shown =
+                request.shown != nullptr ? request.shown->load(std::memory_order_acquire) : composition::Shown::InFront,
+            .loading = true};
         for (std::size_t at = 0; at < composition::kHostPhaseCount; ++at) {
             const auto kPhase = static_cast<composition::HostPhase>(at);
             composition->runHostPhase(kPhase, kFrame);
@@ -751,10 +753,12 @@ struct Host::State {
         }
         step();
         const execution::MonotonicInstant kBegan = clock.now();
-        const composition::HostFrame kFrame{.iteration = iteration,
-                                            .now = settings.stepRate != 0 ? steps.now() : kBegan,
-                                            .suspended = request.suspended != nullptr &&
-                                                         request.suspended->load(std::memory_order_acquire)};
+        const composition::HostFrame kFrame{
+            .iteration = iteration,
+            .now = settings.stepRate != 0 ? steps.now() : kBegan,
+            .suspended = request.suspended != nullptr && request.suspended->load(std::memory_order_acquire),
+            .shown = request.shown != nullptr ? request.shown->load(std::memory_order_acquire)
+                                              : composition::Shown::InFront};
         execution::MonotonicDuration waited;
         std::optional<execution::MonotonicDuration> presentedAfter;
         bool extracts = true;
