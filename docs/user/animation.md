@@ -18,6 +18,8 @@ A glTF's skin and animations become documents with:
 rawframe-animation from-gltf <source.gltf | source.glb> <directory> [loop] [additive bind | additive first_frame]
 ```
 
+It refuses with an error what it cannot take as it stands: a channel whose times do not rise from one key to the next, and one whose values do not have the shape it needs. A clip made to loop often has its last time twice; take one of the two keys out. The [bounds on a glTF](assets.md#meshes) hold here too, and a skeleton has at most 1024 bones.
+
 ## In a game
 
 ```
