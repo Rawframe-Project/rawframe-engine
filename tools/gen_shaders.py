@@ -156,6 +156,8 @@ LINKED = {"scene": ("blob_material", "material", "light", "lighting", "lamps", "
 VALUES_AT = (11, 12)
 # And where the scene hands the model's rows, for one whose transform reads them.
 ROWS_AT = (8, 9, 10)
+# And what the material itself works out once a vertex, evenly and flat.
+HANDED_AT = (13, 14)
 # The bytes a vertex of each may hand on to its pixels beside its place on the
 # target, for a material that asks for none of the above. A phone's GPU and a
 # Mac's write all of it to memory and read it back, for every vertex drawn: 60
@@ -892,28 +894,33 @@ def ownOf(material):
     """What a material says of itself, in a JSON array beside its source: the
     slots it declares; as {"values": 0} and {"values": 1}, which of a mesh's
     two sets of values it reads where it is evaluated; as {"rows": true},
-    that it reads its model's rows there; and, as {"behind": true}, that its
-    thickness reaches what lies behind it."""
+    that it reads its model's rows there; as {"handed": 0, "numbers": 3},
+    how many numbers it works out in the vertex stage for its pixels, evenly
+    between the vertices, and with 1 for 0 flat; and, as {"behind": true}, that
+    its thickness reaches what lies behind it."""
     own = os.path.splitext(material)[0] + ".json" if material is not None else ""
     given = []
     if os.path.exists(own):
         with open(own, encoding="utf-8") as file:
             given = json.load(file)
-    return [each for each in given if "slot" in each], [each["values"] for each in given if "values" in each], \
-        any(each.get("rows", False) for each in given), any(each.get("behind", False) for each in given)
+    slots = [each for each in given if "slot" in each]
+    values = [each["values"] for each in given if "values" in each]
+    rows = any(each.get("rows", False) for each in given)
+    worked = {each["handed"]: each["numbers"] for each in given if "handed" in each}
+    return slots, values, rows, worked, any(each.get("behind", False) for each in given)
 
 
 def reflectionOf(work, shaders, name, material):
     """The file that tells a container's interface: `name`'s own, or, where
     the material says something of itself, a copy with it: each of its slots
     in place of the engine's of that table and slot, or added to them, and
-    each set of values and the model's rows, where it reads them, among what
-    the vertex entries hand on."""
+    each set of values, the model's rows and what it works out at the vertices,
+    where it reads them, among what the vertex entries hand on."""
     told = os.path.join(shaders, f"{name}.json")
-    given, values, rows, _ = ownOf(material)
-    handed = [VALUES_AT[each] for each in values]
+    given, values, rows, worked, _ = ownOf(material)
+    handed = [(VALUES_AT[each], 4) for each in values] + [(HANDED_AT[way], size) for way, size in worked.items()]
     if rows and name == "scene":
-        handed = [*ROWS_AT, *handed]
+        handed = [*((each, 4) for each in ROWS_AT), *handed]
     if not given and not handed:
         return told
     with open(told, encoding="utf-8") as file:
@@ -924,7 +931,7 @@ def reflectionOf(work, shaders, name, material):
     for entry in interface["entries"]:
         # The solid casters' entry hands nothing on.
         if entry["variables"]:
-            entry["variables"] += [{"location": each, "type": "float32", "components": 4} for each in handed]
+            entry["variables"] += [{"location": at, "type": "float32", "components": size} for at, size in handed]
     made = os.path.join(work, f"{name}.own.json")
     with open(made, "w", encoding="utf-8", newline="\n") as file:
         json.dump(interface, file)
@@ -974,10 +981,15 @@ def build(work, shaders, name, material=None):
     # The sets of values handed to the fragment entries, one bit each, the
     # model's rows, and the way through a volume to what lies behind it: only what
     # the material asks for, so no other pays for it.
-    _, values, rows, behind = ownOf(material)
+    _, values, rows, worked, behind = ownOf(material)
     carried = sum(1 << each for each in values)
     quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED, f"-DRAWFRAME_VALUES={carried}",
              f"-DRAWFRAME_ROWS={int(rows)}", f"-DRAWFRAME_BEHIND={int(behind)}")
+    # What it works out at the vertices: how many numbers, their type, and their
+    # part of a vector of four.
+    for way, size in (("EVEN", worked.get(0, 0)), ("FLAT", worked.get(1, 0))):
+        quiet += (f"-DRAWFRAME_{way}={size}", f"-DRAWFRAME_{way}_AS=float{size if size > 1 else ''}",
+                  f"-DRAWFRAME_{way}_OF={'xyzw'[:size]}")
     inputs = (source,)
     listed = os.path.join(work, f"{name}.dep")
     if name in LINKED:
@@ -1032,7 +1044,7 @@ def build(work, shaders, name, material=None):
         sys.exit("\n".join(f"gen_shaders: {name}.json: {each}" for each in wrong))
     if name in HANDED_MOST:
         handed = handedOn(words)
-        asked = 16 * (len(values) + (len(ROWS_AT) if rows and name == "scene" else 0))
+        asked = 16 * (len(values) + (len(ROWS_AT) if rows and name == "scene" else 0)) + 4 * sum(worked.values())
         too_much = handedProblems(handed, HANDED_MOST[name] + asked)
         if too_much:
             sys.exit("\n".join(f"gen_shaders: {name}.slang: {each}" for each in too_much))

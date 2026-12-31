@@ -9,6 +9,7 @@
 #include "rawframe/test/test.h"
 #include "surface_documents.h"
 
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,6 +22,8 @@ namespace {
 
 constexpr graph::NodeId kPlace = 0x2f00000000000061ULL;
 constexpr graph::NodeId kMoved = 0x2f00000000000062ULL;
+constexpr graph::NodeId kFirst = 0x2f00000000000066ULL;
+constexpr graph::NodeId kSecond = 0x2f00000000000064ULL;
 constexpr graph::NodeId kParts = 0x2f00000000000063ULL;
 
 /// The World's position taken from `source` to `target` as `kind`
@@ -59,7 +62,36 @@ bool written(const graph::Document& surface, std::string_view expected) {
 RAWFRAME_TEST(ATransformGoesThroughTheWorldsAxes) {
     // Each space to the World's and back, as each kind.
     RAWFRAME_EXPECT(validateSurface(transformed("world", "object", "point")).has_value());
-    RAWFRAME_EXPECT(written(transformed("world", "object", "point"), "toObject(point.spaces, point.position, kPoint)"));
+    // The place in the model is worked out at the vertices, and handed on in place of
+    // the model's rows; any other way into its space is worked out at the pixel.
+    const auto kPlaced = generateSlang(transformed("world", "object", "point"));
+    RAWFRAME_EXPECT(kPlaced.has_value() && kPlaced->bindings == "[{\"handed\": 0, \"numbers\": 3}]\n" &&
+                    kPlaced->source.contains("toObject(placed.spaces, placed.position, kPoint)") &&
+                    kPlaced->source.contains("point.handedEven.xyz"));
+    RAWFRAME_EXPECT(
+        written(transformed("world", "object", "vector"), "toObject(point.spaces, point.position, kVector)"));
+    // With the rows there for such another, the place comes by them too, and nothing
+    // is handed on beside them.
+    const auto kInto = [](graph::NodeId id, std::string_view kind) {
+        return nodeOf(id,
+                      kTransformType,
+                      objectOf({{"from", Value::string("world")},
+                                {"kind", Value::string(std::string{kind})},
+                                {"to", Value::string("object")}}),
+                      objectOf({{"in", from(kPlace, "position")}}));
+    };
+    const auto kSplit = [](graph::NodeId id, graph::NodeId of) {
+        return nodeOf(id, kSeparate3Type, Value::object(), objectOf({{"in", from(of, "out")}}));
+    };
+    const auto kBoth = generateSlang(
+        surfaceOf(objectOf({{"base_metalness", from(kFirst, "r")}, {"specular_roughness", from(kParts, "r")}}),
+                  {nodeOf(kPlace, kWorldPositionType, Value::object(), Value::object()),
+                   kInto(kMoved, "point"),
+                   kSplit(kParts, kMoved),
+                   kInto(kSecond, "vector"),
+                   kSplit(kFirst, kSecond)}));
+    RAWFRAME_EXPECT(kBoth.has_value() && kBoth->bindings == "[{\"rows\": true}]\n" &&
+                    !kBoth->source.contains("handedEven"));
     RAWFRAME_EXPECT(
         written(transformed("object", "world", "vector"), "fromObject(point.spaces, point.position, kVector)"));
     RAWFRAME_EXPECT(written(transformed("view", "world", "normal"), "fromView(point.spaces, point.position, kNormal)"));
@@ -106,8 +138,8 @@ RAWFRAME_TEST(ATransformSaysItsSpacesAndItsKind) {
 RAWFRAME_TEST(AGraphColoredByItsSpacesIsWrittenAsTheSlangTheScenesTestsDraw) {
     // spaced.material is red by how far its point lies from its model's
     // middle along the model's z, green by how squarely its normal faces
-    // the eye; the scene's tests draw what it is written as,
-    // spaced_graph.slang, word for word.
+    // the eye, worked out once a vertex; the scene's tests draw what it is
+    // written as, spaced_graph.slang, word for word.
     const std::string_view kDocument{reinterpret_cast<const char*>(kSpacedMaterial.data()), kSpacedMaterial.size()};
     const auto kRead = readMaterial(kDocument);
     RAWFRAME_EXPECT(kRead.has_value());
@@ -117,8 +149,32 @@ RAWFRAME_TEST(AGraphColoredByItsSpacesIsWrittenAsTheSlangTheScenesTestsDraw) {
     const auto kWritten = generateSlang(*kRead);
     const std::string_view kGolden{reinterpret_cast<const char*>(kSpacedGraph.data()), kSpacedGraph.size()};
     RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source == kGolden &&
-                    kWritten->bindings == "[{\"rows\": true}]\n");
+                    kWritten->bindings == "[{\"rows\": true},\n {\"handed\": 1, \"numbers\": 1}]\n");
+    if (kWritten.has_value() && kWritten->source != kGolden) {
+        std::printf("%s%s", kWritten->source.c_str(), kWritten->bindings.c_str());
+    }
     // Read by the vertex stage alone, they are not handed to the pixels.
     const auto kLifted = generateSlang(transformed("world", "object", "point", true));
     RAWFRAME_EXPECT(kLifted.has_value() && kLifted->bindings.empty());
+    // Four numbers go evenly to the pixels and no fifth: a place handed once is read
+    // by two nodes, and handed twice it is refused.
+    const auto kHanded = [](graph::NodeId second) {
+        constexpr graph::NodeId kOther = 0x2f00000000000065ULL;
+        const auto kHands = [](graph::NodeId id) {
+            return nodeOf(id, kFromVertexType, Value::object(), objectOf({{"in", from(kPlace, "position")}}));
+        };
+        const auto kSplit = [](graph::NodeId id, graph::NodeId of) {
+            return nodeOf(id, kSeparate3Type, Value::object(), objectOf({{"in", from(of, "out")}}));
+        };
+        return generateSlang(
+            surfaceOf(objectOf({{"base_metalness", from(kParts, "r")}, {"specular_roughness", from(kOther, "g")}}),
+                      {nodeOf(kPlace, kWorldPositionType, Value::object(), Value::object()),
+                       kSplit(kParts, kFirst),
+                       kHands(kSecond),
+                       kSplit(kOther, second),
+                       kHands(kFirst)}));
+    };
+    const auto kOnce = kHanded(kFirst);
+    RAWFRAME_EXPECT(kOnce.has_value() && kOnce->bindings == "[{\"handed\": 0, \"numbers\": 3}]\n");
+    RAWFRAME_EXPECT(!kHanded(kSecond).has_value());
 }

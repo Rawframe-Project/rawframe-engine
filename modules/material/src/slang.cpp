@@ -190,6 +190,10 @@ struct Code {
     std::array<bool, 2> values{};
     /// Whether it reads its model's rows, by a transform from or to its space.
     bool rows = false;
+    /// What the vertex stage hands the fragment stage for it, evenly between
+    /// the vertices and the same all over a triangle: four numbers each.
+    std::array<std::string, 2> handed{};
+    std::array<std::size_t, 2> given{};
     std::size_t next = 0;
 };
 
@@ -220,6 +224,13 @@ public:
            std::vector<functions::GivenTexture> textures)
         : surface_(function), quality_(caller.quality_), at_(caller.at_), code_(caller.code_),
           bindings_(std::move(bindings)), textures_(std::move(textures)), bound_(true) {
+    }
+
+    /// Has `vertex` write what the graph's `from_vertex` nodes work out, and where
+    /// the pixel lies in its model, for a graph that `handsPlace` (below).
+    void workedOutBy(Writer& vertex, bool handsPlace) noexcept {
+        vertex_ = &vertex;
+        handsPlace_ = handsPlace;
     }
 
     /// The expression of the output a connection names, its node's code
@@ -256,6 +267,9 @@ public:
             RAWFRAME_TRY_ASSIGN(const std::uint32_t kSet, surface_graph::valuesIn(*kNode));
             code_->values.at(kSet) = true;
             return at_ + ".values" + std::to_string(kSet) + (from.output == "color" ? ".rgb" : "");
+        }
+        if (kType == kFromVertexType) {
+            return handedOutput(*kNode);
         }
         if (kType == kSeparate2Type) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Operand kIn, surface_graph::separate2In(surface_, *kNode));
@@ -405,6 +419,9 @@ public:
             if (at_ == "placed" && (kTransform.from == "tangent" || kTransform.to == "tangent")) {
                 return unsupported("a material's vertex stage reads no tangent in generation 1");
             }
+            if (handsPlace(kTransform)) {
+                return handedPlace(from);
+            }
             RAWFRAME_TRY_ASSIGN(const std::string kIn, operandText(kTransform.in));
             // Through the World's axes: from the space given, then to
             // the one asked.
@@ -496,6 +513,17 @@ public:
         return code_->rows;
     }
 
+    /// What the vertex stage works out for it, a vector's parts each, evenly
+    /// and flat; empty for none.
+    [[nodiscard]] const std::array<std::string, 2>& handed() const noexcept {
+        return code_->handed;
+    }
+
+    /// How many numbers each of the two is.
+    [[nodiscard]] const std::array<std::size_t, 2>& given() const noexcept {
+        return code_->given;
+    }
+
     /// Whether `place` is the model's origin brought to the World.
     result::Result<bool> atOrigin(const std::optional<surface_graph::Operand>& place) const {
         const graph::Node* const kFrom =
@@ -514,6 +542,58 @@ public:
     }
 
 private:
+    /// Whether it asks where the pixel lies in its model, which runs evenly between
+    /// the vertices, so the vertex stage hands those three numbers on in place of the
+    /// rows' twelve.
+    [[nodiscard]] bool handsPlace(const surface_graph::Transform& transform) const {
+        if (!handsPlace_ || transform.from != "world" || transform.to != "object" || transform.kind != "point" ||
+            !transform.in.from.has_value()) {
+            return false;
+        }
+        const graph::Node* kIn = nodeOf(surface_, transform.in.from->node);
+        return kIn != nullptr && surface_graph::typeOf(*kIn) == kWorldPositionType;
+    }
+
+    /// That place, handed on once whatever nodes ask for it.
+    result::Result<std::string> handedPlace(const graph::Connection& asked) {
+        std::string& handed = code_->handed[0];
+        if (handed.empty()) {
+            RAWFRAME_TRY_ASSIGN(handed, vertex_->outputOf(asked));
+            code_->given[0] = 3;
+        }
+        return std::string{"point.handedEven.xyz"};
+    }
+
+    /// A `from_vertex` node's value: in the vertex stage its input itself; in the
+    /// fragment stage the numbers handed there for it.
+    result::Result<std::string> handedOutput(const graph::Node& node) {
+        const auto kKnown = handedAt_.find(node.id);
+        if (kKnown != handedAt_.end()) {
+            return kKnown->second;
+        }
+        RAWFRAME_TRY_ASSIGN(const surface_graph::FromVertex kAsked, surface_graph::fromVertexIn(surface_, node));
+        if (at_ == "placed") {
+            return operandText(kAsked.in);
+        }
+        if (vertex_ == nullptr || !kAsked.in.carried.has_value()) {
+            return unsupported("a function's from_vertex node waits for a later generation");
+        }
+        const std::size_t kWay = kAsked.flat ? 1 : 0;
+        const std::size_t kWide = channelsOf(*kAsked.in.carried);
+        std::size_t& given = code_->given.at(kWay);
+        if (given + kWide > 4) {
+            return unsupported("a material's from_vertex nodes hand four numbers evenly and four flat at the most");
+        }
+        RAWFRAME_TRY_ASSIGN(const std::string kWorked, vertex_->operandText(kAsked.in));
+        std::string& handed = code_->handed.at(kWay);
+        handed += (handed.empty() ? "" : ", ") + kWorked;
+        const std::string kRead = std::string{kAsked.flat ? "point.handedFlat." : "point.handedEven."} +
+                                  std::string{"xyzw"}.substr(given, kWide);
+        given += kWide;
+        handedAt_.emplace(node.id, kRead);
+        return kRead;
+    }
+
     result::Result<std::string> operandText(const surface_graph::Operand& operand) {
         if (operand.from.has_value()) {
             return outputOf(*operand.from);
@@ -695,6 +775,12 @@ private:
     /// A function's writer's texture inputs' textures, by input slot.
     std::vector<functions::GivenTexture> textures_;
     bool bound_ = false;
+    /// The vertex stage's writer, for a material's own fragment stage.
+    Writer* vertex_ = nullptr;
+    /// Whether that stage may hand on the place in the model by itself.
+    bool handsPlace_ = false;
+    /// Each `from_vertex` node's numbers, once handed.
+    std::map<graph::NodeId, std::string> handedAt_;
     /// Each call's function and its writer, by the calling node.
     std::map<graph::NodeId, std::unique_ptr<Called>> calls_;
 };
@@ -722,7 +808,8 @@ struct OwnTable {
 OwnTable ownTableOf(std::span<const ProgramTexture> fragment,
                     std::span<const ProgramTexture> vertex,
                     const std::array<bool, 2>& values,
-                    bool rows) {
+                    bool rows,
+                    const std::array<std::size_t, 2>& given) {
     std::vector<ProgramTexture> all{fragment.begin(), fragment.end()};
     all.insert(all.end(), vertex.begin(), vertex.end());
     const std::vector<TextureSlot> kPlaces = textureSlots(all);
@@ -770,6 +857,12 @@ OwnTable ownTableOf(std::span<const ProgramTexture> fragment,
     if (rows) {
         made.bindings += std::string{made.bindings.empty() ? "" : ",\n "} + R"({"rows": true})";
     }
+    for (std::size_t way = 0; way < given.size(); ++way) {
+        if (given.at(way) > 0) {
+            made.bindings += (made.bindings.empty() ? "" : ",\n ") + std::string{R"({"handed": )"} +
+                             std::to_string(way) + R"(, "numbers": )" + std::to_string(given.at(way)) + "}";
+        }
+    }
     made.declared += made.declared.empty() ? "" : "\n";
     made.bindings = made.bindings.empty() ? std::string{} : "[" + made.bindings + "]\n";
     return made;
@@ -793,7 +886,11 @@ std::vector<TextureSlot> textureSlots(std::span<const ProgramTexture> textures) 
     return made;
 }
 
-result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Quality quality) {
+namespace {
+
+/// `document` written for its stages; with `handsPlace` where the pixel lies in its
+/// model may come from the vertex stage by itself.
+result::Result<GeneratedSlang> writtenFor(const graph::Document& document, Quality quality, bool handsPlace) {
     const surface_graph::Graph surface{document};
     RAWFRAME_TRY(validateSurface(surface));
     RAWFRAME_TRY_ASSIGN(const Material kStates, surface_graph::statesIn(surface_graph::statesOf(surface)));
@@ -801,6 +898,13 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     const Value& kInputs = *kSurface.record.find("inputs");
     Writer writer{surface, quality, Stage::Fragment};
     Writer placing{surface, quality, Stage::Vertex};
+    // Of a vertex the material moves, the place in the model is another; and what a
+    // graph's own nodes hand on needs the room.
+    writer.workedOutBy(placing,
+                       handsPlace && kInputs.find("position_offset") == nullptr &&
+                           std::ranges::none_of(document.nodes, [](const graph::Node& node) {
+                               return surface_graph::typeOf(node) == kFromVertexType;
+                           }));
     std::string offset = "float3(0.0)";
     // Each core parameter's expression: its literal, what feeds it, or its
     // default.
@@ -864,6 +968,11 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
             inputs[kName] = expression;
         }
     }
+    // One that has the model's rows for something else finds the place by them, and
+    // the twelve bytes would come beside the rows and not in their stead.
+    if (handsPlace && writer.rows()) {
+        return writtenFor(document, quality, false);
+    }
     GeneratedSlang made;
     // The functions either stage calls, once each, before the material.
     std::vector<std::string_view> helpers = writer.helpers();
@@ -888,8 +997,19 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     }
     RAWFRAME_TRY(takeStage(made.textures, writer.textures(), kFragmentTextures));
     RAWFRAME_TRY(takeStage(made.textures, placing.textures(), kVertexTextures));
-    OwnTable table = ownTableOf(writer.textures(), placing.textures(), writer.values(), writer.rows());
+    OwnTable table = ownTableOf(writer.textures(), placing.textures(), writer.values(), writer.rows(), writer.given());
     made.bindings = std::move(table.bindings);
+    // What the vertex stage works out for the fragment stage, of the vertex before it
+    // is moved. Its code is the offset's too, which the compiler works out once.
+    std::string hands;
+    for (const auto& [kPart, kGiven] :
+         {std::pair{"even", &writer.handed()[0]}, std::pair{"flat", &writer.handed()[1]}}) {
+        hands += std::string{"        "} + kPart + " = " +
+                 (kGiven->empty() ? "float4(0.0)" : "filled(" + *kGiven + ")") + ";\n";
+    }
+    if (writer.handed()[0].empty() && writer.handed()[1].empty()) {
+        hands.clear();
+    }
     made.source = "// A surface material written by rawframe.material; generated, never edited.\n"
                   "import material;\n\n" +
                   table.declared + helped +
@@ -929,7 +1049,11 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
                   "    {\n" +
                   placing.statements() + "        return " + offset +
                   ";\n"
-                  "    }\n"
+                  "    }\n" +
+                  (hands.empty() ? std::string{}
+                                 : "\n    static void hand(Placed placed, out float4 even, out float4 flat)\n"
+                                   "    {\n" +
+                                       placing.statements() + hands + "    }\n") +
                   "}\n\n"
                   "export struct Material : IMaterial = Generated;\n";
     made.moves = kInputs.find("position_offset") != nullptr;
@@ -953,6 +1077,12 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
         }
     }
     return made;
+}
+
+} // namespace
+
+result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Quality quality) {
+    return writtenFor(document, quality, true);
 }
 
 } // namespace rawframe::material

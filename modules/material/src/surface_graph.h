@@ -229,6 +229,15 @@ struct Swizzle {
 
 [[nodiscard]] result::Result<Swizzle> swizzleIn(const Graph& surface, const graph::Node& node);
 
+/// A `from_vertex` node's input, a float, a vector or a color, and whether it
+/// is the same all over a triangle, checked. Its `out` is of the input's type.
+struct FromVertex {
+    Operand in;
+    bool flat = false;
+};
+
+[[nodiscard]] result::Result<FromVertex> fromVertexIn(const Graph& surface, const graph::Node& node);
+
 /// A `constant` node's declared type and value, checked: a float, a
 /// bool, a vec2, a vec3, or a color3, its value of that shape; an int, a
 /// vec4, or a color4 waits for those types. Its `out` is the value.

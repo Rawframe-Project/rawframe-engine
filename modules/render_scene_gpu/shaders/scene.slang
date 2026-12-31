@@ -250,6 +250,14 @@ struct Corner
 #if RAWFRAME_VALUES & 2
     [[vk::location(12)]] float4 values1;
 #endif
+#if RAWFRAME_EVEN
+    // What the material's graph works out once a vertex, evenly between them; and
+    // the same all over a triangle: as many numbers as it asks for.
+    [[vk::location(13)]] RAWFRAME_EVEN_AS handedEven;
+#endif
+#if RAWFRAME_FLAT
+    [[vk::location(14)]] nointerpolation RAWFRAME_FLAT_AS handedFlat;
+#endif
 }
 
 uint placeOf(Corner corner)
@@ -383,6 +391,17 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
 #if RAWFRAME_VALUES & 2
     corner.values1 = here.values1;
 #endif
+#if RAWFRAME_EVEN || RAWFRAME_FLAT
+    float4 even;
+    float4 flat;
+    Material.hand(here, even, flat);
+#endif
+#if RAWFRAME_EVEN
+    corner.handedEven = even.RAWFRAME_EVEN_OF;
+#endif
+#if RAWFRAME_FLAT
+    corner.handedFlat = flat.RAWFRAME_FLAT_OF;
+#endif
     return corner;
 }
 
@@ -403,11 +422,17 @@ bool unreadable(Corner corner)
 #if RAWFRAME_VALUES & 2
     read += corner.values1.x;
 #endif
+#if RAWFRAME_EVEN
+    read += filled(corner.handedEven).x;
+#endif
+#if RAWFRAME_FLAT
+    read += filled(corner.handedFlat).x;
+#endif
     return isnan(read);
 }
 
-// The mesh's values, for a material that reads them where it is evaluated;
-// noughts for one that does not.
+// The mesh's values and what the material worked out at the vertices, for one that
+// reads them where it is evaluated; noughts for one that does not.
 void carry(Corner corner, inout Point point)
 {
     point.values0 = float4(0.0);
@@ -417,6 +442,16 @@ void carry(Corner corner, inout Point point)
 #endif
 #if RAWFRAME_VALUES & 2
     point.values1 = corner.values1;
+#endif
+#if RAWFRAME_EVEN || RAWFRAME_FLAT
+    point.handedEven = float4(0.0);
+    point.handedFlat = float4(0.0);
+#endif
+#if RAWFRAME_EVEN
+    point.handedEven = filled(corner.handedEven);
+#endif
+#if RAWFRAME_FLAT
+    point.handedFlat = filled(corner.handedFlat);
 #endif
 }
 

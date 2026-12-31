@@ -189,6 +189,11 @@ public struct Point
     public float4 wind;
     public float2 drift;
     public uint air;
+#if RAWFRAME_EVEN || RAWFRAME_FLAT
+    // What the material worked out in the vertex stage (`IMaterial.hand`).
+    public float4 handedEven;
+    public float4 handedFlat;
+#endif
 }
 
 // Where a material moves a vertex: the
@@ -282,4 +287,26 @@ public interface IMaterial
 {
     static Evaluated evaluate(Point point);
     static float3 offset(Placed placed);
+#if RAWFRAME_EVEN || RAWFRAME_FLAT
+    // What it works out once a vertex for its pixels, of the vertex before it is
+    // moved: evenly between a triangle's vertices, and the same all over it.
+    static void hand(Placed placed, out float4 even, out float4 flat);
+#endif
 }
+
+// Up to four numbers in one vector, noughts after them.
+public float4 filled(float a) { return float4(a, 0.0, 0.0, 0.0); }
+public float4 filled(float2 a) { return float4(a, 0.0, 0.0); }
+public float4 filled(float3 a) { return float4(a, 0.0); }
+public float4 filled(float4 a) { return a; }
+public float4 filled(float a, float b) { return float4(a, b, 0.0, 0.0); }
+public float4 filled(float a, float2 b) { return float4(a, b, 0.0); }
+public float4 filled(float2 a, float b) { return float4(a, b, 0.0); }
+public float4 filled(float a, float3 b) { return float4(a, b); }
+public float4 filled(float3 a, float b) { return float4(a, b); }
+public float4 filled(float2 a, float2 b) { return float4(a, b); }
+public float4 filled(float a, float b, float c) { return float4(a, b, c, 0.0); }
+public float4 filled(float a, float b, float2 c) { return float4(a, b, c); }
+public float4 filled(float a, float2 b, float c) { return float4(a, b, c); }
+public float4 filled(float2 a, float b, float c) { return float4(a, b, c); }
+public float4 filled(float a, float b, float c, float d) { return float4(a, b, c, d); }
