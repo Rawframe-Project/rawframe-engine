@@ -99,6 +99,7 @@ VALUE_CALL = re.compile(r"\.value\(\s*\)")
 RANDOM_DEVICE = re.compile(r"\bstd::random_device\b")
 # What asks the disk and throws where it cannot answer, unless it is given an
 # error code: a directory entry's questions, and the functions of one path.
+RESOLVED = re.compile(r"\b(?:weakly_)?canonical\(")
 ENTRY_CALL = re.compile(r"(?:->|\.)(is_regular_file|is_directory|is_symlink|is_other|file_size|last_write_time|symlink_status)\(\s*\)")
 PATH_CALL = re.compile(r"\bstd::filesystem::(absolute|canonical|weakly_canonical|exists|is_regular_file|is_directory|is_symlink|is_empty|is_other|file_size|last_write_time|status|symlink_status|read_symlink|create_directory|create_directories|remove|remove_all)\(")
 # The modules whose results reach a World, physics, navigation, replication,
@@ -291,21 +292,39 @@ def check_random_device(files, findings):
                 findings.append(f"{relative}:{number}: std::random_device; use base::secureRandomWord instead")
 
 
+def arguments_at(text, start):
+    """The arguments of the call whose bracket opens before `start`."""
+    arguments, depth, at = [""], 1, start
+    while at < len(text):
+        depth += (text[at] in "([{") - (text[at] in ")]}")
+        if depth == 0:
+            break
+        if depth == 1 and text[at] == ",":
+            arguments.append("")
+        else:
+            arguments[-1] += text[at]
+        at += 1
+    return arguments
+
+
 def throwing_calls_in(text):
     """The calls of std::filesystem in a source that may throw, each as its
     line and its name. A status asked about is no question to the disk."""
     text = re.sub(r"//[^\n]*", "", text)
     found = [(match.start(), match.group(1)) for match in ENTRY_CALL.finditer(text)]
     for match in PATH_CALL.finditer(text):
-        depth, arguments, at = 1, 1, match.end()
-        while depth and at < len(text):
-            depth += (text[at] in "([{") - (text[at] in ")]}")
-            arguments += depth == 1 and text[at] == ","
-            at += 1
-        given = text[match.end():at - 1]
-        if arguments == 1 and not re.search(r"[sS]tatus\w*(\(.*\))?$", given, re.DOTALL):
+        given = arguments_at(text, match.end())
+        if len(given) == 1 and not re.search(r"[sS]tatus\w*(\(.*\))?$", given[0], re.DOTALL):
             found.append((match.start(), match.group(1)))
     return [(text.count("\n", 0, at) + 1, name) for at, name in sorted(found)]
+
+
+def raw_joins_in(text):
+    """The lines where a name joined to a folder is resolved by hand, which
+    says nothing of a name that is no file of that folder's."""
+    text = re.sub(r"//[^\n]*", "", text)
+    return [text.count("\n", 0, match.start()) + 1 for match in RESOLVED.finditer(text)
+            if " / " in arguments_at(text, match.end())[0]]
 
 
 def check_filesystem_calls(files, findings):
@@ -315,6 +334,9 @@ def check_filesystem_calls(files, findings):
             continue
         for number, called in throwing_calls_in(path.read_text(errors="replace")):
             findings.append(f"{relative}:{number}: {called} without an error code throws, which ends the program")
+        if relative.parts[1] != "content":
+            for number in raw_joins_in(path.read_text(errors="replace")):
+                findings.append(f"{relative}:{number}: a name resolved under a folder by hand; ask content::fileWithin")
 
 
 def libm_call_in(line):

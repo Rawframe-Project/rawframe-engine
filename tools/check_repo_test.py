@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_repo import attribution_in, inline_python_in, libm_call_in, run_blocks, throwing_calls_in  # noqa: E402
+from check_repo import attribution_in, inline_python_in, libm_call_in, raw_joins_in, run_blocks, throwing_calls_in  # noqa: E402
 
 # The squash message of #38, which explains the rule and so names every
 # attribution it refuses, quoted and wrapped.
@@ -58,6 +58,11 @@ class FilesystemCalls(unittest.TestCase):
                   "std::filesystem::exists(path, error); entry->is_directory(error); // each.is_directory()\n"
                   "std::filesystem::exists(std::filesystem::status(path, error));\n")
         self.assertEqual(throwing_calls_in(source), [(1, "is_symlink"), (2, "is_directory")])
+
+    def test_a_name_resolved_by_hand_is_found(self):
+        source = ("weakly_canonical(root / name, error);\nweakly_canonical(root, error) / name;\n"
+                  "canonical(ownExecutable(), error).parent_path() / name;\ncanonical(root.parent_path() / name, error);\n")
+        self.assertEqual(raw_joins_in(source), [1, 4])
 
 
 class Attribution(unittest.TestCase):

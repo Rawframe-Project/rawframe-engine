@@ -88,4 +88,14 @@ kest.game = $work/runners.game
 CONF
 "$arena" --config "$work/arena.conf" >"$work/started.log"
 grep -q '"code":"game_loaded"' "$work/started.log"
+# A scene that is a link out of the game is none beside it.
+other=9d1a709be7c6f665a9d32c2c07e122c3
+rm -f "$work.scene"
+cp "$work/platform.scene" "$work.scene"
+if ln -s "$work.scene" "$work/out.scene" 2>/dev/null && [ -L "$work/out.scene" ]; then
+    sed "s/$prefab/$other/" "$work/platform.scene.rfmeta" >"$work/out.scene.rfmeta"
+    sed "s/$prefab/$other/; s/3f0e9a52/4f0e9a52/" "$work/fourth.json" >"$work/fifth.json"
+    "$author" apply "$work/runners.game" "$work/level.scene" "$work/fifth.json" >"$work/fifth.out" || true
+    grep -q 'no scene of that identity is at hand' "$work/fifth.out"
+fi
 echo "authored runners' instances"

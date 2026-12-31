@@ -3,6 +3,7 @@
 #include "rawframe/authoring/errors.h"
 #include "rawframe/authoring_session/game.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/document/json.h"
 #include "rawframe/kest/doors.h"
 #include "rawframe/kest/machine.h"
@@ -347,7 +348,8 @@ std::vector<kest::SourceFile> sourcesOf(const std::filesystem::path& gameDirecto
             break;
         }
         if (!kEntry.is_regular_file(error) || kEntry.path().extension() != ".kest" ||
-            kEntry.file_size(error) > kMostSourceBytes) {
+            kEntry.file_size(error) > kMostSourceBytes ||
+            !content::fileWithin(gameDirectory, "extensions/" + kEntry.path().filename().string())) {
             continue;
         }
         if (std::optional<std::string> text = readFile(kEntry.path()); text.has_value()) {

@@ -678,8 +678,8 @@ result::Status WindowHost::start(window::Windows& windows) {
 
 result::Status WindowHost::show(window::Windows& windows) {
     RAWFRAME_TRY(windows.requestVisible(window_, true));
-    // One made hidden comes up maximized as it was made, and over the whole
-    // screen only when asked again.
+    // One made hidden comes up in the mode it was made with, which is not
+    // tried of the full screen on macOS: asked for again.
     if (fullscreen_) {
         static_cast<void>(windows.requestMode(window_, window::Mode::BorderlessFullscreen));
     }
