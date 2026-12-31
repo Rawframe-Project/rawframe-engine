@@ -252,6 +252,29 @@ RAWFRAME_TEST(ACharacterCrouchesUnderALedgeAndStandsWhereThereIsRoom) {
     RAWFRAME_EXPECT(std::abs(scene.pose(kRunner).y - 1.2) < 0.02);
 }
 
+RAWFRAME_TEST(ACharacterOfAnySizeStandsUpAgain) {
+    // On an open floor, by the radius and the half length of its segment.
+    for (const float kRadius : {0.15F, 0.35F, 0.6F, 0.8F, 1.0F, 1.5F, 2.0F, 3.0F}) {
+        for (const float kRatio : {0.5F, 1.5F}) {
+            Scene scene;
+            scene.body(kGround, {});
+            const float kHalf = kRadius * kRatio;
+            const world::EntityHandle kWho = scene.character({.y = 0.5 + kRadius + kHalf});
+            Body2D& made = *scene.world.get(kWho, *scene.schema->key<Body2D>());
+            made.width = kRadius;
+            made.height = kHalf;
+            scene.character(kWho).stance = kHalf / 2;
+            for (int tick = 0; tick < 30; ++tick) {
+                scene.walk(kWho, 0);
+            }
+            RAWFRAME_EXPECT(scene.character(kWho).stanceHeight == kHalf / 2);
+            scene.character(kWho).stance = 0;
+            scene.walk(kWho, 0);
+            RAWFRAME_EXPECT(scene.character(kWho).stanceHeight == kHalf);
+        }
+    }
+}
+
 RAWFRAME_TEST(ACharacterPressedByAWallDoesNotFallThroughTheFloor) {
     // A thin floor, and a wall that moves into the character as it falls:
     // from twenty heights, since only some of them meet the floor in a tick
