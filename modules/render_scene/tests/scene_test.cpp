@@ -466,6 +466,23 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
     // for nought.
     RAWFRAME_EXPECT(kMade.heapsSun == (std::array<float, 3>{0, 0, 0}) && kMade.streaksSun[0] > 2000 &&
                     kMade.streaksSun[1] < kMade.streaksSun[0] / 5 && kMade.streaksSun[2] < kMade.streaksSun[1] / 5);
+    // A sun that stays on under the horizon lights neither them nor the land under them,
+    // with its light above the air or without: half of it is left there a little under.
+    for (const float kAbove : {0.0F, 128000.0F}) {
+        const auto kGivesAt = [&](float degrees) {
+            const float kTurn = degrees * 0.0174533F;
+            SceneLights night{.toSun = {std::cos(kTurn), std::sin(kTurn), 0},
+                              .sun = {100000, 100000, 100000},
+                              .sunWidth = 0.0093F,
+                              .sunAbove = kAbove};
+            lightUnder(night,
+                       cloudsOf(Clouds{.cover = 0.5F, .size = 1000, .height = 1000, .sunlight = 1}, kEye, {}, night));
+            return night.clouds[0];
+        };
+        RAWFRAME_EXPECT(kGivesAt(-30) == 0 && kGivesAt(-5) == 0 && kGivesAt(3) > 0 &&
+                        kGivesAt(-0.5F) < 0.7F * kGivesAt(0.5F));
+    }
+    lights.toSun = {0.99966F, 0.02618F, 0};
     lights.sun = {3, 2, 1};
     lights.sunAbove = 0;
     Clouds plain = kAsked;

@@ -263,11 +263,14 @@ struct TemporalBlock {
 /// fraction of a pixel right and down.
 FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, std::uint32_t height) noexcept;
 
-/// The sky's color under its clouds: with it in the clear one's place a face turned up
-/// has what comes through them and what they give, by the sky's picture in `block` where
-/// there is one, whose own colors stay in what is lit and mirrored by it.
-[[nodiscard]] std::array<float, 3> underClouds(const render_scene::SceneLights& lights,
-                                               const FrameBlock& block) noexcept;
+/// The sky's light under its clouds. A face turned up has all that comes through them
+/// and all they give: with the sky's color, in the clear one's place, what goes the ways
+/// the sky's picture in `block` is light, and by itself, from straight above, the rest.
+struct UnderClouds {
+    std::array<float, 3> sky{0, 0, 0};
+    std::array<float, 3> above{0, 0, 0};
+};
+[[nodiscard]] UnderClouds underClouds(const render_scene::SceneLights& lights, const FrameBlock& block) noexcept;
 
 /// The color of the air in a sky's picture, per unit of its light: a light
 /// the same every way, and one about the way to the sun by the air's own

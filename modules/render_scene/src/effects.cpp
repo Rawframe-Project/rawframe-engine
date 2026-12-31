@@ -147,6 +147,18 @@ std::array<float, 2> heapsSidesOf(float cover, float share) noexcept {
     return {std::max(((share * kMean) - (kLit * kReached)) / (1 - kReached), 0.0F) / share, kLit / share};
 }
 
+/// How much of a sun `up` of whose way is up is seen from `height` meters, where a game
+/// names no light above the air and leaves on what it turned under the ground: all of it
+/// while the ground sees the whole disc, `width` across, and none once it is under the
+/// horizon from there, a degree further down a kilometer up.
+float seenFrom(double height, float up, float width) noexcept {
+    constexpr double kEarth = 6'360'000;
+    const double kHigh = std::clamp(height, 0.0, 59'000.0);
+    const auto kDips = static_cast<float>(std::acos(kEarth / (kEarth + kHigh)));
+    const float kHalf = std::max(std::isfinite(width) ? std::atan(width / 2) : 0.0F, 0.001F);
+    return std::clamp((std::asin(up) + kDips + kHalf) / (kDips + (2 * kHalf)), 0.0F, 1.0F);
+}
+
 } // namespace
 
 SceneClouds cloudsOf(const std::optional<Clouds>& asked,
@@ -176,10 +188,12 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
     // The sun's light above the air as it comes down to a layer, or what the ground
     // has where the game names none, as many times as asked.
     const float kTimes = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F);
+    const float kUp = std::isfinite(lights.toSun[1]) ? std::clamp(lights.toSun[1], -1.0F, 1.0F) : 0.0F;
     const auto kSunAt = [&](double height) {
         std::array<float, 3> light = lights.sunAbove > 0 ? sunArriving(height, lights.toSun) : lights.sun;
+        const float kSeen = lights.sunAbove > 0 ? lights.sunAbove : seenFrom(height, kUp, lights.sunWidth);
         for (float& channel : light) {
-            channel *= kTimes * (lights.sunAbove > 0 ? lights.sunAbove : 1.0F);
+            channel *= kTimes * kSeen;
         }
         return light;
     };
@@ -192,7 +206,6 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
                      .heapsSun = kSunAt(kHeight),
                      .streaksSun = kSunAt(kHeight * 4),
                      .albedo = colorOf(asked->color)};
-    const float kUp = std::isfinite(lights.toSun[1]) ? std::clamp(lights.toSun[1], -1.0F, 1.0F) : 0.0F;
     const float kShare = heapsShareOf(made.cover, kUp);
     for (float& channel : made.heapsSun) {
         channel *= kShare;

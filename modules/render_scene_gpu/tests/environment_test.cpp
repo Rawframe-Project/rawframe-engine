@@ -480,8 +480,12 @@ RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
     };
     const std::shared_ptr<const texture::Texture> kCube =
         cubeOf({{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}}});
-    const render_scene_gpu::TextureSource kTextures = [&kCube](std::uint64_t id) {
-        return id == kPicture ? kCube : nullptr;
+    // Light from below the horizon alone, as over a town by night.
+    const std::shared_ptr<const texture::Texture> kTown =
+        cubeOf({{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0}}});
+    constexpr std::uint64_t kTownsPicture = kPicture + 1;
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == kPicture ? kCube : id == kTownsPicture ? kTown : nullptr;
     };
     // A white box below the middle: its top faces up, its front the eye.
     SceneFrame frame = facing(0, 0);
@@ -535,6 +539,14 @@ RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
         const auto kUnder = kLook(1, {0, 0, 0}, {0, 0, 0});
         std::printf("the top under clouds %.3f, without %.3f\n", kUnder[1][1], kWhole[1][1]);
         RAWFRAME_EXPECT(std::abs(kUnder[1][1] - kWhole[1][1]) < 0.01F && kUnder[0] == kWhole[0]);
+        // Under a picture dark overhead they give the top as much, but for what it
+        // mirrors, a tenth, and must not make the picture's light parts many times lighter
+        // for it: the front has less than the top.
+        frame.lights.environment = kSky == 0 ? 0 : kTownsPicture;
+        const auto kNight = kLook(1, {0, 0, 0}, {0, 0, 0});
+        std::printf("under clouds over a town: top %.3f, front %.3f\n", kNight[1][1], kNight[2][1]);
+        RAWFRAME_EXPECT(kSky == 0 || (kNight[1][1] > 0.65F * kWhole[1][1] && kNight[1][1] < 0.76F * kWhole[1][1] &&
+                                      kNight[2][1] < kNight[1][1]));
         frame.lights.skyThrough = 1;
         frame.lights.clouds = {0, 0, 0};
     }

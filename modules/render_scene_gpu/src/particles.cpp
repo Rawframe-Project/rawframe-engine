@@ -16,7 +16,7 @@ namespace {
 /// ground's color, with what the game adds from above and from below.
 std::array<std::array<float, 4>, 4> openOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
     const bool kPictured = block.environment[3] >= 0.5F;
-    const std::array<float, 3> kSkies = underClouds(frame.lights, block);
+    const std::array<float, 3> kSkies = underClouds(frame.lights, block).sky;
     std::array<std::array<float, 4>, 4> made =
         kPictured ? aroundOf(block.irradiance, kSkies) : std::array<std::array<float, 4>, 4>{};
     for (std::size_t channel = 0; channel < 3; ++channel) {
