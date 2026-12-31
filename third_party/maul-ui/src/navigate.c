@@ -21,6 +21,7 @@
 #include "focus.h"
 #include "fpenv.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "scroll.h"
 #include "tree.h"
 
@@ -111,7 +112,7 @@ static double MajorDistance(muiDirection direction, const Box* source, const Box
         gap = dest->top - source->bottom;
         break;
     }
-    return fmax(0.0, gap);
+    return muiMaxDouble(0.0, gap);
 }
 
 // The distance from source to dest's far edge going up or down, at least
@@ -120,7 +121,7 @@ static double MajorDistanceToFarEdge(muiDirection direction, const Box* source, 
 {
     double gap =
         direction == mui_directionUp ? source->top - dest->top : dest->bottom - source->bottom;
-    return fmax(1.0, gap);
+    return muiMaxDouble(1.0, gap);
 }
 
 // The distance between the centers across the direction.

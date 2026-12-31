@@ -11,6 +11,7 @@
 #include "text_lines.h"
 
 #include "invariant.h"
+#include "minmax.h"
 #include "text_service.h"
 
 #include <math.h>
@@ -66,6 +67,26 @@ MUI_NODISCARD static bool MakeRoom(const muiAllocator* allocator, muiLineCache* 
     }
     cache->count = (uint32_t)total;
     return true;
+}
+
+// The widest of count widths, each 0 or more. Four at a time, each its
+// own maximum, so that no comparison waits for the one before it.
+static float Widest(const float* widths, uint32_t count)
+{
+    float widest[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    uint32_t i = 0;
+    for (; count - i >= 4; i += 4)
+    {
+        for (uint32_t lane = 0; lane < 4; lane++)
+        {
+            widest[lane] = muiMax(widest[lane], widths[i + lane]);
+        }
+    }
+    for (; i < count; i++)
+    {
+        widest[0] = muiMax(widest[0], widths[i]);
+    }
+    return muiMax(muiMax(widest[0], widest[1]), muiMax(widest[2], widest[3]));
 }
 
 // Breaks again the cache's stale paragraphs, all of them when it was
@@ -133,11 +154,7 @@ MUI_NODISCARD static bool Refresh(muiParagraph* paragraph, muiLineCache* cache, 
         }
         widths[i] = glyphs.width;
     }
-    cache->widest = 0.0f;
-    for (uint32_t i = 0; i < cache->count; i++)
-    {
-        cache->widest = fmaxf(cache->widest, widths[i]);
-    }
+    cache->widest = Widest(widths, cache->count);
     cache->length = block->length;
     cache->stale.on = false;
     return true;
@@ -203,7 +220,7 @@ bool muiMeasureLines(muiParagraph* paragraph, muiBreakMode mode, float width, fl
             {
                 return false;
             }
-            widest = fmaxf(widest, glyphs.width);
+            widest = muiMax(widest, glyphs.width);
         }
         *widestOut = widest;
         *heightOut = muiParagraphHeight(lines, count);

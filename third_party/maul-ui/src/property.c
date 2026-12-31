@@ -10,6 +10,7 @@
 
 #include "color.h"
 #include "invariant.h"
+#include "minmax.h"
 
 #include <float.h>
 #include <math.h>
@@ -769,7 +770,7 @@ uint32_t muiPropertyChannels(muiConstValuesRef values, muiProperty property,
 static void SetShadow(void* at, const float channels[MUI_MAX_CHANNELS])
 {
     const muiShadow shadow = {muiColorFromChannels(channels), channels[4], channels[5],
-                              fmaxf(channels[6], 0.0f), channels[7]};
+                              muiMax(channels[6], 0.0f), channels[7]};
     memcpy(at, &shadow, sizeof shadow);
 }
 
@@ -790,7 +791,7 @@ void muiSetPropertyChannels(muiValuesRef values, muiProperty property,
     case kindRadius:
     case kindAutoLength:
     {
-        const muiDimension value = {fmaxf(channels[0], 0.0f), fmaxf(channels[1], 0.0f),
+        const muiDimension value = {muiMax(channels[0], 0.0f), muiMax(channels[1], 0.0f),
                                     mui_dimensionValue};
         memcpy(at, &value, sizeof value);
         break;
@@ -798,19 +799,19 @@ void muiSetPropertyChannels(muiValuesRef values, muiProperty property,
     case kindLength:
     {
         // A spring can overshoot below 0.
-        const float value = fmaxf(channels[0], 0.0f);
+        const float value = muiMax(channels[0], 0.0f);
         memcpy(at, &value, sizeof value);
         break;
     }
     case kindFraction:
     {
-        const float value = fminf(fmaxf(channels[0], 0.0f), 1.0f);
+        const float value = muiMin(muiMax(channels[0], 0.0f), 1.0f);
         memcpy(at, &value, sizeof value);
         break;
     }
     case kindWeight:
     {
-        const float value = fminf(fmaxf(channels[0], 1.0f), 1000.0f);
+        const float value = muiMin(muiMax(channels[0], 1.0f), 1000.0f);
         memcpy(at, &value, sizeof value);
         break;
     }
@@ -819,8 +820,8 @@ void muiSetPropertyChannels(muiValuesRef values, muiProperty property,
         break;
     case kindEdges:
     {
-        const muiEdges value = {fmaxf(channels[0], 0.0f), fmaxf(channels[1], 0.0f),
-                                fmaxf(channels[2], 0.0f), fmaxf(channels[3], 0.0f)};
+        const muiEdges value = {muiMax(channels[0], 0.0f), muiMax(channels[1], 0.0f),
+                                muiMax(channels[2], 0.0f), muiMax(channels[3], 0.0f)};
         memcpy(at, &value, sizeof value);
         break;
     }

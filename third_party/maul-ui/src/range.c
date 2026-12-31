@@ -9,6 +9,7 @@
 #include "context.h"
 #include "fpenv.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "notify.h"
 #include "range.h"
 #include "range_store.h"
@@ -76,7 +77,7 @@ static float SnapWide(const muiValueRange* range, float value)
 
 static float Snap(const muiValueRange* range, float value)
 {
-    value = fminf(fmaxf(value, range->minimum), range->maximum);
+    value = muiMin(muiMax(value, range->minimum), range->maximum);
     if (range->step > 0.0f)
     {
         // Past a float where the count of steps is, or where the nearest
@@ -100,7 +101,7 @@ static float Snap(const muiValueRange* range, float value)
         // magnitude loses the minimum in the sum and lands below it on the
         // way back. No step can be told apart from the limit there, so the
         // value goes to the limit.
-        value = fminf(fmaxf(value, range->minimum), range->maximum);
+        value = muiMin(muiMax(value, range->minimum), range->maximum);
     }
     return value;
 }

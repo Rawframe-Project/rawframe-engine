@@ -24,11 +24,15 @@ typedef struct muiVirtualEntry
     uint32_t first;
     uint32_t end;
     bool windowed;
-    // Set anew: the node of the item shown first, and how far past the
-    // viewport's start it began, which the next layout keeps.
+    // Set anew: the node of the item shown first and where it began, which
+    // the next layout moves the offset on from to where it begins then.
+    // Until then the offset, the extent and the items' rectangles stay as
+    // the list was, and pending is how far edits since would have moved the
+    // offset, for a list whose anchor is not bound again.
     bool anchoring;
     muiNodeId anchor;
-    double anchorShift;
+    double anchorPlace;
+    double pending;
 } muiVirtualEntry;
 
 // A node bound to an item since removed: out of the flow, placed nowhere.

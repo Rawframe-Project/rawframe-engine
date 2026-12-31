@@ -16,6 +16,7 @@
 #include "fpenv.h"
 #include "invariant.h"
 #include "layer.h"
+#include "minmax.h"
 #include "scroll.h"
 #include "scroll_store.h"
 #include "tree.h"
@@ -50,10 +51,10 @@ static void Reach(const muiContext* context, uint32_t slot, float* x, float* y, 
     const muiLayoutNode* layout = &context->layout[slot - 1];
     const muiScrollState* scroll = &context->scrolls[slot - 1];
     const muiSize size = {layout->rect.width, layout->rect.height};
-    *x = fminf(fmaxf(*x + (scroll->right ? -right : right), 0.0f),
-               muiScrollLimit(&layout->style, size, scroll, true));
-    *y = fminf(fmaxf(*y + (scroll->bottom ? -down : down), 0.0f),
-               muiScrollLimit(&layout->style, size, scroll, false));
+    *x = muiMin(muiMax(*x + (scroll->right ? -right : right), 0.0f),
+                muiScrollLimit(&layout->style, size, scroll, true));
+    *y = muiMin(muiMax(*y + (scroll->bottom ? -down : down), 0.0f),
+                muiScrollLimit(&layout->style, size, scroll, false));
 }
 
 void muiScrollCancel(muiContext* context, uint32_t slot)
@@ -133,7 +134,7 @@ static void MoveContent(muiContext* context, uint32_t container, bool horizontal
     double offset = (double)(horizontal ? scroll->x : scroll->y) + (far ? move : -move);
     const muiSize size = {layout->rect.width, layout->rect.height};
     float limit = muiScrollLimit(&layout->style, size, scroll, horizontal);
-    float clamped = fminf(fmaxf((float)offset, 0.0f), limit);
+    float clamped = muiMin(muiMax((float)offset, 0.0f), limit);
     float* field = horizontal ? &scroll->x : &scroll->y;
     if (clamped != *field)
     {
@@ -385,7 +386,7 @@ MUI_NODISCARD static bool Ease(muiContext* context, uint32_t slot, const muiScro
                                double elapsed)
 {
     // A time of 0 gives an infinity or a NaN, which fmin takes as 1.
-    double t = fmin(elapsed / (double)context->scrolling.rule.easeNs, 1.0);
+    double t = muiMinDouble(elapsed / (double)context->scrolling.rule.easeNs, 1.0);
     float eased = (float)(1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t));
     // Between offsets within the limits, at most the limits layout left.
     muiScrollState* scroll = &context->scrolls[slot - 1];

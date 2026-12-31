@@ -9,6 +9,7 @@
 #include "flex_resolve.h"
 
 #include "invariant.h"
+#include "minmax.h"
 
 #include <math.h>
 
@@ -17,12 +18,14 @@ static float Outer(const muiFlexItemState* item, float size)
     return size + item->marginMain;
 }
 
-// Freezes the inflexible children at their hypothetical size and returns
-// the initial free space.
-static float FreezeInflexible(const muiTree* tree, muiLayoutNode* nodes, uint32_t first,
-                              uint32_t count, float innerMain, bool growing)
+// Freezes the inflexible children at their hypothetical size and gives
+// the initial free space; false when that is every child.
+MUI_NODISCARD static bool FreezeInflexible(const muiTree* tree, muiLayoutNode* nodes,
+                                           uint32_t first, uint32_t count, float innerMain,
+                                           bool growing, float* freeOut)
 {
     float used = 0.0f;
+    bool flexible = false;
     for (uint32_t c = first, i = 0; i < count; c = muiNextFlowChild(tree, nodes, c), i++)
     {
         muiFlexItemState* item = &nodes[c - 1].item;
@@ -33,8 +36,10 @@ static float FreezeInflexible(const muiTree* tree, muiLayoutNode* nodes, uint32_
         item->target = item->hypothetical;
         item->violation = 0;
         used += Outer(item, item->frozen ? item->target : item->base);
+        flexible = flexible || !item->frozen;
     }
-    return innerMain - used;
+    *freeOut = innerMain - used;
+    return flexible;
 }
 
 typedef struct FlexTotals
@@ -100,8 +105,8 @@ static float Distribute(const muiTree* tree, muiLayoutNode* nodes, uint32_t firs
             target = item->base - fabsf(freeSpace) * ratio;
         }
         // The minimum wins over the maximum, as in CSS.
-        float clamped = fmaxf(item->minMain, fminf(target, item->maxMain));
-        float error = fmaxf(fabsf(item->base), 1.0f) * VIOLATION_SLACK;
+        float clamped = muiMax(item->minMain, muiMin(target, item->maxMain));
+        float error = muiMax(fabsf(item->base), 1.0f) * VIOLATION_SLACK;
         item->violation = clamped > target + error ? 1 : (clamped < target - error ? -1 : 0);
         violation += clamped - target;
         item->target = clamped;
@@ -144,7 +149,7 @@ uint32_t muiCollectLine(const muiTree* tree, const muiLayoutNode* nodes, uint32_
         // Lengths that fit exactly can pass by a rounding of their float
         // sum (a line 59.95 long holding 19.95 and 40): only a real
         // excess breaks the line, as in Chrome's fixed-point layout.
-        if (wrap && count > 0 && next > innerMain + fmaxf(fabsf(innerMain), 1.0f) * LINE_SLACK)
+        if (wrap && count > 0 && next > innerMain + muiMax(fabsf(innerMain), 1.0f) * LINE_SLACK)
         {
             break;
         }
@@ -166,7 +171,11 @@ void muiResolveFlexibleLengths(const muiTree* tree, muiLayoutNode* nodes, uint32
         hypotheticalSum += Outer(&nodes[c - 1].item, nodes[c - 1].item.hypothetical);
     }
     bool growing = hypotheticalSum < available;
-    float initialFree = FreezeInflexible(tree, nodes, first, count, available, growing);
+    float initialFree = 0.0f;
+    if (!FreezeInflexible(tree, nodes, first, count, available, growing, &initialFree))
+    {
+        return;
+    }
     for (uint32_t passes = 0;; passes++)
     {
         // Each pass freezes a child, so the pass after the last of count
@@ -187,7 +196,7 @@ void muiResolveFlexibleLengths(const muiTree* tree, muiLayoutNode* nodes, uint32
             }
         }
         float violation = Distribute(tree, nodes, first, count, freeSpace, growing, &totals);
-        bool cancels = fabsf(violation) <= fmaxf(fabsf(available), 1.0f) * VIOLATION_SLACK;
+        bool cancels = fabsf(violation) <= muiMax(fabsf(available), 1.0f) * VIOLATION_SLACK;
         // The loop ends because each pass freezes a child. A total past the
         // line's slack whose every clamp is within its child's own (a base
         // so large its float steps exceed the line) violates nothing, as
@@ -204,7 +213,7 @@ void muiResolveFlexibleLengths(const muiTree* tree, muiLayoutNode* nodes, uint32
 // mode's start (CSS Box Alignment), the far end of a reversed axis.
 static float SafeLead(float freeSpace, bool reversed)
 {
-    return reversed ? fminf(freeSpace, 0.0f) : 0.0f;
+    return reversed ? muiMin(freeSpace, 0.0f) : 0.0f;
 }
 
 void muiJustifySpacing(muiJustify justify, float freeSpace, uint32_t count, bool reversed,
@@ -212,7 +221,7 @@ void muiJustifySpacing(muiJustify justify, float freeSpace, uint32_t count, bool
 {
     float lead = 0.0f;
     float between = 0.0f;
-    float positive = fmaxf(freeSpace, 0.0f);
+    float positive = muiMax(freeSpace, 0.0f);
     switch (justify)
     {
     case mui_justifyEnd:
@@ -248,7 +257,7 @@ void muiAlignContentSpacing(muiAlignContent align, float freeSpace, uint32_t cou
     float lead = 0.0f;
     float between = 0.0f;
     float grow = 0.0f;
-    float positive = fmaxf(freeSpace, 0.0f);
+    float positive = muiMax(freeSpace, 0.0f);
     switch (align)
     {
     case mui_alignContentStretch:

@@ -135,10 +135,14 @@ MUI_NODISCARD static bool CopyCommands(Build* build, const muiPaintState* old,
     uint32_t glyphFirst = 0;
     uint32_t glyphEnd = 0;
     bool glyphs = false;
-    for (uint32_t i = old->commands.first; i < old->commands.end; i++)
+    const muiDrawCommand* source = &from->commands[old->commands.first];
+    muiDrawCommand* commands = &to->commands[to->commandCount];
+    uint32_t commandCount = old->commands.end - old->commands.first;
+    to->commandCount += commandCount;
+    for (uint32_t i = 0; i < commandCount; i++)
     {
-        muiDrawCommand* command = &to->commands[to->commandCount++];
-        memcpy(command, &from->commands[i], sizeof *command);
+        muiDrawCommand* command = &commands[i];
+        memcpy(command, &source[i], sizeof *command);
         command->clip = ClipOf(renumbering, command->clip);
         command->transform = TransformOf(renumbering, command->transform);
         if (command->kind == mui_drawBox && command->box.gradient != 0)

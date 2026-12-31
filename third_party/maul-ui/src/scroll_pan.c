@@ -8,6 +8,7 @@
 #include "context.h"
 #include "invariant.h"
 #include "layout_node.h"
+#include "minmax.h"
 #include "scroll.h"
 #include "scroll_store.h"
 #include "tree.h"
@@ -88,12 +89,12 @@ static float BandPast(float caught, float port)
 static float Along(const muiContext* context, float wanted, float limit, float port, float caught,
                    bool axis, float* overOut)
 {
-    float offset = fminf(fmaxf(wanted, 0.0f), limit);
+    float offset = muiMin(muiMax(wanted, 0.0f), limit);
     *overOut = 0.0f;
     if (context->scrolling.rule.overscroll && axis && wanted != offset)
     {
-        *overOut = wanted < 0.0f ? -Band(-wanted, BandPast(fminf(caught, 0.0f), port))
-                                 : Band(wanted - limit, BandPast(fmaxf(caught, 0.0f), port));
+        *overOut = wanted < 0.0f ? -Band(-wanted, BandPast(muiMin(caught, 0.0f), port))
+                                 : Band(wanted - limit, BandPast(muiMax(caught, 0.0f), port));
     }
     return offset;
 }
@@ -102,8 +103,8 @@ static float Along(const muiContext* context, float wanted, float limit, float p
 static muiSize PortOf(const muiLayoutNode* layout)
 {
     const muiEdges* border = &layout->style.border;
-    return (muiSize){fmaxf(layout->rect.width - border->start - border->end, 0.0f),
-                     fmaxf(layout->rect.height - border->top - border->bottom, 0.0f)};
+    return (muiSize){muiMax(layout->rect.width - border->start - border->end, 0.0f),
+                     muiMax(layout->rect.height - border->top - border->bottom, 0.0f)};
 }
 
 // Moves a panned container's offsets opposite the pointer's offset from

@@ -8,6 +8,7 @@
 #include "context.h"
 #include "fpenv.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "tree.h"
 #include "virtual.h"
 #include "virtual_store.h"
@@ -163,11 +164,8 @@ static muiResult NodeInsertVirtualItems(muiContext* context, muiNodeId nodeId, u
         muiVirtualBuild(store, entry);
     }
     Rebind(context, slot, index, total, count, 0, 0);
-    if (before < viewStart)
-    {
-        muiVirtualShift(context, slot, entry,
-                        muiVirtualOffset(store, entry, index + count) - before);
-    }
+    double added = muiVirtualOffset(store, entry, index + count) - before;
+    muiVirtualEdited(context, slot, entry, before < viewStart ? added : 0.0);
     muiTreeMarkLayout(&context->tree, slot);
     return mui_success;
 }
@@ -229,10 +227,8 @@ static muiResult NodeRemoveVirtualItems(muiContext* context, muiNodeId nodeId, u
     }
     Rebind(context, slot, index + count, total, -(int64_t)count, index, index + count);
     // The offset goes back by what was removed above the viewport's start.
-    if (before < viewStart)
-    {
-        muiVirtualShift(context, slot, entry, before - fmin(after, viewStart));
-    }
+    double back = before < viewStart ? before - muiMinDouble(after, viewStart) : 0.0;
+    muiVirtualEdited(context, slot, entry, back);
     muiTreeMarkLayout(&context->tree, slot);
     return mui_success;
 }
@@ -324,10 +320,8 @@ static muiResult NodeMoveVirtualItem(muiContext* context, muiNodeId nodeId, uint
     // Leaving the space above the viewport pulls what is shown up; coming
     // into it pushes it down.
     bool isAbove = muiVirtualOffset(store, entry, to) < viewStart;
-    if (wasAbove != isAbove)
-    {
-        muiVirtualShift(context, slot, entry, isAbove ? place : -place);
-    }
+    double moved = wasAbove == isAbove ? 0.0 : isAbove ? place : -place;
+    muiVirtualEdited(context, slot, entry, moved);
     muiTreeMarkLayout(&context->tree, slot);
     return mui_success;
 }

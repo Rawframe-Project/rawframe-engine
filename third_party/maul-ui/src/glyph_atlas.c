@@ -16,6 +16,7 @@
 #include "glyph_outline.h"
 #include "glyph_table.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "outputs.h"
 #include "skyline.h"
 #include "text_service.h"
@@ -470,7 +471,7 @@ static uint32_t FormOf(uint32_t size, uint32_t quarter, uint32_t spread)
 // the high byte, and back as premultiplied linear colour.
 static uint32_t PackTint(muiLinearColor color)
 {
-    float alpha = fminf(fmaxf(color.a, 0.0f), 1.0f);
+    float alpha = muiMin(muiMax(color.a, 0.0f), 1.0f);
     float channels[3] = {color.r, color.g, color.b};
     uint32_t packed = 0;
     for (int i = 0; i < 3; i++)

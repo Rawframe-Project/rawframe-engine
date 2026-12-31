@@ -29,6 +29,10 @@ enum
     // technology.
     mui_stageAccess = 8,
     mui_stageAll = 15,
+    // No stage's work, so no part of the above: the node names a safe-area
+    // edge and new insets came since its root was last laid out. Its root's
+    // next layout turns it into a request; until then nothing is owed.
+    mui_stageInsets = 16,
 };
 
 // Where a node sits: its parent, children and siblings, as slots.
@@ -134,6 +138,10 @@ void muiTreeDestroy(muiTree* tree, uint32_t node);
 // Requests stages, with accessibility's, on node and marks its
 // ancestors' subtree flags, up to the first that has them already.
 void muiTreeMark(muiTree* tree, uint32_t node, muiStages stages);
+
+// Notes new safe-area insets on a node (mui_stageInsets), requesting
+// nothing.
+void muiTreeNoteInsets(muiTree* tree, uint32_t node);
 
 // Requests stages on every live node.
 void muiTreeMarkAll(muiTree* tree, muiStages stages);

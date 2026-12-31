@@ -12,6 +12,7 @@
 
 #include "fpenv.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "text_editing.h"
 #include "text_entry.h"
 #include "text_host.h"
@@ -103,7 +104,7 @@ muiResult muiEditMove(const muiTextHost* host, muiNodeId nodeId, muiTextMovement
         }
         result = result == mui_success
                      ? muiMoveText(host, nodeId, content.width, selection.caret, movement,
-                                   fmaxf(editing->preferredX, 0.0f), &moved)
+                                   muiMax(editing->preferredX, 0.0f), &moved)
                      : result;
     }
     if (result != mui_success)

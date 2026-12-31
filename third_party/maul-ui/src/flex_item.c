@@ -78,9 +78,9 @@ static float ContentBase(const muiFlexFrame* frame, uint32_t child, const muiAxi
     const muiFlexItemState* item = &frame->solver->nodes[child - 1].item;
     const muiLayoutStyle* style = &frame->solver->nodes[child - 1].style;
     const muiEdges padding = muiFlexChildPadding(frame, style);
-    float least = fmaxf(item->minCross, muiBoxSum(&padding, style, false));
-    return fminf(fmaxf(ContentMain(frame, child, mode, cross, true), least * ratio),
-                 fmaxf(item->maxCross, least) * ratio);
+    float least = muiMax(item->minCross, muiBoxSum(&padding, style, false));
+    return muiMin(muiMax(ContentMain(frame, child, mode, cross, true), least * ratio),
+                  muiMax(item->maxCross, least) * ratio);
 }
 
 // A row sizing its content, its height definite only through stretching
@@ -162,7 +162,7 @@ float muiFlexAutomaticMinimum(const muiFlexFrame* frame, uint32_t child, const m
     bool loose = LooseMinimum(frame, child, cross);
     if (ratio > 0.0f && cross.mode == mui_measureExact && !loose)
     {
-        content = fmaxf(content, frame->row ? cross.size * ratio : cross.size / ratio);
+        content = muiMax(content, frame->row ? cross.size * ratio : cross.size / ratio);
     }
     else if (ratio > 0.0f && !frame->row)
     {
@@ -171,8 +171,8 @@ float muiFlexAutomaticMinimum(const muiFlexFrame* frame, uint32_t child, const m
             muiFlexChildInput(frame, (muiMeasureAxis){0.0f, mui_measureMaxContent}, cross);
         input.contentOnly = true;
         input.contentOnlyHeight = true;
-        content =
-            fmaxf(content, frame->solver->solve(frame->solver, child, &input, false).width / ratio);
+        content = muiMax(content,
+                         frame->solver->solve(frame->solver, child, &input, false).width / ratio);
     }
     if (ratio > 0.0f)
     {
@@ -183,16 +183,16 @@ float muiFlexAutomaticMinimum(const muiFlexFrame* frame, uint32_t child, const m
         const muiFlexItemState* item = &frame->solver->nodes[child - 1].item;
         const muiLayoutStyle* style = &frame->solver->nodes[child - 1].style;
         const muiEdges padding = muiFlexChildPadding(frame, style);
-        float floor = fmaxf(item->minCross, muiBoxSum(&padding, style, !frame->row));
+        float floor = muiMax(item->minCross, muiBoxSum(&padding, style, !frame->row));
         float scale = frame->row ? ratio : 1.0f / ratio;
         bool capped = !frame->row || cross.mode != mui_measureExact;
-        float cap = capped ? fmaxf(item->maxCross, floor) * scale : INFINITY;
-        content = fminf(fmaxf(content, floor * scale), cap);
+        float cap = capped ? muiMax(item->maxCross, floor) * scale : INFINITY;
+        content = muiMin(muiMax(content, floor * scale), cap);
     }
-    content = fminf(content, main->maximum);
+    content = muiMin(content, main->maximum);
     if (main->definite)
     {
-        content = fminf(content, fminf(main->size, main->maximum));
+        content = muiMin(content, muiMin(main->size, main->maximum));
     }
     return content;
 }
@@ -250,8 +250,7 @@ static muiMeasureAxis OwnLineCross(const muiFlexFrame* frame, uint32_t child,
     const muiAxisSizing* own = &frame->crossLimits;
     if (!frame->row || frame->mainIn.mode == mui_measureExact || frame->multiLine ||
         !own->definite || style->sizing.aspectRatio <= 0.0f ||
-        !muiResolveAxis(&style->sizing, true, frame->extentMain).definite ||
-        !muiFlexIsStretched(frame, style))
+        !muiIsDefinite(style->sizing.width, frame->extentMain) || !muiFlexIsStretched(frame, style))
     {
         return constraint;
     }
@@ -259,9 +258,73 @@ static muiMeasureAxis OwnLineCross(const muiFlexFrame* frame, uint32_t child,
         muiClampSize(own->size, own->minimum, own->maximum, frame->boxCross) - frame->boxCross;
     const muiEdges padding = muiFlexChildPadding(frame, style);
     muiEdges margins = muiMarginsOf(style, frame->rtl);
-    float line = fmaxf(inner - muiEdgeSum(&margins, false), 0.0f);
+    float line = muiMax(inner - muiEdgeSum(&margins, false), 0.0f);
     return muiExact(
         muiClampSize(line, cross->minimum, cross->maximum, muiBoxSum(&padding, style, false)));
+}
+
+// muiFlexCrossConstraint for a child whose padding with its border, and
+// margins, are known on the cross axis.
+static muiMeasureAxis CrossConstraint(const muiFlexFrame* frame, const muiLayoutStyle* child,
+                                      const muiAxisSizing* cross, float boxCross, float margin,
+                                      bool stretch)
+{
+    if (cross->definite)
+    {
+        return muiExact(muiClampSize(cross->size, cross->minimum, cross->maximum, boxCross));
+    }
+    if (frame->crossIn.mode == mui_measureExact)
+    {
+        float space = muiMax(frame->innerCross - margin, 0.0f);
+        // Only a single line's size is known before the lines are.
+        if (stretch && !frame->multiLine && frame->extentCross >= 0.0f &&
+            muiFlexIsStretched(frame, child))
+        {
+            float line = muiMax(frame->extentCross - margin, 0.0f);
+            return muiExact(muiClampSize(line, cross->minimum, cross->maximum, boxCross));
+        }
+        return (muiMeasureAxis){space, mui_measureAtMost};
+    }
+    if (frame->crossIn.mode == mui_measureAtMost)
+    {
+        float space = frame->crossIn.size - frame->boxCross - margin;
+        return (muiMeasureAxis){muiMax(space, 0.0f), mui_measureAtMost};
+    }
+    // A height's min-content size is its max-content one (CSS Sizing 3):
+    // a row asked it lays its items out at theirs.
+    muiMeasureMode mode = frame->row && frame->crossIn.mode == mui_measureMinContent
+                              ? mui_measureMaxContent
+                              : frame->crossIn.mode;
+    return (muiMeasureAxis){0.0f, mode};
+}
+
+// What an item of a given basis adds to a container sized by its content:
+// its size, no further from the basis than it may flex, and that size
+// alone on a line.
+static float GivenBasisSize(const muiFlexFrame* frame, uint32_t child, const muiAxisSizing* main,
+                            muiMeasureMode mode, muiMeasureAxis crossConstraint, float* aloneOut)
+{
+    const muiLayoutStyle* style = &frame->solver->nodes[child - 1].style;
+    const muiFlexItemState* item = &frame->solver->nodes[child - 1].item;
+    float size =
+        main->definite ? main->size : ContentMain(frame, child, mode, crossConstraint, false);
+    float alone = size;
+    if (!(frame->multiLine && mode == mui_measureMinContent))
+    {
+        alone = style->item.shrink == 0.0f ? muiMax(size, item->base) : size;
+        size = style->item.grow == 0.0f ? muiMin(alone, item->base) : alone;
+        size = style->item.shrink == 0.0f ? muiMax(size, item->base) : size;
+        if (!main->definite && frame->multiLine)
+        {
+            // Content alone on a line counts its narrowest, as a wrapping
+            // row's max-content size is never under its min-content one.
+            float narrowest =
+                ContentMain(frame, child, mui_measureMinContent, crossConstraint, false);
+            alone = muiMax(size, narrowest);
+        }
+    }
+    *aloneOut = alone;
+    return size;
 }
 
 float muiFlexPrepareItem(const muiFlexFrame* frame, uint32_t child, float* aloneOut)
@@ -273,13 +336,15 @@ float muiFlexPrepareItem(const muiFlexFrame* frame, uint32_t child, float* alone
     muiAxisSizing cross = muiResolveAxis(&style->sizing, !frame->row, frame->extentCross);
     const muiEdges padding = muiFlexChildPadding(frame, style);
     float boxMain = muiBoxSum(&padding, style, frame->row);
-    muiMeasureAxis crossConstraint = muiFlexCrossConstraint(frame, style, &cross, true);
+    muiEdges margins = muiMarginsOf(style, frame->rtl);
+    float marginCross = muiEdgeSum(&margins, !frame->row);
+    muiMeasureAxis crossConstraint = CrossConstraint(
+        frame, style, &cross, muiBoxSum(&padding, style, !frame->row), marginCross, true);
     bool refitted = Refits(frame, &cross, crossConstraint);
     crossConstraint = FittedCross(frame, child, &cross, crossConstraint);
-    muiEdges margins = muiMarginsOf(style, frame->rtl);
     *item = (muiFlexItemState){
         .marginMain = muiEdgeSum(&margins, frame->row),
-        .marginCross = muiEdgeSum(&margins, !frame->row),
+        .marginCross = marginCross,
         .maxMain = main.maximum,
         .minCross = cross.minimum,
         .maxCross = cross.maximum,
@@ -301,7 +366,7 @@ float muiFlexPrepareItem(const muiFlexFrame* frame, uint32_t child, float* alone
             !main.definite || (!frame->row && style->item.basis.kind != mui_dimensionAuto);
         base = fromContent ? ContentBase(frame, child, &main, mode, crossConstraint) : main.size;
     }
-    item->base = fmaxf(base, boxMain);
+    item->base = muiMax(base, boxMain);
     item->innerBase = item->base - boxMain;
     float minimum = main.minimum;
     if (main.minimumAuto && (fromContent || (!basisGiven && !refitted)) &&
@@ -320,30 +385,15 @@ float muiFlexPrepareItem(const muiFlexFrame* frame, uint32_t child, float* alone
         minimum = muiFlexAutomaticMinimum(frame, child, &main,
                                           OwnLineCross(frame, child, &cross, crossConstraint));
     }
-    item->minMain = fmaxf(minimum, boxMain);
+    item->minMain = muiMax(minimum, boxMain);
     item->hypothetical = muiClampSize(item->base, item->minMain, item->maxMain, boxMain);
     *aloneOut = item->hypothetical + item->marginMain;
     if (!basisGiven || !frame->row || frame->mainIn.mode == mui_measureExact)
     {
         return *aloneOut;
     }
-    float size =
-        main.definite ? main.size : ContentMain(frame, child, mode, crossConstraint, false);
-    float alone = size;
-    if (!(frame->multiLine && mode == mui_measureMinContent))
-    {
-        alone = style->item.shrink == 0.0f ? fmaxf(size, item->base) : size;
-        size = style->item.grow == 0.0f ? fminf(alone, item->base) : alone;
-        size = style->item.shrink == 0.0f ? fmaxf(size, item->base) : size;
-        if (!main.definite && frame->multiLine)
-        {
-            // Content alone on a line counts its narrowest, as a wrapping
-            // row's max-content size is never under its min-content one.
-            float narrowest =
-                ContentMain(frame, child, mui_measureMinContent, crossConstraint, false);
-            alone = fmaxf(size, narrowest);
-        }
-    }
+    float alone = 0.0f;
+    float size = GivenBasisSize(frame, child, &main, mode, crossConstraint, &alone);
     *aloneOut = muiClampSize(alone, item->minMain, item->maxMain, boxMain) + item->marginMain;
     return muiClampSize(size, item->minMain, item->maxMain, boxMain) + item->marginMain;
 }
@@ -355,33 +405,7 @@ muiMeasureAxis muiFlexCrossConstraint(const muiFlexFrame* frame, const muiLayout
     float boxCross = muiBoxSum(&padding, child, !frame->row);
     muiEdges margins = muiMarginsOf(child, frame->rtl);
     float margin = muiEdgeSum(&margins, !frame->row);
-    if (cross->definite)
-    {
-        return muiExact(muiClampSize(cross->size, cross->minimum, cross->maximum, boxCross));
-    }
-    if (frame->crossIn.mode == mui_measureExact)
-    {
-        float space = fmaxf(frame->innerCross - margin, 0.0f);
-        // Only a single line's size is known before the lines are.
-        if (stretch && !frame->multiLine && frame->extentCross >= 0.0f &&
-            muiFlexIsStretched(frame, child))
-        {
-            float line = fmaxf(frame->extentCross - margin, 0.0f);
-            return muiExact(muiClampSize(line, cross->minimum, cross->maximum, boxCross));
-        }
-        return (muiMeasureAxis){space, mui_measureAtMost};
-    }
-    if (frame->crossIn.mode == mui_measureAtMost)
-    {
-        float space = frame->crossIn.size - frame->boxCross - margin;
-        return (muiMeasureAxis){fmaxf(space, 0.0f), mui_measureAtMost};
-    }
-    // A height's min-content size is its max-content one (CSS Sizing 3):
-    // a row asked it lays its items out at theirs.
-    muiMeasureMode mode = frame->row && frame->crossIn.mode == mui_measureMinContent
-                              ? mui_measureMaxContent
-                              : frame->crossIn.mode;
-    return (muiMeasureAxis){0.0f, mode};
+    return CrossConstraint(frame, child, cross, boxCross, margin, stretch);
 }
 
 void muiFlexResolvePendingMinimums(const muiFlexFrame* frame, uint32_t first, uint32_t count)
@@ -401,7 +425,7 @@ void muiFlexResolvePendingMinimums(const muiFlexFrame* frame, uint32_t first, ui
         muiMeasureAxis crossConstraint = muiFlexCrossConstraint(frame, style, &cross, true);
         float minimum = muiFlexAutomaticMinimum(frame, c, &main, crossConstraint);
         const muiEdges padding = muiFlexChildPadding(frame, style);
-        item->minMain = fmaxf(minimum, muiBoxSum(&padding, style, frame->row));
+        item->minMain = muiMax(minimum, muiBoxSum(&padding, style, frame->row));
         item->minimumPending = false;
         // A base from content or a definite size is never below the
         // minimum, so the hypothetical size stands.

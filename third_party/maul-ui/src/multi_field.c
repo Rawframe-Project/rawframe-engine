@@ -26,6 +26,7 @@
 #include "multi_field.h"
 
 #include "invariant.h"
+#include "minmax.h"
 
 #include <math.h>
 
@@ -420,7 +421,7 @@ static void MeasureSegment(const muiSegment* s, uint8_t colors, int side, const 
 
 static float Median(float a, float b, float c)
 {
-    return fmaxf(fminf(a, b), fminf(fmaxf(a, b), c));
+    return muiMax(muiMin(a, b), muiMin(muiMax(a, b), c));
 }
 
 static unsigned char Encode(float distance, float scale)

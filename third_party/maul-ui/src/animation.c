@@ -9,6 +9,7 @@
 #include "animation.h"
 
 #include "invariant.h"
+#include "minmax.h"
 #include "property.h"
 
 #include <math.h>
@@ -162,7 +163,7 @@ static double Shortening(const muiAnimation* old, uint64_t nowNs)
 {
     double eased = nowNs < old->startNs ? 0.0 : TimedProgress(old, Seconds(nowNs, old->startNs));
     double share = eased * old->shortening + (1.0 - old->shortening);
-    return fmin(fabs(share), 1.0);
+    return muiMinDouble(fabs(share), 1.0);
 }
 
 MUI_NODISCARD static bool IsSame(const float a[MUI_MAX_CHANNELS], const float b[MUI_MAX_CHANNELS],
@@ -271,7 +272,8 @@ bool muiStartAnimation(const muiMotion* motion, uint32_t node, muiProperty prope
         // At rest within a thousandth of the channel's way: its offset, or
         // as far as its speed alone would carry it in a radian of its
         // motion.
-        animation->rest[i] = (float)(fmax(fabs(offset), fabs(origin.velocity[i]) / w0) * 1e-3);
+        animation->rest[i] =
+            (float)(muiMaxDouble(fabs(offset), fabs(origin.velocity[i]) / w0) * 1e-3);
     }
     return true;
 }

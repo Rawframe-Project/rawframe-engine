@@ -343,6 +343,7 @@ if(MAUL_UI_BUILD_TESTS)
     maul_add_test(popup)
     maul_add_test(exit)
     maul_add_test(virtual)
+    maul_add_test(virtual_hold)
     # A list long enough that its sums round, some 310 MB: not on the cells
     # whose devices or runtimes have little memory.
     if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND
@@ -461,6 +462,7 @@ if(MAUL_UI_BUILD_TESTS)
     maul_add_test(layout)
     maul_add_test(layout_bound)
     maul_add_test(layout_fixtures)
+    maul_add_test(safe_area)
     maul_add_test(motion WHITEBOX)
     # The family's float environment module, and the shared library's
     # exports: the public functions and no others, less the adapters
@@ -543,6 +545,8 @@ if(MAUL_UI_BUILD_TESTS)
         elseif(TARGET test_text_analysis)
             target_link_libraries(test_text_analysis PRIVATE Freetype::Freetype harfbuzz::harfbuzz)
         endif()
+        maul_add_test(same_bits)
+        target_include_directories(test_same_bits PRIVATE ${PROJECT_BINARY_DIR}/test_fonts)
         maul_add_test(text_edit)
         target_include_directories(test_text_edit PRIVATE ${PROJECT_BINARY_DIR}/test_fonts)
         maul_add_test(text_spans)

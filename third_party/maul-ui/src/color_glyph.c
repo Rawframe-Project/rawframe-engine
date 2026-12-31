@@ -18,6 +18,7 @@
 #include "fpenv.h"
 #include "image_scale.h"
 #include "invariant.h"
+#include "minmax.h"
 #include "outputs.h"
 #include "png.h"
 #include "text_service.h"
@@ -109,7 +110,7 @@ static void Store(const float* accumulated, size_t count, unsigned char* pixels)
 {
     for (size_t i = 0; i < count * 4; i++)
     {
-        float value = fminf(fmaxf(accumulated[i], 0.0f), 1.0f);
+        float value = muiMin(muiMax(accumulated[i], 0.0f), 1.0f);
         float encoded = i % 4 == 3 ? value : muiEncodeSrgb(value);
         pixels[i] = (unsigned char)(encoded * 255.0f + 0.5f);
     }

@@ -7,6 +7,7 @@
 #include "context.h"
 #include "fpenv.h"
 #include "layout_node.h"
+#include "minmax.h"
 #include "scroll_store.h"
 #include "tree.h"
 
@@ -57,7 +58,7 @@ static MUI_NOINLINE muiResult NodeGetScrollThumbWorker(const muiContext* context
         return mui_success;
     }
     float extent = horizontal ? scroll->extentWidth : scroll->extentHeight;
-    float length = fminf(fmaxf(track * (extent - limit) / extent, minimum), track);
+    float length = muiMin(muiMax(track * (extent - limit) / extent, minimum), track);
     float offset = horizontal ? scroll->x : scroll->y;
     // From the track's start, which is the scroll origin's side unless the
     // origin is the far edge of its top or inline start.

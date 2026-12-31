@@ -154,6 +154,32 @@ static inline void muiSyncScroll(muiScrollState* scroll, muiScrollAxes axes)
     }
 }
 
+// Takes the motion under way at a node's slot along: its offset moved by
+// by along an axis because its content did, so a step or a fling comes
+// from and goes to a place as far on, and a drag began there. A bounce goes
+// by how far past the limit it is, not by offsets.
+static inline MUI_SIZE_OUTLINE void muiScrollCarry(muiScrollStore* store, uint32_t slot,
+                                                   bool horizontal, float by)
+{
+    for (uint32_t i = 0; i < store->easeCount; i++)
+    {
+        muiScrollEase* ease = &store->eases[i];
+        if (ease->node.index1 == slot && ease->kind != muiScrollEaseBounce)
+        {
+            *(horizontal ? &ease->fromX : &ease->fromY) += by;
+            *(horizontal ? &ease->toX : &ease->toY) += by;
+        }
+    }
+    for (uint32_t i = 0; i < store->panCount; i++)
+    {
+        muiScrollPan* pan = &store->pans[i];
+        if (pan->node.index1 == slot)
+        {
+            *(horizontal ? &pan->startX : &pan->startY) += by;
+        }
+    }
+}
+
 // How far a node moves its children on the surface: by its offsets and
 // its overscroll, which grow away from its scroll origin; nothing for a
 // node that does not scroll.
