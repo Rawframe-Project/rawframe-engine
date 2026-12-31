@@ -91,3 +91,55 @@ int rawframe_gltf_accessors_fit(const cgltf_data* data) {
     }
     return 1;
 }
+
+int rawframe_gltf_read_floats(const cgltf_accessor* accessor, cgltf_size first, cgltf_size count, cgltf_float* out) {
+    if (first > accessor->count || count > accessor->count - first) {
+        return 0;
+    }
+    if (count == 0) {
+        return 1;
+    }
+    const cgltf_size width = cgltf_num_components(accessor->type);
+    cgltf_accessor dense = *accessor;
+    dense.is_sparse = 0;
+    dense.offset += first * accessor->stride;
+    dense.count = count;
+    if (cgltf_accessor_unpack_floats(&dense, out, count * width) != count * width) {
+        return 0;
+    }
+    if (!accessor->is_sparse) {
+        return 1;
+    }
+    const cgltf_accessor_sparse* const sparse = &accessor->sparse;
+    if (sparse->indices_buffer_view == NULL || sparse->values_buffer_view == NULL) {
+        return 0;
+    }
+    cgltf_accessor indices = {0};
+    indices.type = cgltf_type_scalar;
+    indices.component_type = sparse->indices_component_type;
+    indices.buffer_view = sparse->indices_buffer_view;
+    indices.offset = sparse->indices_byte_offset;
+    indices.stride = cgltf_component_size(sparse->indices_component_type);
+    indices.count = sparse->count;
+    /* cgltf goes through these by the stride of the data below, and glTF packs
+     * them tightly. */
+    cgltf_accessor replaced = *accessor;
+    replaced.is_sparse = 0;
+    replaced.buffer_view = sparse->values_buffer_view;
+    replaced.offset = sparse->values_byte_offset;
+    replaced.stride = cgltf_calc_size(accessor->type, accessor->component_type);
+    replaced.count = sparse->count;
+    for (cgltf_size i = 0; i < sparse->count; ++i) {
+        /* Not cgltf_accessor_read_index, whose nought may mean that there was
+         * nothing to read. */
+        cgltf_uint at = 0;
+        if (!cgltf_accessor_read_uint(&indices, i, &at, 1) || at >= accessor->count) {
+            return 0;
+        }
+        if (at >= first && at - first < count &&
+            !cgltf_accessor_read_float(&replaced, i, out + (at - first) * width, width)) {
+            return 0;
+        }
+    }
+    return 1;
+}

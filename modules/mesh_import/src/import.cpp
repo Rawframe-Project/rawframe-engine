@@ -90,38 +90,9 @@ result::Result<std::vector<std::array<float, N>>> unpack(const cgltf_accessor& a
         return badSource("a vertex attribute of the wrong shape");
     }
     std::vector<std::array<float, N>> values(accessor.count);
-    // The values a sparse accessor replaces are put in here: cgltf goes through
-    // them by the stride of the data below, and glTF packs them tightly.
-    cgltf_accessor dense = accessor;
-    dense.is_sparse = 0;
-    if (dense.count != 0 &&
-        cgltf_accessor_unpack_floats(&dense, values.data()->data(), dense.count * N) != dense.count * N) {
+    if (rawframe_gltf_read_floats(&accessor, 0, accessor.count, values.empty() ? nullptr : values.data()->data()) ==
+        0) {
         return badSource("a vertex attribute that cannot be read");
-    }
-    if (accessor.is_sparse == 0) {
-        return values;
-    }
-    const cgltf_accessor_sparse& kSparse = accessor.sparse;
-    cgltf_accessor indices{};
-    indices.type = cgltf_type_scalar;
-    indices.component_type = kSparse.indices_component_type;
-    indices.buffer_view = kSparse.indices_buffer_view;
-    indices.offset = kSparse.indices_byte_offset;
-    indices.stride = cgltf_component_size(kSparse.indices_component_type);
-    indices.count = kSparse.count;
-    cgltf_accessor replaced = dense;
-    replaced.buffer_view = kSparse.values_buffer_view;
-    replaced.offset = kSparse.values_byte_offset;
-    replaced.stride = cgltf_calc_size(accessor.type, accessor.component_type);
-    replaced.count = kSparse.count;
-    for (cgltf_size i = 0; i < kSparse.count; ++i) {
-        // Not cgltf_accessor_read_index, whose nought may mean that there was
-        // nothing to read.
-        cgltf_uint at = 0;
-        if (cgltf_accessor_read_uint(&indices, i, &at, 1) == 0 || at >= values.size() ||
-            cgltf_accessor_read_float(&replaced, i, values[at].data(), N) == 0) {
-            return badSource("a sparse vertex attribute that cannot be read");
-        }
     }
     return values;
 }
