@@ -10,6 +10,19 @@
 extern "C" {
 #endif
 
+/* The most objects and arrays inside one another in a glTF's text, and the
+ * most nodes from one of a scene's down to another below it. */
+#define RAWFRAME_GLTF_MOST_NESTED 128
+#define RAWFRAME_GLTF_MOST_NODES_DEEP 1024
+
+/* Whether the text of a glTF or .glb file nests no deeper than that. Run on
+ * the file's bytes before cgltf_parse. */
+int rawframe_gltf_nests_shallow(const void* source, cgltf_size size);
+
+/* The first node that stands deeper than that, or NULL where none does. Run
+ * before cgltf_validate. */
+const cgltf_node* rawframe_gltf_deep_node(const cgltf_data* data);
+
 /* Whether every accessor's data, and every sparse accessor's indices and
  * values, starts at an address that is a multiple of its component's size,
  * with a buffer view stride that is one too, as glTF 2.0 requires of the

@@ -221,6 +221,36 @@ RAWFRAME_TEST(StripsAndFansBecomeLists) {
     RAWFRAME_EXPECT(refusedWith(importText(gltf(points), files), MeshError::BadSource));
 }
 
+RAWFRAME_TEST(NodesAndTextTooDeepAreRefused) {
+    Files files{.files = {{"triangle.bin", triangleBuffer()}}};
+    // One node below another, the triangle on the last.
+    const auto kChain = [](int nodes) {
+        Shape shape;
+        shape.node.clear();
+        for (int each = 1; each < nodes; ++each) {
+            shape.node += R"({"children": [)" + std::to_string(each) + "]}, ";
+        }
+        shape.node += R"({"name": "lowest", "mesh": 0})";
+        return gltf(shape);
+    };
+    RAWFRAME_EXPECT(importText(kChain(1024), files).has_value());
+    const auto kDeep = importText(kChain(1025), files);
+    RAWFRAME_EXPECT(refusedWith(kDeep, MeshError::BadSource) && kDeep.error().context().size() == 1 &&
+                    kDeep.error().context()[0].value == "lowest");
+    // Arrays inside the text's one object; what a string holds is none.
+    const auto kNested = [](std::size_t arrays) {
+        Shape shape;
+        shape.extras = R"("extras": )" + std::string(arrays, '[') + R"("\"[[[")" + std::string(arrays, ']') + ", ";
+        return gltf(shape);
+    };
+    RAWFRAME_EXPECT(importText(kNested(127), files).has_value());
+    RAWFRAME_EXPECT(refusedWith(importText(kNested(128), files), MeshError::BadSource));
+    const std::vector<std::byte> kPacked = glb(kNested(128), triangleBuffer());
+    const auto kUnpacked = importGltf(kPacked, files.reader(), &identify);
+    RAWFRAME_EXPECT(refusedWith(kUnpacked, MeshError::BadSource) &&
+                    kUnpacked.error().description().find("inside one another") != std::string_view::npos);
+}
+
 RAWFRAME_TEST(AnAttributeMissingAnywhereIsDroppedEverywhere) {
     Files files{.files = {{"triangle.bin", triangleBuffer()}}};
     Shape bare;

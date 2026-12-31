@@ -1,6 +1,51 @@
 #include "rawframe_gltf_checks.h"
 
 #include <stdint.h>
+#include <string.h>
+
+int rawframe_gltf_nests_shallow(const void* source, cgltf_size size) {
+    const char* text = (const char*)source;
+    /* A .glb file: its header, then its first chunk's, which holds the text. */
+    if (size >= 20 && memcmp(text, "glTF", 4) == 0) {
+        uint32_t length = 0;
+        memcpy(&length, text + 12, sizeof(length));
+        text += 20;
+        size = length < size - 20 ? length : size - 20;
+    }
+    cgltf_size depth = 0;
+    int quoted = 0;
+    for (cgltf_size i = 0; i < size && text[i] != '\0'; ++i) {
+        if (quoted) {
+            if (text[i] == '\\') {
+                ++i;
+            } else if (text[i] == '"') {
+                quoted = 0;
+            }
+        } else if (text[i] == '"') {
+            quoted = 1;
+        } else if (text[i] == '{' || text[i] == '[') {
+            if (++depth > RAWFRAME_GLTF_MOST_NESTED) {
+                return 0;
+            }
+        } else if ((text[i] == '}' || text[i] == ']') && depth > 0) {
+            --depth;
+        }
+    }
+    return 1;
+}
+
+const cgltf_node* rawframe_gltf_deep_node(const cgltf_data* data) {
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        const cgltf_node* above = &data->nodes[i];
+        for (int depth = 0; above != NULL; ++depth) {
+            if (depth == RAWFRAME_GLTF_MOST_NODES_DEEP) {
+                return &data->nodes[i];
+            }
+            above = above->parent;
+        }
+    }
+    return NULL;
+}
 
 /* The bytes of one component, or nought for a type cgltf_validate refuses. */
 static cgltf_size component_size(cgltf_component_type type) {

@@ -485,6 +485,9 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
     if (source.size() > limits.maximumBytes) {
         return overLimit("a glTF larger than its limits allow");
     }
+    if (rawframe_gltf_nests_shallow(source.data(), source.size()) == 0) {
+        return badSource("a glTF whose text has more than 128 objects and arrays inside one another");
+    }
     Buffers buffers{.read = &read, .refused = {}};
     cgltf_options options{};
     options.file.read = &readBuffer;
@@ -496,6 +499,14 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
     }
     const std::unique_ptr<cgltf_data, Free> kData{parsed};
     RAWFRAME_TRY(requireSupported(*kData));
+    if (const cgltf_node* const kDeep = rawframe_gltf_deep_node(kData.get()); kDeep != nullptr) {
+        return std::unexpected<result::Error>{
+            badSource("a node with more than 1023 nodes above it")
+                .error()
+                .withContext("node",
+                             kDeep->name != nullptr ? std::string{kDeep->name}
+                                                    : "node" + std::to_string(cgltf_node_index(kData.get(), kDeep)))};
+    }
     for (cgltf_size i = 0; i < kData->buffers_count; ++i) {
         if (kData->buffers[i].size > limits.maximumBytes) {
             return overLimit("a glTF buffer larger than its limits allow");
