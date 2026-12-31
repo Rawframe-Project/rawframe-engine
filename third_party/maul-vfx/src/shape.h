@@ -5,7 +5,7 @@
 // shape by the inverse-transform constructions (a disc's radius by a
 // square root, a sphere's by a cube root, a cap's direction by a uniform
 // cosine, a box's shell by slabs chosen by volume), then turned and moved
-// into the emitter's space. Every draw comes from pcg4d words the caller
+// into the emitter's space. Every draw comes from hashed words the caller
 // takes at the particle's serial.
 
 #ifndef MAUL_VFX_SRC_SHAPE_H

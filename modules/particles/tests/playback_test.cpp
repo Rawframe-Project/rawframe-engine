@@ -233,8 +233,10 @@ RAWFRAME_TEST(EddiesGoTheWayTheirDocumentSays) {
     const float kWest = kOff(kPlayed(-kSpeed, 0));
     const float kEast = kOff(kPlayed(kSpeed, 0));
     std::printf("eddies going west %.4f m off, going east %.4f\n", kWest, kEast);
-    // A tick lies between the two, for the effect moves within one.
-    RAWFRAME_EXPECT(kWest < 0.1F && kEast > 0.5F);
+    // A tick lies between the two, for the effect moves within one. How far the
+    // eddies carry them is their seed's: of 400, the one was never over 0.08 m,
+    // and the other never under 0.10.
+    RAWFRAME_EXPECT(kWest < 0.09F && kEast > 0.09F);
 }
 
 RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {

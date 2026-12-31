@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// A particle's initial values, drawn from pcg4d at its serial with a salt
+// A particle's initial values, hashed from its serial with a salt
 // per purpose, so no value depends on another's draw: its life, its place
 // on the emitter's shape, its velocity and its optional values.
 

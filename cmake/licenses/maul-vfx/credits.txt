@@ -1,4 +1,0 @@
-Maul VFX follows this publication too, for whose code no license text was found:
-
-The hash pcg4d: Mark Jarzynski and Marc Olano, "Hash Functions for GPU Rendering", Journal of Computer Graphics
-Techniques 9(3), 2020.

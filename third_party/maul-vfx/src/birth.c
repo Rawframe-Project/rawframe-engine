@@ -40,7 +40,7 @@
 static mvfxWords4 Draw(const mvfxInstance* instance, int32_t emitter, uint32_t salt,
                        uint64_t serial)
 {
-    return mvfxPcg4d((mvfxWords4){
+    return mvfxHashWords((mvfxWords4){
         instance->seed,
         ((uint32_t)emitter * 0x9E3779B9u) ^ salt,
         (uint32_t)serial,

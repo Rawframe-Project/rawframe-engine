@@ -234,7 +234,7 @@ extern "C"
 
     // A noise potential: three of Perlin's improved gradient noises
     // (Perlin, "Improving Noise", SIGGRAPH 2002), their gradients picked by
-    // pcg4d of the lattice point and the seed, summed over octaves, each
+    // a hash of the lattice point and the seed, summed over octaves, each
     // divided by its frequency so the curl's size does not grow with it
     // (Bridson, Hourihan and Nordenstam, "Curl-Noise for Procedural Fluid
     // Flow", SIGGRAPH 2007). Places are taken in the force's space, in

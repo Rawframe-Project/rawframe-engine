@@ -585,11 +585,11 @@ extern "C"
                                                               const mvfxEvent** eventsOut,
                                                               int32_t* countOut);
 
-    /// Draws four random words for a host module: pcg4d (Jarzynski and
-    /// Olano, "Hash Functions for GPU Rendering", JCGT 2020) of the
+    /// Draws four random words for a host module: the library's hash of the
     /// module's seed, a particle's serial, a stream number the module picks
     /// and the step's end tick, so the same call in the same step gives the
-    /// same words however the work is split.
+    /// same words however the work is split. Every bit of a word is as good
+    /// as any other.
     ///
     /// @param call      The module's call.
     /// @param serial    A particle's serial (or any number).

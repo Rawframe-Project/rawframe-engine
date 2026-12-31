@@ -465,7 +465,7 @@ extern "C"
         mvfxPlannedLiquid liquid;
         // Its water surface's coupling as resolved (water -1 for none).
         mvfxPlannedWaterCoupling water;
-        // The mask of its neighbor grid's keys (a cell's key is pcg4d of
+        // The mask of its neighbor grid's keys (a cell's key is a hash of
         // its coordinates, the grid's salt, masked): the least power of
         // two at least twice the capacity, less one; 0 when its view's
         // gridCell is 0.

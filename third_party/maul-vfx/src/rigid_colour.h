@@ -19,10 +19,10 @@
 
 // Colours the runs of state's pair pool among its first count bodies, as
 // Jones and Plassmann's rule over fixed priorities gives: a run of bodies
-// a below b has pcg4d of (a, b, a salt, 0)'s first word, higher first and
-// the lower pool index on a tie; greedy in that order, each run takes the
-// least colour no run sharing a body with it has taken. A run that finds
-// none of MVFX_PAIR_COLOURS free, or whose turn does not come within
+// a below b has the first word of the hash of (a, b, a salt, 0), higher
+// first and the lower pool index on a tie; greedy in that order, each run
+// takes the least colour no run sharing a body with it has taken. A run that
+// finds none of MVFX_PAIR_COLOURS free, or whose turn does not come within
 // MVFX_PAIR_ROUNDS rounds, has none, and the passes solve those together
 // (mvfxPairPass). Leaves the runs' starts, their order for the passes (by
 // colour, then pool order, those without one last), how many there are and

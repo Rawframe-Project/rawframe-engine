@@ -286,9 +286,7 @@ static void SampleBoxShell(const float h[3], float t, mvfxWords4 words, float po
         mvfxRandomDirection(words.x, words.y, normal);
         return;
     }
-    // The side from x's top bit, the slab from the bits below it: pcg4d's
-    // low bits are far from even (bit 0 of x is set a quarter or three
-    // quarters of the time), so no draw reads them.
+    // The side from x's top bit, the slab from the bits below it.
     int32_t axis = ChooseSlab(weights, total, words.x << 1u);
     // The spans of the slab's other two axes.
     float spans[3] = {

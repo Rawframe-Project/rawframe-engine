@@ -96,7 +96,7 @@ void mvfxGradientNoise3(const double p[3], uint32_t seed, float value[3], float 
         uint32_t i = corner & 1u;
         uint32_t j = (corner >> 1u) & 1u;
         uint32_t k = (corner >> 2u) & 1u;
-        mvfxWords4 h = mvfxPcg4d((mvfxWords4){cell[0] + i, cell[1] + j, cell[2] + k, seed});
+        mvfxWords4 h = mvfxHashPlace((mvfxWords4){cell[0] + i, cell[1] + j, cell[2] + k, seed});
         const uint32_t words[3] = {h.x, h.y, h.z};
         float d[3] = {f[0] - (float)i, f[1] - (float)j, f[2] - (float)k};
         // The corner's weight, the product of each axis's fade toward it,
@@ -149,7 +149,7 @@ static void CurlOctave(const double p[3], uint32_t seed, float curl[3])
         uint32_t i = corner & 1u;
         uint32_t j = (corner >> 1u) & 1u;
         uint32_t k = (corner >> 2u) & 1u;
-        mvfxWords4 h = mvfxPcg4d((mvfxWords4){cell[0] + i, cell[1] + j, cell[2] + k, seed});
+        mvfxWords4 h = mvfxHashPlace((mvfxWords4){cell[0] + i, cell[1] + j, cell[2] + k, seed});
         float d[3] = {f[0] - (float)i, f[1] - (float)j, f[2] - (float)k};
         float wx = i != 0 ? fade[0] : 1.0f - fade[0];
         float wy = j != 0 ? fade[1] : 1.0f - fade[1];
@@ -208,8 +208,8 @@ static void PeriodicCurlOctave(const double p[3], uint32_t seed, uint32_t period
         uint32_t j = (corner >> 1u) & 1u;
         uint32_t k = (corner >> 2u) & 1u;
         mvfxWords4 h =
-            mvfxPcg4d((mvfxWords4){i != 0 ? next[0] : cell[0], j != 0 ? next[1] : cell[1],
-                                   k != 0 ? next[2] : cell[2], seed});
+            mvfxHashPlace((mvfxWords4){i != 0 ? next[0] : cell[0], j != 0 ? next[1] : cell[1],
+                                       k != 0 ? next[2] : cell[2], seed});
         float d[3] = {f[0] - (float)i, f[1] - (float)j, f[2] - (float)k};
         float wx = i != 0 ? fade[0] : 1.0f - fade[0];
         float wy = j != 0 ? fade[1] : 1.0f - fade[1];

@@ -434,7 +434,7 @@ static void SampleTetrahedron(const mvfxMesh* mesh, mvfxWords4 words, float posi
                               float normal[3])
 {
     int32_t t = Choose(mesh->tetrahedronSums, mesh->tetrahedronCount, UnitDouble(words.x, words.y));
-    mvfxWords4 more = mvfxPcg4dMix(words);
+    mvfxWords4 more = mvfxMixWords(words);
     // Three draws cut the length from 0 to 1 into four pieces, whose
     // lengths are uniform over all that add up to 1: the corners' weights.
     // The draws are multiples of 2^-24, so each piece is exact.

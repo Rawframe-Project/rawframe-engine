@@ -139,9 +139,9 @@ void mvfxDrawVelocity(const mvfxCompiledVelocity* velocity, const mvfxShapeSampl
             direction[2] = random[2];
         }
     }
-    // The speed from words drawn afresh from the direction's: their high
-    // bits are the direction's, and pcg4d's low bits are far from even.
-    float speed = mvfxDrawScalar(&velocity->speed, age, parameters, mvfxPcg4d(words));
+    // The speed from words drawn afresh: the direction has taken the high
+    // bits of these.
+    float speed = mvfxDrawScalar(&velocity->speed, age, parameters, mvfxHashWords(words));
     for (int32_t i = 0; i < 3; ++i)
     {
         out[i] = direction[i] * speed;
