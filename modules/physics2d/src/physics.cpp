@@ -1360,6 +1360,7 @@ Physics2DStatistics Physics2D::statistics() const noexcept {
     Physics2DStatistics statistics = state_->statistics;
     statistics.raysRewound = state_->raysRewound;
     statistics.rewindsClamped = state_->rewindsClamped;
+    statistics.callsRefused = m2World_GetCounters(state_->physics).misuseCount;
     return statistics;
 }
 

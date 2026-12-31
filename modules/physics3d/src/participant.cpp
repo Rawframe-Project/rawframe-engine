@@ -85,6 +85,7 @@ public:
                       diagnostics::field("overlapsBegun", kStatistics.overlapsBegun),
                       diagnostics::field("raysRewound", kStatistics.raysRewound),
                       diagnostics::field("rewindsClamped", kStatistics.rewindsClamped),
+                      diagnostics::field("callsRefused", kStatistics.callsRefused),
                       diagnostics::field("forcesApplied", kStatistics.forcesApplied),
                       diagnostics::field("alignsMade", kStatistics.alignsMade),
                       diagnostics::field("alignsRefused", kStatistics.alignsRefused),

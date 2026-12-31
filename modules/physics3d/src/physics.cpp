@@ -1431,6 +1431,7 @@ Physics3DStatistics Physics3D::statistics() const noexcept {
     Physics3DStatistics statistics = state_->statistics;
     statistics.raysRewound = state_->raysRewound;
     statistics.rewindsClamped = state_->rewindsClamped;
+    statistics.callsRefused = m3World_GetCounters(state_->physics).misuseCount;
     return statistics;
 }
 

@@ -106,6 +106,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             static_cast<std::byte>(data[at + 3]);
     }
     Busy busy;
+    busy.mayRefuse = true;
     must(world_snapshot::restore(kTaken.world, projection(), {}, {}, busy.world).has_value());
     const std::vector<world::EntityHandle> kHandles = Taken::handlesOf(busy);
     for (std::size_t at = 0; at + 4 <= size && at < 4 * 32; at += 4) {

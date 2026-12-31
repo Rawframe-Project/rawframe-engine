@@ -98,6 +98,7 @@ RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
 RAWFRAME_TEST(ARestoredWorldMakesAWheelWhenTheOneThatRanDoes) {
     // Its axle lies along the strut until the ball has turned by a quarter.
     Busy first;
+    first.mayRefuse = true;
     const Body3D kBall{.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.5F, .density = 1};
     const world::EntityHandle kStrut = first.body(kBall, {});
     const world::EntityHandle kWheel = first.body(kBall, {.x = 2});
@@ -110,6 +111,7 @@ RAWFRAME_TEST(ARestoredWorldMakesAWheelWhenTheOneThatRanDoes) {
                        .kind = static_cast<std::uint8_t>(physics::JointKind::Wheel)});
     first.run(30);
     Busy second;
+    second.mayRefuse = true;
     RAWFRAME_EXPECT(restore(first.capture(), second).empty() && first.physics->statistics().jointsMade == 0);
     first.run(60);
     second.run(60);
