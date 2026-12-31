@@ -83,10 +83,18 @@ RAWFRAME_TEST(AClipHasOneText) {
     const auto kCueText = writeClip(kCue);
     RAWFRAME_EXPECT(kCueText.has_value() && !kCueText->contains("skeleton") && kCueText->contains("\"tracks\": []"));
     RAWFRAME_EXPECT(kCueText.has_value() && readClip(*kCueText) == kCue);
+    // One that lasts says until when, over the wrap too.
+    Clip lasting = walk();
+    lasting.events[0].until = 0.5;
+    lasting.events[2].until = 0.0;
+    const auto kLasting = writeClip(lasting);
+    RAWFRAME_EXPECT(kLasting.has_value() &&
+                    kLasting->contains("\"time\": 0.25,\n      \"until\": 0.5,\n      \"relevance\""));
+    RAWFRAME_EXPECT(kLasting.has_value() && readClip(*kLasting) == lasting);
 }
 
 RAWFRAME_TEST(AClipOutOfItsRulesIsRefused) {
-    std::vector<Clip> wrong(19, walk());
+    std::vector<Clip> wrong(23, walk());
     wrong[0].duration = 0.0;
     wrong[1].duration = std::numeric_limits<double>::quiet_NaN();
     wrong[2].tracks[0].keys[1].time = 0.0;
@@ -108,6 +116,11 @@ RAWFRAME_TEST(AClipOutOfItsRulesIsRefused) {
     wrong[16].tracks[0].keys[0].in = {1.0, 0.0, 0.0, 0.0};
     wrong[17].tracks[0].keys[1].out[3] = 1.0;
     wrong[18].tracks[0].bone = {};
+    wrong[19].events[0].until = 0.25;
+    wrong[20].events[0].until = 1.0;
+    wrong[21].events[0].until = std::numeric_limits<double>::quiet_NaN();
+    wrong[22].loop = Loop::Clamp;
+    wrong[22].events[2].until = 0.5;
     for (const Clip& kClip : wrong) {
         RAWFRAME_EXPECT(refusedWith(writeClip(kClip), AnimationError::ClipInvalid));
     }

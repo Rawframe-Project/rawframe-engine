@@ -7,9 +7,12 @@
 #include "rawframe/animation/instance.h"
 #include "rawframe/test/test.h"
 
+#include <cctype>
 #include <cmath>
 #include <memory>
 #include <numbers>
+#include <string>
+#include <string_view>
 #include <vector>
 
 using namespace rawframe;
@@ -204,6 +207,91 @@ RAWFRAME_TEST(EveryPlayheadMovesButOnlyWeighedNodesFire) {
     RAWFRAME_EXPECT(bounded.set(*bounded.graph().parameter("move"), {1.0, 0.0}).has_value());
     events.clear();
     RAWFRAME_EXPECT(!bounded.advance(10.0, events) && events.size() == 3);
+}
+
+RAWFRAME_TEST(EveryBeginOfAnEventHasItsOneEnd) {
+    // A blade that hurts from a quarter to a half of the walk, and dust from three
+    // quarters over the wrap to an eighth.
+    constexpr std::uint64_t kHurt = 0x11;
+    constexpr std::uint64_t kDust = 0x22;
+    constexpr std::uint64_t kStruck = 0x33;
+    Clip swinging = *walk();
+    swinging.events = {ClipEvent{.event = kHurt, .name = "hurt", .time = 0.25, .until = 0.5},
+                       ClipEvent{.event = kDust, .name = "dust", .time = 0.75, .until = 0.125}};
+    const std::vector<NamedClip> kClips{{kIdleId, idle()}, {kWalkId, std::make_shared<const Clip>(swinging)}};
+    const auto kGraph = *CompiledGraph::compile(locomotion(), rig(), kSkeletonId, kClips);
+    // What an advance told, a letter each: h and H for the blade's begin and end, d and
+    // D for the dust's.
+    const auto kTold = [](GraphInstance& instance, double delta) {
+        std::vector<GraphEvent> events;
+        static_cast<void>(instance.advance(delta, events));
+        std::string told;
+        for (const GraphEvent& event : events) {
+            RAWFRAME_EXPECT(event.edge != EventEdge::Moment);
+            told += event.event == kHurt ? 'h' : 'd';
+            told.back() = static_cast<char>(event.edge == EventEdge::End ? std::toupper(told.back()) : told.back());
+        }
+        return told;
+    };
+    const auto kSet = [](GraphInstance& instance, std::string_view name, double value) {
+        RAWFRAME_EXPECT(instance.set(*instance.graph().parameter(name), {value, 0.0}).has_value());
+    };
+    GraphInstance played{kGraph};
+    kSet(played, "move", 1.0);
+    // It starts in the dust of the round before. Then through each edge, one at a time.
+    RAWFRAME_EXPECT(kTold(played, 0.0625) == "d" && kTold(played, 0.125) == "D");
+    RAWFRAME_EXPECT(kTold(played, 0.125) == "h" && played.during(kHurt) == 0.5 && !played.during(kDust).has_value());
+    RAWFRAME_EXPECT(kTold(played, 0.0625).empty() && kTold(played, 0.25) == "H" && !played.during(kHurt).has_value());
+    // Blended out in the midst of the dust, and in again.
+    RAWFRAME_EXPECT(kTold(played, 0.1875) == "d");
+    kSet(played, "move", 0.0);
+    RAWFRAME_EXPECT(kTold(played, 0.03125) == "D" && kTold(played, 0.03125).empty());
+    kSet(played, "move", 1.0);
+    RAWFRAME_EXPECT(kTold(played, 0.03125) == "d" && kTold(played, 0.25) == "D");
+    // One passed whole, forwards and backwards, and a round and a half at once.
+    RAWFRAME_EXPECT(kTold(played, 0.5) == "hH");
+    kSet(played, "speed", -1.0);
+    RAWFRAME_EXPECT(kTold(played, 0.5) == "hH");
+    kSet(played, "speed", 1.0);
+    RAWFRAME_EXPECT(kTold(played, 1.25) == "hdHhD");
+    // Dropped in the midst of one, it says so once.
+    std::vector<GraphEvent> ended;
+    played.leave(ended);
+    RAWFRAME_EXPECT(ended.size() == 1 && ended[0].event == kHurt && ended[0].edge == EventEdge::End);
+    played.leave(ended);
+    RAWFRAME_EXPECT(ended.size() == 1);
+    // A blow struck again, by a state on the same clip, ends what the first was in and
+    // begins it anew, though it counts all the time; one shorter than a step has both.
+    Clip blow = *walk();
+    blow.events = {ClipEvent{.event = kHurt, .name = "hurt", .time = 0.0, .until = 0.375},
+                   ClipEvent{.event = kDust, .name = "dust", .time = 0.0, .until = 0.0625}};
+    const auto kStrike = [](std::string_view from, std::string_view to, double which) {
+        return Transition{.from = std::string{from},
+                          .to = std::string{to},
+                          .resetPhase = true,
+                          .conditions = {ParameterCondition{.parameter = kStruck, .value = which}}};
+    };
+    const Graph kBlows{
+        .parameters = {Parameter{.name = "struck", .id = kStruck}},
+        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kWalkId}},
+                  GraphNode{.id = 2,
+                            .node = StateMachineNode{.states = {State{.name = "even", .from = {.node = 1}},
+                                                                State{.name = "odd", .from = {.node = 1}}},
+                                                     .entry = "even",
+                                                     .transitions = {kStrike("even", "odd", 1.0),
+                                                                     kStrike("odd", "even", 0.0)}}},
+                  GraphNode{.id = 3, .node = OutputNode{.pose = {.node = 2}}}},
+        .presentation = {}};
+    const std::vector<NamedClip> kBlow{{kWalkId, std::make_shared<const Clip>(blow)}};
+    GraphInstance struck{*CompiledGraph::compile(kBlows, rig(), kSkeletonId, kBlow)};
+    RAWFRAME_EXPECT(kTold(struck, 0.125) == "hdD");
+    kSet(struck, "struck", 1.0);
+    RAWFRAME_EXPECT(kTold(struck, 0.125).empty() && kTold(struck, 0.125) == "HhdD");
+    RAWFRAME_EXPECT(struck.during(kHurt) == 1.0 && kTold(struck, 0.125).empty() && kTold(struck, 0.25) == "H");
+    // What finds no room is told by the next.
+    GraphInstance bounded{*CompiledGraph::compile(locomotion(), rig(), kSkeletonId, kClips, {}, {.maximumEvents = 1})};
+    kSet(bounded, "move", 1.0);
+    RAWFRAME_EXPECT(kTold(bounded, 0.0625) == "d" && kTold(bounded, 0.25) == "h" && kTold(bounded, 0.0625) == "D");
 }
 
 RAWFRAME_TEST(TwoInstancesOfOneGraphAgree) {

@@ -25,7 +25,14 @@ struct AnimationEvent {
     bool found = false;
     bool simulation = false;
     bool reverse = false;
+    std::uint8_t edge = 0;
     std::uint64_t event = 0;
+    float weight = 0;
+};
+
+/// rawframe.animation's Lasting.
+struct Lasting {
+    bool found = false;
     float weight = 0;
 };
 
@@ -41,6 +48,9 @@ constexpr std::array<kest::Parameter, 2> kStateTakes = {kest::Parameter{kest::Sl
                                                         kest::Parameter{kest::Slot::U64}};
 constexpr std::array<kest::Parameter, 1> kStateGives = {
     kest::Parameter{kest::Slot::Value, "rawframe.animation.MachineState"}};
+
+constexpr std::array<kest::Parameter, 1> kDuringGives = {
+    kest::Parameter{kest::Slot::Value, "rawframe.animation.Lasting"}};
 
 constexpr std::array<kest::Parameter, 2> kTakes = {kest::Parameter{kest::Slot::Value, "rawframe.world.Entity"},
                                                    kest::Parameter{kest::Slot::U32}};
@@ -107,11 +117,27 @@ void eventDoor(kest::DoorCall& call, void* context) noexcept {
         answer = AnimationEvent{.found = true,
                                 .simulation = fired.relevance == animation::Relevance::Simulation,
                                 .reverse = fired.reverse,
+                                .edge = static_cast<std::uint8_t>(fired.edge),
                                 .event = fired.event,
                                 .weight = static_cast<float>(fired.weight)};
     }
     if (!call.answerValue(std::as_bytes(std::span{&answer, 1}))) {
         call.fail("the program's AnimationEvent is not the engine's");
+    }
+}
+
+void duringDoor(kest::DoorCall& call, void* context) noexcept {
+    world::EntityHandle entity;
+    const world_animation::AnimationQueries* const kQueries = asked(call, context, entity);
+    if (kQueries == nullptr) {
+        return;
+    }
+    Lasting answer;
+    if (const auto kWeight = kQueries->during(entity, static_cast<std::uint64_t>(call.integer(1)))) {
+        answer = Lasting{.found = true, .weight = static_cast<float>(*kWeight)};
+    }
+    if (!call.answerValue(std::as_bytes(std::span{&answer, 1}))) {
+        call.fail("the program's Lasting is not the engine's");
     }
 }
 
@@ -148,6 +174,12 @@ result::Status addAnimationDoors(kest::DoorTable& doors, const AnimationDoorCont
                                       .context = kContext,
                                       .takes = kTakes,
                                       .gives = kEventGives,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Animation.during",
+                                      .function = &duringDoor,
+                                      .context = kContext,
+                                      .takes = kStateTakes,
+                                      .gives = kDuringGives,
                                       .safeForUntrusted = true}));
     return doors.add(kest::Door{.name = "Animation.state",
                                 .function = &stateDoor,

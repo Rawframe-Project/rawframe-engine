@@ -76,7 +76,10 @@
 // in time order; events of one time fire in the order written. An event's
 // `event` identifies its kind (16 lowercase hex digits) and `name` is its
 // machine name, one to each other within the clip; `relevance` is
-// `presentation` (clients only) or `simulation` (wherever it evaluates).
+// `presentation` (clients only) or `simulation` (wherever it evaluates). One
+// that lasts, as a weapon's damage does, has its end in `until` beside `time`,
+// and is told when it begins and when it ends. In a looping clip it may end
+// before its `time`, and lasts over the wrap.
 
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/base/bits128.h"
@@ -166,6 +169,8 @@ struct ClipEvent {
     std::uint64_t event = 0;
     std::string name;
     double time = 0.0;
+    /// When it ends; none for a moment.
+    std::optional<double> until;
     Relevance relevance = Relevance::Presentation;
 
     friend bool operator==(const ClipEvent&, const ClipEvent&) = default;

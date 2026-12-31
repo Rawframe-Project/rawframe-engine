@@ -91,6 +91,11 @@ result::Status eventsInForm(const Clip& clip) {
         if (!within(clip, event.time) || (at > 0 && clip.events[at - 1].time > event.time)) {
             return invalid("a clip's events are in time order within it");
         }
+        if (event.until.has_value() && (!within(clip, *event.until) || *event.until == event.time ||
+                                        (*event.until < event.time && clip.loop != Loop::Loop))) {
+            return invalid(
+                "an event that lasts ends within its clip and after its time, or before it over a loop's wrap");
+        }
         if (event.event == 0 || !machineName(event.name)) {
             return invalid("an event is its identity and a machine name");
         }
@@ -283,6 +288,9 @@ result::Result<std::string> writeClip(const Clip& clip, const ClipLimits& limits
         made.add("event", Value::string(hexOf(event.event)));
         made.add("name", Value::string(event.name));
         made.add("time", Value::real(event.time));
+        if (event.until.has_value()) {
+            made.add("until", Value::real(*event.until));
+        }
         made.add("relevance", Value::string(std::string{kRelevances[static_cast<std::size_t>(event.relevance)]}));
         events.push(std::move(made));
     }
@@ -365,17 +373,22 @@ result::Result<Clip> readClip(std::string_view text, const ClipLimits& limits) {
         clip.tracks.push_back(std::move(track));
     }
     for (const Value& each : events.items()) {
-        const std::optional<std::uint64_t> kEvent =
-            hasMembers(each, {"event", "name", "time", "relevance"}) ? bits64Of(each.find("event")) : std::nullopt;
+        const bool kLasts = hasMembers(each, {"event", "name", "time", "until", "relevance"});
+        const std::optional<std::uint64_t> kEvent = kLasts || hasMembers(each, {"event", "name", "time", "relevance"})
+                                                        ? bits64Of(each.find("event"))
+                                                        : std::nullopt;
         const std::optional<double> kTime = kEvent.has_value() ? numberOf(each.find("time")) : std::nullopt;
         const std::optional<std::size_t> kRelevance =
             kEvent.has_value() ? placeOf(kRelevances, each.find("relevance")) : std::nullopt;
-        if (!kTime.has_value() || !kRelevance.has_value() || each.find("name")->kind() != Value::Kind::String) {
-            return invalid("an event is its identity, a name, a time, and a relevance");
+        const std::optional<double> kUntil = kLasts ? numberOf(each.find("until")) : std::nullopt;
+        if (!kTime.has_value() || !kRelevance.has_value() || kUntil.has_value() != kLasts ||
+            each.find("name")->kind() != Value::Kind::String) {
+            return invalid("an event is its identity, a name, a time, its end where it lasts, and a relevance");
         }
         clip.events.push_back(ClipEvent{.event = *kEvent,
                                         .name = *each.find("name")->text(),
                                         .time = *kTime,
+                                        .until = kUntil,
                                         .relevance = static_cast<Relevance>(*kRelevance)});
     }
     for (const Value& each : markers.items()) {

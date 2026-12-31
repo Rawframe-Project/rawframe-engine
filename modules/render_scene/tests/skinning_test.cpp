@@ -58,6 +58,9 @@ public:
     std::span<const animation::GraphEvent> events(world::EntityHandle /*entity*/) const noexcept override {
         return {};
     }
+    std::optional<double> during(world::EntityHandle /*entity*/, std::uint64_t /*event*/) const noexcept override {
+        return std::nullopt;
+    }
     std::optional<world_animation::MachineView> machine(world::EntityHandle /*entity*/,
                                                         std::uint64_t /*node*/) const noexcept override {
         return std::nullopt;
