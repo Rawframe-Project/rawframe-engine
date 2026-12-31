@@ -278,10 +278,7 @@ build_and_test() {
             "$(($(date +%s) - built))" "$(grep -E '^[0-9]+% tests passed' "out/$preset.$labels.log" || echo none)"
         printf '   the longest: %s\n' "$(sed -nE 's/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: ([^ ]+) .* ([0-9]+)\.[0-9]+ sec$/\2 s \1/p' \
             "out/$preset.$labels.log" | sort -rn | head -5 | paste -sd, | sed 's/,/, /g')"
-        # A case that skips itself passes, so each reason is said: what a
-        # machine lacks shows here, not as a check that ran.
-        grep -hoE '^ *skip(ped)?: .*' "out/$preset/Testing/Temporary/LastTest.log" | sed 's/^ *//' | sort | uniq -c |
-            sed 's/^ */   skipped inside a test: /' || true
+        tools/inner_skips.sh "out/$preset" || true
     elif grep -q 'No tests were found' "out/$preset.$labels.log"; then
         printf '   %s: built in %ss, no %s test selected\n' "$preset" "$((built - began))" "$labels"
     else
