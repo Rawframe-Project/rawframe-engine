@@ -15,9 +15,11 @@ extern "C" {
 #define RAWFRAME_GLTF_MOST_NESTED 128
 #define RAWFRAME_GLTF_MOST_NODES_DEEP 1024
 
-/* Whether the text of a glTF or .glb file nests no deeper than that. Run on
- * the file's bytes before cgltf_parse. */
-int rawframe_gltf_nests_shallow(const void* source, cgltf_size size);
+/* Whether the text of a glTF or .glb file is one value of JSON (RFC 8259) that
+ * nests no deeper than that; white space, or a null character and anything,
+ * may follow it. Control characters in strings are let through. Run on the
+ * file's bytes before cgltf_parse. */
+int rawframe_gltf_text_is_json(const void* source, cgltf_size size);
 
 /* The first node that stands deeper than that, or NULL where none does. Run
  * before cgltf_validate. */

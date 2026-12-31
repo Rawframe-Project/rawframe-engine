@@ -485,8 +485,8 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
     if (source.size() > limits.maximumBytes) {
         return overLimit("a glTF larger than its limits allow");
     }
-    if (rawframe_gltf_nests_shallow(source.data(), source.size()) == 0) {
-        return badSource("a glTF whose text has more than 128 objects and arrays inside one another");
+    if (rawframe_gltf_text_is_json(source.data(), source.size()) == 0) {
+        return badSource("a glTF whose text is not JSON, or has more than 128 objects and arrays inside one another");
     }
     Buffers buffers{.read = &read, .refused = {}};
     cgltf_options options{};

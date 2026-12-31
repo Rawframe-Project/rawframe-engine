@@ -238,17 +238,46 @@ RAWFRAME_TEST(NodesAndTextTooDeepAreRefused) {
     RAWFRAME_EXPECT(refusedWith(kDeep, MeshError::BadSource) && kDeep.error().context().size() == 1 &&
                     kDeep.error().context()[0].value == "lowest");
     // Arrays inside the text's one object; what a string holds is none.
-    const auto kNested = [](std::size_t arrays) {
+    const auto kWith = [](const std::string& extras) {
         Shape shape;
-        shape.extras = R"("extras": )" + std::string(arrays, '[') + R"("\"[[[")" + std::string(arrays, ']') + ", ";
+        shape.extras = R"("extras": )" + extras + ", ";
         return gltf(shape);
     };
+    const auto kNested = [&kWith](std::size_t arrays) {
+        return kWith(std::string(arrays, '[') + R"("\"[[[")" + std::string(arrays, ']'));
+    };
+    const auto kRefused = [](const auto& outcome) {
+        return refusedWith(outcome, MeshError::BadSource) &&
+               outcome.error().description().find("JSON") != std::string_view::npos;
+    };
     RAWFRAME_EXPECT(importText(kNested(127), files).has_value());
-    RAWFRAME_EXPECT(refusedWith(importText(kNested(128), files), MeshError::BadSource));
-    const std::vector<std::byte> kPacked = glb(kNested(128), triangleBuffer());
-    const auto kUnpacked = importGltf(kPacked, files.reader(), &identify);
-    RAWFRAME_EXPECT(refusedWith(kUnpacked, MeshError::BadSource) &&
-                    kUnpacked.error().description().find("inside one another") != std::string_view::npos);
+    RAWFRAME_EXPECT(kRefused(importText(kNested(128), files)));
+    RAWFRAME_EXPECT(kRefused(importGltf(glb(kNested(128), triangleBuffer()), files.reader(), &identify)));
+    // Every kind of value, and what may come after the text.
+    RAWFRAME_EXPECT(
+        importText(kWith(R"([ -0.5e+3 , 10, 0, true, false, null, {}, {"\u00e9\\" : [ ]}, "\n/"])") + " \n", files)
+            .has_value());
+    RAWFRAME_EXPECT(importText(gltf({}) + std::string(1, '\0') + "}", files).has_value());
+    // What is no JSON.
+    for (const std::string_view kExtras : {R"("a": "b": "c")",
+                                           R"([1"2", 3])",
+                                           R"([1,])",
+                                           R"([1 2])",
+                                           R"({"a"})",
+                                           R"({"a": 1,})",
+                                           R"([1})",
+                                           R"(["\x"])",
+                                           R"(["\1])",
+                                           R"([01])",
+                                           R"([1.])",
+                                           R"([-])",
+                                           R"([1e])",
+                                           R"([nul])"}) {
+        RAWFRAME_EXPECT(kRefused(importText(kWith(std::string{kExtras}), files)));
+    }
+    for (const std::string_view kAfter : {"}", "{}", ","}) {
+        RAWFRAME_EXPECT(kRefused(importText(gltf({}) + std::string{kAfter}, files)));
+    }
 }
 
 RAWFRAME_TEST(AnAttributeMissingAnywhereIsDroppedEverywhere) {
