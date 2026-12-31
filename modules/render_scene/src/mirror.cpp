@@ -452,6 +452,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
     shown.frame.materials = frame.materials;
     shown.frame.textures = frame.textures;
     shown.frame.programs = frame.programs;
+    shown.frame.moved = frame.moved;
     shown.seconds = seconds;
     shown.gradedSky = gradedSky;
     shown.sunNow = sunNow;
@@ -475,6 +476,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
     shown.blowing = blowing;
     const auto kLend = [this, &shown] {
         std::swap(extracted, shown.extracted);
+        std::swap(order, shown.order);
         std::swap(posed, shown.posed);
         std::swap(poses, shown.poses);
         std::swap(punctual, shown.punctual);
