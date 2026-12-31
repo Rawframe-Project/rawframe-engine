@@ -50,6 +50,8 @@ A material samples a texture by the 16 digits of the game's `texture`, `renderte
 
 A glTF's default scene cooks into one mesh, a part a primitive. It keeps positions, `NORMAL` and `TEXCOORD_0` where every primitive has them (without normals the faces give them), one skin of four bones a vertex, and `COLOR_0`; a primitive without `COLOR_0` beside one that has it is white.
 
+A glTF is refused, with an error that names the reason, if its text is not JSON or has more than 128 objects and arrays inside one another, if a node has more than 1023 nodes above it, or if the indices of a sparse accessor do not rise. One file may have at most 2^30 indices. Its images may take at most four times the bytes of its buffers and of the images' own files, and the values that its animations read at most four times the bytes of its buffers. Up to 64 MiB of either is always taken.
+
 A glTF gives `COLOR_0` in linear light. The cook keeps it as sRGB bytes, as a color picker shows a color, so a picked one comes back exactly and dark ones do not band; opacity is kept as it is. Every material of the mesh is multiplied by it, in linear light, and by its opacity where it blends or is masked; a graph reads it with the model's own color in a `rawframe/vertex_color@1` node. Numbers that are no color, such as masks, wetness or bending, belong in values of their own instead: in `COLOR_0` they stay in place but get coarser towards 1, in steps of almost a hundredth.
 
 Up to two attributes of the glTF's own, four numbers a vertex, come along when the sidecar names them. The first named is the mesh's first set of values, the second its second, and a primitive without one that is named is refused:
