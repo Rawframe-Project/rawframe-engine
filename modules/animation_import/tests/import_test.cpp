@@ -258,6 +258,27 @@ RAWFRAME_TEST(RigsASkeletonCannotHoldAreRefused) {
     const auto kWrapping = imported(wrapping);
     RAWFRAME_EXPECT(refusedWith(kWrapping, AnimationError::BadSource) &&
                     kWrapping.error().description().find("holds") != std::string_view::npos);
+    // Nodes and text too deep, and more joints than a skeleton may have.
+    std::string deep = arm();
+    std::string chain = R"({"name": "elbow", "translation": [1, 0, 0]})";
+    const std::size_t kElbow = deep.find(chain);
+    for (int each = 4; each < 1028; ++each) {
+        chain += R"(, {"children": [)" + std::to_string(each) + "]}";
+    }
+    deep.replace(kElbow, chain.find("}") + 1, chain + ", {}");
+    RAWFRAME_EXPECT(refusedWith(imported(deep), AnimationError::BadSource));
+    RAWFRAME_EXPECT(
+        refusedWith(imported(arm("", R"("extras": )" + std::string(128, '[') + std::string(128, ']') + ",")),
+                    AnimationError::BadSource));
+    const std::string kTwo = arm();
+    const auto kMany = importGltf(
+        std::as_bytes(std::span{kTwo.data(), kTwo.size()}),
+        [](std::string_view) -> result::Result<std::span<const std::byte>> {
+            return std::span<const std::byte>{};
+        },
+        ImportSettings{.skeletonLimits = {.maximumBones = 1}});
+    RAWFRAME_EXPECT(refusedWith(kMany, AnimationError::OverLimit) &&
+                    kMany.error().description().starts_with("a skin holds"));
     // A joint's name that is not UTF-8: no skeleton document holds it.
     std::string text = arm();
     text.replace(text.find("shoulder"), std::string_view{"shoulder"}.size(), "s\x91oulder");

@@ -1,6 +1,168 @@
 #include "rawframe_gltf_checks.h"
 
 #include <stdint.h>
+#include <string.h>
+
+/* What is left of a text. */
+typedef struct {
+    const char* at;
+    const char* end;
+} Text;
+
+static void skip_space(Text* text) {
+    while (text->at < text->end &&
+           (*text->at == ' ' || *text->at == '\t' || *text->at == '\r' || *text->at == '\n')) {
+        ++text->at;
+    }
+}
+
+/* Each of these steps over what it names, or answers nought: `take` and
+ * `take_word` then stay where they were, the others anywhere. */
+static int take(Text* text, char letter) {
+    if (text->at == text->end || *text->at != letter) {
+        return 0;
+    }
+    ++text->at;
+    return 1;
+}
+
+static int take_word(Text* text, const char* word) {
+    const size_t length = strlen(word);
+    if ((size_t)(text->end - text->at) < length || memcmp(text->at, word, length) != 0) {
+        return 0;
+    }
+    text->at += length;
+    return 1;
+}
+
+static int take_string(Text* text) {
+    if (!take(text, '"')) {
+        return 0;
+    }
+    while (text->at < text->end && *text->at != '\0') {
+        const char letter = *text->at++;
+        if (letter == '"') {
+            return 1;
+        }
+        if (letter != '\\') {
+            continue;
+        }
+        if (text->at == text->end || *text->at == '\0' || strchr("\"\\/bfnrtu", *text->at) == NULL) {
+            return 0;
+        }
+        if (*text->at++ == 'u') {
+            for (int digit = 0; digit < 4; ++digit, ++text->at) {
+                if (text->at == text->end || *text->at == '\0' ||
+                    strchr("0123456789abcdefABCDEF", *text->at) == NULL) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int take_digits(Text* text) {
+    const char* const first = text->at;
+    while (text->at < text->end && *text->at >= '0' && *text->at <= '9') {
+        ++text->at;
+    }
+    return text->at != first;
+}
+
+static int take_number(Text* text) {
+    take(text, '-');
+    if (!take(text, '0') && !take_digits(text)) {
+        return 0;
+    }
+    if (take(text, '.') && !take_digits(text)) {
+        return 0;
+    }
+    if (take(text, 'e') || take(text, 'E')) {
+        if (!take(text, '+')) {
+            take(text, '-');
+        }
+        return take_digits(text);
+    }
+    return 1;
+}
+
+/* A value that holds no other. */
+static int take_plain(Text* text) {
+    if (text->at < text->end && *text->at == '"') {
+        return take_string(text);
+    }
+    return take_word(text, "true") || take_word(text, "false") || take_word(text, "null") || take_number(text);
+}
+
+static int take_name(Text* text) {
+    skip_space(text);
+    if (!take_string(text)) {
+        return 0;
+    }
+    skip_space(text);
+    return take(text, ':');
+}
+
+int rawframe_gltf_text_is_json(const void* source, cgltf_size size) {
+    Text text = {(const char*)source, (const char*)source + size};
+    /* A .glb file: its header, then its first chunk's, which holds the text. */
+    if (size >= 20 && memcmp(text.at, "glTF", 4) == 0) {
+        uint32_t length = 0;
+        memcpy(&length, text.at + 12, sizeof(length));
+        text.at += 20;
+        if (length < size - 20) {
+            text.end = text.at + length;
+        }
+    }
+    /* What closes each object and array that is open. */
+    char closes[RAWFRAME_GLTF_MOST_NESTED];
+    int depth = 0;
+    for (;;) {
+        /* A value. */
+        skip_space(&text);
+        const int object = take(&text, '{');
+        if (object || take(&text, '[')) {
+            if (depth == RAWFRAME_GLTF_MOST_NESTED) {
+                return 0;
+            }
+            closes[depth++] = object ? '}' : ']';
+            skip_space(&text);
+            if (!take(&text, closes[depth - 1])) {
+                if (object && !take_name(&text)) {
+                    return 0;
+                }
+                continue;
+            }
+            --depth;
+        } else if (!take_plain(&text)) {
+            return 0;
+        }
+        /* What closes after it, up to the next one. */
+        for (skip_space(&text); depth > 0 && take(&text, closes[depth - 1]); skip_space(&text)) {
+            --depth;
+        }
+        if (depth == 0) {
+            return text.at == text.end || *text.at == '\0';
+        }
+        if (!take(&text, ',') || (closes[depth - 1] == '}' && !take_name(&text))) {
+            return 0;
+        }
+    }
+}
+
+const cgltf_node* rawframe_gltf_deep_node(const cgltf_data* data) {
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        const cgltf_node* above = &data->nodes[i];
+        for (int depth = 0; above != NULL; ++depth) {
+            if (depth == RAWFRAME_GLTF_MOST_NODES_DEEP) {
+                return &data->nodes[i];
+            }
+            above = above->parent;
+        }
+    }
+    return NULL;
+}
 
 /* The bytes of one component, or nought for a type cgltf_validate refuses. */
 static cgltf_size component_size(cgltf_component_type type) {
