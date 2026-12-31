@@ -413,6 +413,20 @@ if(RAWFRAME_BUILD_TESTS)
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
                              "\"code\":\"scene_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"models\":[1-9][0-9]+,\"modelsSkinned\":[1-9][0-9]*,\"drawCalls\":[1-9][0-9]+,\"modelsLeftOut\":0,\"meshesUploaded\":([3-9]|1[0-9]),[^\n]*\"emittersDrawn\":[1-9][0-9]*,\"particlesDrawn\":[1-9][0-9]+,\"particlesLeftOut\":0,\"ribbonsDrawn\":[1-9][0-9]+,\"viewFrames\":[1-9][0-9]*.*\"code\":\"scene_effects_summary\"[^\n]*\"framesOccluded\":[1-9][0-9]+,[^\n]*\"postProcessesRun\":[1-9][0-9]+,\"postProcessesLeftOut\":0.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,[^\n]*\"mostColors\":[1-9][0-9][0-9]+,[^\n]*\"captured\":true")
+        # The plaza as a player's window has it, its picture made beside the next
+        # steps (host.drawing_beside): no picture is kept, which would have all
+        # in one row. Its figures walk while they are drawn.
+        configure_file(tests/plaza_beside.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_beside.conf @ONLY)
+        add_test(NAME plaza_beside
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
+                         $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_beside.conf
+                         "\"code\":\"frames_made\"" 5
+                 WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(plaza_beside PROPERTIES
+                             FIXTURES_REQUIRED plaza_content
+                             SKIP_REGULAR_EXPRESSION "skip: no device"
+                             PASS_REGULAR_EXPRESSION
+                             "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsSkinned\":[1-9][0-9]*,[^\n]*\"modelsLeftOut\":0,")
         # The plaza where the headset's runtime is absent, played flat and
         # drawn offscreen all the same; the headset itself is the client's
         # integration test. The configuration names a runtime that does not

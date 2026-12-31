@@ -20,6 +20,7 @@
 #include "rawframe/view/players.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/world/column_query.h"
+#include "rawframe/world_animation/figures.h"
 #include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_replication/client_worlds.h"
@@ -750,7 +751,7 @@ private:
         // Without the layers an editor's preview hides.
         scene_->hideLayers(preview_ != nullptr ? preview_->hidden() : std::vector<std::uint32_t>{});
         scene_->hold(preview_ != nullptr ? preview_->held() : std::nullopt);
-        scene_->extract(*kView.world, posesOf(*kView.world), &hands);
+        scene_->extract(*kView.world, posesOf(*kView.world, walking_), &hands);
         // The gusts are carried by the World's own time, once for all its
         // views.
         const bool kEdited = preview_ != nullptr && preview_->edited();
@@ -845,8 +846,15 @@ private:
             overlaid_ = kOverlays != 0;
             scene_->show(lines_);
         }
-        textureViews_.extract(
-            *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
+        textureViews_.extract(*kView.world,
+                              settings_,
+                              shown_,
+                              stands_,
+                              wind_,
+                              cloudsWent_,
+                              posesOf(*kView.world, walking_),
+                              cameras_,
+                              emitter_);
     }
 
     /// What was taken for shown was not: every scene goes on as after a cut.
@@ -909,7 +917,7 @@ private:
             eyeScenes_[at]->shownAt(shown_, stands_);
             eyeScenes_[at]->blow(wind_);
             eyeScenes_[at]->carryClouds(cloudsWent_);
-            eyeScenes_[at]->extract(world, posesOf(world), &hands);
+            eyeScenes_[at]->extract(world, posesOf(world, walking_), &hands);
         }
     }
 
@@ -973,7 +981,7 @@ private:
             each.scene->shownAt(kView.seconds.value_or(0), !kView.seconds.has_value());
             each.scene->blow(wind_);
             each.scene->carryClouds(cloudsWent_);
-            each.scene->extract(*kView.world, posesOf(*kView.world));
+            each.scene->extract(*kView.world, posesOf(*kView.world, each.figures));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
                 each.seen = true;
@@ -1011,7 +1019,7 @@ private:
             splitScenes_[at]->carryClouds(cloudsWent_);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
-            splitScenes_[at]->extract(world, posesOf(world));
+            splitScenes_[at]->extract(world, posesOf(world, walking_));
             const view::Perspective& kOther = preview_->others()[at];
             SceneCamera& camera = splitCameras_[at];
             camera = camera_;
@@ -1278,6 +1286,8 @@ private:
         std::optional<execution::MonotonicInstant> presented;
         Clearing clearing;
         bool extracted = false;
+        /// Its World's figures, for its scene.
+        world_animation::Figures figures;
         /// Whether its player was in its World as that was extracted.
         bool seen = false;
     };
@@ -1372,9 +1382,18 @@ private:
     std::vector<view::FrameStep> steps_;
     const world_animation::PresentedPoses* poses_ = nullptr;
 
-    /// The animation `world` was presented with, if any.
-    const world_animation::AnimationQueries* posesOf(const world::World& world) const noexcept {
-        return poses_ != nullptr ? poses_->posesOf(world) : nullptr;
+    /// The figures of the first player's World, for every scene that shows it.
+    world_animation::Figures walking_;
+
+    /// The figures of `world` as it stands, taken over into `figures`, if any animation
+    /// was presented with it: the frames are queued while the World steps on.
+    const world_animation::ShownPoses* posesOf(const world::World& world, world_animation::Figures& figures) const {
+        const world_animation::AnimationQueries* const kPoses = poses_ != nullptr ? poses_->posesOf(world) : nullptr;
+        if (kPoses == nullptr) {
+            return nullptr;
+        }
+        figures.take(*kPoses);
+        return &figures;
     }
     std::uint64_t marksShown_ = 0;
     /// The preview's marks drawn, a point each.

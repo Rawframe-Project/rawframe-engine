@@ -1,5 +1,6 @@
 #include "rawframe/world_animation/animation.h"
 
+#include "figures_state.h"
 #include "rawframe/base/assert.h"
 #include "rawframe/base/platform.h"
 #include "rawframe/base/sha256.h"
@@ -229,8 +230,9 @@ struct WorldAnimation::State {
     std::map<world::EntityHandle, std::vector<animation::GraphEvent>> left;
     std::set<world::EntityHandle> refused;
     const world::World* world = nullptr;
-    animation::PoseEvaluator evaluator;
-    animation::Pose local;
+    Poser poser;
+    /// For what holds figures of it to know them by (`FiguresState::of`).
+    std::shared_ptr<const std::uint64_t> self = std::make_shared<const std::uint64_t>(0);
     std::vector<std::pair<world::EntityHandle, const Animator*>> rows;
     AnimationStatistics statistics;
 
@@ -345,18 +347,13 @@ struct WorldAnimation::State {
     /// The pose `instance` stands in, in model space, without the root's motion
     /// where the entity takes it.
     void pose(const Playing& played, const animation::GraphInstance& instance, bool rooted, animation::Pose& into) {
-        evaluator.evaluate(instance,
-                           local,
-                           settings.simulationOnly
-                               ? std::span<const std::uint8_t>{settings.animators[played.settings].subset}
-                               : std::span<const std::uint8_t>{});
-        if (rooted) {
-            animation::removeRootMotion(instance.graph(), local);
-        }
-        // The graph's stages, on the pose where the entity is; a server
-        // runs only the simulation's.
-        statistics.stagesRun += evaluator.modify(instance, local, settings.simulationOnly);
-        animation::toModelSpace(instance.graph().parents(), local, into);
+        const std::vector<std::uint8_t>& subset = settings.animators[played.settings].subset;
+        statistics.stagesRun +=
+            poser.pose(instance,
+                       {.subset = settings.simulationOnly ? std::span{subset} : std::span<const std::uint8_t>{},
+                        .simulationOnly = settings.simulationOnly},
+                       rooted,
+                       into);
         ++statistics.poses;
     }
 
@@ -392,7 +389,7 @@ struct WorldAnimation::State {
         if (components.empty()) {
             return;
         }
-        evaluator.evaluateProperties(played.instance, values);
+        poser.properties(played.instance, values);
         const std::vector<PropertyField>& fields = settings.animators[played.settings].properties;
         for (std::size_t at = 0; at < values.size(); ++at) {
             if (!values[at].has_value()) {
@@ -701,6 +698,56 @@ ShownPose WorldAnimation::shown(world::EntityHandle entity) const noexcept {
 std::span<const base::Bits128> WorldAnimation::bones(world::EntityHandle entity) const noexcept {
     const auto kFound = state_->playing.find(entity);
     return kFound == state_->playing.end() ? std::span<const base::Bits128>{} : kFound->second.instance.graph().bones();
+}
+
+void WorldAnimation::lend(FiguresState& into) const {
+    const State& state = *state_;
+    into.share = state.share;
+    const bool kSame = into.of == state.self;
+    if (kSame && into.step == state.statistics.steps) {
+        return;
+    }
+    const bool kNext = kSame && into.step + 1 == state.statistics.steps;
+    into.of = state.self;
+    into.step = state.statistics.steps;
+    into.simulationOnly = state.settings.simulationOnly;
+    std::erase_if(into.figures, [&state](const auto& each) {
+        return !state.playing.contains(each.first);
+    });
+    for (const auto& [kEntity, kPlayed] : state.playing) {
+        auto found = into.figures.find(kEntity);
+        const bool kHeld = found != into.figures.end();
+        if (!kHeld) {
+            found = into.figures
+                        .emplace(kEntity, FiguresState::Figure{.last = FiguresState::At{.instance = kPlayed.instance}})
+                        .first;
+        }
+        FiguresState::Figure& figure = found->second;
+        // Written over what stood there, so a figure's room is made once.
+        figure.between = kPlayed.posedBefore || kPlayed.earlier.has_value();
+        if (figure.between && !figure.before.has_value()) {
+            figure.before = figure.last;
+        }
+        if (figure.between && kHeld && kNext) {
+            // What was the last is the step before's, with its pose if one was made.
+            std::swap(figure.last, *figure.before);
+        } else if (figure.between) {
+            FiguresState::At& before = *figure.before;
+            before.instance = kPlayed.earlier.value_or(kPlayed.instance);
+            before.rooted = kPlayed.rootedBefore;
+            before.posed = kPlayed.posedBefore;
+            before.pose = kPlayed.posedBefore ? kPlayed.before : animation::Pose{};
+        }
+        figure.last.instance = kPlayed.instance;
+        figure.last.rooted = kPlayed.moved.has_value();
+        figure.last.posed = kPlayed.posed;
+        if (kPlayed.posed) {
+            figure.last.pose = kPlayed.pose;
+        }
+        if (into.simulationOnly) {
+            figure.subset = state.settings.animators[kPlayed.settings].subset;
+        }
+    }
 }
 
 std::span<const animation::GraphEvent> WorldAnimation::events(world::EntityHandle entity) const noexcept {

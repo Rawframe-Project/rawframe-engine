@@ -476,6 +476,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
     const auto kLend = [this, &shown] {
         std::swap(extracted, shown.extracted);
         std::swap(posed, shown.posed);
+        std::swap(poses, shown.poses);
         std::swap(punctual, shown.punctual);
         std::swap(probes, shown.probes);
         std::swap(volumes, shown.volumes);

@@ -8,6 +8,7 @@
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/layer.h"
+#include "rawframe/world_animation/components.h"
 
 #include <array>
 #include <cmath>
@@ -89,6 +90,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     builder.add(plain<SplinePoint>(kBendId, "test.bend"));
     builder.add(plain<world::Layer>(world::Layer::kComponentTypeId, world::Layer::kComponentName));
     builder.add<physics3d::Pose3D>();
+    builder.add<world_animation::Animator>();
     return *builder.freeze();
 }
 

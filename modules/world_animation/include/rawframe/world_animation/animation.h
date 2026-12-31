@@ -129,6 +129,30 @@ struct ShownPose {
     [[nodiscard]] animation::Transform bone(std::size_t at) const noexcept;
 };
 
+/// The figures of a World as a frame shows them: what drawing asks.
+class ShownPoses {
+public:
+    ShownPoses() = default;
+    ShownPoses(const ShownPoses&) = delete;
+    ShownPoses& operator=(const ShownPoses&) = delete;
+    virtual ~ShownPoses() = default;
+
+    /// The entity's pose in model space (each bone relative to the entity), in its
+    /// skeleton's order, as the frame being shown has it, which may lie between two
+    /// steps; no pose for an entity not played here.
+    [[nodiscard]] virtual ShownPose shown(world::EntityHandle entity) const noexcept = 0;
+    /// Each bone of the entity's pose by its target identity, in the same
+    /// order, which a skinned mesh's joints name; none for an entity
+    /// not played here.
+    [[nodiscard]] virtual std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept = 0;
+
+protected:
+    ShownPoses(ShownPoses&&) = default;
+    ShownPoses& operator=(ShownPoses&&) = default;
+};
+
+struct FiguresState;
+
 /// What the last step left, for the game's queries. A pose is made as it is first
 /// asked for: a figure whose pose nothing asks for has its time, transitions,
 /// events, root motion, and animated fields, and costs nothing for its bones.
@@ -136,25 +160,16 @@ struct ShownPose {
 /// So a question writes, though it is const: it keeps the pose it made. Systems that
 /// ask may not run beside each other, nor beside kStepSystem, and no component they
 /// declare says so. Only from the World's
-/// thread, between steps or from a system.
-class AnimationQueries {
+/// thread, between steps or from a system: a picture is made on another, and asks
+/// `Figures`.
+class AnimationQueries : public ShownPoses {
 public:
-    AnimationQueries() = default;
-    AnimationQueries(const AnimationQueries&) = delete;
-    AnimationQueries& operator=(const AnimationQueries&) = delete;
-    virtual ~AnimationQueries() = default;
-
     /// The entity's pose in model space (each bone relative to the entity),
     /// in its skeleton's order, or null for an entity not played here. Made here
     /// if nothing asked before, which writes.
     [[nodiscard]] virtual const animation::Pose* pose(world::EntityHandle entity) const noexcept = 0;
-    /// The same as the frame being shown has it, which may lie between two
-    /// steps; no pose for an entity not played here. Made as `pose` makes it.
-    [[nodiscard]] virtual ShownPose shown(world::EntityHandle entity) const noexcept = 0;
-    /// Each bone of the entity's pose by its target identity, in the same
-    /// order, which a skinned mesh's joints name; none for an entity
-    /// not played here.
-    [[nodiscard]] virtual std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept = 0;
+    /// Made as `pose` makes it.
+    [[nodiscard]] ShownPose shown(world::EntityHandle entity) const noexcept override = 0;
     /// The events the entity's graph fired in the last step, in order.
     [[nodiscard]] virtual std::span<const animation::GraphEvent> events(world::EntityHandle entity) const noexcept = 0;
     /// How much the entity's graph counts that is in the event `event`, one that
@@ -169,6 +184,11 @@ public:
     /// The same of a one-shot node, as the last step left it.
     [[nodiscard]] virtual std::optional<animation::ShotView> shot(world::EntityHandle entity,
                                                                   std::uint64_t node) const noexcept = 0;
+
+private:
+    friend class Figures;
+    /// Gives `Figures` what the poses are made from (`Figures::take`).
+    virtual void lend(FiguresState& into) const = 0;
 };
 
 class WorldAnimation final : public world_runtime::SystemContributor, public AnimationQueries {
@@ -218,6 +238,8 @@ public:
     explicit WorldAnimation(std::unique_ptr<State> state) noexcept;
 
 private:
+    void lend(FiguresState& into) const override;
+
     std::unique_ptr<State> state_;
 };
 

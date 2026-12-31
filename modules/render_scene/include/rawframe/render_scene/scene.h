@@ -212,9 +212,9 @@ struct ModelInstance {
     /// The pose's turn as a unit quaternion, x, y, z, w.
     std::array<float, 4> rotation{0, 0, 0, 1};
     /// A skinned mesh's palette as its entity's animation posed it:
-    /// its first matrix among the scene's extracted ones, and how many; none
-    /// for a model drawn as its mesh was bound.
-    std::uint32_t palette = 0;
+    /// its first matrix among the scene's extracted ones, once a frame showed it,
+    /// and how many; none for a model drawn as its mesh was bound.
+    std::optional<std::uint32_t> palette;
     std::uint32_t joints = 0;
 };
 
@@ -1329,12 +1329,14 @@ public:
     /// World, copied with its pose, and the sun and sky, if one is set; read
     /// only (the World is not const because its queries cache what they
     /// matched). Nothing of it is kept. A skinned model whose entity
-    /// `poses` played is posed as it left it, its palette among
-    /// `extractedPalette`; one it did not is drawn as its mesh was bound.
+    /// `poses` played is posed as it left it, once a frame shows it or a shadow
+    /// of it; one it did not is drawn as its mesh was bound. `poses` is asked as
+    /// frames are queued, until the next extract, so it is a copy that no step
+    /// of the World touches (`world_animation::Figures`).
     /// A model whose `rawframe.model.Tracked` names a hand in `hands` is
     /// drawn there, moved as it says.
     void extract(world::World& world,
-                 const world_animation::AnimationQueries* poses = nullptr,
+                 const world_animation::ShownPoses* poses = nullptr,
                  const HandsInWorld* hands = nullptr);
 
     /// The layers whose models are left out from the next extract on, as

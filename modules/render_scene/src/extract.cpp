@@ -21,16 +21,25 @@ using particles::ParticleEmitter;
 using particles::RibbonInstance;
 using particles::TrailInstance;
 
-void Scene::State::posePalette(const world_animation::AnimationQueries* poses, ModelInstance& instance) {
-    if (poses == nullptr) {
+std::uint32_t Scene::State::jointsPosed(const ModelInstance& instance) {
+    const auto kMesh = poses != nullptr ? meshes.find(instance.model.mesh) : meshes.end();
+    if (kMesh == meshes.end() || kMesh->second.shared == nullptr || kMesh->second.shared->joints.empty()) {
+        return 0;
+    }
+    const std::vector<mesh::Joint>& kJoints = kMesh->second.shared->joints;
+    const std::span<const base::Bits128> kBones = poses->bones(instance.entity);
+    return !kBones.empty() && skinning.fits(instance.model.mesh, kJoints, kBones)
+               ? static_cast<std::uint32_t>(kJoints.size())
+               : 0;
+}
+
+void Scene::State::posePalette(ModelInstance& instance) {
+    if (instance.joints == 0 || instance.palette.has_value() || poses == nullptr) {
         return;
     }
     const auto kMesh = meshes.find(instance.model.mesh);
-    if (kMesh == meshes.end() || kMesh->second.shared == nullptr || kMesh->second.shared->joints.empty()) {
-        return;
-    }
     const world_animation::ShownPose kShown = poses->shown(instance.entity);
-    if (kShown.last == nullptr) {
+    if (kMesh == meshes.end() || kMesh->second.shared == nullptr || kShown.last == nullptr) {
         return;
     }
     shownPose.bones.resize(kShown.last->bones.size());
@@ -41,8 +50,36 @@ void Scene::State::posePalette(const world_animation::AnimationQueries* poses, M
     if (skinning.pose(
             instance.model.mesh, kMesh->second.shared->joints, poses->bones(instance.entity), shownPose, posed)) {
         instance.palette = static_cast<std::uint32_t>(kFirst);
-        instance.joints = static_cast<std::uint32_t>(posed.size() - kFirst);
     }
+}
+
+void Scene::State::poseDraw(SceneDraw& draw) {
+    if (draw.joints == 0) {
+        return;
+    }
+    AskedFigure& figure = figures[draw.palette];
+    if (!figure.answered) {
+        figure.answered = true;
+        ModelInstance& instance = extracted[figure.model];
+        posePalette(instance);
+        // The frame's from here, for its draws and its shadows' alike, and the
+        // frame before's; past the frame's room, drawn as bound.
+        SceneDraw made;
+        if (instance.palette.has_value() &&
+            !paletteInto(std::span{posed}.subspan(*instance.palette, instance.joints),
+                         figure.was != nullptr ? before.placed.paletteOf(*figure.was) : std::span<const Matrix>{},
+                         settings.limits.maximumPalette,
+                         frame.palette,
+                         made)) {
+            ++frame.paletteOverLimit;
+        }
+        figure.palette = made.palette;
+        figure.previousPalette = made.previousPalette;
+        figure.joints = made.joints;
+    }
+    draw.palette = figure.palette;
+    draw.previousPalette = figure.previousPalette;
+    draw.joints = figure.joints;
 }
 
 namespace {
@@ -134,10 +171,11 @@ std::array<double, 7> placeOf(const physics3d::Pose3D& pose) noexcept {
 
 } // namespace
 
-void Scene::extract(world::World& world, const world_animation::AnimationQueries* poses, const HandsInWorld* hands) {
+void Scene::extract(world::World& world, const world_animation::ShownPoses* poses, const HandsInWorld* hands) {
     State& state = *state_;
     state.extracted.clear();
     state.posed.clear();
+    state.poses = poses;
     // The held entity, while the World has neither put it where its hold
     // has it nor moved it from where it was when the hold began: a
     // commit that reaches the World ends the hold wherever it puts it.
@@ -245,7 +283,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                 instance.position[0] += kLift * 2.0 * ((kX * kY) - (kW * kZ));
                 instance.position[1] += kLift * (1.0 - (2.0 * ((kX * kX) + (kZ * kZ))));
                 instance.position[2] += kLift * 2.0 * ((kY * kZ) + (kW * kX));
-                state.posePalette(poses, instance);
+                instance.joints = state.jointsPosed(instance);
                 state.extracted.push_back(instance);
             }
         });

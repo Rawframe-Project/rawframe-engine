@@ -9,6 +9,7 @@
 #include "rawframe/world/world.h"
 #include "rawframe/world_animation/animation.h"
 #include "rawframe/world_animation/errors.h"
+#include "rawframe/world_animation/figures.h"
 
 #include <algorithm>
 #include <array>
@@ -456,6 +457,9 @@ RAWFRAME_TEST(APoseIsMadeWhenItIsAskedFor) {
         RAWFRAME_EXPECT(stage.world.insert(kEach, *stage.schema->key<RootMotion>(), RootMotion{}).has_value());
     }
     stage.animation->show(0.25);
+    // What a picture asks: taken over on every tick, and on every third.
+    Figures each;
+    Figures seldom;
     for (int tick = 0; tick < 24; ++tick) {
         for (const world::EntityHandle kEach : {kWatched, kUnseen}) {
             stage.stride(kEach).move = static_cast<float>(tick) / 24.0F;
@@ -465,6 +469,20 @@ RAWFRAME_TEST(APoseIsMadeWhenItIsAskedFor) {
         const ShownPose kSeen = stage.animation->shown(kWatched);
         // The step before's was made when it was the last.
         RAWFRAME_EXPECT(stage.animation->statistics().poses == kMade + 1 && (kSeen.before != nullptr) == (tick > 0));
+        for (Figures* const kHeld : {&each, &seldom}) {
+            if (kHeld == &seldom && tick % 3 != 1) {
+                continue;
+            }
+            kHeld->take(*stage.animation);
+            const ShownPose kPictured = kHeld->shown(kUnseen);
+            RAWFRAME_EXPECT(*kPictured.last == *kSeen.last && kPictured.share == kSeen.share &&
+                            (kPictured.before != nullptr) == (tick > 0) &&
+                            (tick == 0 || *kPictured.before == *kSeen.before));
+            // Taken again for the next picture of the same tick, it is posed no more.
+            const animation::Transform* const kBones = kPictured.last->bones.data();
+            kHeld->take(*stage.animation);
+            RAWFRAME_EXPECT(kHeld->shown(kUnseen).last->bones.data() == kBones);
+        }
         // Unseen, it hears its steps all the same, and stands as the other does once seen.
         RAWFRAME_EXPECT(stage.animator(kUnseen).events == stage.animator(kWatched).events);
         if (tick % 5 != 0 && tick != 11) {
