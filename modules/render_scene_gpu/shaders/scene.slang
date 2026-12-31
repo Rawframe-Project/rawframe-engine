@@ -1471,16 +1471,27 @@ Beyond beyond(float3 placed, float3 bent, float3 up, float reach, float2 size)
     const float steep = smoothstep(0.15, 0.55, -dot(straight, up));
     float3 way = normalize(lerp(straight, bent, steep));
     float along = followedInto(placed, way, up, reach, size, tilt);
-    // Toward the edge it goes over within six times as far as it is moved: any
-    // sooner, and it would come back as fast as the picture goes on, and draw
-    // one line of what is beneath out into stripes. A way that ends at the
-    // edge itself, once as far, is not bent at all.
-    const float2 moved = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt).xy - start.xy;
-    const float2 room = lerp(start.xy, 1.0 - start.xy, step(0.0, moved)) / max(abs(moved), 1e-6);
-    const float past = saturate((6.0 - min(room.x, room.y)) * 0.2);
-    if (past > 0.0)
+    // Toward the edge, past which nothing is drawn, the move gives way so that a
+    // point never reads nearer to it than two thirds of what it has left itself: what is
+    // read then goes on at two thirds of the picture's own pace at the least, where a sooner
+    // end of the bend would draw a line of what is beneath out into stripes.
+    const float4 onward = mul(frame.viewProjection, float4(way, 0.0));
+    const float4 met = drawnOn(from + onward * along, size, tilt);
+    // As deep as the bed drawn where it came to, for one that left the target.
+    const float deep = max(dot(placed - (placed + way * along) * (met.w / max(met.z, 1e-6)), up), 0.0);
+    const float falls = max(-dot(way, up), 1e-3);
+    const float4 end = from + onward * (deep / falls);
+    const float past = max(end.w, 0.05 * from.w);
+    const float2 moved = end.xy / past * float2(0.5, -0.5) + 0.5 - start.xy;
+    const float2 room = lerp(start.xy, 1.0 - start.xy, step(0.0, moved));
+    const float share = length(moved / max(room, 1e-6));
+    const float kept = 1.0 / sqrt(1.0 + 9.0 * share * share);
+    if (kept < 0.995)
     {
-        way = normalize(lerp(straight, bent, steep * (1.0 - past * past)));
+        // The way to that share of the move, between both ways' ends as deep.
+        const float3 ahead = straight / max(-dot(straight, up), 1e-3);
+        const float before = from.w + mul(frame.viewProjection, float4(ahead, 0.0)).w * deep;
+        way = normalize(lerp(ahead, way / falls, kept * before / max(kept * before + (1.0 - kept) * past, 1e-6)));
         along = followedInto(placed, way, up, reach, size, tilt);
     }
     const float4 seen = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt);

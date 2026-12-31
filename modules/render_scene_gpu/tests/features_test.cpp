@@ -383,6 +383,69 @@ RAWFRAME_TEST(AWaterTakesMoreLightTheDeeperItIs) {
     RAWFRAME_EXPECT(foam[0] > 60 && std::abs(foam[0] - foam[1]) < 4);
 }
 
+RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Clear water a meter under the eye and four meters deep, and across its dark
+    // bed two strips that shine, a meter wide, from six and from eight meters ahead:
+    // without the water the nearer one is 1.7 times as high in the picture. The bend
+    // moves them up; were it let go sooner than the picture goes on toward its lower
+    // edge, the farther one would be drawn out the higher, and as the eye sails on the
+    // bed would run down the picture fast, then slow, then fast again.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.lights.sun = frame.lights.sky = frame.lights.ground = {0, 0, 0};
+    const auto kLying = [](float top, float nearest, float farthest, std::uint32_t material) {
+        SceneDraw lying = box((nearest + farthest) / 2, 40, {1, 1, 1, 1});
+        lying.model[5] = 0.05F;
+        lying.model[10] = (farthest - nearest) / 2;
+        lying.model[13] = top - 0.05F;
+        lying.material = material;
+        return lying;
+    };
+    frame.draws = {kLying(-5, 0, 80, 0), kLying(-4.99F, 6, 7, 1), kLying(-4.99F, 8, 9, 1), kLying(-1, 0, 80, 2)};
+    render_scene::MaterialBlob shining = render_scene::noMaterial();
+    shining[render_scene::kFlagsAt] = 1;
+    frame.materials = {render_scene::noMaterial(), shining, render_scene::noMaterial()};
+    seenThrough(frame);
+    std::ranges::copy(std::array{1.0F, 1.0F, 1.0F, 0.0F, 1.0F}, frame.materials[2].begin() + material::kBlobFloats);
+    auto water = std::make_shared<material::ProgramMaterial>(
+        *programOf(kWaterGraphScene, kWaterGraphShadow, material::Shading::Lit));
+    water->transmits = true;
+    water->reachesBehind = true;
+    frame.programs = {nullptr, nullptr, water};
+    // In a finer picture than the others', to tell a row from the next.
+    constexpr std::uint32_t kFine = 4 * kSide;
+    RAWFRAME_EXPECT(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn)
+            .has_value());
+    const auto kSeen = drawn(**framer, **made, frame, kMeshes, {}, kFine);
+    RAWFRAME_EXPECT(kSeen.has_value());
+    // The rows of each, from the lower edge up.
+    std::array<int, 2> rows{};
+    std::size_t strip = 0;
+    for (std::size_t row = kFine; row-- > kFine / 2 && strip < rows.size() && kSeen.has_value();) {
+        const bool kShines = std::to_integer<int>((*kSeen)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100;
+        strip += !kShines && rows[strip] > 0 ? 1 : 0;
+        if (kShines) {
+            ++rows[strip];
+        }
+    }
+    std::printf("the strips under the water: %d and %d rows\n", rows[0], rows[1]);
+    RAWFRAME_EXPECT(rows[1] >= 4 && rows[1] <= 14 && rows[0] * 2 >= rows[1] * 3);
+}
+
 RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
