@@ -54,6 +54,8 @@ struct NamedClip {
     /// The clip by its other loop, as `otherLoop` makes it, where it is shared
     /// among graphs; one a graph needs and is not given it makes for itself.
     std::shared_ptr<const Clip> other;
+    /// Where it was read from, for a refusal to say; empty where nobody knows.
+    std::string path;
 };
 
 /// `clip` by its other loop. Refuses (`BindingInvalid`) one that could not have

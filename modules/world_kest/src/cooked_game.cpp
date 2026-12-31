@@ -1,5 +1,6 @@
 #include "rawframe/world_kest/cooked_game.h"
 
+#include "game_reads.h"
 #include "rawframe/document/json.h"
 #include "rawframe/world_kest/errors.h"
 
@@ -20,12 +21,6 @@ using document::Value;
 result::Error invalid(std::string_view why) {
     return result::fail(result::ErrorClass::DataLoss, kWorldKestDomain, code(WorldKestError::CookedGameInvalid), why)
         .error();
-}
-
-std::string hexOf(base::Bits128 value) {
-    std::array<char, base::kBits128HexDigits> digits{};
-    base::formatBits128Hex(value, digits);
-    return std::string{digits.data(), digits.size()};
 }
 
 /// Whether a kind's names are what a cooked game holds: not too many, each

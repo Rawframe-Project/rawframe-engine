@@ -534,6 +534,9 @@ struct GraphLimits {
 /// Every mask the graph's mask and one-shot nodes name, each once, in identity order.
 [[nodiscard]] std::vector<base::Bits128> masksOf(const Graph& graph);
 
+/// The first node that names the clip or the mask `id`; none where no node does.
+[[nodiscard]] std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id);
+
 /// The states that a machine with a target can come to and never leave, each by
 /// its machine's node and its name, in order: a figure in one goes to no target.
 /// Right for one that is taken away there, as the dead are, and else a mistake.

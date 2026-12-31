@@ -1,10 +1,7 @@
 #include "rawframe/world_kest/game_files.h"
 
 #include "game_reads.h"
-#include "rawframe/animation/clip.h"
 #include "rawframe/animation/graph.h"
-#include "rawframe/animation/mask.h"
-#include "rawframe/animation/skeleton.h"
 #include "rawframe/animation/variant.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
@@ -39,6 +36,12 @@
 
 namespace rawframe::world_kest {
 
+std::string hexOf(base::Bits128 id) {
+    std::array<char, base::kBits128HexDigits> digits{};
+    base::formatBits128Hex(id, digits);
+    return std::string{digits.data(), digits.size()};
+}
+
 std::unexpected<result::Error> unreadable(std::string_view why, std::string_view where) {
     return std::unexpected<result::Error>{
         result::fail(result::ErrorClass::NotFound, kWorldKestDomain, code(WorldKestError::UnreadableFile), why)
@@ -58,9 +61,6 @@ waitedFor(result::Result<execution::AsyncHandle<content::VerifiedContent>> start
 }
 
 namespace {
-
-/// The most clips and skeletons a game's animators reach.
-constexpr std::size_t kMaximumAnimationDocuments = 4096;
 
 /// The largest sidecar or Kest file a game reads.
 constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
@@ -330,12 +330,6 @@ template <typename Named> std::span<const Named> under(const std::vector<Named>&
     return {kFirst, kEnd};
 }
 
-std::string hexOf(base::Bits128 id) {
-    std::array<char, base::kBits128HexDigits> digits{};
-    base::formatBits128Hex(id, digits);
-    return std::string{digits.data(), digits.size()};
-}
-
 /// Those bytes as text.
 result::Result<std::string> readResource(content::ContentStore& store, const content::ResourceRef& reference) {
     RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kRead, waitedFor(store.read(reference)));
@@ -538,62 +532,6 @@ result::Status GameFiles::readAnalyses(game_content::GameContent* content) {
     return {};
 }
 
-result::Status GameFiles::readAnimations(
-    const std::function<result::Result<std::string>(base::Bits128, animation::DocumentKind)>& read) {
-    std::vector<std::pair<base::Bits128, std::string>> found;
-    // Reads `id` as a document of `kind` unless it has been, and says
-    // whether it was new.
-    const auto kReadOnce = [&found, &read](base::Bits128 id, animation::DocumentKind kind) -> result::Result<bool> {
-        if (std::ranges::contains(found, id, &std::pair<base::Bits128, std::string>::first)) {
-            return false;
-        }
-        if (found.size() == kMaximumAnimationDocuments) {
-            return unreadable("a game's animators reach more than 4,096 clips and skeletons", "");
-        }
-        RAWFRAME_TRY_ASSIGN(std::string text, read(id, kind));
-        if (animation::documentKind(text) != kind) {
-            return unreadable("an animation document is not of the kind that names it expects", hexOf(id));
-        }
-        found.emplace_back(id, std::move(text));
-        return true;
-    };
-    for (const Named& graph : graphs_) {
-        auto parsed = animation::readGraph(graph.text);
-        if (!parsed.has_value()) {
-            return std::unexpected<result::Error>{std::move(parsed).error().withContext("path", graph.name)};
-        }
-        for (const base::Bits128 kMask : animation::masksOf(*parsed)) {
-            RAWFRAME_TRY_ASSIGN(const bool kNew, kReadOnce(kMask, animation::DocumentKind::Mask));
-            if (kNew) {
-                RAWFRAME_TRY(animation::readMask(found.back().second));
-            }
-        }
-        for (const base::Bits128 kClip : animation::clipsOf(*parsed)) {
-            RAWFRAME_TRY_ASSIGN(const bool kNew, kReadOnce(kClip, animation::DocumentKind::Clip));
-            if (!kNew) {
-                continue;
-            }
-            RAWFRAME_TRY_ASSIGN(const animation::Clip kRead, animation::readClip(found.back().second));
-            if (kRead.skeleton.has_value()) {
-                RAWFRAME_TRY(kReadOnce(*kRead.skeleton, animation::DocumentKind::Skeleton));
-            }
-        }
-    }
-    // Each animator's server subset, a mask its graph need not name.
-    for (const GameAnimator& animator : description_.animators) {
-        if (!animator.subset.has_value()) {
-            continue;
-        }
-        RAWFRAME_TRY_ASSIGN(const bool kNew, kReadOnce(*animator.subset, animation::DocumentKind::Mask));
-        if (kNew) {
-            RAWFRAME_TRY(animation::readMask(found.back().second));
-        }
-    }
-    std::ranges::sort(found, {}, &std::pair<base::Bits128, std::string>::first);
-    animations_ = std::move(found);
-    return {};
-}
-
 struct GameFiles::Made {
     struct Compiled {
         std::string name;
@@ -682,19 +620,30 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
     // asks.
     const auto kBySidecar = [&reader](std::string_view importer, std::string_view what) {
         return [&reader, importer, what, sources = std::optional<Sources>{}](
-                   base::Bits128 id) mutable -> result::Result<std::string> {
+                   base::Bits128 id) mutable -> result::Result<Named> {
             if (!sources.has_value()) {
                 RAWFRAME_TRY_ASSIGN(sources, sourcesBySidecar(reader, importer));
             }
             const auto kFound = std::ranges::find(*sources, id, &Sources::value_type::first);
             if (kFound == sources->end()) {
-                return unreadable(what, hexOf(id));
+                return result::fail(
+                    result::ErrorClass::NotFound, kWorldKestDomain, code(WorldKestError::UnreadableFile), what);
             }
-            return reader.read(kFound->second);
+            RAWFRAME_TRY_ASSIGN(std::string text, reader.read(kFound->second));
+            return Named{.name = kFound->second, .text = std::move(text), .identity = id};
         };
     };
     RAWFRAME_TRY(game.readInstanced(
-        kBySidecar("rawframe.scene", "no scene beside the game has the identity an instance names")));
+        [scenes = kBySidecar("rawframe.scene", "no scene beside the game has the identity an instance names")](
+            base::Bits128 id) mutable {
+            return scenes(id)
+                .transform([](Named scene) {
+                    return std::move(scene.text);
+                })
+                .transform_error([id](result::Error error) {
+                    return std::move(error).withContext("scene", hexOf(id));
+                });
+        }));
     for (const GameAnimator& animator : game.description_.animators) {
         RAWFRAME_TRY_ASSIGN(std::string text, reader.read(animator.path));
         if (animation::documentKind(text) == animation::DocumentKind::Variant) {
@@ -1354,7 +1303,10 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
             const content::ResourceTypeId kType = kind == animation::DocumentKind::Clip   ? kClipType
                                                   : kind == animation::DocumentKind::Mask ? kMaskType
                                                                                           : kSkeletonType;
-            return readResource(content.store(), content::ResourceRef{.id = content::ResourceId{id}, .type = kType});
+            return readResource(content.store(), content::ResourceRef{.id = content::ResourceId{id}, .type = kType})
+                .transform([](std::string text) {
+                    return Named{.name = {}, .text = std::move(text), .identity = {}};
+                });
         }));
     // Each Kest sources resource once, however many programs it holds.
     std::vector<base::Bits128> read;
@@ -1420,22 +1372,6 @@ result::Result<std::string_view> GameFiles::sceneById(base::Bits128 scene) const
     const auto kFound = std::ranges::lower_bound(instanced_, scene, {}, &std::pair<base::Bits128, std::string>::first);
     if (kFound == instanced_.end() || kFound->first != scene) {
         return unreadable("no scene of the game's has that identity", "");
-    }
-    return std::string_view{kFound->second};
-}
-
-result::Result<std::string_view> GameFiles::animatorGraph(std::string_view path) const {
-    const auto kFound = std::ranges::find(graphs_, path, &Named::name);
-    if (kFound == graphs_.end()) {
-        return unreadable("no animator of the game's names that graph", path);
-    }
-    return std::string_view{kFound->text};
-}
-
-result::Result<std::string_view> GameFiles::animationDocument(base::Bits128 id) const {
-    const auto kFound = std::ranges::lower_bound(animations_, id, {}, &std::pair<base::Bits128, std::string>::first);
-    if (kFound == animations_.end() || kFound->first != id) {
-        return unreadable("no clip or skeleton the game's animators reach has that identity", "");
     }
     return std::string_view{kFound->second};
 }

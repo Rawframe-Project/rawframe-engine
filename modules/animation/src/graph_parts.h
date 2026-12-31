@@ -53,6 +53,9 @@ inline constexpr double kIntLimit = 2147483648.0;
 [[nodiscard]] result::Status
 stateMachineInForm(const Graph& graph, const StateMachineNode& node, const GraphLimits& limits);
 
+/// A refusal of one node of a graph, told which.
+[[nodiscard]] std::unexpected<result::Error> atNode(result::Error error, std::uint64_t node);
+
 /// A node's phase sync as its params hold it: `phaseSync`, and `leader`
 /// for a declared one; nothing for none.
 void addPhaseSync(const std::optional<PhaseSync>& sync, document::Value& params);

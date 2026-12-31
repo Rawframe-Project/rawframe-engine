@@ -1,5 +1,6 @@
 #include "animation_plan.h"
 
+#include "game_reads.h"
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/instance.h"
@@ -24,11 +25,6 @@ std::unexpected<result::Error> refuse(std::string_view why, std::string_view gra
         result::fail(result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::BadGameLine), why)
             .error()
             .withContext("graph", graph)};
-}
-
-/// A failure below, told of the graph it was for.
-std::unexpected<result::Error> within(result::Error error, std::string_view graph) {
-    return std::unexpected<result::Error>{std::move(error).withContext("graph", graph)};
 }
 
 /// The field's type as the World reads it, when it may carry a parameter of
@@ -148,18 +144,29 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
     }
     std::vector<animation::NamedClip> clips;
     std::optional<base::Bits128> skeletonId;
+    // A clip refused: told of itself, and of the first node that plays it.
+    const auto kOfClip = [&](result::Error error, base::Bits128 id) {
+        return within(
+            ofDocument(std::move(error), "clip", id, files.animationPath(id)), path, animation::nodeNaming(*graph, id));
+    };
     for (const base::Bits128 kId : animation::clipsOf(*graph)) {
         auto clip = documents.clip(kId);
         if (!clip.has_value()) {
-            return within(std::move(clip).error(), path);
+            return kOfClip(std::move(clip).error(), kId);
         }
         if ((*clip)->skeleton.has_value()) {
             if (skeletonId.has_value() && *skeletonId != *(*clip)->skeleton) {
-                return refuse("an animator's clips animate one skeleton", path);
+                return kOfClip(result::fail(result::ErrorClass::InvalidArgument,
+                                            kWorldKestDomain,
+                                            code(WorldKestError::BadGameLine),
+                                            "an animator's clips animate one skeleton")
+                                   .error(),
+                               kId);
             }
             skeletonId = (*clip)->skeleton;
         }
-        animation::NamedClip named{.id = kId, .clip = *clip, .other = nullptr};
+        animation::NamedClip named{
+            .id = kId, .clip = *clip, .other = nullptr, .path = std::string{files.animationPath(kId)}};
         const bool kOther = std::ranges::any_of(graph->nodes, [&](const animation::GraphNode& node) {
             const auto* kNode = std::get_if<animation::ClipNode>(&node.node);
             return kNode != nullptr && kNode->clip == kId && kNode->loop.value_or((*clip)->loop) != (*clip)->loop;
@@ -167,7 +174,7 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
         if (kOther) {
             auto other = documents.otherLoop(kId);
             if (!other.has_value()) {
-                return within(std::move(other).error(), path);
+                return kOfClip(std::move(other).error(), kId);
             }
             named.other = *other;
         }
@@ -178,7 +185,8 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
     if (skeletonId.has_value()) {
         auto read = documents.skeleton(*skeletonId);
         if (!read.has_value()) {
-            return within(std::move(read).error(), path);
+            return within(
+                ofDocument(std::move(read).error(), "document", *skeletonId, files.animationPath(*skeletonId)), path);
         }
         skeleton = *read;
     }

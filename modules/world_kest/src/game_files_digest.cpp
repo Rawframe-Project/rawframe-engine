@@ -1,3 +1,4 @@
+#include "game_reads.h"
 #include "rawframe/world_kest/game_files.h"
 
 #include <array>
@@ -21,12 +22,6 @@ void field(base::Sha256& digest, std::string_view text) {
     }
     digest.update(prefix);
     digest.update(text);
-}
-
-std::string hexOf(base::Bits128 id) {
-    std::array<char, base::kBits128HexDigits> digits{};
-    base::formatBits128Hex(id, digits);
-    return std::string{digits.data(), digits.size()};
 }
 
 } // namespace
@@ -103,9 +98,9 @@ void GameFiles::seal() {
         field(digest, graph.name);
         field(digest, graph.text);
     }
-    for (const auto& [kId, kText] : animations_) {
-        field(digest, hexOf(kId));
-        field(digest, kText);
+    for (const Named& each : animations_) {
+        field(digest, hexOf(*each.identity));
+        field(digest, each.text);
     }
     for (const std::vector<kest::SourceFile>& files : sources_) {
         for (const kest::SourceFile& file : files) {

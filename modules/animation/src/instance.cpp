@@ -1,10 +1,12 @@
 #include "rawframe/animation/instance.h"
 
 #include "blend_space.h"
+#include "graph_parts.h"
 #include "rawframe/animation/errors.h"
 #include "rawframe/base/assert.h"
 #include "root_motion.h"
 #include "rotation.h"
+#include "text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -232,10 +234,11 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                                                                             const EvaluationLimits& limits,
                                                                             BoundClips* bound) {
     RAWFRAME_TRY(validate(graph));
-    if (std::ranges::any_of(graph.nodes, [](const GraphNode& node) {
-            return std::holds_alternative<QuarantinedNode>(node.node);
-        })) {
-        return invalid("a graph with a quarantined node cannot be played");
+    const auto kQuarantined = std::ranges::find_if(graph.nodes, [](const GraphNode& node) {
+        return std::holds_alternative<QuarantinedNode>(node.node);
+    });
+    if (kQuarantined != graph.nodes.end()) {
+        return atNode(invalid("a graph with a quarantined node cannot be played").error(), kQuarantined->id);
     }
     auto made = std::make_shared<CompiledGraph>();
     made->parameters_ = graph.parameters;
@@ -292,7 +295,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
         }
         return mask;
     };
-    for (const GraphNode* node : kOrder) {
+    const auto kCompiled = [&](const GraphNode* node) -> result::Status {
         Step step;
         if (const auto* kClip = std::get_if<ClipNode>(&node->node)) {
             const auto kNamed = std::ranges::find(clips, kClip->clip, &NamedClip::id);
@@ -481,9 +484,25 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
         step.node = node->id;
         steps.emplace(node->id, made->steps_.size());
         made->steps_.push_back(std::move(step));
+        return {};
+    };
+    for (const GraphNode* node : kOrder) {
+        auto compiled = kCompiled(node);
+        if (compiled.has_value()) {
+            continue;
+        }
+        result::Error refused = std::move(compiled).error();
+        if (const auto* kClip = std::get_if<ClipNode>(&node->node)) {
+            refused = std::move(refused).withContext("clip", hexOf(kClip->clip));
+            const auto kNamed = std::ranges::find(clips, kClip->clip, &NamedClip::id);
+            if (kNamed != clips.end() && !kNamed->path.empty()) {
+                refused = std::move(refused).withContext("path", kNamed->path);
+            }
+        }
+        return atNode(std::move(refused), node->id);
     }
     if (made->steps_.back().delta) {
-        return invalid("a graph's output is a pose, not differences");
+        return atNode(invalid("a graph's output is a pose, not differences").error(), made->steps_.back().node);
     }
     // The fields the clips animate, each once, and each clip's tracks of
     // them. A clip is asked once however many nodes play it.
