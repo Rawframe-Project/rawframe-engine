@@ -464,23 +464,52 @@ void ReplicationServer::State::onCommand(Peer& peer,
         strike(peer);
         return;
     }
+    const bool kTurn = takesCommand(peer) && (unreliable || peer.commandsWaiting.empty());
+    if (kTurn) {
+        takeCommand(peer, PostedCommand{.kind = static_cast<std::uint32_t>(kind), .value = std::move(value)});
+        return;
+    }
+    if (!unreliable && peer.commandsWaiting.size() < kMaximumCommandsWaiting) {
+        peer.commandsWaiting.push_back(
+            PostedCommand{.kind = static_cast<std::uint32_t>(kind), .value = std::move(value)});
+        return;
+    }
+    ++statistics.commandsLimited;
+    if (!unreliable) {
+        // The lane cannot keep its promise, so the connection ends, as one
+        // whose events wait too long does: none is dropped in silence.
+        sessions->close(peer.connection);
+        peer.gone = true;
+    }
+}
+
+bool ReplicationServer::State::takesCommand(Peer& peer) const noexcept {
     // A bound a tick, not a take: however often the host takes them, a
     // connection asks for at most so many a tick.
     if (peer.commandsTick != pumpTick) {
         peer.commandsTick = pumpTick;
         peer.commandsThisTick = 0;
     }
-    if (peer.commandsThisTick >= settings.commandsPerTick) {
-        ++statistics.commandsLimited;
-        return;
-    }
+    return peer.commandsThisTick < settings.commandsPerTick;
+}
+
+void ReplicationServer::State::takeCommand(Peer& peer, PostedCommand command) {
     ++peer.commandsThisTick;
     ++statistics.commandsTaken;
     commandConnections.push_back(peer.connection.value);
     commands.push_back(ReceivedCommand{.player = peer.player,
-                                       .kind = static_cast<std::uint32_t>(kind),
-                                       .value = std::move(value),
+                                       .kind = command.kind,
+                                       .value = std::move(command.value),
                                        .tick = world::TickIndex{pumpTick}});
+}
+
+void ReplicationServer::State::takeWaitingCommands() {
+    for (auto& [id, peer] : peers) {
+        while (!peer.commandsWaiting.empty() && takesCommand(peer)) {
+            takeCommand(peer, std::move(peer.commandsWaiting.front()));
+            peer.commandsWaiting.pop_front();
+        }
+    }
 }
 
 void ReplicationServer::State::onUnreliableCommand(Peer& peer, const network::SessionEvent& event) {
@@ -804,6 +833,7 @@ void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
     State& state = *state_;
     state.pumpTick = tick.value;
     state.sessions->setTickOrigin(tick.value);
+    state.takeWaitingCommands();
     state.events.clear();
     state.sessions->pump(state.events);
     for (network::SessionEvent& event : state.events) {

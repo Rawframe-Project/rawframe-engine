@@ -68,6 +68,9 @@ inline constexpr std::size_t kMaximumTombstones = 16'384;
 inline constexpr std::size_t kMostUnacknowledgedDeclarations = 64;
 /// No place in a table by slot.
 inline constexpr std::size_t kNowhere = SIZE_MAX;
+/// Guaranteed commands of one connection that wait for a later tick: as many as
+/// a server reads of it in one pump.
+inline constexpr std::size_t kMaximumCommandsWaiting = network::kMaximumFramesPerPump;
 /// The most bytes a declaration frame takes: its type and length, the
 /// epoch, the first ID and the count as varints of up to eight bytes, and
 /// whether the first is owned.
@@ -416,6 +419,11 @@ struct ReplicationServer::State {
     /// A command from the game's lane, or `unreliable` from a datagram;
     /// one that came the way its kind does not travel strikes.
     void onCommand(Peer& peer, std::uint64_t kind, std::vector<std::byte> value, bool unreliable);
+    /// Whether this tick takes one more command of `peer`.
+    [[nodiscard]] bool takesCommand(Peer& peer) const noexcept;
+    void takeCommand(Peer& peer, PostedCommand command);
+    /// What waited for its turn, before anything that arrives now.
+    void takeWaitingCommands();
     void onUnreliableCommand(Peer& peer, const network::SessionEvent& event);
 
     /// The server's own checksum of the connection's predicted scope at the
