@@ -9,7 +9,9 @@
 #include "support.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -145,11 +147,11 @@ RAWFRAME_TEST(ATimelineKeepsTheNewestAndNothingOfOthers) {
         clock.advance(MonotonicDuration{1000});
     }
     const auto kKept = timeline.read(kAll);
-    RAWFRAME_EXPECT(kKept.size() == 1 && kKept[0].spans.size() == kTimelineSpansPerThread);
-    if (!(kKept.size() == 1 && kKept[0].spans.size() == kTimelineSpansPerThread)) {
+    RAWFRAME_EXPECT(kKept.size() == 1 && kKept[0].spans.size() == kTimelineSpansPerThread - 1);
+    if (!(kKept.size() == 1 && kKept[0].spans.size() == kTimelineSpansPerThread - 1)) {
         return;
     }
-    RAWFRAME_EXPECT(kKept[0].spans.front().began.nanoseconds == 10'000 && kKept[0].spans.back().ended == clock.now());
+    RAWFRAME_EXPECT(kKept[0].spans.front().began.nanoseconds == 11'000 && kKept[0].spans.back().ended == clock.now());
     // Of the last ten microseconds, the ten that ended in them and the one just before.
     const MonotonicInstant kSince{clock.now().nanoseconds - 10'000};
     RAWFRAME_EXPECT(timeline.read(kSince)[0].spans.size() == 11);
@@ -167,4 +169,60 @@ RAWFRAME_TEST(ATimelineKeepsTheNewestAndNothingOfOthers) {
         static_cast<void>(timeline.name(std::to_string(at)));
     }
     RAWFRAME_EXPECT(timeline.textOf(timeline.name("one more")) == "other");
+}
+
+RAWFRAME_TEST(ATimelineIsReadWhileItIsWritten) {
+    const SteadyClock kClock;
+    Timeline timeline{kClock};
+    const SpanName kName = timeline.name("step");
+    std::atomic<bool> over{false};
+    std::atomic<std::int64_t> rounds{0};
+    std::thread writer{[&] {
+        const OnTimeline kOn{&timeline, "host"};
+        // Each span says the same thing three times, so one of two is seen.
+        for (std::int64_t at = 1; !over; ++at) {
+            // A quarter of the ring beside each read: a writer that never rests may go round the reader every time.
+            while (!over && at > rounds * static_cast<std::int64_t>(kTimelineSpansPerThread / 4)) {
+                std::this_thread::yield();
+            }
+            timeline.add({.began = {at}, .ended = {at}, .work = static_cast<std::uint64_t>(at), .name = kName});
+        }
+    }};
+    std::size_t most = 0;
+    for (int round = 0; round < 40 || most < kTimelineSpansPerThread / 2; ++round) {
+        ++rounds;
+        for (const Timeline::ThreadSpans& kThread : timeline.read(kAll)) {
+            most = std::max(most, kThread.spans.size());
+            std::int64_t before = 0;
+            for (const TimelineSpan& kSpan : kThread.spans) {
+                const bool kWhole = kSpan.began == kSpan.ended &&
+                                    kSpan.work == static_cast<std::uint64_t>(kSpan.began.nanoseconds) &&
+                                    (before == 0 || kSpan.began.nanoseconds == before + 1);
+                if (!kWhole) {
+                    RAWFRAME_EXPECT(kWhole);
+                    over = true;
+                    writer.join();
+                    return;
+                }
+                before = kSpan.began.nanoseconds;
+            }
+        }
+    }
+    over = true;
+    writer.join();
+}
+
+RAWFRAME_TEST(WhatTookTooLongIsToldOnce) {
+    const ManualClock kClock;
+    Timeline timeline{kClock, MonotonicDuration::fromMilliseconds(30)};
+    timeline.judge(MonotonicDuration::fromMilliseconds(30));
+    RAWFRAME_EXPECT(!timeline.takeTooLong().has_value());
+    timeline.judge(MonotonicDuration::fromMilliseconds(50));
+    timeline.judge(MonotonicDuration::fromMilliseconds(40));
+    RAWFRAME_EXPECT(timeline.takeTooLong() == MonotonicDuration::fromMilliseconds(50));
+    RAWFRAME_EXPECT(!timeline.takeTooLong().has_value());
+    // Without a longest, nothing is too long.
+    Timeline any{kClock};
+    any.judge(MonotonicDuration::fromSeconds(9));
+    RAWFRAME_EXPECT(!any.takeTooLong().has_value());
 }

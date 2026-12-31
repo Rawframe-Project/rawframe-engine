@@ -109,8 +109,8 @@ private:
 
 } // namespace
 
-TimelineText timelineJson(const Timeline& timeline, MonotonicInstant since, std::string_view process) {
-    std::vector<Timeline::ThreadSpans> threads = timeline.read(since);
+TimelineText
+timelineJson(const Timeline& timeline, std::vector<Timeline::ThreadSpans> threads, std::string_view process) {
     const std::map<std::uint32_t, std::string> kNames = namesOf(timeline, threads);
     keepNewest(threads, kNames);
     MonotonicInstant first{INT64_MAX};

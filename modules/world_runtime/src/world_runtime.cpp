@@ -241,7 +241,8 @@ public:
         }
         RAWFRAME_TRY_ASSIGN(world::Schedule schedule, world::Schedule::compile(declarations, *registry_));
         schedule_.emplace(std::move(schedule));
-        schedule_->recordOn(context.timeline());
+        timeline_ = context.timeline();
+        schedule_->recordOn(timeline_);
         pacer_.emplace(settings_.rate, settings_.maximumTicksPerIteration, context.clock().now());
         running_ = true;
         return {};
@@ -282,9 +283,13 @@ public:
         for (std::uint32_t index = 0; index < kDue.run && running_ && (!hold_ || tick_ < *hold_); ++index) {
             const execution::MonotonicInstant kStart = clock_->now();
             auto report = schedule_->runTick(*world_, tick_, settings_.rate, emitter_, clock_, settings_.edited);
-            record(clock_->now() - kStart);
+            const execution::MonotonicDuration kTook = clock_->now() - kStart;
+            record(kTook);
+            if (timeline_ != nullptr) {
+                timeline_->judge(kTook);
+            }
             if (report.has_value()) {
-                profileTick(clock_->now() - kStart, *report);
+                profileTick(kTook, *report);
             }
             if (!report.has_value()) {
                 // The World's state is no longer trustworthy: stop ticking and
@@ -408,6 +413,7 @@ private:
 
     Settings settings_;
     const execution::MonotonicSource* clock_ = nullptr;
+    execution::Timeline* timeline_ = nullptr;
     std::vector<std::int64_t> durations_;
     std::uint64_t recorded_ = 0;
     /// The last ticks a profiler reads: each one's duration and its

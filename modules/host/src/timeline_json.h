@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rawframe::host {
 
@@ -23,11 +24,10 @@ struct TimelineText {
 inline constexpr std::size_t kMostSpansWritten = 262'144;
 inline constexpr std::size_t kMostTimelineBytes = std::size_t{64} << 20U;
 
-/// What every thread did since `since`, the threads named and `process` over
-/// them. It holds names of the engine's and the game's parts and times
-/// from the first span on, and nothing else of the machine or its user. Only
-/// while no other thread records (`Timeline::read`).
-[[nodiscard]] TimelineText
-timelineJson(const execution::Timeline& timeline, execution::MonotonicInstant since, std::string_view process);
+/// `threads`, read from `timeline`, each named and `process` over them. It holds names of the engine's and the game's
+/// parts and times from the first span on, and nothing else of the machine or its user.
+[[nodiscard]] TimelineText timelineJson(const execution::Timeline& timeline,
+                                        std::vector<execution::Timeline::ThreadSpans> threads,
+                                        std::string_view process);
 
 } // namespace rawframe::host

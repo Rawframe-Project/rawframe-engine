@@ -177,6 +177,8 @@ struct Drawn {
     int iterations = 40;
     /// The picture that takes three iterations, and the one that fails.
     int longAt = -1;
+    /// The one that is said to have taken 80 ms.
+    int judgedAt = 7;
     int failsAt = -1;
     std::atomic<bool> drawing{false};
     /// Pictures, those that the World went on beside, and extracts that found
@@ -242,6 +244,10 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds{1});
         }
         drawn.beside += counts.runWorlds >= kUntil ? 1 : 0;
+        if (execution::Timeline* const kTimeline = context_->timeline();
+            kTimeline != nullptr && kPicture == drawn.judgedAt) {
+            kTimeline->judge(execution::MonotonicDuration::fromMilliseconds(80));
+        }
         if (kPicture == drawn.failsAt) {
             context_->reportHealth(composition::Health::Unhealthy, "drawing_failed");
         }
@@ -509,6 +515,33 @@ RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
                                          R"("ph":"f","bp":"e","name":"ends")"}) {
         RAWFRAME_EXPECT(mentions(kText, kEach));
     }
+    // Nothing was too long, as nobody said how long that is.
+    RAWFRAME_EXPECT(!std::filesystem::exists(kScratch / "timeline-long-1.json"));
+    // Told, what led to it goes to a file of its own.
+    reset();
+    drawn.draws = true;
+    drawn.pictures = 0;
+    log.clear();
+    RAWFRAME_EXPECT(run(kSettings + "\ntimeline.longer_than_ms = 50", log) == host::HostExit::Stopped);
+    drawn.draws = false;
+    RAWFRAME_EXPECT(mentions(log, "\"tooLongMs\":80"));
+    RAWFRAME_EXPECT(mentions(base::readWholeFile(kScratch / "timeline-long-1.json").value_or(""),
+                             R"("name":"test.drawing present","cat":"work")"));
+    RAWFRAME_EXPECT(!std::filesystem::exists(kScratch / "timeline-long-2.json"));
+    // One just before the end is written too, by a worker or by the stop, and
+    // `timeline.file` with it.
+    reset();
+    std::filesystem::remove(kScratch / "timeline-long-1.json");
+    std::filesystem::remove(kFile);
+    drawn.draws = true;
+    drawn.pictures = 0;
+    drawn.judgedAt = 39;
+    log.clear();
+    RAWFRAME_EXPECT(run(kSettings + "\ntimeline.longer_than_ms = 50", log) == host::HostExit::Stopped);
+    drawn.draws = false;
+    drawn.judgedAt = 7;
+    RAWFRAME_EXPECT(mentions(log, "\"long\":1") && mentions(log, "\"long\":0"));
+    RAWFRAME_EXPECT(std::filesystem::exists(kScratch / "timeline-long-1.json") && std::filesystem::exists(kFile));
     // A stop that takes longer than what is kept leaves the frames before it in.
     reset();
     counts.stopMilliseconds = 1200;

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,8 +52,10 @@ struct TimelineSpan {
 class Timeline {
 public:
     /// `clock` is the machine's time. Each thread keeps its last
-    /// `kTimelineSpansPerThread` spans.
-    explicit Timeline(const MonotonicSource& clock);
+    /// spans, one fewer than `kTimelineSpansPerThread`.
+    /// `longest` is how long a frame or a tick may take before `judge` says
+    /// that what led to it is worth keeping; nought for any length.
+    explicit Timeline(const MonotonicSource& clock, MonotonicDuration longest = {});
     Timeline(const Timeline&) = delete;
     Timeline& operator=(const Timeline&) = delete;
     ~Timeline();
@@ -77,9 +80,14 @@ public:
         std::string thread;
         std::vector<TimelineSpan> spans;
     };
-    /// What every thread did that ended at `since` or later. Only while no
-    /// other thread records: once its executors and companions have ended or
-    /// stand still.
+    /// Whoever makes frames or runs ticks says how long the last took, on any
+    /// thread.
+    void judge(MonotonicDuration took) noexcept;
+    /// The longest judged too long since this was asked last; none for none.
+    [[nodiscard]] std::optional<MonotonicDuration> takeTooLong() noexcept;
+
+    /// What every thread did that ended at `since` or later, while they go on:
+    /// what a ring lost while it was read is left out.
     [[nodiscard]] std::vector<ThreadSpans> read(MonotonicInstant since) const;
     [[nodiscard]] std::string textOf(SpanName name) const;
 
@@ -94,6 +102,8 @@ private:
     void letGo(Ring& ring) noexcept;
 
     const MonotonicSource* clock_;
+    const MonotonicDuration longest_;
+    std::atomic<std::int64_t> tooLong_{0};
     std::atomic<std::uint64_t> lastWork_{0};
     mutable base::Mutex mutex_;
     std::vector<std::unique_ptr<Ring>> rings_;
