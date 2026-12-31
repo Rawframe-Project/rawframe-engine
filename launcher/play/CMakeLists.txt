@@ -56,7 +56,7 @@ if(RAWFRAME_BUILD_TESTS)
                          $<TARGET_FILE:rawframe_host_cook_tool> $<TARGET_FILE:rawframe_host_build_tool>
                          $<TARGET_FILE:rawframe_host_dedicated_server> $<TARGET_FILE:rawframe_host_client>
                          $<TARGET_FILE:rawframe_host_play_tool> $<TARGET_FILE:rawframe_host_install_tool>
-                         ${PROJECT_BINARY_DIR}/hosts/arena/runners_content ${CMAKE_CURRENT_BINARY_DIR}/followed
+                         ${PROJECT_BINARY_DIR}/hosts/arena/runners_content "${CMAKE_CURRENT_BINARY_DIR}/Çığ Łódź 日本/followed"
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(play_follows PROPERTIES
                              LABELS integration

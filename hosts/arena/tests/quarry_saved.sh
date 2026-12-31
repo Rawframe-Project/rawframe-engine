@@ -14,8 +14,11 @@ native() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
 }
 here="$(native "$PWD")"
-work="$(native "$(mktemp -d)")"
-trap 'rm -rf "$work"' EXIT
+made="$(native "$(mktemp -d)")"
+trap 'rm -rf "$made"' EXIT
+# In a folder named as people are.
+work="$made/Çığ Łódź 日本"
+mkdir "$work"
 
 cat >"$work/arena.conf" <<CONF
 host.maximum_iterations = 600

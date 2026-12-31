@@ -187,7 +187,7 @@ if(RAWFRAME_BUILD_TESTS)
     add_test(NAME runners_with_mod
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_with_mod.sh $<TARGET_FILE:rawframe_host_arena>
                      $<TARGET_FILE:rawframe_host_cook_tool> $<TARGET_FILE:rawframe_host_build_tool>
-                     ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/runners_with_mod)
+                     ${PROJECT_SOURCE_DIR} "${CMAKE_CURRENT_BINARY_DIR}/Çığ Łódź 日本/runners_with_mod")
     set_tests_properties(runners_with_mod PROPERTIES
                          PROCESSORS 6
                          PASS_REGULAR_EXPRESSION "mod taken: [0-9]+ entities")
