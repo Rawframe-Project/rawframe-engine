@@ -98,6 +98,10 @@ public:
     /// is not drawn again, is taken too. A render texture's drawn on demand
     /// that it did not take is offered again, as one missed.
     virtual void taken() noexcept = 0;
+    /// `chosen` is told of the frame in each `present` that queues one, before
+    /// anything waits for the device: the place for what needs none of it.
+    /// Empty, nobody is told.
+    virtual void whenChosen(std::function<void(const SceneFrame&)> chosen) = 0;
     /// `lost` is asked before each extraction, where the frames queued last
     /// were `taken`: how many came to nothing on the device
     /// (`render::Frames::lost`). One is as if none had taken it. After two every

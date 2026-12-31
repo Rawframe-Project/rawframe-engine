@@ -17,17 +17,14 @@ result::Result<Stood> Stood::create(render::Device& device) {
     return made;
 }
 
-void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants) {
-    plan_ = {};
-    mirrored_ = {};
-    drawn_ = 0;
-    waits_ = false;
+Stood::Planned Stood::planned(const render_scene::SceneFrame& frame, std::uint32_t mostPlants) const {
+    Planned made;
     std::vector<cover_gpu::StandAt> stands;
     // The materials' places, the stands' together: an identity has one.
     std::map<std::uint64_t, std::uint32_t> places;
     for (const render_scene::SceneStand& kStand : frame.stands) {
         const bool kWhole = stands_->whole(*kStand.stand);
-        waits_ = waits_ || (!kWhole && !kStand.stand->plants.empty());
+        made.waits = made.waits || (!kWhole && !kStand.stand->plants.empty());
         stands.push_back({.position = kStand.position, .stand = kWhole ? kStand.stand.get() : &nothing_});
         places.insert(kStand.materials.begin(), kStand.materials.end());
     }
@@ -50,13 +47,13 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
     };
     kCast(frame);
     // The mirror and its own shadows last, each plant as detailed as it is large in its picture.
-    mirror_ = static_cast<std::uint32_t>(views.size());
+    made.mirror = static_cast<std::uint32_t>(views.size());
     if (frame.mirror.has_value()) {
         const render_scene::SceneFrame& kShown = *frame.mirror->frame;
         views.push_back({.view = coverViewOf(kShown), .larger = kLarger(kShown) * frame.mirror->resolution});
         kCast(kShown);
     }
-    plan_ = cover_gpu::standsPlanned(
+    made.plan = cover_gpu::standsPlanned(
         stands,
         views,
         [&places](std::uint64_t material) {
@@ -66,15 +63,22 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
         mostPlants);
     // A headset's eyes share their cascades, and so may a mirror and its view;
     // the depth of several samples has one of them alone.
-    askable_ = !frame.headset && frame.samples == 1 &&
-               (!frame.mirror.has_value() || frame.mirror->frame->shadows.count > 0) &&
-               std::ranges::any_of(plan_.batches, [this](const cover_gpu::StandBatch& batch) {
-                   return batch.view > 0 && batch.view < mirror_;
-               });
+    made.askable = !frame.headset && frame.samples == 1 &&
+                   (!frame.mirror.has_value() || frame.mirror->frame->shadows.count > 0) &&
+                   std::ranges::any_of(made.plan.batches, [&made](const cover_gpu::StandBatch& batch) {
+                       return batch.view > 0 && batch.view < made.mirror;
+                   });
+    return made;
+}
+
+void Stood::take(Planned planned) {
+    planned_ = std::move(planned);
+    mirrored_ = {};
+    drawn_ = 0;
 }
 
 std::uint64_t Stood::askedBytes() const noexcept {
-    return askable_ ? cover_gpu::Asked::uploads() : 0;
+    return planned_.askable ? cover_gpu::Asked::uploads() : 0;
 }
 
 result::Status Stood::hold(const render_scene::SceneFrame& frame, render::UploadShare& share) {
@@ -87,7 +91,7 @@ result::Status Stood::hold(const render_scene::SceneFrame& frame, render::Upload
 
 std::vector<std::uint64_t> Stood::meshes() const {
     std::vector<std::uint64_t> made;
-    for (const cover_gpu::StandRange& kRange : plan_.ranges) {
+    for (const cover_gpu::StandRange& kRange : planned_.plan.ranges) {
         if (kRange.room > 0 && !std::ranges::contains(made, kRange.mesh)) {
             made.push_back(kRange.mesh);
         }
@@ -102,7 +106,7 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
                               std::uint32_t height,
                               Placed& placed) {
     std::vector<cover_gpu::Indices> indices;
-    for (const cover_gpu::StandRange& kRange : plan_.ranges) {
+    for (const cover_gpu::StandRange& kRange : planned_.plan.ranges) {
         const auto kMesh = usable.find(kRange.mesh);
         indices.push_back(kMesh == usable.end() ? cover_gpu::Indices{}
                                                 : cover_gpu::Indices{.count = kMesh->second->indexCount,
@@ -112,7 +116,7 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
     const render_scene::SceneShadows& kShadows = frame.shadows;
     cover_gpu::AskingView view;
     std::vector<cover_gpu::AskingBox> boxes;
-    if (askable_) {
+    if (planned_.askable) {
         view = {.toPoint = inverseOf(block.viewProjection),
                 .maps = block.cascades,
                 .count = static_cast<std::uint32_t>(kShadows.count),
@@ -133,14 +137,14 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
                         .beside = kShadows.cascades.at(at).texel * render_scene::kTexelsAskedBeside,
                         .toMap = block.cascades.at(at)});
     }
-    RAWFRAME_TRY(stands_->declare(plan_, indices, maps));
+    RAWFRAME_TRY(stands_->declare(planned_.plan, indices, maps));
     if (!stands_->enabled()) {
         return {};
     }
     const mrhiResourceId kInstances = resourceOf(stands_->instances());
     const mrhiResourceId kArguments = resourceOf(stands_->arguments());
-    for (std::size_t at = 0; at < plan_.ranges.size(); ++at) {
-        const cover_gpu::StandRange& kRange = plan_.ranges[at];
+    for (std::size_t at = 0; at < planned_.plan.ranges.size(); ++at) {
+        const cover_gpu::StandRange& kRange = planned_.plan.ranges[at];
         if (kRange.room == 0 || indices[at].count == 0) {
             continue;
         }
@@ -154,11 +158,12 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
             kMaterial < frame.programs.size() ? frame.programs[kMaterial].get() : nullptr;
         // A solid caster's textures matter only where its material moves
         // its vertices by them.
-        const bool kLit = kRange.view == 0 || kRange.view == mirror_;
+        const bool kLit = kRange.view == 0 || kRange.view == planned_.mirror;
         const bool kRead = kLit || kMasked || (kProgram != nullptr && kProgram->moves);
         Casters* casters = nullptr;
-        if (kRange.view >= mirror_) {
-            casters = kRange.view == mirror_ ? &mirrored_.seen : &mirrored_.cascades.at(kRange.view - mirror_ - 1);
+        if (kRange.view >= planned_.mirror) {
+            casters = kRange.view == planned_.mirror ? &mirrored_.seen
+                                                     : &mirrored_.cascades.at(kRange.view - planned_.mirror - 1);
         } else if (kRange.view > 0) {
             casters = &placed.cascadeRuns.at(kRange.view - 1);
         }

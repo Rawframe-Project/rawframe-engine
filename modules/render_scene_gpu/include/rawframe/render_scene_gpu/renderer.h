@@ -302,6 +302,10 @@ public:
     /// The meshes all of which reached the device since this was last asked: it
     /// keeps none of them in memory, and asks again for one it let go of.
     [[nodiscard]] std::vector<std::uint64_t> takeSent();
+    /// Plans what grows and stands in `frame`, if it is what the next one draws,
+    /// while the device may still be handed the one before: nothing here uses it.
+    /// Left out, the frame does it as it is made.
+    void planEarly(const render_scene::SceneFrame& frame);
     /// What the next frame draws: `frame`'s draws, the meshes they name
     /// and the textures their materials sample uploaded if they must be;
     /// nothing for none; and `views`' pictures, which recorders before it

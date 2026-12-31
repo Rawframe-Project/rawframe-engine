@@ -28,12 +28,26 @@ class Stood {
 public:
     [[nodiscard]] static result::Result<Stood> create(render::Device& device);
 
+    /// What a frame draws of its stands.
+    struct Planned {
+        cover_gpu::StandPlan plan;
+        /// The mirror's place among the plan's views, past them for none.
+        std::uint32_t mirror = 0;
+        /// Whether the frame's depth holds all that reads its cascades, but for
+        /// what the frame names beside it, and any plant may cast into them.
+        bool askable = false;
+        /// Whether one of its stands is not all on the device yet.
+        bool waits = false;
+    };
     /// What `frame` draws of the stands the device holds, in at most
-    /// `mostPlants` in all its views.
-    void plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants);
+    /// `mostPlants` in all its views. Nothing of the frame before is touched,
+    /// which may still be on its way to the device.
+    [[nodiscard]] Planned planned(const render_scene::SceneFrame& frame, std::uint32_t mostPlants) const;
+    /// The next frame's from here on.
+    void take(Planned planned);
     /// The bytes the frame uploads for it, but for the plants.
     [[nodiscard]] std::uint64_t uploads() const noexcept {
-        return cover_gpu::uploadedBy(plan_) + askedBytes();
+        return cover_gpu::uploadedBy(planned_.plan) + askedBytes();
     }
     /// The plants of `frame`'s stands brought to the device within `share`.
     result::Status hold(const render_scene::SceneFrame& frame, render::UploadShare& share);
@@ -73,14 +87,14 @@ public:
     /// Whether plants of a stand it shows are yet to come to the device, or
     /// what chooses among them is yet to be made.
     [[nodiscard]] bool waits() const noexcept {
-        return waits_ || stands_->waiting() || asked_->waiting();
+        return planned_.waits || stands_->waiting() || asked_->waiting();
     }
     /// Of the open frame: its draws, and the plants there was no room for.
     [[nodiscard]] std::uint64_t drawn() const noexcept {
         return drawn_;
     }
     [[nodiscard]] std::uint64_t leftOut() const noexcept {
-        return plan_.leftOut;
+        return planned_.plan.leftOut;
     }
 
 private:
@@ -89,17 +103,11 @@ private:
 
     std::unique_ptr<cover_gpu::Stands> stands_;
     std::unique_ptr<cover_gpu::Asked> asked_;
-    /// Whether the planned frame's depth holds all that reads its cascades, but
-    /// for what the frame names beside it, and any plant may cast into them.
-    bool askable_ = false;
-    cover_gpu::StandPlan plan_;
+    Planned planned_;
     /// What stands for a stand not yet all there.
     stand::Packed nothing_;
-    /// The mirror's place among the plan's views, past them for none.
-    std::uint32_t mirror_ = 0;
     MirroredPlants mirrored_;
     std::uint64_t drawn_ = 0;
-    bool waits_ = false;
 };
 
 } // namespace rawframe::render_scene_gpu

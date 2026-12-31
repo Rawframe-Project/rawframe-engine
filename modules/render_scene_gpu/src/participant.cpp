@@ -89,6 +89,13 @@ public:
         scene_->lostWhen([frames = frames_] {
             return frames->lost();
         });
+        // What of a frame needs no device is done while it may still be handed
+        // the one before.
+        scene_->whenChosen([this](const render_scene::SceneFrame& frame) {
+            if (renderer_ != nullptr && !capturing_.has_value() && scene_->regionFrames().empty()) {
+                renderer_->planEarly(frame);
+            }
+        });
         // An editor's preview, whose frames' passes are timed.
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
@@ -488,6 +495,7 @@ public:
             return;
         }
         scene_->restsWhen({});
+        scene_->whenChosen({});
         scene_->lostWhen({});
         RendererStatistics statistics;
         // In split-screen, the first player's view's.

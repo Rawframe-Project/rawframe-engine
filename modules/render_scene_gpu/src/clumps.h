@@ -34,9 +34,19 @@ class Clumps {
 public:
     [[nodiscard]] static result::Result<Clumps> create(render::Device& device);
 
+    /// What a frame grows, and on which of its grounds.
+    struct Planned {
+        cover_gpu::Plan plan;
+        std::vector<const render_scene::SceneGround*> grounds;
+        std::uint64_t groundsLeftOut = 0;
+    };
     /// What `frame` grows, on at most `mostGrounds`, the nearest, and in at
-    /// most `mostClumps`.
-    void plan(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps);
+    /// most `mostClumps`. Nothing of the frame before is touched, which may
+    /// still be on its way to the device.
+    [[nodiscard]] Planned
+    planned(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps);
+    /// The next frame's from here on.
+    void take(Planned planned);
     /// The bytes the frame uploads for it.
     [[nodiscard]] std::uint64_t uploads() const noexcept {
         return cover_gpu::uploadedBy(plan_);

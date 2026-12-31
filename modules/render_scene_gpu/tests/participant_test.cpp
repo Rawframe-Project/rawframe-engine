@@ -177,6 +177,8 @@ public:
     }
     void restsWhen(std::function<bool(const composition::HostFrame&)> /*resting*/) override {
     }
+    void whenChosen(std::function<void(const render_scene::SceneFrame&)> /*chosen*/) override {
+    }
     void lostWhen(std::function<std::uint32_t()> /*lost*/) override {
     }
     void taken() noexcept override {

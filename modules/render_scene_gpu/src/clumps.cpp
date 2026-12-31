@@ -54,14 +54,11 @@ result::Result<Clumps> Clumps::create(render::Device& device) {
     return made;
 }
 
-void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps) {
-    plan_ = {};
-    grounds_.clear();
-    usable_.clear();
-    drawn_ = 0;
-    groundsLeftOut_ = 0;
+Clumps::Planned
+Clumps::planned(const render_scene::SceneFrame& frame, std::uint32_t mostGrounds, std::uint32_t mostClumps) {
+    Planned made;
     if (frame.covers.empty() || frame.grounds.empty()) {
-        return;
+        return made;
     }
     double reach = 0;
     for (const render_scene::SceneCover& kCover : frame.covers) {
@@ -86,17 +83,17 @@ void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGroun
     }
     std::ranges::stable_sort(near, {}, &std::pair<double, const render_scene::SceneGround*>::first);
     if (near.size() > mostGrounds) {
-        groundsLeftOut_ = near.size() - mostGrounds;
+        made.groundsLeftOut = near.size() - mostGrounds;
         near.resize(mostGrounds);
     }
     std::vector<cover_gpu::GroundAt> grounds;
     for (const auto& [kAway, kGround] : near) {
-        grounds_.push_back(kGround);
+        made.grounds.push_back(kGround);
         grounds.push_back({.position = kGround->position, .terrain = &kGround->ground->terrain});
     }
     kept_.keep(grounds);
     held_.clear();
-    for (const render_scene::SceneGround* const kGround : grounds_) {
+    for (const render_scene::SceneGround* const kGround : made.grounds) {
         held_.push_back(kGround->ground);
     }
     std::vector<cover_gpu::Shown> covers;
@@ -106,7 +103,7 @@ void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGroun
         covers.push_back({.cover = kCover.cover.get(), .lines = kCover.clears, .density = kCover.density});
         places.insert(kCover.materials.begin(), kCover.materials.end());
     }
-    plan_ = cover_gpu::planned(
+    made.plan = cover_gpu::planned(
         covers,
         grounds,
         coverViewOf(frame),
@@ -116,6 +113,14 @@ void Clumps::plan(const render_scene::SceneFrame& frame, std::uint32_t mostGroun
         },
         mostClumps,
         kept_);
+    return made;
+}
+
+void Clumps::take(Planned planned) {
+    plan_ = std::move(planned.plan);
+    grounds_ = std::move(planned.grounds);
+    groundsLeftOut_ = planned.groundsLeftOut;
+    drawn_ = 0;
     usable_.assign(grounds_.size(), 0);
     for (const cover_gpu::Batch& kBatch : plan_.batches) {
         usable_[kBatch.ground] = 1;

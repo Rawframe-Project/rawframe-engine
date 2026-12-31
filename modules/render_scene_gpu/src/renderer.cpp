@@ -234,16 +234,34 @@ struct SceneRenderer::State {
         std::uint32_t height = 0;
     };
 
+    /// What grows and stands in a frame, planned before it is made
+    /// (`SceneRenderer::planEarly`).
+    struct Early {
+        const render_scene::SceneFrame* frame = nullptr;
+        Clumps::Planned clumps;
+        Stood::Planned stood;
+    };
+    std::optional<Early> early;
+    void planEarly(const render_scene::SceneFrame& next) {
+        early = Early{.frame = &next,
+                      .clumps = clumps->planned(next, limits.maximumCoverGrounds, limits.maximumClumps),
+                      .stood = stood->planned(next, limits.maximumPlants)};
+    }
+
     /// What the next frame writes anew, as said before any share is given.
     std::uint64_t needed = 0;
     void plan(render::UploadBudget& uploads, std::uint32_t height) {
         needed = 0;
         if (frame != nullptr) {
-            clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
-            stood->plan(*frame, limits.maximumPlants);
+            if (!early.has_value() || early->frame != frame) {
+                planEarly(*frame);
+            }
+            clumps->take(std::move(early->clumps));
+            stood->take(std::move(early->stood));
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
             uploads.asks(particles_gpu::uploadBytesOf(frame->particles, std::numeric_limits<std::uint64_t>::max()));
         }
+        early.reset();
         supply.plan(frame, height);
         if (std::exchange(together->plannedIn, together->meshes->frame()) != together->meshes->frame()) {
             together->needed = 0;
@@ -1141,6 +1159,10 @@ void SceneRenderer::prepare(const render_scene::SceneFrame* frame,
     state_->supply.meshes = std::move(meshes);
     state_->supply.sampled = std::move(textures);
     state_->supply.views.assign(views.begin(), views.end());
+}
+
+void SceneRenderer::planEarly(const render_scene::SceneFrame& frame) {
+    state_->planEarly(frame);
 }
 
 void SceneRenderer::expect(std::span<const mesh::Extent> meshes, std::uint64_t textureBytes) {

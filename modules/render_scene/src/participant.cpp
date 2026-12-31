@@ -375,6 +375,9 @@ public:
                 regionFrames_[0].frame = &kFrame;
             }
             presentEyes();
+            if (chosen_) {
+                chosen_(kFrame);
+            }
             ++frames_;
             drawn_ += kFrame.drawn;
             placed_ += kFrame.placed;
@@ -580,6 +583,10 @@ public:
 
     void restsWhen(std::function<bool(const composition::HostFrame&)> resting) override {
         resting_ = std::move(resting);
+    }
+
+    void whenChosen(std::function<void(const SceneFrame&)> chosen) override {
+        chosen_ = std::move(chosen);
     }
 
     void lostWhen(std::function<std::uint32_t()> lost) override {
@@ -1310,6 +1317,7 @@ private:
     std::optional<execution::MonotonicInstant> presented_;
     /// Whether the device draws nothing in an iteration; empty for never.
     std::function<bool(const composition::HostFrame&)> resting_;
+    std::function<void(const SceneFrame&)> chosen_;
     std::function<std::uint32_t()> lost_;
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
