@@ -603,7 +603,7 @@ jobs:
   prune-caches:
     needs: [fuzz, windows]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
+    uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@86d4c3b2b4598d97ef681c4802bb0bda38b3509d # v0.0.83
     permissions:
       actions: write
 

@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   title:
-    uses: Rawframe-Project/.github/.github/workflows/pr-title.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
+    uses: Rawframe-Project/.github/.github/workflows/pr-title.yml@86d4c3b2b4598d97ef681c4802bb0bda38b3509d # v0.0.83
     permissions:
       pull-requests: read
     with:
@@ -19,3 +19,14 @@ jobs:
         base execution composition host world kest network replication physics navigation content cook
         packaging launcher render material ui input window audio animation localization scene authoring
         studio tooling xr web android ios games deps build check
+      # Golden values, the digest of the generated programs, a digest that a
+      # test compares with (an identity made up for one is only declared), a
+      # format's own number, in the code or in a document, and a name that goes
+      # into a digest with its version.
+      results: |
+        /golden/ .
+        /generated/.*\.digest$ .
+        ^modules/.*/tests/.*\.cpp$ == *0x[0-9a-f]{16}(?:U|UL|ULL)?\b|"[0-9a-f]{64}"
+        ^modules/.*\.(?:h|cpp)$ constexpr (?!mrhiFormat\b)[^=]*\bk\w*(?:Version|Generation|Format|Layout)\b *=
+        ^modules/.*/src/.*\.cpp$ "formatVersion", (?:document::)?Value::integer\(
+        ^modules/.*/(?:src|include)/ "rawframe\.[\w.]+\.v\d+"
