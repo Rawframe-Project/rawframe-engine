@@ -83,6 +83,10 @@ void GameFiles::seal() {
         field(digest, tilemaps_[at].path);
         digest.update(tilemapDigests_[at]);
     }
+    for (std::size_t at = 0; at < analysisDigests_.size(); ++at) {
+        field(digest, analyses_[at].path);
+        digest.update(analysisDigests_[at]);
+    }
     for (const GameText& text : texts_) {
         field(digest, text.path);
         field(digest, hexOf(text.document));

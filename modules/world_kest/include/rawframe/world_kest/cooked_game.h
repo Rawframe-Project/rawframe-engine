@@ -24,6 +24,13 @@
 // the program's path among its files. Animators, files, fonts, materials,
 // meshes, programs, scenes, texts, and textures are each in path order, each
 // path once.
+//
+// Where a game has any, the record also holds "analyses" [{"analysis",
+// "path"}], "scatters" [{"path", "placed"}], "sequences" [{"path",
+// "sequence"}], and "tilemaps" [{"path", "tilemap"}], in path order the
+// same: `analysis` is the sound analysis resource, `placed` a scatter's
+// placements, `sequence` the sequence resource, and `tilemap` the tilemap
+// resource.
 
 #include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"
@@ -136,6 +143,13 @@ struct CookedGameVolume {
     base::Bits128 volume{};
 };
 
+/// A sound's analysis the description names, by its sound's path and the
+/// resource the analysis is.
+struct CookedGameAnalysis {
+    std::string path;
+    base::Bits128 analysis{};
+};
+
 /// A font the description names, by the resource it is.
 struct CookedGameFont {
     std::string path;
@@ -168,6 +182,8 @@ struct CookedGame {
     std::vector<CookedGameStand> stands;
     /// The same of volumes.
     std::vector<CookedGameVolume> volumes;
+    /// The same of analyses.
+    std::vector<CookedGameAnalysis> analyses;
 
     // Each lookup below searches by halves: it reads a list in path order,
     // as `readCookedGame` gives it. In a game still being made, whose lists
@@ -203,6 +219,8 @@ struct CookedGame {
     [[nodiscard]] const CookedGameStand* stand(std::string_view path) const noexcept;
     /// The volume it names `path`, or none.
     [[nodiscard]] const CookedGameVolume* volume(std::string_view path) const noexcept;
+    /// The analysis of the sound it names `path`, or none.
+    [[nodiscard]] const CookedGameAnalysis* analysis(std::string_view path) const noexcept;
     /// The animator graph it names `path`, or none.
     [[nodiscard]] const CookedGameAnimator* animator(std::string_view path) const noexcept;
 };

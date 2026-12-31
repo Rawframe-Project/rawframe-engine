@@ -7,6 +7,7 @@
 // in line order, a schedule of their own on the game's program; then every
 // animator played. A dedicated server never holds any of it.
 
+#include "analyses.h"
 #include "rawframe/composition/participant.h"
 #include "rawframe/composition/registrar.h"
 #include "rawframe/diagnostics/emitter.h"
@@ -46,6 +47,8 @@ struct PresentationSettings {
     std::optional<world_animation::AnimationSettings> animation;
     /// What its present systems' log records keep.
     LogSettings log;
+    /// The game's sound analyses; none for a game with none.
+    std::shared_ptr<const GameAnalyses> analyses;
 };
 
 struct PresentationStatistics {

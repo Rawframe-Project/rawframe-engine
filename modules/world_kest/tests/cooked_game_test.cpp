@@ -378,3 +378,24 @@ RAWFRAME_TEST(HostileCookedGamesReadOnlyAsTheyWrite) {
     }
     RAWFRAME_EXPECT(read > 0);
 }
+
+RAWFRAME_TEST(ACookedGamesAnalysesKeepTheirBytes) {
+    CookedGame timed{.text = "analysis 00000000000000d1 music.wav\n"};
+    timed.analyses = {{.path = "music.wav", .analysis = {.high = 1, .low = 6}}};
+    const std::string kEntry = R"({"analysis":"00000000000000010000000000000006","path":"music.wav"})";
+    const std::string kBefore = R"({"analyses":[)";
+    const std::string kAfter =
+        R"(],"animators":[],"files":[],"fonts":[],"formatVersion":8,"kind":"game.description","materials":[],)"
+        R"("meshes":[],"programs":[],"scenes":[],"text":"analysis 00000000000000d1 music.wav\n","texts":[],)"
+        R"("textures":[]})";
+    const auto kWritten = writeCookedGame(timed);
+    const auto kRead = readCookedGame(kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kWritten.has_value() && *kWritten == kBefore + kEntry + kAfter);
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->analysis("music.wav") != nullptr &&
+                    kRead->analysis("music.wav")->analysis.low == 6);
+    // Named twice, none in a part that is there, and one of no resource.
+    RAWFRAME_EXPECT(refused(readCookedGame(kBefore + kEntry + "," + kEntry + kAfter)) &&
+                    refused(readCookedGame(kBefore + kAfter)));
+    timed.analyses[0].analysis = {};
+    RAWFRAME_EXPECT(refused(writeCookedGame(timed)));
+}

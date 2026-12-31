@@ -873,6 +873,20 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
                     std::ranges::count(kShared->files, "shot.sound", &world_kest::CookedGameFile::path) == 1);
     writeText(kGame / "runners.game", kDescription);
     fs::remove(kGame / "z.mixer");
+
+    // A sound it analyzes is named by its analysis; one its sidecar does not
+    // ask to be analyzed is refused.
+    writeText(kGame / "runners.game", kDescription + "analysis 00000000000000d1 music.wav\n");
+    RAWFRAME_EXPECT(failedWith(kCook(), CookError::BadReference));
+    writeText(kGame / "music.wav.rfmeta",
+              "{\n  \"schema\": 1,\n  \"resourceId\": \"ae80b1a3574967c646cab21387eb36f5\",\n  \"importer\": "
+              "\"rawframe.audio\",\n  \"settings\": {\n    \"tier\": \"opus\",\n    \"bitrate\": 48000,\n    "
+              "\"analyze\": true\n  },\n  \"subassets\": {\n    \"analysis/sound\": "
+              "\"000000000000000000000000000000c8\"\n  }\n}\n");
+    RAWFRAME_EXPECT(kCook().failures.empty() && kCooked().has_value() && kCooked()->analysis("music.wav") != nullptr &&
+                    (kCooked()->analysis("music.wav")->analysis == base::Bits128{0, 0xc8}));
+    writeText(kGame / "music.wav.rfmeta", kMusic);
+    writeText(kGame / "runners.game", kDescription);
     RAWFRAME_EXPECT(kCook().failures.empty());
 
     // A scene it names is named by its resource; one without a sidecar is

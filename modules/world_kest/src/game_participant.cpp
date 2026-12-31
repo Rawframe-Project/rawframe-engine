@@ -1,4 +1,5 @@
 #include "admission.h"
+#include "analyses.h"
 #include "animation_doors.h"
 #include "animation_plan.h"
 #include "command_doors.h"
@@ -160,6 +161,7 @@ public:
         const composition::Configuration& configuration = context.configuration();
         RAWFRAME_TRY_ASSIGN(simulation_, context.capability(world_runtime::kSimulation));
         files_ = &files;
+        analyses_ = std::make_shared<const GameAnalyses>(files.analyses());
         timing_ = std::make_unique<KestTiming>(context.machineClock());
         game_ = files.description();
         RAWFRAME_TRY_ASSIGN(reloadEvery_, configuration.unsignedInteger("kest.reload_every", 0));
@@ -298,6 +300,7 @@ public:
                                                 .physics = &doorContext_,
                                                 .splines = splines_.get(),
                                                 .sequences = sequences_.get(),
+                                                .analyses = analyses_.get(),
                                                 .navmesh = navmesh_.get(),
                                                 .grids = grids_.get(),
                                                 .waypoints = waypoints_.get(),
@@ -675,6 +678,7 @@ public:
                                                .level = level_,
                                                .timers = timerSettings_,
                                                .statics = statics_,
+                                               .analyses = analyses_,
                                                .emitter = emitter_,
                                                .timeline = timeline_});
     }
@@ -821,7 +825,8 @@ public:
                                                                .descriptors = descriptors_,
                                                                .limits = kPresentationLimits,
                                                                .animation = animation_,
-                                                               .log = logSettings_});
+                                                               .log = logSettings_,
+                                                               .analyses = analyses_});
     }
 
     result::Result<const world_snapshot::SnapshotProjection*> projection() const override {
@@ -1216,6 +1221,8 @@ private:
     std::unique_ptr<GameWinds> winds_;
     std::unique_ptr<GameSplines> splines_;
     std::unique_ptr<GameSequences> sequences_;
+    /// Shared with predictors and the presentation, which may outlive it.
+    std::shared_ptr<const GameAnalyses> analyses_;
     std::unique_ptr<GameTimers> timers_;
     /// The same, for a predicting client.
     std::optional<GameTimerSettings> timerSettings_;

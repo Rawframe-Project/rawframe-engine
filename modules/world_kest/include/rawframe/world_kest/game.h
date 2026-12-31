@@ -532,6 +532,17 @@ struct GameVolume {
     std::string path;
 };
 
+/// A sound's analysis (its tempo, beats, onsets, and loudness), by the
+/// identity the doors of `rawframe.analysis` name it by. Its source beside
+/// the description is the sound itself, which its sidecar asks the cook to
+/// analyze (`"analyze": true`) and maps the subasset `analysis/sound` of:
+/// the analysis is that resource, read the same by every process, the
+/// server's among them.
+struct GameAnalysis {
+    std::uint64_t id = 0;
+    std::string path;
+};
+
 /// A font UI text is shown in, by the identity a `rawframe.ui.Node`'s
 /// `font` names it by. Its source beside the description is a TrueType or
 /// OpenType font the cook rebuilds through its sanitizer (`rawframe.font`).
@@ -788,6 +799,8 @@ struct GameDescription {
     std::vector<GameStand> stands;
     /// From `volume <16 hex digits> <file>` lines.
     std::vector<GameVolume> volumes;
+    /// From `analysis <16 hex digits> <file>` lines.
+    std::vector<GameAnalysis> analyses;
     /// From `rendertexture <16 hex digits> <width> <height> [every_frame |
     /// on_demand]` lines.
     std::vector<GameRenderTexture> renderTextures;

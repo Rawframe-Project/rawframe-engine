@@ -6,6 +6,7 @@
 // dimension, also steps the player's body there, among the level's static
 // bodies.
 
+#include "analyses.h"
 #include "rawframe/diagnostics/emitter.h"
 #include "rawframe/execution/timeline.h"
 #include "rawframe/kest/machine.h"
@@ -67,6 +68,9 @@ struct PredictorSettings {
     /// Where a predictor with 3D physics lends its static geometry while it
     /// lives, for a client's presentation; none for no one.
     std::shared_ptr<PredictedStatics> statics;
+    /// The game's sound analyses, which a predicted system reads as the
+    /// server's does; none for a game with none.
+    std::shared_ptr<const GameAnalyses> analyses;
     /// Where a predicted system that fails is said (`predicted_failed`).
     diagnostics::Emitter emitter;
     /// Where each predicted system's run is recorded; null for nowhere.

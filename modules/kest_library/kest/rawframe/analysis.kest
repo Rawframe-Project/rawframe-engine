@@ -1,0 +1,82 @@
+module rawframe.analysis
+
+// Sound analyses: what the cook found in a sound the game's `analysis` line
+// names, by the identity the line gives it. Its tempo, the times its beats
+// fall on, where its sounds start (onsets) and how strongly, and how loud it
+// is over time, made once when the game is cooked, so the server and every
+// client read the same numbers: a beat a server's system acts on is the one
+// a player hears. Times are in seconds from the sound's start. An identity
+// the game does not name reads as a sound of nothing: no tempo, no length,
+// no beats or onsets, silence.
+
+extern fn Analyses.tempo(analysis: u64) -> f32
+extern fn Analyses.confidence(analysis: u64) -> f32
+extern fn Analyses.length(analysis: u64) -> f64
+extern fn Analyses.beats(analysis: u64) -> u32
+extern fn Analyses.beat(analysis: u64, index: u32) -> f64
+extern fn Analyses.beatAfter(analysis: u64, seconds: f64) -> u32
+extern fn Analyses.onsets(analysis: u64) -> u32
+extern fn Analyses.onset(analysis: u64, index: u32) -> f64
+extern fn Analyses.onsetAfter(analysis: u64, seconds: f64) -> u32
+extern fn Analyses.strength(analysis: u64, index: u32) -> f32
+extern fn Analyses.loudness(analysis: u64, seconds: f64) -> f32
+
+// Its beats a minute, from 60 to 180; nought for a sound with no onsets. A
+// quick piece may be counted at half its pace, unless its sidecar states its
+// `tempo`.
+fn tempo(analysis: u64) -> f32 {
+    return Analyses.tempo(analysis)
+}
+
+// How sure that tempo and its beats are, nought to one: about 0.9 for music
+// with a steady beat, 0.1 for a sound that has none.
+fn confidence(analysis: u64) -> f32 {
+    return Analyses.confidence(analysis)
+}
+
+// How long the sound is.
+fn length(analysis: u64) -> f64 {
+    return Analyses.length(analysis)
+}
+
+// How many beats it has, in time order.
+fn beats(analysis: u64) -> u32 {
+    return Analyses.beats(analysis)
+}
+
+// Beat `index`'s time; -1 past the last.
+fn beat(analysis: u64, index: u32) -> f64 {
+    return Analyses.beat(analysis, index)
+}
+
+// The index of the first beat at `seconds` or after it; `beats` for none.
+fn beatAfter(analysis: u64, seconds: f64) -> u32 {
+    return Analyses.beatAfter(analysis, seconds)
+}
+
+// How many onsets it has, in time order.
+fn onsets(analysis: u64) -> u32 {
+    return Analyses.onsets(analysis)
+}
+
+// Onset `index`'s time; -1 past the last.
+fn onset(analysis: u64, index: u32) -> f64 {
+    return Analyses.onset(analysis, index)
+}
+
+// The index of the first onset at `seconds` or after it; `onsets` for none.
+fn onsetAfter(analysis: u64, seconds: f64) -> u32 {
+    return Analyses.onsetAfter(analysis, seconds)
+}
+
+// How strongly onset `index` stands out of the sound around it, in multiples
+// of how strongly the sound changes on the whole; nought past the last.
+fn strength(analysis: u64, index: u32) -> f32 {
+    return Analyses.strength(analysis, index)
+}
+
+// How loud the sound is over the 3 s up to `seconds`, in LUFS, measured
+// every tenth of a second: -200 for silence and outside the sound.
+fn loudness(analysis: u64, seconds: f64) -> f32 {
+    return Analyses.loudness(analysis, seconds)
+}

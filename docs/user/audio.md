@@ -198,6 +198,47 @@ A client's present systems read the mixer's buses by the names the mixer documen
 
 Silence reads -200: a bus the mixer lacks, a band past the last, a band above half the mixer's rate, and every simulation. What is heard belongs to the client alone, so gameplay never reads it.
 
+## Beats and loudness
+
+A game can act on a sound's rhythm: spawn on the beat, pulse a light with the music, judge a player's tap against the drum. The cook analyzes a sound whose sidecar sets `"analyze": true` (leave it out for no analysis) and maps its subasset `analysis/sound`:
+
+```json
+{
+  "schema": 1,
+  "resourceId": "5d0c2a7e9b1f4c38a6e2d4f0b8c1a973",
+  "importer": "rawframe.audio",
+  "settings": { "tier": "opus", "analyze": true },
+  "subassets": { "analysis/sound": "0b7e3f1a2c9d4e58b6a1c0d2e4f6a8b1" }
+}
+```
+
+An `analysis <16 hex digits> <file>` line names the sound, and `rawframe.analysis` reads its analysis by that identity, in seconds from the sound's start:
+
+| Function | Answers |
+|---|---|
+| `tempo(analysis)` | Beats a minute, 60 to 180 or near the one its sidecar states; nought for a sound with no onsets, or none that fit the pace stated |
+| `confidence(analysis)` | How sure the tempo and its beats are, nought to one: about 0.9 for music with a steady beat, 0.1 for a sound that has none |
+| `length(analysis)` | The sound's length |
+| `beats(analysis)`, `beat(analysis, index)` | How many beats, and one's time; -1 past the last |
+| `beatAfter(analysis, seconds)` | The first beat at that time or after it; `beats` for none |
+| `onsets(analysis)`, `onset(analysis, index)`, `onsetAfter(analysis, seconds)` | The same of onsets, where sounds start (a drum hit, a note) |
+| `strength(analysis, index)` | How strongly that onset stands out of the sound around it |
+| `loudness(analysis, seconds)` | Its short-term loudness over the 3 s up to then, in LUFS, every tenth of a second; -200 for silence and outside the sound |
+
+The analysis is made once, by the cook, and every process reads the same numbers: the server's systems, a client's prediction and its present systems. A beat a server's system acts on is the one the player hears. An identity the game does not name reads as a silent sound with no beats. A mod brings no analysis, as it brings no sounds; its program may read the game's.
+
+The beats are what the cook finds by ear, a few milliseconds from where they were played, and a quick piece may be counted at half its pace (172 beats a minute as 86). Where the count is wrong, state the pace after `analyze` in the sidecar, `"tempo": 172` (30 to 300, whole): the cook then looks for the beats within 3 % of it. For music made to a known tempo, `sound.beatAt` counts the [grid itself](#keeping-the-beat).
+
+```kest
+import rawframe.analysis
+
+// The next beat of the music at the song's time, and how far off it is.
+fn nextBeat(song: f64) -> f64 {
+    let index = analysis.beatAfter(0x5d0c2a7e9b1f4c38, song)
+    return analysis.beat(0x5d0c2a7e9b1f4c38, index) - song
+}
+```
+
 ## Walls
 
 A client's acoustic scene is its level's static 3D bodies, as its prediction steps the player among them: a game whose client predicts with 3D physics hears its sounds through them, and a game without client 3D physics has no occlusion. The scene is made again when a static body or a surface changes.

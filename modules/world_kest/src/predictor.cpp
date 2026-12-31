@@ -241,6 +241,9 @@ public:
         RAWFRAME_TRY(addSplineDoors(doors, nullptr));
         // Nor sequences: a predicted reader finds no event.
         RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
+        // A sound's analysis it reads as the server does.
+        analyses_ = settings.analyses;
+        RAWFRAME_TRY(addAnalysisDoors(doors, analyses_.get()));
         const std::array<KestStaging*, 1> kStaging = {&doorContext_.held};
         RAWFRAME_TRY_ASSIGN(systems_,
                             KestSystems::create(KestSystemsSettings{
@@ -461,6 +464,7 @@ private:
     std::unique_ptr<GameTimers> timers_;
     std::unique_ptr<QueueDoors> queues_;
     std::unique_ptr<GameLog> log_;
+    std::shared_ptr<const GameAnalyses> analyses_;
     std::unique_ptr<KestSystems> systems_;
     /// The game's physics dimensions, nought for none, and its physics.
     std::uint8_t dimensions_ = 0;

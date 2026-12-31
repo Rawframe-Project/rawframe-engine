@@ -238,6 +238,9 @@ document::Value assetsOf(const world_kest::GameDescription& game) {
     for (const auto& each : game.volumes) {
         kAdd("volume", each.id, each.path);
     }
+    for (const auto& each : game.analyses) {
+        kAdd("analysis", each.id, each.path);
+    }
     for (const auto& each : game.materials) {
         kAdd("material", each.id, each.path);
     }

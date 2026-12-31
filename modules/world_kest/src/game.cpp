@@ -360,6 +360,17 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 return badLine(number, WorldKestError::BadGameLine, "a volume's identity and file are used once");
             }
             game.volumes.push_back(GameVolume{.id = *kId, .path = std::string{kWords[2]}});
+        } else if (kKeyword == "analysis") {
+            const auto kId = kWords.size() == 3 ? base::parseHex64(kWords[1]) : std::nullopt;
+            if (!kId || *kId == 0) {
+                return badLine(
+                    number, WorldKestError::BadGameLine, "an analysis line is `analysis <16 hex digits> <file>`");
+            }
+            if (std::ranges::contains(game.analyses, *kId, &GameAnalysis::id) ||
+                std::ranges::contains(game.analyses, kWords[2], &GameAnalysis::path)) {
+                return badLine(number, WorldKestError::BadGameLine, "an analysis's identity and file are used once");
+            }
+            game.analyses.push_back(GameAnalysis{.id = *kId, .path = std::string{kWords[2]}});
         } else if (kKeyword == "rendertexture") {
             const bool kShaped = kWords.size() == 4 || kWords.size() == 5;
             const auto kId = kShaped ? base::parseHex64(kWords[1]) : std::nullopt;

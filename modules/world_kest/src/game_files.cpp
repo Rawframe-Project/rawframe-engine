@@ -471,6 +471,36 @@ result::Status GameFiles::readTilemaps(game_content::GameContent* content) {
     return {};
 }
 
+result::Status GameFiles::readAnalyses(game_content::GameContent* content) {
+    if (analyses_.empty()) {
+        return {};
+    }
+    if (content == nullptr) {
+        return unreadable("a game's sound analyses are read cooked, from the Runtime's content",
+                          analyses_.front().path);
+    }
+    const content::ResourceTypeId kAnalysisType{sound_analysis::kSoundAnalysisType};
+    const std::array<content::AdmittedRepresentation, 1> kAdmitted = {content::AdmittedRepresentation{
+        .type = kAnalysisType,
+        .representation = *content::RepresentationId::parse(sound_analysis::kSoundAnalysisRepresentation)}};
+    RAWFRAME_TRY(content->admit(kAdmitted));
+    for (GameAnalysisResource& each : analyses_) {
+        auto bytes = readResource(
+            content->store(), content::ResourceRef{.id = content::ResourceId{each.resource}, .type = kAnalysisType});
+        if (!bytes.has_value()) {
+            return std::unexpected<result::Error>{std::move(bytes).error().withContext("name", each.path)};
+        }
+        const std::span<const std::byte> kBytes = std::as_bytes(std::span{bytes->data(), bytes->size()});
+        auto read = sound_analysis::read(kBytes);
+        if (!read.has_value()) {
+            return std::unexpected<result::Error>{std::move(read).error().withContext("name", each.path)};
+        }
+        each.analysis = std::make_shared<const sound_analysis::SoundAnalysis>(std::move(*read));
+        analysisDigests_.push_back(base::sha256(kBytes));
+    }
+    return {};
+}
+
 result::Status GameFiles::readAnimations(
     const std::function<result::Result<std::string>(base::Bits128, animation::DocumentKind)>& read) {
     std::vector<std::pair<base::Bits128, std::string>> found;
@@ -684,6 +714,23 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
     }
     if (reading != MeshReading::Named) {
         RAWFRAME_TRY(game.readTilemaps(content));
+    }
+    // Each sound's analysis, by the subasset its sidecar maps.
+    for (const GameAnalysis& each : game.description_.analyses) {
+        const auto kSidecarText = reader.read(each.path + std::string{content::kSidecarSuffix});
+        const auto kSidecarRead =
+            kSidecarText.has_value() ? std::optional{content::readSidecar(*kSidecarText)} : std::nullopt;
+        if (!kSidecarRead.has_value() || !kSidecarRead->has_value() || (*kSidecarRead)->importer != "rawframe.audio" ||
+            !(*kSidecarRead)->subassets.contains(sound_analysis::kSoundAnalysisSubasset)) {
+            return unreadable("a sound the game analyzes has a sidecar naming rawframe.audio and mapping its analysis",
+                              each.path);
+        }
+        const content::ResourceId kMapped =
+            (*kSidecarRead)->subassets.find(sound_analysis::kSoundAnalysisSubasset)->second;
+        game.analyses_.push_back(GameAnalysisResource{.id = each.id, .path = each.path, .resource = kMapped.value});
+    }
+    if (reading == MeshReading::Cooked) {
+        RAWFRAME_TRY(game.readAnalyses(content));
     }
     // Each sequence, by the resource its sidecar names, read from its
     // source.
@@ -1055,6 +1102,15 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
             GameTilemapResource{.id = tilemap.id, .path = tilemap.path, .tilemap = kTilemap->tilemap});
     }
     RAWFRAME_TRY(game.readTilemaps(&content));
+    for (const GameAnalysis& each : game.description_.analyses) {
+        const CookedGameAnalysis* const kAnalysis = kCooked.analysis(each.path);
+        if (kAnalysis == nullptr) {
+            return invalid("the cooked description does not name the analysis of a sound it analyzes", each.path);
+        }
+        game.analyses_.push_back(
+            GameAnalysisResource{.id = each.id, .path = each.path, .resource = kAnalysis->analysis});
+    }
+    RAWFRAME_TRY(game.readAnalyses(&content));
     // Each sequence as cooked.
     if (!game.description_.sequences.empty()) {
         const content::ResourceTypeId kSequenceType{sequence::kSequenceType};

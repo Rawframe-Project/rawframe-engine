@@ -13,6 +13,7 @@
 #include "rawframe/graph/graph.h"
 #include "rawframe/input/actions.h"
 #include "rawframe/localization/catalog.h"
+#include "rawframe/sound_analysis/analysis.h"
 #include "rawframe/texture_import/import.h"
 #include "rawframe/ui/document.h"
 #include "rawframe/ui/styles.h"
@@ -307,6 +308,26 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             return refuse("a volume the description names is cooked by rawframe.light_volume", volume.path);
         }
         game.volumes.push_back(world_kest::CookedGameVolume{.path = volume.path, .volume = kSidecar.id.value});
+    }
+    // Each sound's analysis: the subasset its sidecar maps, the sound
+    // cooked by rawframe.audio and asked to be analyzed.
+    for (const world_kest::GameAnalysis& analysis : kDescription.analyses) {
+        auto sidecarBytes = reads.file(analysis.path + std::string{content::kSidecarSuffix});
+        if (!sidecarBytes.has_value()) {
+            return refuse("a sound the description analyzes has a sidecar", analysis.path);
+        }
+        RAWFRAME_TRY_ASSIGN(const content::Sidecar kSidecar, content::readSidecar(textOf(*sidecarBytes)));
+        const document::Value* const kAnalyze =
+            kSidecar.settings.has_value() ? kSidecar.settings->find("analyze") : nullptr;
+        const auto kMapped = kSidecar.subassets.find(sound_analysis::kSoundAnalysisSubasset);
+        if (kSidecar.importer != "rawframe.audio" || kAnalyze == nullptr || !kAnalyze->truth().value_or(false) ||
+            kMapped == kSidecar.subassets.end()) {
+            return refuse("a sound the description analyzes is cooked by rawframe.audio with \"analyze\": true, its "
+                          "analysis/sound mapped",
+                          analysis.path);
+        }
+        game.analyses.push_back(
+            world_kest::CookedGameAnalysis{.path = analysis.path, .analysis = kMapped->second.value});
     }
 
     // Each material: the resource its sidecar names, cooked by
