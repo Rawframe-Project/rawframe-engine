@@ -54,11 +54,18 @@ struct UpdateReport {
 /// pointer being the sequence already followed, when only
 /// `release` and `sequence` are the pointer's.
 struct Followed {
+    /// A game on the channel that a newer engine than the one that asked built.
+    struct Newer {
+        std::string engine;
+        std::int64_t sequence = 0;
+    };
     std::string version;
     base::Sha256Digest release{};
     std::int64_t sequence = 0;
     UpdateReport update;
     bool current = false;
+    /// What a player gets by another copy of the game alone, if anything.
+    std::optional<Newer> newer;
 };
 
 class Installation {
@@ -88,7 +95,7 @@ public:
     [[nodiscard]] result::Result<UpdateReport> update(std::string_view record, Origin& origin);
 
     /// The update check, then the update: `subject`'s pointer
-    /// for `channel` and the Release it names fetched from `origin` with
+    /// for `channel` (the one for `engine`, else the channel's own) and the Release it names fetched from `origin` with
     /// their signatures, each verified against the key set pinned in the
     /// library for the subject's publisher (a key it does not list,
     /// `UnknownKey`, is for the caller to refresh and ask again); the

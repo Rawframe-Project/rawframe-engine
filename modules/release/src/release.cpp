@@ -188,25 +188,28 @@ result::Result<std::string> writeRelease(const ReleaseRecord& record) {
 result::Result<ChannelPointer> readPointer(std::string_view text) {
     constexpr std::array<std::string_view, 6> kRequired = {
         "schema", "subject", "channel", "release", "sequence", "updated_at"};
-    RAWFRAME_TRY_ASSIGN(const Value kRecord, recordOf(text, kRequired, 0));
+    RAWFRAME_TRY_ASSIGN(const Value kRecord, recordOf(text, kRequired, 1));
     const Value* subject = kRecord.find("subject");
     const Value* channel = kRecord.find("channel");
     const Value* sequence = kRecord.find("sequence");
     const Value* updated = kRecord.find("updated_at");
+    const Value* engine = kRecord.find("engine");
     const std::optional<base::Sha256Digest> kRelease = digestOf(kRecord.find("release"));
     const std::optional<Channel> kChannel =
         channel->kind() == Value::Kind::String ? channelNamed(*channel->text()) : std::nullopt;
     if (subject->kind() != Value::Kind::String || !content::validSubject(*subject->text()) || !kChannel.has_value() ||
         !kRelease.has_value() || !sequence->integer().has_value() || *sequence->integer() < 0 ||
-        !updated->integer().has_value()) {
-        return invalid("a ChannelPointer's subject, channel (stable, beta, or nightly), release, sequence, and "
-                       "updated_at are in their grammars");
+        !updated->integer().has_value() || (kRecord.names().size() == kRequired.size() + 1 && engine == nullptr) ||
+        (engine != nullptr && (engine->kind() != Value::Kind::String || !content::validVersion(*engine->text())))) {
+        return invalid("a ChannelPointer's subject, channel (stable, beta, or nightly), release, sequence, "
+                       "updated_at, and engine are in their grammars");
     }
     return ChannelPointer{.subject = *subject->text(),
                           .channel = *kChannel,
                           .release = *kRelease,
                           .sequence = *sequence->integer(),
-                          .updatedAt = *updated->integer()};
+                          .updatedAt = *updated->integer(),
+                          .engine = engine != nullptr ? *engine->text() : std::string{}};
 }
 
 result::Result<std::string> writePointer(const ChannelPointer& pointer) {
@@ -217,6 +220,9 @@ result::Result<std::string> writePointer(const ChannelPointer& pointer) {
     value.add("release", Value::string(textOf(pointer.release)));
     value.add("sequence", Value::integer(pointer.sequence));
     value.add("updated_at", Value::integer(pointer.updatedAt));
+    if (!pointer.engine.empty()) {
+        value.add("engine", Value::string(pointer.engine));
+    }
     RAWFRAME_TRY_ASSIGN(std::string text, document::writeCanonicalRecord(value));
     RAWFRAME_TRY(readPointer(text));
     return text;

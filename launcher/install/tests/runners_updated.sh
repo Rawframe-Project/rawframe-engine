@@ -13,9 +13,10 @@
 # Last, the publisher releases each on the stable channel,
 # and a third library follows it: through a release, past a replayed
 # pointer and one signed by a key it does not pin, both refused, to a
-# rollback, after which it plays.
+# rollback, and past a game that an engine to come built, after which it plays.
 #
 # usage: runners_updated.sh <rawframe-install> <rawframe-build> <rawframe-arena> <repository> <cooked content> <work directory>
+#                           <rawframe-build of an engine to come>
 set -euo pipefail
 
 install=$1
@@ -24,6 +25,7 @@ arena=$3
 repository=$4
 cooked=$5
 work=$6
+to_come=$7
 
 rm -rf "$work"
 mkdir -p "$work/elsewhere"
@@ -188,8 +190,7 @@ mkdir -p "$followed/keys"
 cp "$work/keys/rawframe.keys" "$followed/keys/"
 "$install" follow "$followed" rawframe/runners stable "${over[@]}" | tee "$work/follow-1.txt"
 grep -q "followed rawframe/runners stable to 0.1.0, release $first_release, sequence 1" "$work/follow-1.txt"
-mkdir -p "$work/replay"
-cp "$mirror/channels/rawframe/runners/stable" "$mirror/channels/rawframe/runners/stable.sig" "$work/replay/"
+cp -R "$mirror/channels" "$work/replay"
 "$build" release "$mirror" "$work/0.2.0.composition" 0.2.0 stable "$work/keys/$kid.key"
 "$install" follow "$followed" rawframe/runners stable "${over[@]}" | tee "$work/follow-2.txt"
 grep -q "to 0.2.0, .*sequence 2" "$work/follow-2.txt"
@@ -198,15 +199,15 @@ grep -q 'fetched 0 blobs' "$work/follow-2.txt"
 "$install" follow "$followed" rawframe/runners stable "${over[@]}" | tee "$work/follow-current.txt"
 grep -q "^current rawframe/runners stable, release .*, sequence 2$" "$work/follow-current.txt"
 # The first pointer served again is a replay, and changes nothing.
-mkdir -p "$work/current"
-cp "$mirror/channels/rawframe/runners/stable" "$mirror/channels/rawframe/runners/stable.sig" "$work/current/"
-cp "$work/replay/stable" "$work/replay/stable.sig" "$mirror/channels/rawframe/runners/"
+mv "$mirror/channels" "$work/current"
+cp -R "$work/replay" "$mirror/channels"
 if "$install" follow "$followed" rawframe/runners stable "${over[@]}" 2>"$work/replayed.txt"; then
     echo "a replayed channel pointer was followed"
     exit 1
 fi
 grep -q 'a replay' "$work/replayed.txt"
-cp "$work/current/stable" "$work/current/stable.sig" "$mirror/channels/rawframe/runners/"
+rm -r "$mirror/channels"
+cp -R "$work/current" "$mirror/channels"
 # A pointer signed by a key the library does not pin is refused.
 "$build" key rawframe "$work/other" >/dev/null
 other=$(ls "$work/other"/*.key)
@@ -215,12 +216,34 @@ if "$install" follow "$followed" rawframe/runners stable "${over[@]}" 2>"$work/u
     echo "a channel pointer signed by an unknown key was followed"
     exit 1
 fi
-cp "$work/current/stable" "$work/current/stable.sig" "$mirror/channels/rawframe/runners/"
+rm -r "$mirror/channels"
+cp -R "$work/current" "$mirror/channels"
 # A rollback: stable points back at 0.1.0 under a higher sequence.
 "$build" point "$mirror" rawframe/runners stable "$first_release" "$work/keys/$kid.key"
 "$install" follow "$followed" rawframe/runners stable "${over[@]}" | tee "$work/follow-3.txt"
 grep -q "to 0.1.0, release $first_release, sequence 3" "$work/follow-3.txt"
+# A game that an engine to come built: this one's folders stay with the last of
+# theirs, on the pointer of their own and on stable, and say that there is more.
+cp -R "$mirror/channels/rawframe/runners/stable" "$work/stable-before"
+"$to_come" "$cooked" "$work/build-3" rawframe/runners 0.3.0 linux x86_64 client build.development tool \
+    "$work/keys/$kid.key"
+third=$("$to_come" install "$work/build-3" "$mirror" | cut -d' ' -f2)
+"$to_come" compose "$mirror" "$third" tool "$work/0.3.0.composition"
+"$to_come" release "$mirror" "$work/0.3.0.composition" 0.3.0 stable "$work/keys/$kid.key" 2>"$work/moved.txt"
+grep -q 'for folders exported with engine 99.0.0, .*stable itself stays at' "$work/moved.txt"
+cmp "$work/stable-before" "$mirror/channels/rawframe/runners/stable"
+code=0
+"$install" follow "$followed" rawframe/runners stable "${over[@]}" >"$work/newer.txt" || code=$?
+cat "$work/newer.txt"
+test "$code" = 3
+grep -q "^current rawframe/runners stable, release $first_release, sequence 3$" "$work/newer.txt"
+grep -q "^newer engine 99.0.0, sequence 4$" "$work/newer.txt"
+# And a mend for this engine's folders after that, past every other sequence.
+"$build" release "$mirror" "$work/0.2.0.composition" 0.2.1 stable "$work/keys/$kid.key"
+"$install" follow "$followed" rawframe/runners stable "${over[@]}" >"$work/mended.txt" || true
+grep -q "to 0.2.1, .*sequence 5" "$work/mended.txt"
+grep -q "^newer engine 99.0.0, sequence 4$" "$work/mended.txt"
 player=$followed
 play
 echo "runners updated, rolled back, healed, and played from the player's library, fetched over HTTPS," \
-    "and followed on a channel through a release, a replay, an unknown key, and a rollback"
+    "and followed on a channel through a release, a replay, an unknown key, a rollback, and a newer engine"

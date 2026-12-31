@@ -24,7 +24,7 @@ cat >"$work/wait" <<'WAIT'
 exec sleep 20
 WAIT
 printf '#!/bin/sh\nexit 7\n' >"$work/fail"
-printf '#!/bin/sh\necho "sequence: 2"\nexit 3\n' >"$work/newer"
+printf '#!/bin/sh\necho "newer engine 0.16.0, sequence 2"\nexit 3\n' >"$work/newer"
 chmod +x "$work/bin/zenity" "$work/wait" "$work/fail" "$work/newer"
 touch "$work/server.conf" "$work/client.conf"
 

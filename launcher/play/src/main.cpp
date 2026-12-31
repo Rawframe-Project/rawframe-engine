@@ -351,8 +351,8 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace, bool& newer
         std::fputs("rawframe-play: following the channel took too long; playing what the library has\n", stderr);
     } else if (kCode == kNewerEngine) {
         newer = true;
-        std::fputs("rawframe-play: the channel's game is of a newer version of the engine, which needs a new export "
-                   "of the game; playing what the library has\n",
+        std::fputs("rawframe-play: the channel has a game of a newer version of the engine, which needs a new "
+                   "export of it; playing what the library has\n",
                    stderr);
     } else if (kCode == kOlderEngine) {
         std::fputs("rawframe-play: the channel's game is of an older version of the engine than this folder; playing "
@@ -368,19 +368,22 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace, bool& newer
 /// Whether a player started this with nowhere to read what it writes.
 bool unread = false;
 
-/// Whether the refusal in the install program's `log`, which names the Release's
-/// sequence, is the one a player was told of last; it is from here on. Never
-/// where there is no log, or none can be kept beside it.
+/// Whether the game of a newer engine that the install program's `log` names
+/// (`newer engine ...`) is the one a player was told of last; it is from here on.
+/// Never where there is no log, or none can be kept beside it.
 bool toldBefore(const std::string& log) {
-    std::string refusal;
-    if (!unread || log.empty() || !readFile(log, refusal)) {
+    std::string text;
+    if (!unread || log.empty() || !readFile(log, text)) {
         return false;
     }
+    const std::size_t kFrom = text.find("newer engine ");
+    const std::string kNamed =
+        kFrom == std::string::npos ? std::string{} : text.substr(kFrom, text.find('\n', kFrom) - kFrom);
     const std::string kKept = log + ".told";
-    if (std::string told; readFile(kKept, told) && told == refusal) {
+    if (std::string told; readFile(kKept, told) && told == kNamed) {
         return true;
     }
-    std::ofstream{kKept, std::ios::binary | std::ios::trunc} << refusal;
+    std::ofstream{kKept, std::ios::binary | std::ios::trunc} << kNamed;
     return false;
 }
 

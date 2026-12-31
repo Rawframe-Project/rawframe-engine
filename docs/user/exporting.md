@@ -103,10 +103,14 @@ A folder can follow a release channel, so players get new versions of the game w
 
 ```sh
 rawframe-build release <mirror> <composition record> <version> stable <key>   # publish a Release and point stable at it
-rawframe-build point <mirror> <subject> stable <release> <key>                 # point a channel at another Release; an older one rolls back
+rawframe-build point <mirror> <subject> stable <release> <key>                 # point a channel at another Release, for its engine's folders; an older one rolls back
 rawframe-export games/mygame out/mygame --follow <origin> [--channel beta]
 ```
 
 The launcher of a following folder runs `rawframe-install follow` before each play: it checks the channel, verifies every record against the publisher's pinned keys, refuses a replayed pointer, and installs the Release's Composition, fetching only the chunks it lacks. The origin is a mirror directory or an `http` or `https` URL; `--authorities <PEM file>` trusts other certificate authorities than the system's. Nothing an origin serves is trusted until it verifies.
 
-**A new version of the engine needs a new export.** What a folder fetches is the game: its content, programs and settings. The server, the client and the launcher stay those it was exported with. So a folder takes only a game that its own version of the engine built, and plays the one it has otherwise. Where the channel's is of a newer engine, it tells the player to download the game again, once for each new version. It asks again at each start. A folder exported with 0.14.0 or before does not look at the version: it takes the game, which may then fail to start. A folder that is out keeps the channel it was exported with. So export the new ones with another (`--channel`) while older ones are out, and go on releasing to the old channel only what the old engine built. `rawframe-build release` and `point` warn where a channel changes from one engine version to another.
+**A new version of the engine needs a new export.** What a folder fetches is the game: its content, programs and settings. The server, the client and the launcher stay those it was exported with. So one channel holds a game for each engine version, and a folder goes on getting the newest that its own engine built. Where the channel has a game of a newer engine, the launcher tells the player to download the game again, once for each new version, and plays the one that is there. Give the new folder where players got the first.
+
+Folders exported with 0.14.0 or before know the channel's first pointer alone, which stays with the engine that made it: they go on getting what that built. `rawframe-build point ... --everyone` moves it to a game of another engine, which they take and may not start.
+
+Nothing clears a mirror. Whoever does it by hand keeps what every pointer under `channels/` names.
