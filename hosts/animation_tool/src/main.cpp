@@ -115,7 +115,7 @@ int fromGltf(const fs::path& source,
     std::map<std::string, std::vector<std::byte>> buffers;
     const rawframe::animation_import::ReadFile kRead =
         [&](std::string_view path) -> rawframe::result::Result<std::span<const std::byte>> {
-        // Once, however often it is named: what was given out stays where it is.
+        // Read once, however often it is named.
         if (const auto kFound = buffers.find(std::string{path}); kFound != buffers.end()) {
             return std::span<const std::byte>{kFound->second};
         }
