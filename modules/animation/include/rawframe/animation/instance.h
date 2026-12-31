@@ -269,9 +269,21 @@ private:
     EvaluationLimits limits_;
 };
 
+/// What of an event is told: a moment, or one that lasts beginning or ending.
+enum class EventEdge : std::uint8_t {
+    Moment,
+    Begin,
+    End,
+};
+
 /// An event a node crossed while advancing, and how much the node counted.
+///
+/// One that lasts is in while its node counts and its playhead is in it. It is told
+/// when that changes, by time, a blend, a restart, or a transition, so every begin
+/// has its one end; one passed whole within an advance has both.
 struct GraphEvent {
     std::uint64_t event = 0;
+    EventEdge edge = EventEdge::Moment;
     Relevance relevance = Relevance::Presentation;
     bool reverse = false;
     double weight = 0.0;
@@ -307,8 +319,16 @@ public:
 
     /// Moves every playhead by `delta` seconds of the World's time and
     /// appends the events crossed. False when more were crossed than the
-    /// limits report.
+    /// limits report; a begin or an end among those left out is told by the
+    /// next advance, if it still holds.
     bool advance(double delta, std::vector<GraphEvent>& events);
+
+    /// Appends the end of each event that lasts and is in, which are in no
+    /// longer: for an instance about to be dropped.
+    void leave(std::vector<GraphEvent>& events);
+    /// How much the node counts that is in the event `event` now, the most of
+    /// several; none where none is.
+    [[nodiscard]] std::optional<double> during(std::uint64_t event) const noexcept;
 
     /// A step's playhead and weight, as the last advance left them.
     [[nodiscard]] double playhead(std::size_t step) const noexcept {
@@ -344,6 +364,18 @@ private:
         std::vector<double> sinceLeft;
     };
 
+    /// Puts a clip step's playhead at `time`, to play from there: the one way a
+    /// playhead is moved that is neither an advance nor its leader's.
+    void restart(std::size_t clip, double time);
+    /// The events that step `at` crossed, as told; and its lasting ones that it
+    /// is in now or no longer, if it `counts`. False when they were too many.
+    /// It moved from `from`; one started again first ends what it was in.
+    bool tell(std::size_t at,
+              bool counts,
+              double from,
+              std::span<const EventCrossing> crossed,
+              std::vector<GraphEvent>& events,
+              std::vector<std::pair<std::size_t, std::uint64_t>>& heard);
     void weigh();
     /// Each synced step's leader, from the shares the advance began with.
     void lead();
@@ -367,6 +399,10 @@ private:
     std::vector<ParameterValue> values_;
     std::vector<double> playheads_;
     std::vector<double> weights_;
+    /// Of each clip step with an event that lasts, which of its events it is in.
+    std::vector<std::vector<std::uint8_t>> within_;
+    /// Whether each clip step was started, or started again, since the last advance.
+    std::vector<std::uint8_t> fresh_;
     /// Each blend's and machine's inputs' shares of it, as the last
     /// advance weighed them.
     std::vector<std::vector<double>> shares_;

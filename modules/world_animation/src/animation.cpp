@@ -185,6 +185,9 @@ struct WorldAnimation::State {
     /// none is shown between them.
     std::optional<double> share;
     std::map<world::EntityHandle, Playing> playing;
+    /// What ended in the last step with a graph that its entity plays no more, of an
+    /// entity that plays none now.
+    std::map<world::EntityHandle, std::vector<animation::GraphEvent>> left;
     std::set<world::EntityHandle> refused;
     const world::World* world = nullptr;
     animation::PoseEvaluator evaluator;
@@ -221,6 +224,7 @@ struct WorldAnimation::State {
         });
         const double kDelta = static_cast<double>(rate.seconds) / static_cast<double>(rate.ticks);
         base::Sha256 digested;
+        left.clear();
         for (const auto& [kEntity, animator] : rows) {
             const std::uint64_t kRequest = animator->request;
             // Written only where it changes: replication looks again at what
@@ -239,9 +243,14 @@ struct WorldAnimation::State {
                     *stepped.get(kEntity, *rootMotion) = made;
                 }
             };
-            Playing* played = play(kEntity, *animator);
+            std::vector<animation::GraphEvent> ended;
+            Playing* played = play(kEntity, *animator, ended);
             if (played == nullptr) {
-                kFired(0);
+                kFired(static_cast<std::uint32_t>(ended.size()));
+                statistics.eventsFired += ended.size();
+                if (!ended.empty()) {
+                    left.emplace(kEntity, std::move(ended));
+                }
                 if (before != nullptr) {
                     RootMotion still = *before;
                     still.moveX = still.moveY = still.moveZ = 0.0;
@@ -256,7 +265,7 @@ struct WorldAnimation::State {
                 statistics.requestsDropped += played->instance.request(kRequest) ? 0 : 1;
             }
             takeParameters(stepped, kEntity, *played);
-            played->events.clear();
+            played->events = std::move(ended);
             if (!played->instance.advance(kDelta, played->events)) {
                 ++statistics.eventsOverflowed;
             }
@@ -291,6 +300,9 @@ struct WorldAnimation::State {
             }
             for (const animation::GraphEvent& event : played->events) {
                 digested.update(std::as_bytes(std::span{&event.event, 1}));
+                if (event.edge != animation::EventEdge::Moment) {
+                    digested.update(std::as_bytes(std::span{&event.edge, 1}));
+                }
             }
         }
         const base::Sha256Digest kDigest = digested.finish();
@@ -358,13 +370,14 @@ struct WorldAnimation::State {
 
     /// The entity's instance as its Animator now says, made or made again
     /// as needed; null when it plays nothing here.
-    Playing* play(world::EntityHandle entity, const Animator& animator) {
+    Playing* play(world::EntityHandle entity, const Animator& animator, std::vector<animation::GraphEvent>& ended) {
         const auto kSettings = std::ranges::lower_bound(settings.animators, animator.graph, {}, &AnimatorSettings::id);
         const bool kKnown = kSettings != settings.animators.end() && kSettings->id == animator.graph &&
                             animator.relevance <= static_cast<std::uint8_t>(animation::Relevance::Simulation);
         auto found = playing.find(entity);
         if (found != playing.end() &&
             (!kKnown || found->second.animator != animator.graph || found->second.relevance != animator.relevance)) {
+            found->second.instance.leave(ended);
             playing.erase(found);
             ++statistics.instancesRemoved;
             found = playing.end();
@@ -595,8 +608,16 @@ std::span<const base::Bits128> WorldAnimation::bones(world::EntityHandle entity)
 }
 
 std::span<const animation::GraphEvent> WorldAnimation::events(world::EntityHandle entity) const noexcept {
+    if (const auto kLeft = state_->left.find(entity); kLeft != state_->left.end()) {
+        return kLeft->second;
+    }
     const auto kFound = state_->playing.find(entity);
     return kFound == state_->playing.end() ? std::span<const animation::GraphEvent>{} : kFound->second.events;
+}
+
+std::optional<double> WorldAnimation::during(world::EntityHandle entity, std::uint64_t event) const noexcept {
+    const auto kFound = state_->playing.find(entity);
+    return kFound == state_->playing.end() ? std::nullopt : kFound->second.instance.during(event);
 }
 
 std::optional<MachineView> WorldAnimation::machine(world::EntityHandle entity, std::uint64_t node) const noexcept {

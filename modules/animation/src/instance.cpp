@@ -174,6 +174,10 @@ bool compared(Comparison comparison, double value, double with) {
     return false;
 }
 
+/// Of an event that lasts: in it, and its end is due, since its clip was started
+/// again and the end found no room yet.
+constexpr std::uint8_t kDue = 2;
+
 } // namespace
 
 result::Result<std::shared_ptr<const Clip>> otherLoop(const Clip& clip) {
@@ -513,13 +517,19 @@ std::optional<ParameterIndex> CompiledGraph::parameter(std::uint64_t id) const n
 
 GraphInstance::GraphInstance(std::shared_ptr<const CompiledGraph> graph)
     : graph_{std::move(graph)}, playheads_(graph_->steps().size(), 0.0), weights_(graph_->steps().size(), 0.0),
-      shares_(graph_->steps().size()), speeds_(graph_->steps().size(), 0.0), machines_(graph_->steps().size()),
-      leaders_(graph_->steps().size(), 0), before_(graph_->steps().size(), 0.0),
-      motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
+      within_(graph_->steps().size()), fresh_(graph_->steps().size(), 1), shares_(graph_->steps().size()),
+      speeds_(graph_->steps().size(), 0.0), machines_(graph_->steps().size()), leaders_(graph_->steps().size(), 0),
+      before_(graph_->steps().size(), 0.0), motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
     for (std::size_t at = 0; at < graph_->parameterCount(); ++at) {
         values_.push_back(graph_->declaration(ParameterIndex{static_cast<std::uint32_t>(at)}).initial);
     }
     for (std::size_t at = 0; at < graph_->steps().size(); ++at) {
+        const std::optional<BoundClip>& clip = graph_->steps()[at].clip;
+        if (clip.has_value() && std::ranges::any_of(clip->clip().events, [](const ClipEvent& event) {
+                return event.until.has_value();
+            })) {
+            within_[at].assign(clip->clip().events.size(), 0);
+        }
         const std::optional<CompiledGraph::Machine>& machine = graph_->steps()[at].machine;
         if (machine.has_value()) {
             machines_[at].current = machine->entry;
@@ -678,9 +688,11 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
             const CompiledGraph::Step& leading = kSteps[kLeader];
             const double kLength = leading.clip->clip().duration;
             playheads_[at] = before_[kLeader] / kLength * clip.duration;
+            fresh_[at] = fresh_[kLeader];
             speeds_[at] = valueOf(values_, leading.speed, leading.speedParameter) * clip.duration / kLength;
         }
-        const Advance kMoved = animation::advance(clip, playheads_[at], delta * speeds_[at], crossed, kRoom);
+        const double kFrom = playheads_[at];
+        const Advance kMoved = animation::advance(clip, kFrom, delta * speeds_[at], crossed, kRoom);
         if (!motions_.empty() && step.delta) {
             // Differences carry no root motion.
             motions_[at] = {};
@@ -697,17 +709,9 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
                                       kMoved.time);
         }
         playheads_[at] = kMoved.time;
-        if (!kFires) {
-            continue;
-        }
-        whole = whole && !kMoved.overflowed;
-        for (const EventCrossing& each : crossed) {
-            const ClipEvent& event = clip.events[each.event];
-            events.push_back(GraphEvent{
-                .event = event.event, .relevance = event.relevance, .reverse = each.reverse, .weight = weights_[at]});
-            heard.emplace_back(at, event.event);
-        }
+        whole = tell(at, kFires, kFrom, crossed, events, heard) && (whole && (!kFires || !kMoved.overflowed));
     }
+    std::ranges::fill(fresh_, 0);
     // Then each machine, inner ones first, moves on what this advance
     // brought: its parameters, phases, finishes, and events.
     for (std::size_t at = 0; at < kSteps.size(); ++at) {
@@ -719,6 +723,117 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
     weigh();
     blendRootMotion();
     return whole;
+}
+
+void GraphInstance::restart(std::size_t clip, double time) {
+    playheads_[clip] = time;
+    fresh_[clip] = 1;
+}
+
+bool GraphInstance::tell(std::size_t at,
+                         bool counts,
+                         double from,
+                         std::span<const EventCrossing> crossed,
+                         std::vector<GraphEvent>& events,
+                         std::vector<std::pair<std::size_t, std::uint64_t>>& heard) {
+    const Clip& clip = graph_->steps()[at].clip->clip();
+    std::vector<std::uint8_t>& within = within_[at];
+    bool whole = true;
+    const auto kSay = [&](std::size_t which, EventEdge edge, bool reverse) {
+        if (events.size() >= graph_->limits().maximumEvents) {
+            whole = false;
+            return;
+        }
+        const ClipEvent& event = clip.events[which];
+        events.push_back(GraphEvent{.event = event.event,
+                                    .edge = edge,
+                                    .relevance = event.relevance,
+                                    .reverse = reverse,
+                                    .weight = weights_[at]});
+        if (edge != EventEdge::End) {
+            heard.emplace_back(at, event.event);
+        }
+        if (edge != EventEdge::Moment) {
+            within[which] = edge == EventEdge::Begin ? 1 : 0;
+        }
+    };
+    // Started again, it ends what it was in, though it may be in it anew; then it
+    // begins what it starts in, though this advance may pass that whole.
+    const bool kBack = speeds_[at] < 0.0;
+    for (std::size_t which = 0; which < within.size(); ++which) {
+        within[which] = fresh_[at] != 0 && within[which] != 0 ? kDue : within[which];
+        if (within[which] == kDue) {
+            kSay(which, EventEdge::End, kBack);
+        }
+    }
+    for (std::size_t which = 0; which < within.size() && counts && fresh_[at] != 0; ++which) {
+        const ClipEvent& event = clip.events[which];
+        if (event.until.has_value() && within[which] == 0) {
+            const bool kAfter = kBack ? from > event.time : from >= event.time;
+            const bool kBefore = kBack ? from <= *event.until : from < *event.until;
+            if (*event.until < event.time ? kAfter || kBefore : kAfter && kBefore) {
+                kSay(which, EventEdge::Begin, kBack);
+            }
+        }
+    }
+    for (const EventCrossing& each : crossed) {
+        if (!clip.events[each.event].until.has_value()) {
+            kSay(each.event, EventEdge::Moment, each.reverse);
+            continue;
+        }
+        if (each.reverse && playheads_[at] == clip.events[each.event].time) {
+            continue;
+        }
+        // Its first moment crossed: forwards it is come into, once out of it from
+        // the round before, and backwards it is left, but where it stops there.
+        if ((within[each.event] != 0) != each.reverse) {
+            kSay(each.event, each.reverse ? EventEdge::Begin : EventEdge::End, each.reverse);
+        }
+        kSay(each.event, each.reverse ? EventEdge::End : EventEdge::Begin, each.reverse);
+    }
+    const double kNow = playheads_[at];
+    for (std::size_t which = 0; which < within.size(); ++which) {
+        const ClipEvent& event = clip.events[which];
+        if (!event.until.has_value()) {
+            continue;
+        }
+        const bool kOver = *event.until < event.time;
+        const bool kIn =
+            counts && (kOver ? kNow >= event.time || kNow < *event.until : kNow >= event.time && kNow < *event.until);
+        if (kIn != (within[which] != 0)) {
+            kSay(which, kIn ? EventEdge::Begin : EventEdge::End, kBack);
+        }
+    }
+    return whole;
+}
+
+void GraphInstance::leave(std::vector<GraphEvent>& events) {
+    for (std::size_t at = 0; at < within_.size(); ++at) {
+        for (std::size_t which = 0; which < within_[at].size(); ++which) {
+            if (within_[at][which] != 0) {
+                const ClipEvent& event = graph_->steps()[at].clip->clip().events[which];
+                events.push_back(GraphEvent{.event = event.event,
+                                            .edge = EventEdge::End,
+                                            .relevance = event.relevance,
+                                            .reverse = false,
+                                            .weight = weights_[at]});
+                within_[at][which] = 0;
+            }
+        }
+    }
+}
+
+std::optional<double> GraphInstance::during(std::uint64_t event) const noexcept {
+    std::optional<double> most;
+    for (std::size_t at = 0; at < within_.size(); ++at) {
+        for (std::size_t which = 0; which < within_[at].size(); ++which) {
+            if (within_[at][which] != 0 && weights_[at] > graph_->limits().eventWeightThreshold &&
+                graph_->steps()[at].clip->clip().events[which].event == event) {
+                most = std::max(most.value_or(0.0), weights_[at]);
+            }
+        }
+    }
+    return most;
 }
 
 void GraphInstance::lead() {
@@ -823,7 +938,7 @@ void GraphInstance::runMachine(std::size_t step,
         state.current = move.to;
         if (move.resetPhase) {
             for (const std::size_t kClip : *machine.clips[move.to]) {
-                playheads_[kClip] = 0.0;
+                restart(kClip, 0.0);
             }
         }
         if (move.duration > 0.0) {

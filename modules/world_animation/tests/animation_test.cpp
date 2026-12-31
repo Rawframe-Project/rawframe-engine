@@ -265,6 +265,38 @@ RAWFRAME_TEST(InstancesFollowTheirEntities) {
                     kStatistics.animatorsRefused == 1 && kStatistics.steps == 7);
 }
 
+RAWFRAME_TEST(AnotherGraphEndsWhatLasted) {
+    using namespace animation;
+    // The whole clip is one event, but for its last hundredth.
+    const auto kGuard = std::make_shared<const Clip>(
+        Clip{.skeleton = kSkeletonId,
+             .duration = 1.0,
+             .loop = Loop::Loop,
+             .events = {ClipEvent{.event = kFootstep, .name = "guard", .time = 0.0, .until = 0.99}}});
+    const Graph kGraph{.parameters = {},
+                       .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kWalkId}},
+                                 GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
+                       .presentation = {}};
+    const std::vector<NamedClip> kClips{{kWalkId, kGuard}};
+    const auto kGuarding = *CompiledGraph::compile(kGraph, rig(), kSkeletonId, kClips);
+    Stage stage{AnimationSettings{.animators = {AnimatorSettings{.id = kLocomotion, .graph = kGuarding}}}};
+    const world::EntityHandle kEntity = stage.walker(0.0F);
+    const auto kEdge = [&stage, kEntity](EventEdge edge) {
+        const std::span<const GraphEvent> kEvents = stage.animation->events(kEntity);
+        return stage.animator(kEntity).events == 1 && kEvents.size() == 1 && kEvents[0].edge == edge;
+    };
+    stage.run(1);
+    RAWFRAME_EXPECT(kEdge(EventEdge::Begin) && stage.animation->during(kEntity, kFootstep) == 1.0);
+    stage.run(5);
+    RAWFRAME_EXPECT(stage.animator(kEntity).events == 0 && stage.animation->during(kEntity, kFootstep) == 1.0);
+    // No graph at all: it still hears the end, once.
+    stage.animator(kEntity).graph = 0;
+    stage.run(1);
+    RAWFRAME_EXPECT(kEdge(EventEdge::End) && !stage.animation->during(kEntity, kFootstep).has_value());
+    stage.run(1);
+    RAWFRAME_EXPECT(stage.animator(kEntity).events == 0 && stage.animation->events(kEntity).empty());
+}
+
 RAWFRAME_TEST(AServerPlaysOnlyWhatIsRelevant) {
     Stage server{settings(true)};
     const world::EntityHandle kShown = server.walker(1.0F, 0);

@@ -148,6 +148,10 @@ public:
     [[nodiscard]] virtual std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept = 0;
     /// The events the entity's graph fired in the last step, in order.
     [[nodiscard]] virtual std::span<const animation::GraphEvent> events(world::EntityHandle entity) const noexcept = 0;
+    /// How much the entity's graph counts that is in the event `event`, one that
+    /// lasts, as the last step left it; none where it is in none.
+    [[nodiscard]] virtual std::optional<double> during(world::EntityHandle entity,
+                                                       std::uint64_t event) const noexcept = 0;
     /// The state machine that is the graph node of id `node`; none for an
     /// entity not played here, or a node that is no state machine the
     /// output reaches.
@@ -191,6 +195,7 @@ public:
     [[nodiscard]] ShownPose shown(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::span<const animation::GraphEvent> events(world::EntityHandle entity) const noexcept override;
+    [[nodiscard]] std::optional<double> during(world::EntityHandle entity, std::uint64_t event) const noexcept override;
     [[nodiscard]] std::optional<MachineView> machine(world::EntityHandle entity,
                                                      std::uint64_t node) const noexcept override;
 

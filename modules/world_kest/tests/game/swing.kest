@@ -2,7 +2,7 @@ module swing
 
 // A pendulum's swing, played at the speed its gait says. After each
 // animation step: how far along x its one bone has reached, how many steps
-// fired an event, and how many answers the animation doors gave past the
+// fired a moment, how many an edge of its cut, how many it cut in, and how many answers the animation doors gave past the
 // bones, events, and state machines there are, or for an entity made this
 // tick, which must be none.
 
@@ -13,15 +13,19 @@ struct Gait {
     speed: f32
     reach: f64
     ticks: u32
+    edges: u32
+    cuts: u32
     strays: u32
 }
 
 const FAR: u32 = 4294967295
+const CUT: u64 = 67
 
 // Whether any animation door answers anything for `entity`, at any index.
 fn asked(entity: world.Entity) -> bool {
     return animation.bone(entity, u32(0)).posed || animation.bone(entity, FAR).posed ||
-           animation.event(entity, u32(0)).found || animation.state(entity, u64(1)).found ||
+           animation.event(entity, u32(0)).found || animation.during(entity, CUT).found ||
+           animation.state(entity, u64(1)).found ||
            animation.state(entity, u64(18446744073709551615)).found
 }
 
@@ -30,8 +34,19 @@ fn follow(count: i32, gaits: [Gait], entities: [world.Entity]) {
     while i < count {
         let entity = entities[i]
         gaits[i].reach = animation.bone(entity, u32(0)).x
-        if animation.event(entity, u32(0)).found {
-            gaits[i].ticks = gaits[i].ticks + u32(1)
+        let fired = animation.event(entity, u32(0))
+        if fired.found {
+            if fired.edge == animation.MOMENT {
+                gaits[i].ticks = gaits[i].ticks + u32(1)
+            } else {
+                gaits[i].edges = gaits[i].edges + u32(1)
+            }
+        }
+        if animation.during(entity, CUT).found {
+            gaits[i].cuts = gaits[i].cuts + u32(1)
+        }
+        if animation.during(entity, u64(1)).found {
+            gaits[i].strays = gaits[i].strays + u32(1)
         }
         if animation.bone(entity, u32(1)).posed || animation.bone(entity, FAR).posed {
             gaits[i].strays = gaits[i].strays + u32(1)

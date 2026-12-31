@@ -39,6 +39,7 @@ constexpr base::Bits128 kGraphId{0, 0xa3};
 constexpr base::Bits128 kHeldId{0, 0xa4};
 constexpr base::Bits128 kRoot{1, 1};
 constexpr std::uint64_t kTick = 0x6b1d2e3f40516273ULL;
+constexpr std::uint64_t kCut = 67;
 
 std::string sidecar(base::Bits128 id) {
     std::array<char, base::kBits128HexDigits> digits{};
@@ -63,7 +64,8 @@ std::filesystem::path writeGame(std::string_view name, std::string_view speed) {
         .duration = 1.0,
         .loop = Loop::Loop,
         .tracks = {Track{.bone = kRoot, .keys = {Key{.value = {}}, Key{.time = 0.75, .value = {1, 0, 0}}}}},
-        .events = {ClipEvent{.event = kTick, .name = "tick", .time = 0.5}}};
+        .events = {ClipEvent{.event = kCut, .name = "cut", .time = 0.25, .until = 0.75},
+                   ClipEvent{.event = kTick, .name = "tick", .time = 0.5}}};
     const Graph kGraph{.parameters = {Parameter{.name = "speed", .id = 1, .type = ParameterType::Float}},
                        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kSwingId, .speed = ParameterRef{1}}},
                                  GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
@@ -104,6 +106,8 @@ struct Gait {
     float speed = 0;
     double reach = 0;
     std::uint32_t ticks = 0;
+    std::uint32_t edges = 0;
+    std::uint32_t cuts = 0;
     std::uint32_t strays = 0;
 };
 
@@ -207,14 +211,17 @@ RAWFRAME_TEST(AGameAnimatesItsEntities) {
         RAWFRAME_EXPECT(std::abs((*kHalf)[0].gait.reach - (2.0 / 3.0)) < 1e-9 && (*kHalf)[0].gait.ticks == 0);
         RAWFRAME_EXPECT((*kHalf)[2].gait.reach == 0);
     }
-    // Three seconds: the swing at full speed ticks at 0.5, 1.5, and 2.5,
+    // Three seconds: the swing at full speed ticks at 0.5, 1.5, and 2.5, and
+    // cuts from a quarter before each to a quarter after, half of the time,
     // and the program saw each; the one at rest never gets there.
     const auto kClient = play(kGame, composition::TargetRole::Client, 180);
     RAWFRAME_EXPECT(kClient.has_value() && kClient->size() == 3);
     if (kClient.has_value() && kClient->size() == 3) {
         for (const std::uint64_t kSeen : {0, 1, 2}) {
             const Played& each = (*kClient)[kSeen];
-            RAWFRAME_EXPECT(each.events == (kSeen < 2 ? 3U : 0U) && each.gait.ticks == each.events);
+            RAWFRAME_EXPECT(each.events == (kSeen < 2 ? 9U : 0U) && each.gait.ticks * 3 == each.events);
+            RAWFRAME_EXPECT(each.gait.edges * 3 == each.events * 2 &&
+                            std::abs(static_cast<int>(each.gait.cuts) - static_cast<int>(each.events * 10)) <= 3);
             RAWFRAME_EXPECT(each.gait.strays == 0);
         }
     }
@@ -223,7 +230,7 @@ RAWFRAME_TEST(AGameAnimatesItsEntities) {
     const auto kServer = play(kGame, composition::TargetRole::DedicatedServer, 180);
     RAWFRAME_EXPECT(kServer.has_value() && kServer->size() == 3);
     if (kServer.has_value() && kServer->size() == 3) {
-        RAWFRAME_EXPECT((*kServer)[0].events == 3 && (*kServer)[1].events == 0 && (*kServer)[2].events == 0);
+        RAWFRAME_EXPECT((*kServer)[0].events == 9 && (*kServer)[1].events == 0 && (*kServer)[2].events == 0);
         RAWFRAME_EXPECT((*kServer)[1].gait.reach == 0 && (*kServer)[1].gait.ticks == 0);
         RAWFRAME_EXPECT((*kServer)[0].gait.strays == 0 && (*kServer)[1].gait.strays == 0);
     }
@@ -353,7 +360,8 @@ RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
                   "    while i < count {\n"
                   "        if !stages[i].cast {\n"
                   "            let pendulum = world.create()\n"
-                  "            Gait.insert(pendulum, Gait(f32(1.0), f64(0.0), u32(0), u32(0)))\n"
+                  "            Gait.insert(pendulum, Gait(f32(1.0), f64(0.0), u32(0), u32(0), u32(0), "
+                  "u32(0)))\n"
                   "            Animator.insert(pendulum, animation.Animator(u64(0), animation.SIMULATION, "
                   "u32(0), u64(0)))\n"
                   "            Cast.insert(pendulum, sequence.Cast(entities[i], u32(0)))\n"
@@ -389,7 +397,7 @@ RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
                   "spawn 1 swing.stage swing.player sequence=opening.sequence playing=true\n");
     // Two seconds and a sixth: both events read, the sequence at its end,
     // and the pendulum swinging since the half, so it ticked at one and at
-    // two seconds.
+    // two seconds, and its cut began twice and ended once.
     struct Staged {
         bool cast = false;
         std::uint32_t opened = 0;
@@ -415,7 +423,7 @@ RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
     RAWFRAME_EXPECT(staged.cast && staged.opened == 2);
     RAWFRAME_EXPECT(seen.has_value() && seen->sequence == 0x5e0000000000a001ULL && !seen->playing && seen->time == 2);
     if (kPlayed.has_value() && kPlayed->size() == 4) {
-        RAWFRAME_EXPECT((*kPlayed)[3].events == 2 && (*kPlayed)[3].gait.ticks == 2);
+        RAWFRAME_EXPECT((*kPlayed)[3].events == 5 && (*kPlayed)[3].gait.ticks == 2);
     }
     // The pendulum's key, at the thirtieth tick, leaves the bystander's
     // animator unwritten, so replication lets it sleep.
