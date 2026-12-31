@@ -16,6 +16,7 @@ if(RAWFRAME_BUILD_TESTS)
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/runners_updated.sh
                      $<TARGET_FILE:rawframe_host_install_tool> $<TARGET_FILE:rawframe_host_build_tool>
                      $<TARGET_FILE:rawframe_host_arena> ${PROJECT_SOURCE_DIR}
-                     ${PROJECT_BINARY_DIR}/hosts/arena/runners_content ${CMAKE_CURRENT_BINARY_DIR}/runners_updated)
+                     ${PROJECT_BINARY_DIR}/hosts/arena/runners_content ${CMAKE_CURRENT_BINARY_DIR}/runners_updated
+                     $<TARGET_FILE:rawframe_build_tool_to_come>)
     set_tests_properties(runners_updated PROPERTIES FIXTURES_REQUIRED runners_content)
 endif()

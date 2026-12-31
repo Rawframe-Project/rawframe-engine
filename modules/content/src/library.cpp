@@ -61,6 +61,14 @@ std::string channelPathOf(std::string_view subject, std::string_view channel) {
     return "channels/" + std::string{subject} + "/" + std::string{channel};
 }
 
+std::string enginePointerPathOf(std::string_view subject, std::string_view channel, std::string_view engine) {
+    return channelPathOf(subject, channel) + ".engine/" + std::string{engine};
+}
+
+std::string newestPointerPathOf(std::string_view subject, std::string_view channel) {
+    return channelPathOf(subject, channel) + ".newest";
+}
+
 result::Result<std::string> writeInstalled(const Installed& installed) {
     using document::Value;
     Value retained = Value::array();

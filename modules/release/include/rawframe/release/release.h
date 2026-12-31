@@ -66,6 +66,10 @@ struct ChannelPointer {
     std::int64_t sequence = 0;
     /// Unix seconds.
     std::int64_t updatedAt = 0;
+    /// The version of the engine whose folders it is for; empty in the
+    /// channel's own pointer. A reader from before there were others refuses a
+    /// pointer that has it.
+    std::string engine;
 };
 
 /// The records' canonical bytes, at most 64 KiB, closed schemas, every

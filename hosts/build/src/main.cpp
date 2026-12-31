@@ -10,7 +10,7 @@
 //   rawframe-build install <build> <library>
 //   rawframe-build compose <library> <game root> <profile> <record> [<package root> | --mod <mod root>]...
 //   rawframe-build release <mirror> <record> <version> <channel> <key>
-//   rawframe-build point <mirror> <subject> <channel> <release> <key>
+//   rawframe-build point <mirror> <subject> <channel> <release> <key> [--everyone]
 //
 // `key` writes `<kid>.key`, the secret, readable by its owner only, and
 // `<publisher>.keys`, the publisher key set that readers pin. `install`
@@ -23,11 +23,12 @@
 //
 // `release` publishes a CompositionRecord to a mirror as a Release of its
 // game's subject: the record kept by its CompositionId,
-// a ReleaseRecord naming it (after the Release the channel pointed at, if
-// any), and the channel pointed at it with the next sequence, each signed
-// with the key. `point` points a channel at a Release the mirror holds,
-// with the next sequence: an older one is a rollback. Each prints the
-// Release and the sequence.
+// a ReleaseRecord naming it (after the channel's last Release, if any), and the
+// channel pointed at it with the next sequence for the folders of the engine
+// that built the game, each signed with the key. `point` does that for a
+// Release the mirror holds: an older one is a rollback; with `--everyone` it
+// moves the channel's own pointer too, where another engine built the game that
+// is there. Each prints the Release and the sequence.
 
 #include "rawframe/build/build.h"
 #include "rawframe/content/composition_record.h"
@@ -229,18 +230,38 @@ bool publish(const std::filesystem::path& mirror,
     return std::filesystem::is_regular_file(mirror / path, error);
 }
 
-/// The channel's pointer the mirror holds now, if any; the caller has
-/// written it, so it is read, not verified.
-std::optional<rawframe::release::ChannelPointer>
-pointerIn(const std::filesystem::path& mirror, std::string_view subject, rawframe::release::Channel channel) {
-    const std::filesystem::path kPath =
-        mirror / rawframe::content::channelPathOf(subject, rawframe::release::nameOf(channel));
+/// The pointer at `path` of the mirror, if any; the caller has written it, so
+/// it is read, not verified.
+std::optional<rawframe::release::ChannelPointer> pointerAt(const std::filesystem::path& path) {
     std::error_code error;
-    if (!std::filesystem::is_regular_file(kPath, error)) {
+    if (!std::filesystem::is_regular_file(path, error)) {
         return std::nullopt;
     }
-    auto pointer = rawframe::release::readPointer(readText(kPath));
+    auto pointer = rawframe::release::readPointer(readText(path));
     return pointer.has_value() ? std::optional{std::move(*pointer)} : std::nullopt;
+}
+
+/// The pointer that was written last for a channel: its own, an engine's, or
+/// the one to the newest engine's game, of which the last has the highest
+/// sequence.
+std::optional<rawframe::release::ChannelPointer>
+lastPointer(const std::filesystem::path& mirror, std::string_view subject, std::string_view channel) {
+    std::vector<std::filesystem::path> paths = {mirror / rawframe::content::channelPathOf(subject, channel),
+                                                mirror / rawframe::content::newestPointerPathOf(subject, channel)};
+    std::error_code error;
+    const std::filesystem::path kEngines =
+        (mirror / rawframe::content::enginePointerPathOf(subject, channel, "0")).parent_path();
+    for (std::filesystem::directory_iterator each{kEngines, error}, end; !error && each != end; each.increment(error)) {
+        paths.push_back(each->path());
+    }
+    std::optional<rawframe::release::ChannelPointer> last;
+    for (const std::filesystem::path& path : paths) {
+        auto pointer = pointerAt(path);
+        if (pointer.has_value() && (!last.has_value() || pointer->sequence > last->sequence)) {
+            last = std::move(pointer);
+        }
+    }
+    return last;
 }
 
 /// The version of the engine that built the game of `release` in `mirror`;
@@ -266,44 +287,70 @@ std::string engineOf(const std::filesystem::path& mirror, const rawframe::base::
     return kManifest.has_value() ? kManifest->engine : std::string{};
 }
 
-/// Points `subject`'s `channel` in `mirror` at `release`, the sequence after
-/// the one there. Says so where the two games are of two versions of the
-/// engine: a folder that follows the channel plays only its own version's.
+/// Points `subject`'s `channel` in `mirror` at `release`, for the folders of the
+/// engine that built its game: their pointer, and the newest engine's unless that
+/// is a later one. The channel's own, which is all that folders of 0.14.0 and
+/// before know, goes along where it is at a game of the same engine, at none, or
+/// where `everyone` says so. What moves gets one sequence, past every other of
+/// the channel.
 int point(const std::filesystem::path& mirror,
           std::string_view subject,
           rawframe::release::Channel channel,
           const rawframe::base::Sha256Digest& release,
-          const rawframe::build::PublisherKey& key) {
-    const auto kBefore = pointerIn(mirror, subject, channel);
-    const rawframe::release::ChannelPointer kPointer{.subject = std::string{subject},
-                                                     .channel = channel,
-                                                     .release = release,
-                                                     .sequence = kBefore.has_value() ? kBefore->sequence + 1 : 1,
-                                                     .updatedAt = unixNow()};
-    const auto kText = rawframe::release::writePointer(kPointer);
-    if (!kText.has_value()) {
-        print(kText.error());
+          const rawframe::build::PublisherKey& key,
+          bool everyone) {
+    const std::string_view kName = rawframe::release::nameOf(channel);
+    const auto kLast = lastPointer(mirror, subject, kName);
+    rawframe::release::ChannelPointer pointer{.subject = std::string{subject},
+                                              .channel = channel,
+                                              .release = release,
+                                              .sequence = kLast.has_value() ? kLast->sequence + 1 : 1,
+                                              .updatedAt = unixNow()};
+    const std::string kChannelPath = rawframe::content::channelPathOf(subject, kName);
+    const std::string kNewestPath = rawframe::content::newestPointerPathOf(subject, kName);
+    const std::string kNow = engineOf(mirror, release);
+    const auto kThere = pointerAt(mirror / kChannelPath);
+    const std::string kThen = kThere.has_value() ? engineOf(mirror, kThere->release) : std::string{};
+    const bool kOther = !kNow.empty() && !kThen.empty() && kNow != kThen;
+    const auto kMove = [&](const std::string& path) {
+        const auto kText = rawframe::release::writePointer(pointer);
+        if (!kText.has_value()) {
+            print(kText.error());
+            return false;
+        }
+        return publish(mirror, path, *kText, key);
+    };
+    if ((!kOther || everyone) && !kMove(kChannelPath)) {
         return 1;
     }
-    if (!publish(mirror, rawframe::content::channelPathOf(subject, rawframe::release::nameOf(channel)), *kText, key)) {
-        return 1;
+    if (!kNow.empty()) {
+        // These say whose they are, so none is taken for the channel's own.
+        pointer.engine = kNow;
+        const auto kNewest = pointerAt(mirror / kNewestPath);
+        if (!kMove(rawframe::content::enginePointerPathOf(subject, kName, kNow)) ||
+            ((!kNewest.has_value() || !rawframe::content::laterVersion(kNewest->engine, kNow)) &&
+             !kMove(kNewestPath))) {
+            return 1;
+        }
     }
     std::printf("release %s on %.*s, sequence %lld\n",
                 rawframe::content::ContentDigest{.bytes = release}.text().c_str(),
-                static_cast<int>(rawframe::release::nameOf(channel).size()),
-                rawframe::release::nameOf(channel).data(),
-                static_cast<long long>(kPointer.sequence));
-    const std::string kNow = engineOf(mirror, release);
-    const std::string kThen = kBefore.has_value() ? engineOf(mirror, kBefore->release) : std::string{};
-    if (!kNow.empty() && !kThen.empty() && kNow != kThen) {
+                static_cast<int>(kName.size()),
+                kName.data(),
+                static_cast<long long>(pointer.sequence));
+    if (kOther && !everyone) {
         std::fprintf(stderr,
-                     "rawframe-build: warning: this game is built by engine %s, and the one before it on %.*s by %s. A "
-                     "folder takes a game of the engine it was exported with alone; one of 0.14.0 or before takes any, "
-                     "and may not start it. Export the game again for its players, and give the new folders a channel "
-                     "of their own while older ones are out.\n",
+                     "rawframe-build: this game is for folders exported with engine %s, so export it again for its "
+                     "players. %.*s itself stays at a game of engine %s, for the folders of 0.14.0 and before.\n",
                      kNow.c_str(),
-                     static_cast<int>(rawframe::release::nameOf(channel).size()),
-                     rawframe::release::nameOf(channel).data(),
+                     static_cast<int>(kName.size()),
+                     kName.data(),
+                     kThen.c_str());
+    } else if (kOther) {
+        std::fprintf(stderr,
+                     "rawframe-build: warning: folders of 0.14.0 and before take this game of engine %s too, and may "
+                     "not start it; the one before it was built by %s\n",
+                     kNow.c_str(),
                      kThen.c_str());
     }
     return 0;
@@ -338,7 +385,7 @@ int release(const std::filesystem::path& mirror,
     std::filesystem::create_directories((mirror / rawframe::content::compositionPathOf(kId)).parent_path(), error);
     std::ofstream{mirror / rawframe::content::compositionPathOf(kId), std::ios::binary} << kRecordText;
     const std::string& kSubject = kRecord->game.subject;
-    const auto kBefore = pointerIn(mirror, kSubject, *kChannel);
+    const auto kBefore = lastPointer(mirror, kSubject, rawframe::release::nameOf(*kChannel));
     const rawframe::release::ReleaseRecord kRelease{
         .subject = kSubject,
         .version = std::string{version},
@@ -358,7 +405,7 @@ int release(const std::filesystem::path& mirror,
     if (!publish(mirror, rawframe::content::releasePathOf(kReleaseId), *kText, *kKey)) {
         return 1;
     }
-    return point(mirror, kSubject, *kChannel, kReleaseId, *kKey);
+    return point(mirror, kSubject, *kChannel, kReleaseId, *kKey, false);
 }
 
 } // namespace
@@ -367,7 +414,8 @@ int main(int argc, char** argv) {
     if (argc == 7 && std::string_view{argv[1]} == "release") {
         return release(argv[2], argv[3], argv[4], argv[5], argv[6]);
     }
-    if (argc == 7 && std::string_view{argv[1]} == "point") {
+    const bool kEveryone = argc == 8 && std::string_view{argv[7]} == "--everyone";
+    if ((argc == 7 || kEveryone) && std::string_view{argv[1]} == "point") {
         const auto kChannel = rawframe::release::channelNamed(argv[4]);
         const auto kRelease = rawframe::content::ContentDigest::parse(argv[5]);
         const auto kKey = keyAt(argv[6]);
@@ -376,7 +424,7 @@ int main(int argc, char** argv) {
                        stderr);
             return 1;
         }
-        return point(argv[2], argv[3], *kChannel, kRelease->bytes, *kKey);
+        return point(argv[2], argv[3], *kChannel, kRelease->bytes, *kKey, kEveryone);
     }
     if (argc == 4 && std::string_view{argv[1]} == "key") {
         return makeKey(argv[2], argv[3]);
@@ -395,7 +443,7 @@ int main(int argc, char** argv) {
                    "       rawframe-build compose <library> <game root> <profile> <record> "
                    "[<package root> | --mod <mod root>]...\n"
                    "       rawframe-build release <mirror> <record> <version> <channel> <key>\n"
-                   "       rawframe-build point <mirror> <subject> <channel> <release> <key>\n",
+                   "       rawframe-build point <mirror> <subject> <channel> <release> <key> [--everyone]\n",
                    stderr);
         return 2;
     }

@@ -15,6 +15,7 @@
 #include "rawframe/document/json.h"
 #include "rawframe/install/errors.h"
 #include "rawframe/install/installation.h"
+#include "rawframe/release/errors.h"
 #include "rawframe/release/release.h"
 #include "rawframe/signature/errors.h"
 #include "rawframe/signature/signature.h"
@@ -172,8 +173,12 @@ struct Published {
                   signature::writeEnvelope(*build::sign(key, bytesOf(text))));
     }
 
-    /// Releases a Composition and points stable at it.
-    void release(const std::string& composition, std::int64_t sequence) const {
+    /// Releases a Composition and points stable at it, and what else of the
+    /// channel's pointers is named.
+    void release(const std::string& composition,
+                 std::int64_t sequence,
+                 const std::vector<std::string>& pointers = {content::channelPathOf("rawframe/runners", "stable")},
+                 const std::string& engine = {}) const {
         const base::Sha256Digest kId = content::compositionIdOf(composition);
         writeText(mirror / content::compositionPathOf(kId), composition);
         const std::string kRelease =
@@ -188,12 +193,15 @@ struct Published {
                                     .predecessor = std::nullopt});
         const base::Sha256Digest kReleased = release::releaseIdOf(kRelease);
         sign(content::releasePathOf(kReleased), kRelease);
-        sign(content::channelPathOf("rawframe/runners", "stable"),
-             *release::writePointer({.subject = "rawframe/runners",
-                                     .channel = release::Channel::Stable,
-                                     .release = kReleased,
-                                     .sequence = sequence,
-                                     .updatedAt = 1'790'000'000}));
+        release::ChannelPointer pointer{.subject = "rawframe/runners",
+                                        .channel = release::Channel::Stable,
+                                        .release = kReleased,
+                                        .sequence = sequence,
+                                        .updatedAt = 1'790'000'000};
+        for (const std::string& path : pointers) {
+            pointer.engine = path == content::channelPathOf("rawframe/runners", "stable") ? "" : engine;
+            sign(path, *release::writePointer(pointer));
+        }
     }
 
     /// A player's library with the publisher's key set pinned.
@@ -540,6 +548,67 @@ RAWFRAME_TEST(AChannelsGameOfAnotherEngineIsNotInstalled) {
 
     published.release(published.secondRecord, 3);
     RAWFRAME_EXPECT(kFollow("0.1.0").has_value() && library.installed().active != kActive);
+}
+
+// One channel for the folders of two engines: each goes by the pointer for its
+// own, the older one is told of the newer, and no signed pointer of the channel
+// served in another's place puts a folder back or gives it the other's game.
+RAWFRAME_TEST(AChannelServesTheFoldersOfTwoEngines) {
+    Published published;
+    const auto kOrigin = published.origin();
+    const std::string kStable = content::channelPathOf("rawframe/runners", "stable");
+    const std::string kOlder = content::enginePointerPathOf("rawframe/runners", "stable", "0.1.0");
+    const std::string kNewer = content::enginePointerPathOf("rawframe/runners", "stable", "0.10.0");
+    const std::string kNewest = content::newestPointerPathOf("rawframe/runners", "stable");
+    Installation older = published.library("older");
+    Installation newer = published.library("newer");
+    const auto kFollow = [&](Installation& library, std::string_view engine) {
+        return library.follow("rawframe/runners", release::Channel::Stable, *kOrigin, engine);
+    };
+    // Made by a tool that knows the channel's own pointer alone.
+    published.release(published.firstRecord, 1);
+    RAWFRAME_EXPECT(kFollow(older, "0.1.0").has_value());
+    const auto kFirst = older.installed().active;
+
+    published.release(
+        published.recordOf(published.publish("0.3.0", {{1, "newer"}}, "0.10.0")), 2, {kNewer, kNewest}, "0.10.0");
+    const auto kStays = kFollow(older, "0.1.0");
+    RAWFRAME_EXPECT(kStays.has_value() && kStays->current && older.installed().active == kFirst);
+    RAWFRAME_EXPECT(kStays.has_value() && kStays->newer.has_value() && kStays->newer->engine == "0.10.0" &&
+                    kStays->newer->sequence == 2);
+    const auto kTakes = kFollow(newer, "0.10.0");
+    RAWFRAME_EXPECT(kTakes.has_value() && !kTakes->current && !kTakes->newer.has_value());
+    const auto kTaken = newer.installed().active;
+
+    // A mend for the older engine comes after, and the newer one is still told of.
+    published.release(published.secondRecord, 3, {kStable, kOlder}, "0.1.0");
+    const auto kMended = kFollow(older, "0.1.0");
+    RAWFRAME_EXPECT(kMended.has_value() && kMended->sequence == 3 && kMended->newer.has_value());
+    RAWFRAME_EXPECT(older.installed().active != kFirst);
+
+    // One of an engine between the two has no game yet, and hears of the newer.
+    Installation between = published.library("between");
+    RAWFRAME_EXPECT(refusedAs(kFollow(between, "0.5.0"), InstallError::NewerEngine));
+
+    // Whichever is served in another's place.
+    const auto kServedFor = [&](const std::string& from, const std::string& to) {
+        for (const std::string_view kSuffix : {std::string_view{}, content::kSignatureSuffix}) {
+            fs::copy_file(published.mirror / (from + std::string{kSuffix}),
+                          published.mirror / (to + std::string{kSuffix}),
+                          fs::copy_options::overwrite_existing);
+        }
+    };
+    const auto kOfAnother = [](const auto& outcome) {
+        return !outcome.has_value() && outcome.error().domain() == release::kReleaseDomain &&
+               outcome.error().code() == release::code(release::ReleaseError::UnknownSubject);
+    };
+    kServedFor(kStable, kNewer);
+    RAWFRAME_EXPECT(kOfAnother(kFollow(newer, "0.10.0")));
+    kServedFor(kOlder, kNewer);
+    RAWFRAME_EXPECT(kOfAnother(kFollow(newer, "0.10.0")));
+    kServedFor(kOlder, kStable);
+    RAWFRAME_EXPECT(kOfAnother(kFollow(between, "0.5.0")));
+    RAWFRAME_EXPECT(newer.installed().active == kTaken && !between.installed().active.has_value());
 }
 
 // The golden plans: the golden Build of the corpus

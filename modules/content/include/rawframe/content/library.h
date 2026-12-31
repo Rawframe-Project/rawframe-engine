@@ -54,6 +54,11 @@ inline constexpr std::string_view kBuildSignatureName = "build.manifest.sig";
 /// it last followed under the pointer's name with `.sequence`.
 [[nodiscard]] std::string releasePathOf(const base::Sha256Digest& release);
 [[nodiscard]] std::string channelPathOf(std::string_view subject, std::string_view channel);
+/// Beside a channel's own pointer: the one to the newest game that the engine of
+/// version `engine` built, and the one to the newest engine's game.
+[[nodiscard]] std::string
+enginePointerPathOf(std::string_view subject, std::string_view channel, std::string_view engine);
+[[nodiscard]] std::string newestPointerPathOf(std::string_view subject, std::string_view channel);
 inline constexpr std::string_view kSignatureSuffix = ".sig";
 inline constexpr std::string_view kSequenceSuffix = ".sequence";
 /// The installed pointer, and where an update stages what it writes.

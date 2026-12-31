@@ -15,9 +15,11 @@
 // library pins for the subject's publisher, the pointer past the one the
 // library last followed, then updates to the Release's Composition. The
 // pointer it last followed is `current`, and nothing changes. A folder's
-// programs are of this one's version, so a game that another version of the
-// engine built is not installed, and `follow` ends with 3 where that is a newer
-// one, with 4 where it is an older one.
+// programs are of this one's version, so it goes by the pointer for that
+// version where the origin has one, and a game that another version of the
+// engine built is not installed: `follow` ends with 4 where that is an older one.
+// It ends with 3, whatever it installed, where the channel has a game of a newer
+// engine, and names that on a line of its own (`newer engine ...`).
 //
 // An origin is a mirror laid out as a library: a directory, or an http or
 // https URL, whose certificate is verified against the system's
@@ -57,6 +59,25 @@ void print(const rawframe::result::Error& error) {
                      static_cast<int>(field.value.size()),
                      field.value.data());
     }
+}
+
+std::string_view contextOf(const rawframe::result::Error& error, std::string_view key) {
+    for (const auto& field : error.context()) {
+        if (field.key == key) {
+            return field.value;
+        }
+    }
+    return {};
+}
+
+/// One line for each game of a newer engine, by which a launcher knows whether
+/// it told the player of it.
+void newer(std::string_view engine, std::string_view sequence) {
+    std::printf("newer engine %.*s, sequence %.*s\n",
+                static_cast<int>(engine.size()),
+                engine.data(),
+                static_cast<int>(sequence.size()),
+                sequence.data());
 }
 
 void report(std::string_view what, const rawframe::install::UpdateReport& done) {
@@ -131,7 +152,11 @@ int run(std::string_view command, const std::filesystem::path& library, int argc
                 return kError.domain() == rawframe::install::kInstallDomain &&
                        kError.code() == rawframe::install::code(which);
             };
-            return kIs(InstallError::NewerEngine) ? 3 : kIs(InstallError::OlderEngine) ? 4 : 1;
+            if (kIs(InstallError::NewerEngine)) {
+                newer(contextOf(kError, "built by"), contextOf(kError, "sequence"));
+                return 3;
+            }
+            return kIs(InstallError::OlderEngine) ? 4 : 1;
         }
         if (kDone->current) {
             std::printf("current %s %s, release %s, sequence %lld\n",
@@ -139,15 +164,19 @@ int run(std::string_view command, const std::filesystem::path& library, int argc
                         argv[4],
                         rawframe::content::ContentDigest{.bytes = kDone->release}.text().c_str(),
                         static_cast<long long>(kDone->sequence));
-            return 0;
+        } else {
+            std::printf("followed %s %s to %s, release %s, sequence %lld\n",
+                        argv[3],
+                        argv[4],
+                        kDone->version.c_str(),
+                        rawframe::content::ContentDigest{.bytes = kDone->release}.text().c_str(),
+                        static_cast<long long>(kDone->sequence));
+            report("updated", kDone->update);
         }
-        std::printf("followed %s %s to %s, release %s, sequence %lld\n",
-                    argv[3],
-                    argv[4],
-                    kDone->version.c_str(),
-                    rawframe::content::ContentDigest{.bytes = kDone->release}.text().c_str(),
-                    static_cast<long long>(kDone->sequence));
-        report("updated", kDone->update);
+        if (kDone->newer.has_value()) {
+            newer(kDone->newer->engine, std::to_string(kDone->newer->sequence));
+            return 3;
+        }
         return 0;
     }
     if (command == "heal" && argc == 4) {

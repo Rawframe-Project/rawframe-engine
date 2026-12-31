@@ -139,6 +139,9 @@ result::Result<BuildManifest> readBuildManifest(std::span<const std::byte> manif
     opened.subject = *subject;
     opened.version = *version;
     if (const std::string* const kEngine = textOf(*identity, "engine"); kEngine != nullptr) {
+        if (!validVersion(*kEngine)) {
+            return invalidBuild("a Build's engine is named by its version");
+        }
         opened.engine = *kEngine;
     }
     std::set<std::string_view> seen;

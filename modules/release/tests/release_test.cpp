@@ -101,6 +101,15 @@ RAWFRAME_TEST(APointerReadsAndWritesByteForByte) {
     const auto kPointer = readPointer(kText);
     RAWFRAME_EXPECT(kPointer.has_value() && kPointer->sequence == 7 && kPointer->channel == Channel::Stable &&
                     writePointer(*kPointer) == kText);
+    // One for the folders of an engine has one member more, which a reader that
+    // knows of none refuses.
+    ChannelPointer engines = pointerTo(recordText(), 7);
+    engines.engine = "0.15.0";
+    const std::string kEngines = *writePointer(engines);
+    RAWFRAME_EXPECT(kEngines.starts_with("{\"channel\":\"stable\",\"engine\":\"0.15.0\",\"release\":\"sha256:"));
+    RAWFRAME_EXPECT(readPointer(kEngines).has_value() && readPointer(kEngines)->engine == "0.15.0");
+    engines.engine = "../0.15.0";
+    RAWFRAME_EXPECT(!writePointer(engines).has_value());
 }
 
 RAWFRAME_TEST(TheUpdateCheckTakesRollbacksAndRefusesReplays) {
