@@ -268,11 +268,11 @@ RAWFRAME_TEST(AJointsTargetIsItsBonesInTheSkinsOrder) {
 }
 
 RAWFRAME_TEST(ChannelsPastWhatAClipHoldsAreRefusedBeforeTheirKeysAreRead) {
-    // Six hundred channels turn one joint, all through one sampler of
-    // 65,536 keys that no buffer holds (so all nought): 36 KB of source
-    // naming 4.4 GB of keys. The second channel is refused, not built.
+    // Sixty channels turn one joint, all through one sampler of 65,536 keys
+    // that no buffer holds (so all nought): 4 KB of source naming 440 MB of
+    // keys. The second channel is refused, not built.
     std::string channels;
-    for (int i = 0; i < 600; ++i) {
+    for (int i = 0; i < 60; ++i) {
         channels += std::string{i == 0 ? "" : ","} + R"({"sampler": 0, "target": {"node": 0, "path": "rotation"}})";
     }
     const std::string kRepeated = R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
@@ -286,6 +286,16 @@ RAWFRAME_TEST(ChannelsPastWhatAClipHoldsAreRefusedBeforeTheirKeysAreRead) {
     const auto kRepeatedOutcome = imported(kRepeated);
     RAWFRAME_EXPECT(refusedWith(kRepeatedOutcome, AnimationError::BadSource) &&
                     kRepeatedOutcome.error().description().find("same joint") != std::string_view::npos);
+    // The first of them in 65 animations: a mebibyte of values each, and no
+    // buffer that holds any.
+    std::string animations;
+    for (int i = 0; i < 65; ++i) {
+        animations += std::string{i == 0 ? "" : ","} + R"({"samplers": [{"input": 0, "output": 1}], "channels": )" +
+                      R"([{"sampler": 0, "target": {"node": 0, "path": "rotation"}}]})";
+    }
+    const std::string kOften =
+        kRepeated.substr(0, kRepeated.find(R"("animations")")) + R"("animations": [)" + animations + "]}";
+    RAWFRAME_EXPECT(refusedWith(imported(kOften), AnimationError::OverLimit));
     // The arm's two channels on joints are two tracks, past a limit of one.
     const std::string kArm = arm();
     const auto kPast = importGltf(

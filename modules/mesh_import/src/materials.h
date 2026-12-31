@@ -6,9 +6,11 @@
 #include "rawframe/mesh_import/import.h"
 
 #include <cgltf.h>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,9 +19,8 @@ namespace rawframe::mesh_import {
 
 class MaterialMaker {
 public:
-    /// `read` and `identify` must outlive this.
-    MaterialMaker(const ReadFile& read, const Identify& identify) noexcept : read_(&read), identify_(&identify) {
-    }
+    /// Of a glTF with these buffers. `read` and `identify` must outlive this.
+    MaterialMaker(const ReadFile& read, const Identify& identify, std::span<const cgltf_buffer> buffers);
 
     /// The identity of the material a primitive draws with, made when it is
     /// new; nought for a primitive with none.
@@ -37,6 +38,9 @@ public:
 private:
     [[nodiscard]] result::Result<material::SampledTexture> sampled(const cgltf_texture_view& view, bool color);
     [[nodiscard]] result::Result<std::uint64_t> imageOf(const cgltf_image& image, bool color);
+    [[nodiscard]] result::Result<std::vector<std::byte>> bytesOf(const cgltf_image& image);
+    /// Counts bytes of the glTF's or of a file beside it, each once.
+    void holds(const void* data, std::size_t size);
 
     const ReadFile* read_ = nullptr;
     const Identify* identify_ = nullptr;
@@ -46,6 +50,11 @@ private:
     std::set<std::string> keys_;
     std::vector<ImportedMaterial> materials_;
     std::vector<ImportedTexture> textures_;
+    /// What the glTF's buffers and the images' files hold, and what the images
+    /// take of it.
+    std::map<const void*, std::size_t> sources_;
+    std::size_t held_ = 0;
+    std::size_t taken_ = 0;
 };
 
 } // namespace rawframe::mesh_import

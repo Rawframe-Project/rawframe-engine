@@ -115,6 +115,10 @@ int fromGltf(const fs::path& source,
     std::map<std::string, std::vector<std::byte>> buffers;
     const rawframe::animation_import::ReadFile kRead =
         [&](std::string_view path) -> rawframe::result::Result<std::span<const std::byte>> {
+        // Once, however often it is named: what was given out stays where it is.
+        if (const auto kFound = buffers.find(std::string{path}); kFound != buffers.end()) {
+            return std::span<const std::byte>{kFound->second};
+        }
         bool found = false;
         std::vector<std::byte> bytes = readBytes(source.parent_path() / path, found);
         if (!found) {
@@ -123,7 +127,7 @@ int fromGltf(const fs::path& source,
                                           animation::code(animation::AnimationError::BadSource),
                                           "a buffer the glTF names cannot be read");
         }
-        const auto& kKept = buffers.insert_or_assign(std::string{path}, std::move(bytes)).first->second;
+        const auto& kKept = buffers.emplace(path, std::move(bytes)).first->second;
         return std::span<const std::byte>{kKept};
     };
     fs::create_directories(directory);

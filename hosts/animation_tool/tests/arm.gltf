@@ -55,6 +55,10 @@
     {
       "byteLength": 96,
       "uri": "arm.bin"
+    },
+    {
+      "byteLength": 96,
+      "uri": "arm.bin"
     }
   ],
   "bufferViews": [
@@ -69,7 +73,7 @@
       "byteLength": 36
     },
     {
-      "buffer": 0,
+      "buffer": 1,
       "byteOffset": 48,
       "byteLength": 48
     }
