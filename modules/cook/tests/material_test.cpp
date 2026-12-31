@@ -249,12 +249,10 @@ RAWFRAME_TEST(ASurfaceMaterialCooksIntoItsCompiledForm) {
 
 namespace {
 
-/// The shader toolchain as the check gives it: a Python on the path
-/// and the pinned Slang compiler named; none where either is missing.
-std::optional<ShaderTools> shaderTools() {
-    const char* kSlangc = std::getenv("RAWFRAME_SLANGC");
+/// The Python on the path; none where there is none.
+std::optional<fs::path> pythonOnPath() {
     const char* kPath = std::getenv("PATH");
-    if (kSlangc == nullptr || kPath == nullptr || !fs::exists(kSlangc)) {
+    if (kPath == nullptr) {
         return std::nullopt;
     }
 #if defined(_WIN32)
@@ -268,16 +266,27 @@ std::optional<ShaderTools> shaderTools() {
     while (!path.empty()) {
         const std::size_t kEnd = std::min(path.find(kSeparator), path.size());
         const std::string_view kFolder = path.substr(0, kEnd);
-        const fs::path kPython = fs::path{std::string{kFolder}} / kProgram;
+        fs::path python = fs::path{std::string{kFolder}} / kProgram;
         // Windows' WindowsApps holds python.exe that opens the Store.
-        if (!kFolder.ends_with("WindowsApps") && fs::is_regular_file(kPython)) {
-            return ShaderTools{.python = kPython,
-                               .generator = RAWFRAME_SHADER_GENERATOR,
-                               .identity = base::sha256(readText(RAWFRAME_SHADER_GENERATOR))};
+        if (!kFolder.ends_with("WindowsApps") && fs::is_regular_file(python)) {
+            return python;
         }
         path.remove_prefix(std::min(kEnd + 1, path.size()));
     }
     return std::nullopt;
+}
+
+/// The shader toolchain as the check gives it: a Python on the path
+/// and the pinned Slang compiler named; none where either is missing.
+std::optional<ShaderTools> shaderTools() {
+    const char* kSlangc = std::getenv("RAWFRAME_SLANGC");
+    const std::optional<fs::path> kPython = pythonOnPath();
+    if (kSlangc == nullptr || !kPython.has_value() || !fs::exists(kSlangc)) {
+        return std::nullopt;
+    }
+    return ShaderTools{.python = *kPython,
+                       .generator = RAWFRAME_SHADER_GENERATOR,
+                       .identity = base::sha256(readText(RAWFRAME_SHADER_GENERATOR))};
 }
 
 } // namespace
@@ -462,13 +471,26 @@ RAWFRAME_TEST(AnInstanceSwitchingItsBaseCooksItsOwnProgram) {
     const auto kRefused =
         cookSources(CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kBare});
     RAWFRAME_EXPECT(kRefused.has_value() && kRefused->failures.size() == 2);
-    const std::optional<ShaderTools> kTools = shaderTools();
-    if (!kTools.has_value()) {
+    // How programs are built, compared and kept does not ask what is in them, so
+    // a stand-in for the toolchain makes them, in no time: of each program's
+    // source containers of its own.
+    const std::optional<fs::path> kPython = pythonOnPath();
+    if (!kPython.has_value()) {
         RAWFRAME_EXPECT(std::getenv("RAWFRAME_REQUIRE_SHADER_TOOLCHAIN") == nullptr);
+        std::puts("skip: no Python");
         return;
     }
-    ShaderTools keeping = *kTools;
-    keeping.programs = kProject.cache / "programs";
+    const fs::path kStandIn = kProject.base / "stand_in.py";
+    writeText(kStandIn,
+              "import hashlib, os, sys\n"
+              "source = open(sys.argv[2], 'rb').read()\n"
+              "for name in ('scene', 'shadow'):\n"
+              "    for suffix in ('', '.metal', '.d3d12'):\n"
+              "        with open(os.path.join(sys.argv[3], name + suffix + '.mrsc'), 'wb') as file:\n"
+              "            file.write(b'MRSC' + hashlib.sha256((name + suffix).encode() + source).digest())\n"
+              "with open(os.path.join(sys.argv[3], 'program_scene.digest'), 'w') as file:\n"
+              "    file.write('0' * 31 + '1')\n");
+    ShaderTools keeping{.python = *kPython, .generator = kStandIn, .programs = kProject.cache / "programs"};
     // What a killed cook left goes with the next one, and what another is
     // building in stays.
     const fs::path kLeft = fs::temp_directory_path() / ("rawframe-material-left-" + kProject.base.filename().string());
