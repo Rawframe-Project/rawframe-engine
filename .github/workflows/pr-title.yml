@@ -19,11 +19,14 @@ jobs:
         base execution composition host world kest network replication physics navigation content cook
         packaging launcher render material ui input window audio animation localization scene authoring
         studio tooling xr web android ios games deps build check
-      # Golden values, the digest of the generated programs, a World's or a
-      # digest's 16 digits in a test (an identity made up for one begins with
-      # noughts), and a format's own number.
+      # Golden values, the digest of the generated programs, a digest that a
+      # test compares with (an identity made up for one is only declared), a
+      # format's own number, in the code or in a document, and a name that goes
+      # into a digest with its version.
       results: |
         /golden/ .
         /generated/.*\.digest$ .
-        ^modules/.*/tests/.*\.cpp$ (?:0x|")(?!0000)[0-9a-f]{16}\b
-        ^modules/.*\.(?:h|cpp)$ constexpr [^=]*\bk\w*(?:Version|Generation|Format)\b *=
+        ^modules/.*/tests/.*\.cpp$ == *0x[0-9a-f]{16}(?:U|UL|ULL)?\b|"[0-9a-f]{64}"
+        ^modules/.*\.(?:h|cpp)$ constexpr (?!mrhiFormat\b)[^=]*\bk\w*(?:Version|Generation|Format|Layout)\b *=
+        ^modules/.*/src/.*\.cpp$ "formatVersion", (?:document::)?Value::integer\(
+        ^modules/.*/(?:src|include)/ "rawframe\.[\w.]+\.v\d+"
