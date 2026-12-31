@@ -590,8 +590,8 @@ void spreadAcross(const QUIC_API_TABLE& api, std::uint32_t processors) noexcept 
 #endif
     // Where the system does not say.
     if (allowed.empty()) {
-        for (std::uint16_t cpu = 0; cpu < kWanted; ++cpu) {
-            allowed.push_back(cpu);
+        for (std::size_t cpu = 0; cpu < kWanted; ++cpu) {
+            allowed.push_back(static_cast<std::uint16_t>(cpu));
         }
     }
     // The configuration ends in a list of processors, one given in place.

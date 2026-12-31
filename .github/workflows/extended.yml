@@ -44,7 +44,7 @@ jobs:
         timeout-minutes: 30
         run: |
           brew install llvm@20 ninja ccache
-          python3 -m pip install --break-system-packages aioquic
+          python3 -m pip install --break-system-packages -r tools/python/aioquic.txt
       - name: Clang 20 by the names the presets use
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -349,7 +349,7 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          python -m pip install aioquic==1.9.2
+          python -m pip install -r tools/python/aioquic.txt
       - name: python3 by that name, as the test scripts call it
         run: |
           mkdir -p "$RUNNER_TEMP/python3"
