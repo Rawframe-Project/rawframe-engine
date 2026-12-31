@@ -23,10 +23,6 @@ result::Status validate(const GraphVariant& variant, const GraphLimits& limits) 
     if (variant.graph.empty() || variant.clips.empty()) {
         return graphInvalid("a variant names a graph, and a clip that changes in it");
     }
-    // Either would leave the game's directory on a system that parts names by it.
-    if (variant.graph.find_first_of("\\:") != std::string::npos) {
-        return graphInvalid("a variant's graph is a path parted by /, without \\ or :");
-    }
     if (std::ranges::adjacent_find(variant.clips,
                                    std::ranges::greater_equal{},
                                    [](const auto& each) {

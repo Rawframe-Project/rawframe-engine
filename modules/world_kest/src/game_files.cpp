@@ -128,9 +128,6 @@ result::Result<std::string> variedGraph(const Reader& reader, std::string_view p
         return kSaying(std::move(variant));
     }
     const std::string kGraph = pathBeside(path, variant->graph);
-    if (kGraph.starts_with("..") || variant->graph.starts_with('/')) {
-        return unreadable("a variant's graph lies in the game's directory", path);
-    }
     RAWFRAME_TRY_ASSIGN(const std::string kText, reader.read(kGraph));
     auto graph = animation::readGraph(kText);
     if (!graph.has_value()) {
