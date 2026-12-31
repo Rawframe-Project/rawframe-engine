@@ -1030,6 +1030,10 @@ std::shared_ptr<const texture::Texture> ShellParticipant::thumbnailOf(const List
                                     source.importer != "rawframe.material")) {
         return nullptr;
     }
+    // A host's answer names a file of the host's own disk, which this is not.
+    if (held_.joined != nullptr) {
+        return nullptr;
+    }
     const std::uint64_t kKey = thumbnailKey(source.path);
     if (const auto kHeld = browser_.pictures.find(kKey); kHeld != browser_.pictures.end()) {
         return kHeld->second;

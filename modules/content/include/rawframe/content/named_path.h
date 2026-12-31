@@ -7,10 +7,13 @@
 
 #include "rawframe/base/platform.h"
 
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+
+#if RAWFRAME_FILE_SYSTEM
+#include <filesystem>
+#endif
 
 namespace rawframe::content {
 
