@@ -23,7 +23,7 @@ if(TARGET rawframe_network_quic_tests)
     # The HTTP/3 and QPACK readers are this module's own; their tests read
     # them where they are.
     target_include_directories(rawframe_network_quic_tests PRIVATE src)
-    # A browser's side, played by aioquic (python3-aioquic), under the
+    # A browser's side, played by aioquic (tools/python/aioquic.txt), under the
     # Python this machine names (python3 is not a name on Windows);
     # an Android device has none.
     if(NOT ANDROID)

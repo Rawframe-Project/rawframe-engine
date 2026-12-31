@@ -30,7 +30,7 @@ fetched() {
     "$@"
 }
 
-packages=(ninja-build ccache clang-20 libclang-rt-20-dev python3-aioquic)
+packages=(ninja-build ccache clang-20 libclang-rt-20-dev)
 case "$part" in
 rules) packages=(clang-format-20) ;;
 shaders) packages=(python3) ;;
@@ -76,6 +76,11 @@ fi
 sudo timeout -k 10 300 apt-get install -y -q --no-install-recommends "${packages[@]}"
 echo "::endgroup::"
 [ "$part" = rules ] && exit 0
+
+# What plays a browser's side of the network in the tests, for the user.
+if [ "$part" != shaders ]; then
+    fetched timeout -k 10 120 python3 -m pip install -q --break-system-packages -r tools/python/aioquic.txt
+fi
 
 # The shader toolchain, at the releases the engine and Maul RHI pin, each
 # checked against its SHA-256 by its fetcher.
