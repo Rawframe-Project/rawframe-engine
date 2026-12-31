@@ -71,12 +71,12 @@ jobs:
   # check has already run every line such a branch holds, and no golden value
   # holds the version. Then the tier and its parts: pr on a pull request, full
   # on main, and nightly at night or by hand; none for a fork's code, which is
-  # not run. A run of a push main has already moved past ends here, cancelled:
-  # the parts wait for one another in the order they ask, so an older push that
-  # asked last would take the newer's place.
+  # not run. Main's run waits here until nothing has been pushed for five
+  # minutes, and ends, cancelled, once main has moved past it: pull requests
+  # merge in rows, and the last push holds them all.
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       actions: write
       contents: read
@@ -87,13 +87,17 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
       metal: ${{ steps.plan.outputs.metal }}
     steps:
-      - name: End a run main has moved past
+      - name: Let main settle
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          for _ in {1..10}; do
+            sleep 30
+            newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            [ "$newest" = "$GITHUB_SHA" ] || break
+          done
           [ "$newest" != "$GITHUB_SHA" ] || exit 0
           echo "::notice::$newest is newer on main, and holds this push"
           gh run cancel "$GITHUB_RUN_ID" --repo "$REPO"
