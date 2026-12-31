@@ -421,6 +421,64 @@ RAWFRAME_TEST(StagesTurnThePoseWhereItIsDrawn) {
     RAWFRAME_EXPECT(kArmAt(true) == (std::array<double, 3>{1, 0, 0}));
 }
 
+RAWFRAME_TEST(APoseIsMadeWhenItIsAskedFor) {
+    // Walking by root motion, the root turned by a stage whose weight the game moves on
+    // every tick. One figure is asked about on every tick, the other now and then.
+    using namespace animation;
+    Skeleton walker = rig();
+    walker.rootMotion = RootMotionSource{.translation = {true, false, false}};
+    const auto kWalk = std::make_shared<const Clip>(
+        Clip{.skeleton = kSkeletonId,
+             .duration = 1.0,
+             .loop = Loop::Loop,
+             .tracks = {Track{.bone = kRoot,
+                              .channel = Channel::Translation,
+                              .keys = {Key{.value = {}}, Key{.time = 0.5, .value = {1, 1, 0}}},
+                              .drift = std::array<double, 4>{2, 0, 0, 0}}},
+             .events = {ClipEvent{.event = kFootstep, .name = "footstep", .time = 0.1}}});
+    const Graph kGraph{
+        .parameters = {Parameter{.name = "move", .id = 3, .minimum = 0.0, .maximum = 1.0}},
+        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kWalkId}},
+                  GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
+        .modifiers = {Modifier{.stage = LookAt{.bone = kRoot, .goal = {0.0, 5.0, 0.0}, .axis = {1, 0, 0}},
+                               .weight = ParameterRef{3}}},
+        .presentation = {}};
+    const std::vector<NamedClip> kClips{{kWalkId, kWalk}};
+    Stage stage{
+        AnimationSettings{.animators = {AnimatorSettings{
+                              .id = kLocomotion,
+                              .graph = *CompiledGraph::compile(kGraph, walker, kSkeletonId, kClips),
+                              .parameters = Stride::kComponentTypeId,
+                              .fields = {ParameterField{.parameter = {0}, .offset = offsetof(Stride, move)}}}}}};
+    const world::EntityHandle kWatched = stage.walker(0.0F);
+    const world::EntityHandle kUnseen = stage.walker(0.0F);
+    for (const world::EntityHandle kEach : {kWatched, kUnseen}) {
+        RAWFRAME_EXPECT(stage.world.insert(kEach, *stage.schema->key<RootMotion>(), RootMotion{}).has_value());
+    }
+    stage.animation->show(0.25);
+    for (int tick = 0; tick < 24; ++tick) {
+        for (const world::EntityHandle kEach : {kWatched, kUnseen}) {
+            stage.stride(kEach).move = static_cast<float>(tick) / 24.0F;
+        }
+        stage.run(1);
+        const std::uint64_t kMade = stage.animation->statistics().poses;
+        const ShownPose kSeen = stage.animation->shown(kWatched);
+        // The step before's was made when it was the last.
+        RAWFRAME_EXPECT(stage.animation->statistics().poses == kMade + 1 && (kSeen.before != nullptr) == (tick > 0));
+        // Unseen, it hears its steps all the same, and stands as the other does once seen.
+        RAWFRAME_EXPECT(stage.animator(kUnseen).events == stage.animator(kWatched).events);
+        if (tick % 5 != 0 && tick != 11) {
+            continue;
+        }
+        const ShownPose kFound = stage.animation->shown(kUnseen);
+        RAWFRAME_EXPECT(*kFound.last == *kSeen.last && (kFound.before != nullptr) == (tick > 0) &&
+                        (tick == 0 || *kFound.before == *kSeen.before));
+    }
+    // Of the unseen one's 24, those of six ticks and of the ticks before five of them, one
+    // of which was made already.
+    RAWFRAME_EXPECT(stage.animation->statistics().poses == 24 + 6 + 4);
+}
+
 RAWFRAME_TEST(ClipsAnimateTheGamesFields) {
     // A clip easing the stride's aim from nought to two over a second and
     // stepping it armed at the half: written onto the entity each step.

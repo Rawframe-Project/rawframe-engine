@@ -23,6 +23,8 @@ Sampling is pure and deterministic: the same clip, time and advance give the sam
 
 An entity with a `rawframe.animation.animator` component plays the graph of the game's animator it names (`animator` lines). The game's parameter component, one field for each of the graph's parameters, sets them each step. One system, `rawframe.animation.step`, plays every animator once per tick in the simulation phase, in entity order, and tells each entity how many events it fired; a program may ask the step for a transition. Programs read bones and events through the `Animation.bone` and `Animation.event` doors, so a sword follows its bone and a footstep plays its sound. An event that lasts is a state of the instance, in while its clip counts and its playhead is in it; its begin and end are told where that changes, and `Animation.during` reads it as it stands.
 
+A step moves on what a figure is: its time, transitions, events, root motion and the fields its clips animate. That is so on every tick, on a server and a client alike, whether or not anyone looks. Its pose is made from that when something first asks for it after the step, once: a program for a bone, drawing for the figure, the digest for the summary at a stop and in tests. A question therefore writes, and only the thread that steps the World may ask. So a figure nobody asks about costs next to nothing, and one asked about late stands exactly as if it had been posed all along.
+
 A dedicated server poses only what gameplay needs: an animator's `subset` names a mask whose bones, with every bone above them, are all the server poses, so its hitboxes cost only what they read. Root motion moves the entity through a `RootMotion` component, and kinematic bodies may follow an animated bone.
 
 ## On clients
