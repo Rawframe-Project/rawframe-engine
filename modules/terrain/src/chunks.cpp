@@ -8,6 +8,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace rawframe::terrain {
 
@@ -169,10 +170,37 @@ struct Border {
     std::vector<bool> open;
 };
 
+/// How far the levels of a ground beside this one, of cells `ratio` times as
+/// large, are at most from the edge the two share, from its cell `from` on for
+/// `count`. `at` is the edge's height so many of this ground's cells along it,
+/// `whole` cells in all; `ratio` times a sample of the other's is one of those
+/// or lies straight between two.
+template <typename At>
+double offBeside(double ratio, std::uint32_t from, std::uint32_t count, std::uint32_t whole, const At& at) {
+    double off = 0;
+    const double kChunk = kChunkCells * ratio;
+    for (std::uint32_t along = from; along <= from + count; ++along) {
+        // On the border of two of its chunks, both end there.
+        const double kChunkFrom = std::floor(along / kChunk) * kChunk;
+        const double kChunkTo = std::min(kChunkFrom + kChunk, static_cast<double>(whole));
+        for (std::uint32_t level = 0; level < kChunkLevels; ++level) {
+            const double kStep = (1U << level) * ratio;
+            const double kBefore = kChunkFrom + (std::floor((along - kChunkFrom) / kStep) * kStep);
+            const double kAfter = std::min(kBefore + kStep, kChunkTo);
+            if (kAfter > kBefore) {
+                const double kWay = (along - kBefore) / (kAfter - kBefore);
+                off = std::max(off, std::abs(at(along) - std::lerp(at(kBefore), at(kAfter), kWay)));
+            }
+        }
+    }
+    return off;
+}
+
 /// Measured at every step a level has, whatever levels this chunk or the one
-/// beside it has: both have the same samples there. Past the ground's own
-/// end nothing is known to be open.
-Border borderOf(const Terrain& terrain, const Square& square, Edge edge) {
+/// beside it has: within a ground both have the same samples there. Past a
+/// side where no other ground goes on nothing is open.
+Border borderOf(const Ground& ground, const Square& square, Edge edge) {
+    const Terrain& terrain = ground.terrain;
     const bool kAlongX = edge == Edge::North || edge == Edge::South;
     const std::uint32_t kCells = kAlongX ? square.columns : square.rows;
     const auto kAt = [&](std::uint32_t along) {
@@ -190,18 +218,40 @@ Border borderOf(const Terrain& terrain, const Square& square, Edge edge) {
             }
         }
     }
-    Border made{.apart = 2 * off, .open = std::vector<bool>(kCells, false)};
+    double beside = off;
+    std::vector<bool> open(kCells, false);
     const bool kPast = edge == Edge::North   ? square.row > 0
                        : edge == Edge::West  ? square.column > 0
                        : edge == Edge::South ? square.row + square.rows + 1 < terrain.rows
                                              : square.column + square.columns + 1 < terrain.columns;
     for (std::uint32_t along = 0; along < kCells && kPast; ++along) {
-        made.open[along] = edge == Edge::North   ? holeAt(terrain, square.column + along, square.row - 1)
-                           : edge == Edge::South ? holeAt(terrain, square.column + along, square.row + square.rows)
-                           : edge == Edge::West  ? holeAt(terrain, square.column - 1, square.row + along)
-                                                 : holeAt(terrain, square.column + square.columns, square.row + along);
+        open[along] = edge == Edge::North   ? holeAt(terrain, square.column + along, square.row - 1)
+                      : edge == Edge::South ? holeAt(terrain, square.column + along, square.row + square.rows)
+                      : edge == Edge::West  ? holeAt(terrain, square.column - 1, square.row + along)
+                                            : holeAt(terrain, square.column + square.columns, square.row + along);
     }
-    return made;
+    constexpr std::array<Side, 4> kSideOf = {Side::North, Side::East, Side::South, Side::West};
+    const std::optional<Seam>& kSeam = ground.seams[static_cast<std::size_t>(kSideOf[static_cast<std::size_t>(edge)])];
+    if (!kPast && kSeam.has_value()) {
+        const std::uint32_t kFrom = kAlongX ? square.column : square.row;
+        for (std::uint32_t along = 0; along < kCells; ++along) {
+            open[along] = kSeam->open[kFrom + along] != 0;
+        }
+        if (kSeam->cell != terrain.cell) {
+            const std::uint32_t kWhole = (kAlongX ? terrain.columns : terrain.rows) - 1;
+            const std::uint32_t kLine = edge == Edge::South  ? terrain.rows - 1
+                                        : edge == Edge::East ? terrain.columns - 1
+                                                             : 0;
+            beside = offBeside(kSeam->cell / terrain.cell, kFrom, kCells, kWhole, [&](double along) {
+                const std::uint32_t kBefore = std::min(static_cast<std::uint32_t>(along), kWhole - 1);
+                const auto kSample = [&](std::uint32_t sample) {
+                    return kAlongX ? heightOf(terrain, sample, kLine) : heightOf(terrain, kLine, sample);
+                };
+                return std::lerp(kSample(kBefore), kSample(kBefore + 1), along - kBefore);
+            });
+        }
+    }
+    return {.apart = off + beside, .open = std::move(open)};
 }
 
 /// The square's chunk; none where it is all hole.
@@ -228,7 +278,7 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
     bool besideHole = false;
     for (const Edge kEdge : {Edge::North, Edge::East, Edge::South, Edge::West}) {
         Border& border = borders[static_cast<std::size_t>(kEdge)];
-        border = borderOf(kTerrain, square, kEdge);
+        border = borderOf(ground, square, kEdge);
         besideHole = besideHole || std::ranges::contains(border.open, true);
     }
     // The levels a square has: while a level still halves its longer side.

@@ -40,9 +40,8 @@ struct ChunkLevel {
 /// none. The skirt is for the eye alone: it stands upright under the ground,
 /// so cast with it, a shadow map that sets sloping ground back from a low sun
 /// has it before the ground, and a dark line runs along every border.
-///
-/// Of the grounds beside this one a chunk knows nothing: along a seam it
-/// takes them to have cells as large as its own and no hole at the edge.
+/// That holds across the seam to another ground too, whose cells may be larger
+/// or smaller.
 struct Chunk {
     mesh::Shape mesh;
     std::vector<ChunkLevel> levels;

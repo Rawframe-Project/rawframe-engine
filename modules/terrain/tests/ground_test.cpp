@@ -134,12 +134,13 @@ RAWFRAME_TEST(TheGroundIsSampledWhereItsMeshIs) {
 
 RAWFRAME_TEST(ACookedGroundIsReadBackAsItWasWritten) {
     Ground ground = grounded(kSlope);
-    ground.seams[static_cast<std::size_t>(Side::East)] = {
-        {.x = -6000, .z = 40}, {.x = 0, .z = 32767}, {.x = 9, .z = -9}};
+    ground.seams[static_cast<std::size_t>(Side::East)] =
+        Seam{.faces = {{.x = -6000, .z = 40}, {.x = 0, .z = 32767}, {.x = 9, .z = -9}}, .open = {0, 1}, .cell = 0.5};
     const std::vector<std::byte> kBytes = encode(ground);
     // Its header, two layers of names of five and four, twelve heights, one
-    // layer's twelve weights, six cells and three samples of a seam.
-    RAWFRAME_EXPECT(kBytes.size() == 26 + 15 + 14 + 48 + 12 + 6 + 12);
+    // layer's twelve weights, six cells, and a seam's cell, three samples and
+    // two cells.
+    RAWFRAME_EXPECT(kBytes.size() == 26 + 15 + 14 + 48 + 12 + 6 + 8 + 12 + 2);
     const auto kRead = decode(kBytes);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == ground && encode(*kRead) == kBytes);
     // A mesh resource in either representation is a mesh.
@@ -166,7 +167,7 @@ RAWFRAME_TEST(ACookedGroundHasFixedBytes) {
         return;
     }
     // Changing the format moves this, and needs a new version.
-    RAWFRAME_EXPECT(hex(encode(*kGround)) == "524654520112"
+    RAWFRAME_EXPECT(hex(encode(*kGround)) == "524654520212"
                                              "030000000300000002000000000000000000f03f"
                                              "1100000000000000016100"
                                              "2200000000000000016201"
@@ -175,7 +176,9 @@ RAWFRAME_TEST(ACookedGroundHasFixedBytes) {
                                              "0000000090010000e8030000"
                                              "0040ff0000ff000000"
                                              "01000000"
-                                             "d5e1d5e12ce975e198f02fe1");
+                                             "0000000000000040"
+                                             "d5e1d5e12ce975e198f02fe1"
+                                             "0000");
 }
 
 RAWFRAME_TEST(GroundsSideBySideAreLitAsOne) {
@@ -285,7 +288,7 @@ RAWFRAME_TEST(BytesThatAreNoGroundAreRefused) {
         const auto kRead = decode(bytes);
         return !kRead.has_value() && kRead.error().code() == code(mesh::MeshError::BadMesh);
     };
-    RAWFRAME_EXPECT(kRefuses(4, 1, 2) && kRefuses(5, 1, 0x30) && kRefuses(6, 1, 1) && kRefuses(7, 1, 9));
+    RAWFRAME_EXPECT(kRefuses(4, 1, 1) && kRefuses(5, 1, 0x30) && kRefuses(6, 1, 1) && kRefuses(7, 1, 9));
     RAWFRAME_EXPECT(kRefuses(18, 8, 0) && kRefuses(kWeights, 12, 0) && kRefuses(kCells, 1, 2));
     RAWFRAME_EXPECT(kRefuses(kCells, 6, 0) && kRefuses(kCells, 6, 1));
     // A second layer's weights with a third's past the whole.
@@ -296,10 +299,18 @@ RAWFRAME_TEST(BytesThatAreNoGroundAreRefused) {
     RAWFRAME_EXPECT(decode(over).has_value());
     over[over.size() - 4] = std::byte{0x80};
     RAWFRAME_EXPECT(!decode(over).has_value());
-    // A seam that faces no way there is: longer than one.
+    // A seam that faces no way there is, longer than one; beside no cell; and
+    // past which is neither hole nor ground.
     Ground seamed = grounded(kFlat);
-    seamed.seams[0].assign(3, Facing{.x = 32767, .z = 0});
+    const Seam kSeam{.faces = {3, Facing{.x = 32767, .z = 0}}, .open = {0, 1}, .cell = 2};
+    seamed.seams[0] = kSeam;
     RAWFRAME_EXPECT(decode(encode(seamed)).has_value());
-    seamed.seams[0][2] = Facing{.x = -32768, .z = -32768};
+    seamed.seams[0]->faces[2] = Facing{.x = -32768, .z = -32768};
+    RAWFRAME_EXPECT(!decode(encode(seamed)).has_value());
+    seamed.seams[0] = kSeam;
+    seamed.seams[0]->cell = 0;
+    RAWFRAME_EXPECT(!decode(encode(seamed)).has_value());
+    seamed.seams[0] = kSeam;
+    seamed.seams[0]->open[1] = 2;
     RAWFRAME_EXPECT(!decode(encode(seamed)).has_value());
 }

@@ -1,8 +1,8 @@
 #pragma once
 
 // A terrain cooked: its heights, its layers' weights and its holes as the
-// runtime reads them, with which way its edge faces along each side another
-// terrain goes on from. It is a mesh resource in a representation of its own,
+// runtime reads them, with what it has to know of each terrain that goes on
+// from one of its sides. It is a mesh resource in a representation of its own,
 // smaller than its triangles and still a ground: what draws it and what
 // collides with it make of it what each needs.
 
@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -31,15 +32,26 @@ struct Facing {
     friend bool operator==(const Facing&, const Facing&) = default;
 };
 
+/// A side another terrain goes on from, north to south or west to east.
+struct Seam {
+    /// Which way the ground faces at each sample of the edge. The terrains
+    /// that share an edge or a corner work it out alike from the ground of
+    /// them all, so two are lit as one.
+    std::vector<Facing> faces;
+    /// Whether each of this terrain's cells along the edge has a hole of the
+    /// other's right past it, one for a hole.
+    std::vector<std::uint8_t> open;
+    /// The side of the other's cells, in meters.
+    double cell = 0;
+
+    friend bool operator==(const Seam&, const Seam&) = default;
+};
+
 struct Ground {
     /// Its `beside` empty: a cooked ground names no document.
     Terrain terrain;
-    /// Along each side with a terrain beside it, by `Side`, which way the
-    /// ground faces at each sample of the edge, north to south or west to
-    /// east; empty where the ground ends. The terrains that share an edge or
-    /// a corner work it out alike from the ground of them all, so two are
-    /// lit as one.
-    std::array<std::vector<Facing>, kSides> seams;
+    /// By `Side`; none where the ground ends.
+    std::array<std::optional<Seam>, kSides> seams;
 
     friend bool operator==(const Ground&, const Ground&) = default;
 };
@@ -73,11 +85,12 @@ using Beside = std::function<result::Result<const Terrain*>(const Terrain& of, S
 /// cell as a 64-bit float, then each layer (its material as 64 bits, its
 /// name's length as 8 and the name, and a byte of whether it has weights,
 /// always nought for the first); the heights as 32 bits each; each weighted
-/// layer's weights, a byte a sample; the holes, a byte a cell; and the way
-/// each such side faces, west, east, north, south, X and Z as 16 bits each a
-/// sample.
+/// layer's weights, a byte a sample; the holes, a byte a cell; and each such
+/// side, west, east, north, south: the other's cell as a 64-bit float, the way
+/// it faces, X and Z as 16 bits each a sample, and what is open past it, a
+/// byte a cell.
 inline constexpr std::array<char, 4> kGroundSignature = {'R', 'F', 'T', 'R'};
-inline constexpr std::uint8_t kGroundVersion = 1;
+inline constexpr std::uint8_t kGroundVersion = 2;
 
 [[nodiscard]] std::vector<std::byte> encode(const Ground& ground);
 
