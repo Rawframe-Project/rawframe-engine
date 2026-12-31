@@ -563,6 +563,19 @@ RAWFRAME_TEST(SettingsAndDocumentsAreChecked) {
     // A history past 64 MiB: every body's pose kept for 1024 ticks.
     RAWFRAME_EXPECT(!Physics3D::create({.historyTicks = 1024}).has_value());
     RAWFRAME_EXPECT(Physics3D::create({.bodyCapacity = 1024, .historyTicks = 1024}).has_value());
+    // A tick Maul3D cannot step, a minute or a twenty-thousandth of a second
+    // long, is refused and moves nothing; one of 0.1 ms steps.
+    Scene scene;
+    const world::EntityHandle kFalling = scene.body(kCrate, {.y = 1});
+    for (const world::TickRate kRate : {*world::TickRate::of(1, 60), *world::TickRate::of(20'000)}) {
+        const auto kRan = scene.schedule->runTick(scene.world, scene.tick, kRate);
+        RAWFRAME_EXPECT(kRan.has_value() && kRan->failures.size() == 1 && kRan->failures[0].system == kStepSystem &&
+                        kRan->failures[0].error.code() == code(Physics3DError::InvalidSettings));
+    }
+    RAWFRAME_EXPECT(scene.physics->statistics().steps == 0 && scene.pose(kFalling).y == 1);
+    const auto kRan = scene.schedule->runTick(scene.world, scene.tick, *world::TickRate::of(10'000));
+    RAWFRAME_EXPECT(kRan.has_value() && kRan->failures.empty());
+    RAWFRAME_EXPECT(scene.physics->statistics().steps == 1 && scene.pose(kFalling).y < 1);
     // Each capacity within 2^20, but more shapes than one world can
     // snapshot: refused as a world there is no room for, its message
     // naming the bound as well as memory.
