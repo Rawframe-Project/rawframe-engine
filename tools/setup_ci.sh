@@ -79,7 +79,7 @@ echo "::endgroup::"
 
 # What plays a browser's side of the network in the tests, for the user.
 if [ "$part" != shaders ]; then
-    fetched timeout -k 10 120 python3 -m pip install -q --break-system-packages -r tools/python/aioquic.txt
+    fetched timeout -k 10 120 python3 -m pip install -q --require-hashes --break-system-packages -r tools/python/aioquic.txt
 fi
 
 # The shader toolchain, at the releases the engine and Maul RHI pin, each

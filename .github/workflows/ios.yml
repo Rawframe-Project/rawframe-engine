@@ -36,7 +36,7 @@ jobs:
       - name: Tools
         run: |
           brew install llvm@20 ninja ccache >/dev/null
-          python3 -m pip install --break-system-packages -r tools/python/aioquic.txt -r tools/python/idb.txt
+          python3 -m pip install --require-hashes --break-system-packages -r tools/python/aioquic.txt -r tools/python/idb.txt
           # idb's companion, which reads a simulator's accessibility:
           # its release, checked by its SHA-256, as Homebrew's formula
           # compiles it with an Xcode the runner does not select.
