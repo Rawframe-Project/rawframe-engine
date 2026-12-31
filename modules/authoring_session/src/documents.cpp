@@ -8,6 +8,7 @@
 #include "rawframe/authoring/errors.h"
 #include "rawframe/authoring_session/game.h"
 #include "rawframe/base/files.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/material/material.h"
 #include "replies.h"
 
@@ -58,9 +59,8 @@ void addTo(Value& answer, const authoring::AuthoredMaterial& material, const std
     if (material.graph()) {
         return;
     }
-    const std::filesystem::path kPath = std::filesystem::weakly_canonical(root / material.base());
-    const auto [kRootEnd, kPathAt] = std::ranges::mismatch(root, kPath);
-    const auto kText = kRootEnd == root.end() ? readFile(kPath) : std::nullopt;
+    const auto kPath = content::fileWithin(root, material.base());
+    const auto kText = kPath ? readFile(*kPath) : std::nullopt;
     Value interface;
     if (kText.has_value() && material::readMaterial(*kText).has_value()) {
         if (auto read = document::parse(*kText); read.has_value() && read->find("interface") != nullptr) {
@@ -104,9 +104,8 @@ result::Result<authoring::Committed> namingAuthor(result::Result<authoring::Comm
 template <class Authored>
 result::Result<typename Documents<Authored>::Open*> Documents<Authored>::open(const std::string& name, bool& reopened) {
     reopened = false;
-    const std::filesystem::path kPath = std::filesystem::weakly_canonical(root_ / name);
-    const auto [kRootEnd, kPathAt] = std::ranges::mismatch(root_, kPath);
-    const auto kText = kRootEnd == root_.end() && names(kPath.string()) ? readFile(kPath) : std::nullopt;
+    const std::filesystem::path kPath = content::fileWithin(root_, name).value_or("");
+    const auto kText = names(kPath.string()) ? readFile(kPath) : std::nullopt;
     if (!kText.has_value()) {
         return std::unexpected{
             failure(authoring::AuthoringError::TargetNotFound,

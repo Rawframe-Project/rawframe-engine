@@ -6,6 +6,7 @@
 #include "put.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/content/manifest.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/execution/executor.h"
@@ -686,16 +687,13 @@ result::Result<content::ResourceId> Reads::subasset(std::string_view key) {
 }
 
 result::Result<std::filesystem::path> Reads::resolve(std::string_view path) const {
-    const std::filesystem::path kAsked{path};
-    std::error_code error;
-    const std::filesystem::path kResolved =
-        kAsked.is_absolute() ? std::filesystem::path{}
-                             : std::filesystem::weakly_canonical(sources_ / directory_ / kAsked, error);
-    const std::filesystem::path kRelative = kResolved.lexically_relative(sources_);
-    if (path.empty() || kResolved.empty() || error || kRelative.empty() || *kRelative.begin() == "..") {
-        return std::unexpected<result::Error>{failure(CookError::BadRead, "a read outside the sources", path)};
+    const std::optional<std::filesystem::path> kResolved =
+        content::fileWithin(sources_, path, directory_.generic_string());
+    if (!kResolved) {
+        return std::unexpected<result::Error>{
+            failure(CookError::BadRead, "a read outside the sources, or by a name not every system has", path)};
     }
-    return kRelative;
+    return kResolved->lexically_relative(sources_);
 }
 
 result::Result<std::span<const std::byte>> Reads::file(std::string_view path) {

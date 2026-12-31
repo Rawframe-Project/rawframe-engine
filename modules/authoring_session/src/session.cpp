@@ -28,6 +28,7 @@
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/files.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/cook/importers.h"
 #include "rawframe/document/json.h"
@@ -410,7 +411,7 @@ private:
         for (const auto& [kNamed, kAt] : {std::pair{&files->description().ui, &gameDocuments_.ui},
                                           std::pair{&files->description().styles, &gameDocuments_.styles}}) {
             if (!kNamed->empty()) {
-                *kAt = std::filesystem::weakly_canonical(game_.parent_path() / *kNamed);
+                *kAt = content::fileWithin(game_.parent_path(), *kNamed).value_or("");
             }
         }
         return {};
@@ -418,15 +419,14 @@ private:
 
     /// Where the scene a record names is: a .scene file under the root.
     result::Result<std::filesystem::path> pathOf(const std::string& name) const {
-        const std::filesystem::path kPath = std::filesystem::weakly_canonical(root_ / name);
-        const auto [kRootEnd, kPathAt] = std::ranges::mismatch(root_, kPath);
-        if (kRootEnd != root_.end() || kPath.extension() != ".scene") {
+        const auto kPath = content::fileWithin(root_, name);
+        if (!kPath || kPath->extension() != ".scene") {
             return std::unexpected{failure(authoring::AuthoringError::TargetNotFound,
                                            result::ErrorClass::NotFound,
                                            "a session's scenes are .scene files under its root")
                                        .withContext("scene", name)};
         }
-        return kPath;
+        return *kPath;
     }
 
     /// The scene a record names, opened if it is not; reopened, its
@@ -463,9 +463,8 @@ private:
         if (capture.empty()) {
             return made;
         }
-        const std::filesystem::path kPath = std::filesystem::weakly_canonical(root_ / capture);
-        const auto [kRootEnd, kPathAt] = std::ranges::mismatch(root_, kPath);
-        if (kRootEnd != root_.end() || kPath.extension() != extension) {
+        const std::filesystem::path kPath = content::fileWithin(root_, capture).value_or("");
+        if (kPath.empty() || kPath.extension() != extension) {
             return std::unexpected{
                 failure(authoring::AuthoringError::ValidationFailed,
                         result::ErrorClass::InvalidArgument,
@@ -723,8 +722,8 @@ private:
         }
         if (sheets_.names(record.scene) || uis_.names(record.scene)) {
             // A node names a class the sheet has.
-            RAWFRAME_TRY(referencesKept(
-                gameDocuments_, std::filesystem::weakly_canonical(root_ / record.scene), record.request));
+            RAWFRAME_TRY(
+                referencesKept(gameDocuments_, content::fileWithin(root_, record.scene).value_or(""), record.request));
             if (sheets_.names(record.scene)) {
                 return sheets_.applied(record, failed_);
             }
@@ -931,7 +930,8 @@ private:
         // A game whose world its Kest makes, no scene to show, is
         // previewed by its description: its server's doors, no view.
         std::error_code error;
-        if (std::filesystem::equivalent(root_ / record.scene, game_, error)) {
+        if (const auto kNamed = content::fileWithin(root_, record.scene);
+            kNamed && std::filesystem::equivalent(*kNamed, game_, error)) {
             RAWFRAME_TRY(preview_.open(record));
             Value made = Value::object();
             made.add("kind", Value::string("authoring.preview"));

@@ -1,6 +1,7 @@
 #include "presence.h"
 
 #include "rawframe/authoring/errors.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/schema/stable_id.h"
 #include "replies.h"
 
@@ -71,16 +72,15 @@ std::string idText(base::Bits128 id) {
 } // namespace
 
 result::Result<std::string> documentKey(const std::filesystem::path& root, const std::string& name) {
-    const std::filesystem::path kPath = std::filesystem::weakly_canonical(root / name);
-    const auto [kRootEnd, kPathAt] = std::ranges::mismatch(root, kPath);
+    const auto kPath = content::fileWithin(root, name);
     std::error_code error;
-    if (kRootEnd != root.end() || !std::filesystem::is_regular_file(kPath, error)) {
+    if (!kPath || !std::filesystem::is_regular_file(*kPath, error)) {
         return std::unexpected{failure(authoring::AuthoringError::TargetNotFound,
                                        result::ErrorClass::NotFound,
                                        "a presence or a claim names a document under the session's root")
                                    .withContext("scene", name)};
     }
-    return kPath.lexically_relative(root).generic_string();
+    return kPath->lexically_relative(root).generic_string();
 }
 
 std::vector<std::string> entitiesOf(const authoring::Journal& journal) {

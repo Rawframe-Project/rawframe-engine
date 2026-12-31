@@ -8,11 +8,15 @@
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/errors.h"
 #include "rawframe/content/manifest.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/test/mutations.h"
+#include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -105,6 +109,27 @@ RAWFRAME_TEST(LocatorsNeitherEscapeNorCollide) {
     RAWFRAME_EXPECT(!validLocator(std::string(300, 'a')));
     RAWFRAME_EXPECT(validLocator("a/b/c", {.maximumLocatorSegments = 3}) &&
                     !validLocator("a/b/c/d", {.maximumLocatorSegments = 3}));
+}
+
+RAWFRAME_TEST(ANamedFileIsUnderItsRootOnEverySystem) {
+    RAWFRAME_EXPECT(pathWithin("Art/Big Tree.png") == "Art/Big Tree.png");
+    RAWFRAME_EXPECT(pathWithin("../b/./c.rfanim", "a/x") == "a/b/c.rfanim");
+    RAWFRAME_EXPECT(pathWithin("..", "a") == "." && pathWithin("a..b/.hidden/com/lpt10/console") != std::nullopt);
+    for (const std::string_view kBad :
+         {"",     "/a",       "//host/a", "\\\\host\\a", "..",     "a/../../a", "..\\a",
+          "a\\b", "c:/a",     "c:a",      "a\nb",        "a?",     "con",       "a/NUL.png",
+          "Com1", "lpt9.x/a", "aux .txt", "com\xc2\xb9", "conin$", "a./b",      "a "}) {
+        RAWFRAME_EXPECT(!pathWithin(kBad).has_value());
+    }
+#if RAWFRAME_FILE_SYSTEM
+    const std::filesystem::path kBase = test::scratchDirectory("named");
+    std::filesystem::create_directories(kBase / "root");
+    std::ofstream{kBase / "secret"} << "x";
+    std::filesystem::create_symlink(kBase / "secret", kBase / "root" / "linked");
+    RAWFRAME_EXPECT(fileWithin(kBase / "root", "a/../none") == std::filesystem::canonical(kBase / "root") / "none");
+    RAWFRAME_EXPECT(!fileWithin(kBase / "root", "linked").has_value());
+    std::filesystem::remove_all(kBase);
+#endif
 }
 
 RAWFRAME_TEST(AManifestReadsInAnyOrderAndWritesCanonically) {

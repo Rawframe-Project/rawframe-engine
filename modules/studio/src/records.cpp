@@ -2,6 +2,7 @@
 
 #include "hints.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/view/gizmo.h"
 
 #include <algorithm>
@@ -1027,25 +1028,8 @@ std::optional<std::filesystem::path> gameFile(const std::filesystem::path& direc
     if (!file.starts_with("game/")) {
         return std::nullopt;
     }
-    const std::filesystem::path kNamed{std::string{file.substr(5)}};
-    if (kNamed.empty() || kNamed.is_absolute() || kNamed.has_root_name()) {
-        return std::nullopt;
-    }
-    std::error_code error;
-    const std::filesystem::path kRoot = std::filesystem::weakly_canonical(directory, error);
-    if (error) {
-        return std::nullopt;
-    }
-    const std::filesystem::path kResolved = std::filesystem::weakly_canonical(kRoot / kNamed, error);
-    if (error) {
-        return std::nullopt;
-    }
-    // Inside when the way from the game's directory to it never climbs.
-    const std::filesystem::path kWay = kResolved.lexically_relative(kRoot);
-    if (kWay.empty() || *kWay.begin() == ".." || kWay == ".") {
-        return std::nullopt;
-    }
-    return kResolved;
+    const std::string_view kNamed = file.substr(5);
+    return content::pathWithin(kNamed) == "." ? std::nullopt : content::fileWithin(directory, kNamed);
 }
 
 std::optional<std::filesystem::path> programOnPath(const std::string& program, std::string_view path) {

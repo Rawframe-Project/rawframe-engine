@@ -1,6 +1,7 @@
 #include "rawframe/cook/light_volume.h"
 
 #include "rawframe/base/elementary.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/light_volume/document.h"
 #include "rawframe/light_volume/packed.h"
@@ -76,7 +77,16 @@ stand(const light_volume::Standing& standing, const light_volume::Document& of, 
     RAWFRAME_TRY_ASSIGN(const mesh_import::Imported kImported,
                         mesh_import::importGltf(
                             kSource,
-                            [&](std::string_view path) {
+                            [&](std::string_view path) -> result::Result<std::span<const std::byte>> {
+                                if (!content::portablePath(path)) {
+                                    return std::unexpected<result::Error>{
+                                        result::fail(result::ErrorClass::InvalidArgument,
+                                                     kCookDomain,
+                                                     code(CookError::BadRead),
+                                                     "a buffer by a name not every system has")
+                                            .error()
+                                            .withContext("path", path)};
+                                }
                                 return reads.file((kDirectory / path).lexically_normal().generic_string());
                             },
                             kIdentify));

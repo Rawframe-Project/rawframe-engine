@@ -4,6 +4,7 @@
 #include "rawframe/authoring_session/game.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/document/json.h"
 #include "rawframe/process/child.h"
 
@@ -116,14 +117,10 @@ std::string hexOf(std::uint64_t id) {
 } // namespace
 
 bool staysUnder(std::string_view path) {
-    const std::filesystem::path kPath{std::string{path}};
-    if (path.empty() || kPath.is_absolute() || kPath.has_root_name() || kPath.has_root_directory() ||
-        path.find(':') != std::string_view::npos || path.find('\\') != std::string_view::npos) {
-        return false;
-    }
-    return std::ranges::none_of(kPath, [](const std::filesystem::path& part) {
-        return part == ".." || part == ".";
-    });
+    return content::portablePath(path) &&
+           std::ranges::none_of(std::filesystem::path{path}, [](const std::filesystem::path& part) {
+               return part == ".." || part == ".";
+           });
 }
 
 document::Value importedOf(const Imported& made) {
