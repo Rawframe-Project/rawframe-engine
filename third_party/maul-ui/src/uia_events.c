@@ -7,9 +7,11 @@
 // update, as native controls raise it before the caret of the field they
 // focus; a node updated raises a property change for each property whose
 // value differs from the record it replaced; a live region's text changing
-// raises the live region event.
+// raises the live region event. The structure's changes come last, one for
+// each parent whose shown children changed.
 
 #include "access_record.h"
+#include "access_shown.h"
 #include "access_text.h"
 #include "fpenv.h"
 #include "uia.h"
@@ -41,13 +43,6 @@ static void SetInt(VARIANT* out, int value)
     out->lVal = value;
 }
 
-// The text a node names itself by: its label, or a label node's value.
-static muiAccessTextKind NameKindOf(const muiAccessNode* node)
-{
-    return node->text[mui_accessLabel] == nullptr && node->role == mui_roleLabel ? mui_accessValue
-                                                                                 : mui_accessLabel;
-}
-
 // A property's value from one record, empty where the record has none.
 // A name is the record's own text; labels from other nodes or contents
 // are not compared.
@@ -55,7 +50,7 @@ static HRESULT ValueOf(const muiAccessNode* node, int property, VARIANT* out)
 {
     VariantInit(out);
     uint32_t flags = node->flags;
-    muiAccessTextKind kind = NameKindOf(node);
+    muiAccessTextKind kind = muiRecordNameKindOf(node);
     switch (property)
     {
     case PROPERTY_NAME:
@@ -81,7 +76,7 @@ static HRESULT ValueOf(const muiAccessNode* node, int property, VARIANT* out)
         }
         return S_OK;
     case PROPERTY_VALUE_VALUE:
-        return (flags & mui_accessNumeric) == 0 ? muiUiaSetText(out, node->text[mui_accessValue],
+        return (flags & mui_accessNumeric) == 0 ? muiUiaSetText(out, muiRecordValueTextOf(node),
                                                                 node->textLength[mui_accessValue])
                                                 : S_OK;
     case PROPERTY_RANGE_VALUE_VALUE:
@@ -171,10 +166,12 @@ static MUI_NOINLINE void UiaUpdatedWorker(void* user, const muiAccessTree* tree,
     {
         VARIANT before;
         VARIANT after;
+        bool named = s_properties[i] == PROPERTY_NAME;
         if (SUCCEEDED(ValueOf(old, s_properties[i], &before)) &&
-            SUCCEEDED(ValueOf(now, s_properties[i], &after)) && !Same(&before, &after))
+            SUCCEEDED(ValueOf(now, s_properties[i], &after)) &&
+            (named ? muiRecordNameDiffers(old, now) : !Same(&before, &after)))
         {
-            spoken |= s_properties[i] == PROPERTY_NAME || s_properties[i] == PROPERTY_VALUE_VALUE;
+            spoken |= named || s_properties[i] == PROPERTY_VALUE_VALUE;
             RaiseChange(adapter, now, s_properties[i], &before, &after);
         }
         (void)VariantClear(&before);
@@ -210,7 +207,7 @@ static MUI_NOINLINE void UiaAddedWorker(void* user, const muiAccessTree* tree, u
     muiUiaTellFocus(adapter);
     const muiAccessNode* node = muiAccessTree_Find(tree, id);
     if (adapter->listening && node != nullptr && node->values.live != mui_liveOff &&
-        node->text[NameKindOf(node)] != nullptr && muiAccessTree_IsShown(tree, id))
+        node->text[muiRecordNameKindOf(node)] != nullptr && muiAccessTree_IsShown(tree, id))
     {
         Raise(adapter, id, EVENT_LIVE_REGION_CHANGED);
     }
@@ -234,5 +231,40 @@ void muiUiaTellFocus(muiUiaAdapter* adapter)
     if (adapter->listening && focus != 0 && muiAccessTree_IsShown(adapter->tree, focus))
     {
         Raise(adapter, focus, EVENT_AUTOMATION_FOCUS_CHANGED);
+    }
+}
+
+void muiUiaShownChanged(void* user, const muiAccessTree* tree)
+{
+    (void)tree;
+    ((muiUiaAdapter*)user)->reshaped = true;
+}
+
+// Raises one parent's change: a child that came at the child, everything
+// else at the parent, a child that went by its runtime id, as its object
+// may be gone.
+static void RaiseStructure(void* user, muiShownChange change, uint64_t parent, uint64_t child)
+{
+    muiUiaAdapter* adapter = user;
+    int type = change == mui_shownAdded       ? STRUCTURE_CHILD_ADDED
+               : change == mui_shownRemoved   ? STRUCTURE_CHILD_REMOVED
+               : change == mui_shownReordered ? STRUCTURE_CHILDREN_REORDERED
+                                              : STRUCTURE_CHILDREN_INVALIDATED;
+    muiUiaNode* node = muiUiaNodeOf(adapter, change == mui_shownAdded ? child : parent);
+    int parts[RUNTIME_ID_PARTS];
+    muiUiaRuntimeIdOf(child, parts);
+    bool removed = change == mui_shownRemoved;
+    if (node != nullptr)
+    {
+        (void)adapter->uia.raiseStructureChanged(&node->simple, type, removed ? parts : nullptr,
+                                                 removed ? RUNTIME_ID_PARTS : 0);
+    }
+}
+
+void muiUiaTellStructure(muiUiaAdapter* adapter)
+{
+    if (adapter->listening && adapter->reshaped)
+    {
+        muiShownCompare(&adapter->shown, adapter->tree, adapter->scratch, RaiseStructure, adapter);
     }
 }

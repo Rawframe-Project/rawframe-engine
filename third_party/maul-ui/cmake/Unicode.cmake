@@ -5,5 +5,5 @@
 # stand in for (cmake/Window.cmake), so both are set whether or not the
 # text component is built.
 
-set(MAUL_UI_UNICODE_VERSION 1.3.2)
+set(MAUL_UI_UNICODE_VERSION 1.3.9)
 set(MAUL_UI_UNICODE_RESULTS_VERSION 2)

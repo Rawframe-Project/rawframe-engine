@@ -1,11 +1,20 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2013 The Flutter Authors. All rights reserved. (Flutter)
 //
 // The UIAccessibility adapter's traits: a node's traits from its role and
 // flags, as Flutter gives them; whether it is an element; its container's
 // type; and VoiceOver's scroll directions as Maul UI's actions. UIKit's
 // traits are variables, not constants, so the role table holds the
 // adapter's own bits, translated at the call.
+//
+// The traits from flags and actions, and ScrollOf, are altered from
+// Flutter's SemanticsObject.mm.
+// Theirs: which flag or action gives which trait, and which way each of
+// VoiceOver's directions scrolls.
+// Ours: the table by role, toggle buttons, the next and previous
+// directions, the containers' types, and what is an element.
+// Their license is in LICENSES/BSD-3-Clause-flutter.txt.
 
 #include "uikit.h"
 

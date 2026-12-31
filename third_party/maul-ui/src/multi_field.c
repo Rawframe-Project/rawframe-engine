@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2014 - 2026 Viktor Chlumsky (msdfgen)
 //
 // Multi-channel distance fields, after Chlumský's "Shape Decomposition for
 // Multi-channel Distance Fields" and msdfgen. The edge segments come in
@@ -12,6 +13,15 @@
 // its line, so the median of the channels keeps the corner. Where the
 // median's sign is not the true inside's, the channels take the true
 // distance.
+//
+// Altered from msdfgen's edge-coloring.cpp and edge-segments.cpp.
+// Theirs: what makes a corner, its threshold, the colours of a contour
+// with no corner, one or more, an edge's distance past its end taken to
+// its line, and the median.
+// Ours: C, the union's edge joined from many contours into loops, colours
+// taken in a fixed turn without a seed, the nearest edge found segment by
+// segment, and the correction by the true distance.
+// Their license is in LICENSES/MIT-msdfgen.txt.
 
 #include "multi_field.h"
 

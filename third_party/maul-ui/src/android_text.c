@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2006 The Android Open Source Project (View)
 //
 // The Android accessibility adapter's text: which text a node's
 // granularities move through, the moves as AOSP's views make them
@@ -8,6 +9,14 @@
 // the selection and text requests, in UTF-16 as Java counts. Text being
 // edited moves its caret through the host; any other text a cursor the
 // provider keeps.
+//
+// muiAndroidTraverse is altered from traverseAtGranularity in Android's
+// View.java.
+// Theirs: its steps: where a move starts, the segment that way, and where
+// the selection's two ends go.
+// Ours: C, bytes and marks, the host asked, the cursor of a text without a
+// caret, and the rest of the file.
+// Their license is in LICENSES/Apache-2.0-android.txt.
 
 #include "access_text.h"
 #include "allocator.h"

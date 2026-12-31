@@ -134,6 +134,13 @@ extern "C"
     /// Applies an update to the adapter's tree (muiAccessTree_Apply) and,
     /// once enabled, brings the elements to it.
     ///
+    /// When the element with the DOM focus leaves the page, the program's
+    /// focused node takes the DOM focus. With none, it goes to the canvas
+    /// just before the host element, else back to the element that had it
+    /// before the adapter's, so that the program goes on hearing keys.
+    /// From that canvas the program's next focused node takes it again.
+    /// Destroying the adapter gives it back the same way.
+    ///
     /// @param adapter  The adapter.
     /// @param update   The update.
     /// @return As muiAccessTree_Apply; `mui_errorInvalid` for a NULL adapter;

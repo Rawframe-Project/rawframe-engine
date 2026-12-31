@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2025 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2018 The Chromium Authors. All rights reserved. (Chromium)
 //
 // The Android accessibility adapter's nodes, as AccessKit maps them: a
 // class name from the role, which TalkBack speaks the kind by; the states
@@ -8,6 +10,14 @@
 // setting. A text view's text is its name and a text field's its value,
 // the name then its hint; any other node's name is its content
 // description, its value text its state.
+//
+// Altered from the Android adapter's node.rs in AccessKit, which derives
+// it from Chromium.
+// Theirs: most of the table from a role to a class name.
+// Ours: C, the entries for menu items, trees, alert dialogs, scroll
+// views, text and color wells, and how a node is described.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 #include "access_record.h"
 #include "access_text.h"
@@ -304,7 +314,7 @@ muiAndroidText muiAndroidTextOf(const muiAccessNode* node, int kind)
     case MUI_ANDROID_ROLE:
         return (muiAndroidText){.text = node->text[mui_accessRoleDescription]};
     case MUI_ANDROID_STATE:
-        return (muiAndroidText){.text = !text && !field ? value : nullptr};
+        return (muiAndroidText){.text = !text && !field ? muiRecordValueTextOf(node) : nullptr};
     default:
         return (muiAndroidText){0};
     }

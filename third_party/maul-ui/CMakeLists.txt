@@ -170,7 +170,7 @@ if(MAUL_UI_WINDOW)
 endif()
 if(MAUL_UI_ACCESS_TREE)
     target_sources(maul-ui PRIVATE src/access_apply.c src/access_record.c src/access_tree.c
-                                   src/access_view.c src/id_map.c)
+                                   src/access_view.c src/access_shown.c src/id_map.c)
 endif()
 if(MAUL_UI_NSACCESSIBILITY)
     if(NOT MAUL_UI_ACCESS_TREE)
@@ -358,6 +358,7 @@ if(MAUL_UI_BUILD_TESTS)
         maul_add_test(access_tree)
         maul_add_test(access_text WHITEBOX)
         maul_add_test(id_map WHITEBOX)
+        maul_add_test(access_shown WHITEBOX)
     endif()
     if(MAUL_UI_NSACCESSIBILITY AND NOT MAUL_UI_BUILD_SHARED)
         # Asks the objects as the accessibility server does; whitebox.
@@ -740,10 +741,12 @@ if(MAUL_UI_INSTALL)
         list(REMOVE_ITEM MAUL_PUBLIC_HEADERS ${mui_text_headers})
     endif()
     include(cmake/Install.cmake)
+    include(cmake/Licenses.cmake)
     if(MAUL_UI_TEST_PACKAGE AND MAUL_UI_BUILD_TESTS)
         add_test(NAME package COMMAND ${CMAKE_COMMAND} -DBINARY_DIR=${PROJECT_BINARY_DIR}
                  -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DGENERATOR=${CMAKE_GENERATOR}
                  -DC_COMPILER=${CMAKE_C_COMPILER} -DSHARED=${MAUL_UI_BUILD_SHARED}
+                 -DTEXT=${MAUL_UI_TEXT} -DSYSTEM_LIBRARIES=${MAUL_UI_TEXT_SYSTEM_LIBRARIES}
                  -P ${PROJECT_SOURCE_DIR}/cmake/PackageTest.cmake)
         set_tests_properties(package PROPERTIES LABELS package)
     endif()

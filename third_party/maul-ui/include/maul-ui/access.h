@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2021 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2018 The Chromium Authors. All rights reserved. (Chromium)
 //
 // Accessibility: the platform-neutral accessibility tree. Every node of a
 // root's tree is a node of it, with a role, text, flags and actions; most
@@ -11,6 +13,13 @@
 // and applies on its thread the requests the adapters queued. Nothing is
 // built until the host enables a root, as when Maul Window reports that an
 // assistive technology asked for one.
+//
+// The roles are altered from the list in AccessKit's lib.rs, which derives
+// it from Chromium.
+// Theirs: the roles and their names. Ours: C, the roles left out, their
+// order and numbers, and everything else here.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 #ifndef MAUL_UI_ACCESS_H
 #define MAUL_UI_ACCESS_H

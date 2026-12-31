@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) Meta Platforms, Inc. and affiliates. (Yoga)
 //
 // The cache answers a sizing query when a stored result provably answers
 // it the same; everything else is computed and stored.
+//
+// AxisAnswers is altered from Yoga's Cache.cpp.
+// Theirs: the rules by which an answer kept serves another constraint.
+// Ours: C, sizes compared exactly, the answers that are not the content's
+// own, and the rest of the file.
+// Their license is in LICENSES/MIT-yoga.txt.
 
 #include "solve.h"
 

@@ -1,11 +1,21 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2022 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2018 The Chromium Authors. All rights reserved. (Chromium)
 //
 // The NSAccessibility adapter's node objects: the protocol answered from
 // the tree at each call. A node's name is its title, or its value for
 // static text; a check box's value is its state, a range's its number; the
 // actions are asked of the host. Which methods apply is answered per node,
 // as AccessKit does, so that clients offer only what a node has.
+//
+// isAccessibilitySelectorAllowed is altered from the macOS adapter's
+// node.rs in AccessKit, which derives it from Chromium.
+// Theirs: that each method is allowed by what the node has, and by what.
+// Ours: Objective-C, expanding, the text methods in ns_text.m, and the
+// rest of the file.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 #include "access_record.h"
 #include "access_text.h"
@@ -206,7 +216,7 @@ MUI_NODISCARD static bool Has(const muiAccessNode* node, muiAccessAction action)
     {
         return [NSNumber numberWithDouble:(double)node->value];
     }
-    return StringOf(node->text[mui_accessValue]);
+    return StringOf(muiRecordValueTextOf(node));
 }
 
 // A range's number, or an edited text's whole text, as the host takes it.

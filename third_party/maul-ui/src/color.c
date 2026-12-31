@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2020 Björn Ottosson (Oklab)
 //
 // sRGB's transfer function (IEC 61966, part 2.1) and Oklab's matrices from
 // sRGB's linear light (Ottosson, 2020), in doubles with the library's own
 // power and cube root, so that every platform gives the same bits.
+//
+// Altered from the conversion Ottosson published with Oklab.
+// Theirs: the four matrices and the steps between them.
+// Ours: C, doubles, the powers and roots, the transfer function as its
+// standard gives it, premultiplied alpha, and the hold to the gamut.
+// Their license is in LICENSES/MIT-oklab.txt.
 
 #include "color.h"
 

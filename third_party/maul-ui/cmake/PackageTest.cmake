@@ -5,7 +5,8 @@
 # Run by CTest as the test "package"; the build must be complete.
 #
 #   cmake -DBINARY_DIR=... -DSOURCE_DIR=... -DGENERATOR=... -DC_COMPILER=...
-#         -DSHARED=ON|OFF -P PackageTest.cmake
+#         -DSHARED=ON|OFF -DTEXT=ON|OFF -DSYSTEM_LIBRARIES=ON|OFF
+#         -P PackageTest.cmake
 
 set(root ${BINARY_DIR}/package-test)
 file(REMOVE_RECURSE ${root})
@@ -21,6 +22,23 @@ function(run)
 endfunction()
 
 run(${CMAKE_COMMAND} --install ${BINARY_DIR} --prefix ${prefix})
+
+# The package carries every license text the repository has, and those of
+# the libraries built into it.
+file(GLOB texts RELATIVE ${SOURCE_DIR} ${SOURCE_DIR}/LICENSE ${SOURCE_DIR}/LICENSES/*)
+list(TRANSFORM texts REPLACE "^LICENSES/" "")
+list(APPEND texts maul-tween/LICENSE maul-tween/MIT-penner-easing.txt)
+if(TEXT)
+    list(APPEND texts maul-unicode/LICENSE maul-unicode/Unicode-3.0.txt maul-unicode/ICU.txt)
+    if(NOT SYSTEM_LIBRARIES)
+        list(APPEND texts freetype/LICENSE.TXT freetype/FTL.TXT harfbuzz/COPYING)
+    endif()
+endif()
+foreach(text IN LISTS texts)
+    if(NOT EXISTS ${prefix}/share/licenses/maul-ui/${text})
+        message(FATAL_ERROR "the package has no ${text}")
+    endif()
+endforeach()
 
 run(${CMAKE_COMMAND} -S ${SOURCE_DIR}/samples/minimal -B ${root}/build -G ${GENERATOR}
     -DCMAKE_C_COMPILER=${C_COMPILER} -DCMAKE_PREFIX_PATH=${prefix})

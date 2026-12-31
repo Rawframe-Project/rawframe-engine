@@ -1,11 +1,19 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2007 The Android Open Source Project (FocusFinder)
 //
 // Directional navigation. A link the focused node has for the direction
 // decides first; otherwise every node sequential navigation reaches in the
 // focus's layer is compared with the best so far as Android's focus search
 // compares them: in the direction, in the focus's beam, then by a distance
 // weighted toward the direction's axis.
+//
+// Altered from Android's FocusFinder.java.
+// Theirs: the comparison, step by step: what is in the direction, the
+// beams, when one in the beam wins, the distances and their weights.
+// Ours: C, boxes in doubles, the case of an empty box left out, the nodes
+// compared, the links, and everything after the comparison.
+// Their license is in LICENSES/Apache-2.0-android.txt.
 
 #include "navigate.h"
 

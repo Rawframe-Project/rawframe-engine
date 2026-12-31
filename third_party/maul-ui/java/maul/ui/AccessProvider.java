@@ -1,5 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2025 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2018 The Chromium Authors. All rights reserved. (Chromium)
+//
+// CLASSES is altered from the class names in the Android adapter's node.rs
+// in AccessKit, which derives it from Chromium: src/android_node.c, which
+// gives each role its name, says what is theirs. The rest is ours.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 package maul.ui;
 

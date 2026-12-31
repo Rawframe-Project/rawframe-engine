@@ -1,10 +1,18 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2006 The Android Open Source Project (ScrollView)
 //
 // Routed input. The route is the target and its ancestors, written down
 // before the first call; the host's function hears it from the top down,
 // then from the target up, until it handles it. Unhandled keys and
 // navigation then do what the library does by default: move the focus.
+//
+// Toward is altered from arrowScroll in Android's ScrollView.java.
+// Theirs: the next focus taken when it is within half a view of what is
+// shown, else a scroll, and no move when that cannot scroll.
+// Ours: both axes, the links, a line's step, the focus move that follows
+// at an end, and the rest of the file.
+// Their license is in LICENSES/Apache-2.0-android.txt.
 
 #include "maul-ui/event.h"
 

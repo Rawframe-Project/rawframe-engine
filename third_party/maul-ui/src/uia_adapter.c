@@ -26,17 +26,19 @@ MUI_NODISCARD static bool Load(muiUiaFunctions* uia)
     FARPROC listening = GetProcAddress(uia->module, "UiaClientsAreListening");
     FARPROC raise = GetProcAddress(uia->module, "UiaRaiseAutomationEvent");
     FARPROC changed = GetProcAddress(uia->module, "UiaRaiseAutomationPropertyChangedEvent");
+    FARPROC structure = GetProcAddress(uia->module, "UiaRaiseStructureChangedEvent");
     memcpy((void*)&uia->hostProviderFromHwnd, (const void*)&host, sizeof(host));
     memcpy((void*)&uia->returnRawElementProvider, (const void*)&give, sizeof(give));
     memcpy((void*)&uia->disconnectProvider, (const void*)&disconnect, sizeof(disconnect));
     memcpy((void*)&uia->clientsAreListening, (const void*)&listening, sizeof(listening));
     memcpy((void*)&uia->raiseEvent, (const void*)&raise, sizeof(raise));
     memcpy((void*)&uia->raisePropertyChanged, (const void*)&changed, sizeof(changed));
+    memcpy((void*)&uia->raiseStructureChanged, (const void*)&structure, sizeof(structure));
     // Optional: without it, a text attribute not given reads as empty.
     FARPROC none = GetProcAddress(uia->module, "UiaGetReservedNotSupportedValue");
     memcpy((void*)&uia->reservedNotSupported, (const void*)&none, sizeof(none));
     if (host == nullptr || give == nullptr || disconnect == nullptr || listening == nullptr ||
-        raise == nullptr || changed == nullptr)
+        raise == nullptr || changed == nullptr || structure == nullptr)
     {
         FreeLibrary(uia->module);
         return false;
@@ -59,12 +61,12 @@ MUI_NODISCARD static bool IsValid(const muiUiaAdapterDef* def)
            def->action != nullptr && def->scale > 0.0f;
 }
 
-// The adapter's block: the adapter, the map's keys and values, and the
-// scratch list of ids.
+// The adapter's block: the adapter, the map's keys and values, the
+// scratch list of ids, and the record of the shown tree.
 static size_t BlockSize(uint32_t nodes, uint32_t mapSize)
 {
     return sizeof(muiUiaAdapter) + (size_t)mapSize * (sizeof(uint64_t) + sizeof(void*)) +
-           (size_t)nodes * sizeof(uint64_t);
+           (size_t)nodes * sizeof(uint64_t) + muiShownSize(nodes);
 }
 
 static muiResult MakeTree(muiUiaAdapter* adapter, const muiUiaAdapterDef* def)
@@ -133,6 +135,7 @@ static MUI_NOINLINE muiResult CreateUiaAdapterWorker(const muiUiaAdapterDef* def
         .nodes = def->nodes,
     };
     muiIdMapInit(&adapter->objects, (uint64_t*)keys, (void**)values, mapSize);
+    muiShownInit(&adapter->shown, adapter->scratch + def->nodes, def->nodes);
     muiResult status = MakeTree(adapter, def);
     adapter->root = status == mui_success ? muiUiaMakeNode(adapter, 0) : nullptr;
     if (adapter->root == nullptr)
@@ -236,12 +239,23 @@ static muiResult UiaAdapterApply(muiUiaAdapter* adapter, const muiAccessUpdate* 
         return mui_errorInvalid;
     }
     adapter->listening = adapter->uia.clientsAreListening() != FALSE;
-    const muiAccessChanges changes = {adapter, muiUiaAdded, muiUiaUpdated,
-                                      Removed, nullptr,     nullptr};
+    if (adapter->listening && !adapter->remembered)
+    {
+        // Clients know the tree as it is before this update.
+        muiShownRemember(&adapter->shown, adapter->tree, adapter->scratch);
+    }
+    adapter->remembered = adapter->listening;
+    adapter->reshaped = false;
+    const muiAccessChanges changes = {.user = adapter,
+                                      .added = muiUiaAdded,
+                                      .updated = muiUiaUpdated,
+                                      .removed = Removed,
+                                      .shownChanged = muiUiaShownChanged};
     muiResult status = muiAccessTree_Apply(adapter->tree, update, &changes);
     if (status == mui_success)
     {
         muiUiaTellFocus(adapter);
+        muiUiaTellStructure(adapter);
     }
     return status;
 }

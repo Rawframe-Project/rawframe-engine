@@ -904,6 +904,9 @@ typedef struct {
 #define FRESH(frame) ((void)0)
 #endif
 
+// How many frames there are past what calls may nest: see where they are made.
+#define UNCOUNTED_FRAMES 2u
+
 // The same shape, said again where a generated file can read it, and held to
 // being the same shape by the compiler rather than by a rule somebody
 // remembers. A body the host's compiler compiled writes one of these itself
@@ -4509,6 +4512,9 @@ static inline float f32_in(const KestValue *slot) {
 // `entry` of -1 is a machine carrying on from where a debugger stopped it:
 // the frames are where they were, and the instruction and the operand stack
 // come out of the frame the stop wrote them into.
+//
+// Whether there is a frame and a stack for it is its caller's to have asked:
+// `execute` for a host, and the C a body was compiled to for the body it calls.
 static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                      uint16_t *returned) {
     bool carrying_on = entry < 0;
@@ -4521,21 +4527,6 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
     // function called back in, and then it starts above what that one left.
     KestValue *bottom = rt->running_top != NULL ? rt->running_top : rt->stack;
     uint32_t under = rt->running_frames;
-    if (!carrying_on &&
-        (under >= rt->ledger.most ||
-         bottom + chunk->slot_count + chunk->stack_needed > rt->ledger.limit)) {
-        KestSpan nowhere = {0, 0};
-        kest_diags_in(rt->diags, NULL);
-        kest_diags_add(rt->diags, KEST_SEVERITY_ERROR, "K0602", nowhere,
-                       "there is no room to call in from here");
-        // And what there would have been room in, which is the same answer the
-        // two refusals inside a run carry: a host that picked the numbers is
-        // told the ones to ask for rather than left to find them. This is the
-        // door a host meets first, so it is the one most likely to be met by a
-        // host that has not asked at all.
-        what_it_needed(vmp, rt, entry);
-        return false;
-    }
 
     Frame *IN_MEMORY_FOR_GCC frame = NULL;
     KestValue *top = NULL;
@@ -8330,6 +8321,24 @@ static bool execute(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
     uint32_t began = rt->running_frames;
     uint32_t hands = rt->hands;
     rt->stopped_at = NULL;
+    const KestChunk *into = entry < 0 ? NULL : rt->module->functions[entry];
+    KestValue *bottom = rt->running_top != NULL ? rt->running_top : rt->stack;
+    if (into != NULL &&
+        (began >= rt->ledger.most ||
+         bottom + into->slot_count + into->stack_needed > rt->ledger.limit)) {
+        KestSpan nowhere = {0, 0};
+        kest_diags_in(rt->diags, NULL);
+        kest_diags_add(rt->diags, KEST_SEVERITY_ERROR, "K0602", nowhere,
+                       "there is no room to call in from here");
+        // And what there would have been room in, which is the same answer the
+        // two refusals inside a run carry: a host that picked the numbers is
+        // told the ones to ask for rather than left to find them. This is the
+        // door a host meets first, so it is the one most likely to be met by a
+        // host that has not asked at all.
+        what_it_needed(rt, rt, entry);
+        rt->frame_count = began;
+        return false;
+    }
 #if KEST_CHECKED
     // A run of its own, neither the rest of one that a debugger stopped nor
     // one a host made from inside a call, is held to the measure again.
@@ -8492,12 +8501,14 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
     if (rt->stack_slots < UINT32_MAX) {
         rt->stack = KEST_ARENA_ARRAY(own, KestValue, rt->stack_slots);
     }
-    // One frame more than calls may nest: a body compiled to C that the
-    // machine carries, and that can stop the program, stands in a frame of its
-    // own on top so that a stop says the call, and the machine gives it none,
-    // so it is not counted. It calls nothing, so it is only ever one.
-    if (rt->ledger.most < UINT32_MAX) {
-        rt->frames = KEST_ARENA_ARRAY(own, Frame, (size_t)rt->ledger.most + 1u);
+    // Two frames more than calls may nest, for what the machine carries and
+    // gives no frame, and compiled C does: a carried body that can stop the
+    // program stands in one, so that a stop says the call, and one the machine
+    // runs for the C stands in one. A body with something in it that can stop
+    // is carried into nothing, so there is at most one of each.
+    if (rt->ledger.most < UINT32_MAX - UNCOUNTED_FRAMES) {
+        rt->frames = KEST_ARENA_ARRAY(
+            own, Frame, (size_t)rt->ledger.most + UNCOUNTED_FRAMES);
     }
     rt->doors = KEST_ARENA_ARRAY(own, Door, module->extern_count + 1);
     rt->said_extern = KEST_ARENA_ARRAY(own, uint8_t, module->extern_count + 1);
@@ -11065,6 +11076,17 @@ bool kest_call_body(KestRuntime *rt, uint32_t which, KestValue *base,
     // called once. What was asked about room, about how deep calls nest and
     // about how much stack is left was asked there, in the machine's own
     // words, so none of it is asked again here.
+#if KEST_CHECKED
+    if (rt->frame_count > (uint64_t)rt->ledger.most + UNCOUNTED_FRAMES) {
+        stopped_saying(rt, 0, "K0655",
+                       "this compiled body stands %u calls deep, and there are "
+                       "%u frames and %u past them",
+                       rt->frame_count, rt->ledger.most, UNCOUNTED_FRAMES);
+        kest_diags_fault(rt->diags,
+                         "carried bodies took more frames than were made");
+        return false;
+    }
+#endif
     KestValue *was_top = rt->running_top;
     uint32_t was_frames = rt->running_frames;
     rt->running_top = base;

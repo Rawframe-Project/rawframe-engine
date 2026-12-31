@@ -282,6 +282,13 @@ static HRESULT STDMETHODCALLTYPE Navigate(muiUiaFragment* fragment, int directio
 }
 
 // The root's id comes from the window; another node's from its id.
+void muiUiaRuntimeIdOf(uint64_t id, int parts[RUNTIME_ID_PARTS])
+{
+    parts[0] = APPEND_RUNTIME_ID;
+    parts[1] = (int)(uint32_t)id;
+    parts[2] = (int)(uint32_t)(id >> 32);
+}
+
 static HRESULT STDMETHODCALLTYPE RuntimeId(muiUiaFragment* fragment, SAFEARRAY** out)
 {
     if (out == nullptr)
@@ -298,14 +305,14 @@ static HRESULT STDMETHODCALLTYPE RuntimeId(muiUiaFragment* fragment, SAFEARRAY**
     {
         return E_NOTIMPL;
     }
-    const int parts[3] = {APPEND_RUNTIME_ID, (int)(uint32_t)node->id,
-                          (int)(uint32_t)(node->id >> 32)};
-    SAFEARRAY* array = SafeArrayCreateVector(VT_I4, 0, 3);
+    int parts[RUNTIME_ID_PARTS];
+    muiUiaRuntimeIdOf(node->id, parts);
+    SAFEARRAY* array = SafeArrayCreateVector(VT_I4, 0, RUNTIME_ID_PARTS);
     if (array == nullptr)
     {
         return E_OUTOFMEMORY;
     }
-    for (LONG i = 0; i < 3; i++)
+    for (LONG i = 0; i < RUNTIME_ID_PARTS; i++)
     {
         (void)SafeArrayPutElement(array, &i, (void*)&parts[i]);
     }

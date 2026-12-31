@@ -58,6 +58,15 @@ enum
     AMOUNT_SMALL_FORWARD = 4,
 };
 
+// StructureChangeType.
+enum
+{
+    STRUCTURE_CHILD_ADDED = 0,
+    STRUCTURE_CHILD_REMOVED = 1,
+    STRUCTURE_CHILDREN_INVALIDATED = 2,
+    STRUCTURE_CHILDREN_REORDERED = 5,
+};
+
 // UiaRect: a rectangle on the screen, in pixels.
 typedef struct muiUiaRect
 {

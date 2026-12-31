@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2002-2013 Mark Adler (puff)
 //
 // DEFLATE (RFC 1951) in a zlib stream (RFC 1950). Huffman codes are
 // canonical: a code's symbol is found from the counts of each length, as
@@ -8,6 +9,15 @@
 // least significant first; a code's first bit is its most significant.
 // A fixed block's two codes are constant data, built once by
 // tools/gen_inflate_tables.py as Build builds them.
+//
+// Altered from puff's puff.c.
+// Theirs: a code's counts, their check and the sorted symbols (Build), the
+// walk that finds a symbol from them (Walk), and the order in which a
+// block's symbols and a dynamic block's header are read and checked.
+// Ours: the table of short codes, the 64-bit buffer, the loop that reads
+// without checking its input, the bounds and refusals, the zlib stream
+// and its checksum. The loop's margin is zlib's inflate_fast's.
+// Their license is in LICENSES/Zlib-puff.txt.
 
 #include "inflate.h"
 
