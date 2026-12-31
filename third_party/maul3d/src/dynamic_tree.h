@@ -70,6 +70,10 @@ void m3TreeRemove(m3Tree* tree, int32_t nodeId);
 /// never needs a free node.
 void m3TreeMove(m3Tree* tree, int32_t nodeId, const double lo[3], const double hi[3]);
 
+// Grows a leaf's box to hold another one too, and nothing else of the tree but
+// the boxes above it. m3TreeMove gives the leaf a box of its own again.
+void m3TreeGrow(m3Tree* tree, int32_t nodeId, const double lo[3], const double hi[3]);
+
 /// Changes a leaf's kind bits.
 void m3TreeSetMask(m3Tree* tree, int32_t nodeId, uint32_t mask);
 
@@ -112,8 +116,8 @@ typedef float (*m3TreeSweepFunction)(int32_t userData, void* context);
 void m3TreeSweep(const m3Tree* tree, const double origin[3], const double delta[3], double pad,
                  float maxFraction, m3TreeSweepFunction fn, void* context);
 
-/// The pad a closest shape cast sweeps with: the query's own extent, two
-/// linear slops for a time of impact that stops as much as a slop short
+/// The pad a ray or a shape cast sweeps with: the query's own extent, none
+/// for a ray, two linear slops for a time of impact that stops as much as a slop short
 /// of the surface it meets, and a hundred-thousandth of the sweep's
 /// length for the rounding of a hit computed in float.
 static inline double m3SweepPad(const double delta[3], double extent)

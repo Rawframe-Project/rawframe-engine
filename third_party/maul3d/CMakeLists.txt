@@ -13,6 +13,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/body_sleep.c
     src/body_state.c
     src/broad_phase.c
+    src/bullets.c
     src/character.c
     src/contact_ahead.c
     src/contact_kernel.c
@@ -30,6 +31,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/distance_joint_params.c
     src/draw.c
     src/dynamic_tree.c
+    src/fast_bodies.c
     src/format_layout.c
     src/fpenv.c
     src/further.c
@@ -77,7 +79,9 @@ add_library(rawframe_maul3d_vendor STATIC
     src/misuse.c
     src/motor_joint_params.c
     src/mover.c
+    src/moving.c
     src/narrowphase.c
+    src/pair_list.c
     src/pair_search.c
     src/parallel.c
     src/query.c

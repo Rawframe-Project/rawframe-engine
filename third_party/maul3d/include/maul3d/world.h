@@ -179,8 +179,8 @@ extern "C"
     /// cookie, its version and the rest of its fields. A def whose step
     /// scratch, sized at its capacities, would pass 2 GiB is refused before
     /// anything is allocated; when the allocator refuses, nothing is left
-    /// allocated. The world takes the scratch a step needs here, about 1,014
-    /// bytes per pair of pairCapacity, 301 per body and 1,883 per joint on a
+    /// allocated. The world takes the scratch a step needs here, about 1,030
+    /// bytes per pair of pairCapacity, 302 per body and 1,883 per joint on a
     /// 64-bit target (m3MemoryUsage.scratchCapacity), so no step asks the
     /// allocator. *worldOut is null on any failure. No world exists yet, so
     /// no refusal counts misuse.
@@ -1610,8 +1610,9 @@ extern "C"
         uint64_t voxelCarvesDropped;
         // Broadphase pairs a step found and had no room for, cumulative
         // (m3WorldDef.pairCapacity): the shapes of each got no contact
-        // that step and passed through each other. A counter, not
-        // state, like voxelEditsRefused.
+        // that step and passed through each other. Every step counts
+        // those of sleeping bodies again. A counter, not state, like
+        // voxelEditsRefused.
         uint64_t pairsDropped;
         // Pushes the step lands on a body, a character's, a soft
         // particle's or a wheel's, whose float velocity or spin was not
