@@ -469,7 +469,9 @@ void ReplicationServer::State::onCommand(Peer& peer,
         takeCommand(peer, PostedCommand{.kind = static_cast<std::uint32_t>(kind), .value = std::move(value)});
         return;
     }
-    if (!unreliable && peer.commandsWaiting.size() < kMaximumCommandsWaiting) {
+    if (!unreliable && peer.commandsWaiting.size() < kMaximumCommandsWaiting &&
+        peer.commandBytesWaiting + value.size() <= kMaximumCommandBytesWaiting) {
+        peer.commandBytesWaiting += value.size();
         peer.commandsWaiting.push_back(
             PostedCommand{.kind = static_cast<std::uint32_t>(kind), .value = std::move(value)});
         return;
@@ -506,6 +508,7 @@ void ReplicationServer::State::takeCommand(Peer& peer, PostedCommand command) {
 void ReplicationServer::State::takeWaitingCommands() {
     for (auto& [id, peer] : peers) {
         while (!peer.commandsWaiting.empty() && takesCommand(peer)) {
+            peer.commandBytesWaiting -= peer.commandsWaiting.front().value.size();
             takeCommand(peer, std::move(peer.commandsWaiting.front()));
             peer.commandsWaiting.pop_front();
         }

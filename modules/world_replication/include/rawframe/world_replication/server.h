@@ -248,8 +248,8 @@ struct ServerReplicationSettings {
     /// Commands one connection may send a tick: a sample's eight in each of
     /// the four ticks a client late by a burst catches up at once. Past
     /// them a guaranteed one waits for a later tick in its turn, and an
-    /// unreliable one is dropped and counted. A connection with 1,024 waiting
-    /// and one more ends.
+    /// unreliable one is dropped and counted. A connection with 1,024, or
+    /// 128 KiB of them, waiting and one more ends.
     std::size_t commandsPerTick = 32;
     /// Replicated components sent only to the connection whose player holds
     /// them, never to another (the visibility, held by the

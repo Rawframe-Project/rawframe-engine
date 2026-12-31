@@ -68,9 +68,11 @@ inline constexpr std::size_t kMaximumTombstones = 16'384;
 inline constexpr std::size_t kMostUnacknowledgedDeclarations = 64;
 /// No place in a table by slot.
 inline constexpr std::size_t kNowhere = SIZE_MAX;
-/// Guaranteed commands of one connection that wait for a later tick: as many as
-/// a server reads of it in one pump.
-inline constexpr std::size_t kMaximumCommandsWaiting = network::kMaximumFramesPerPump;
+/// Guaranteed commands of one connection that wait for a later tick, and the
+/// bytes of their values: as much as an honest client's side holds while the
+/// server stands still.
+inline constexpr std::size_t kMaximumCommandsWaiting = network::kMaximumQueuedEventRecords;
+inline constexpr std::size_t kMaximumCommandBytesWaiting = network::kMaximumQueuedEventBytes;
 /// The most bytes a declaration frame takes: its type and length, the
 /// epoch, the first ID and the count as varints of up to eight bytes, and
 /// whether the first is owned.

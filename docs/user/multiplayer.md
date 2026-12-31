@@ -97,7 +97,7 @@ Neither may hold an entity: an entity names something in one World only.
 
 **Numbers from a client are finite.** An input or a command with one that is not, such as a direction divided by a length of nought, is refused whole and strikes the connection. A sample function that makes one fails in that tick and says so in the log: an input begins from nought again, and the command is not sent. A finite number can still be enormous, such as 1e38, whose square is not finite: a system holds what a client sent within the bounds it needs before it reckons with it.
 
-**One connection's frames in a turn are bounded.** A server reads at most 1,024 frames and guaranteed commands of one connection each time round, more than two seconds of a client that sends eight commands sixty times a second. What is past that is read in the next turn, and the connection is struck; the eighth strike within ten seconds ends it. Of the commands read, a server takes 32 of one connection a tick. Guaranteed ones past that wait their turn, in order, up to 1,024: a client with more waiting is disconnected. Unreliable ones past it are dropped.
+**One connection's frames in a turn are bounded.** A server reads at most 1,024 frames and guaranteed commands of one connection each time round, more than two seconds of a client that sends eight commands sixty times a second. What is past that is read in the next turn, and the connection is struck; the eighth strike within ten seconds ends it. Of the commands read, a server takes 32 of one connection a tick. Guaranteed ones past that wait their turn, in order, up to 1,024 or 128 KiB of them: a client with more waiting is disconnected. Unreliable ones past it are dropped.
 
 ## Admission
 
