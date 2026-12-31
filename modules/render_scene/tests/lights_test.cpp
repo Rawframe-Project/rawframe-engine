@@ -439,6 +439,19 @@ RAWFRAME_TEST(ALampIsOfTheClosedRoomItStandsIn) {
     RAWFRAME_EXPECT(kFew.probes.size() == 1 && kFew.probesOverLimit == 1 && kFew.lights3d.size() == 2 &&
                     kFew.probes[0].room != 0 && kFew.lights3d[0].room == kFew.probes[0].room &&
                     kFew.lights3d[1].room == 0);
+    // The first picture after a cut to another near distance names all as one does
+    // that never had another.
+    Rig cut;
+    Rig fresh;
+    for (Rig* const kEach : {&cut, &fresh}) {
+        into = kEach;
+        kRoom(0, -12, 5, true);
+        kLamp(0, -12, false);
+    }
+    static_cast<void>(cut.frame({.fovY = 1, .near = 0.15F, .aspect = 1}));
+    const SceneClusters& kCut = cut.frame({.fovY = 1, .near = 0.04F, .aspect = 1}).clusters;
+    const SceneClusters& kFresh = fresh.frame({.fovY = 1, .near = 0.04F, .aspect = 1}).clusters;
+    RAWFRAME_EXPECT(kCut.near == 0.04F && kCut.ranges == kFresh.ranges && kCut.indices == kFresh.indices);
 }
 
 RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
