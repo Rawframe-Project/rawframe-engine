@@ -218,10 +218,14 @@ RAWFRAME_TEST(HostileSavesWithAMatchingDigestApplyOnlyAsTheyCapture) {
             continue;
         }
         // What is read applies to a World that captures it to the same
-        // bytes, or is refused whole.
+        // bytes, but for a reference to nothing, or is refused whole.
         world::World world{kRegistry};
-        if (!apply(*kRead, declaration(), world).has_value()) {
+        const auto kApplied = apply(*kRead, declaration(), world);
+        if (!kApplied.has_value()) {
             RAWFRAME_EXPECT(world.entityCount() == 0);
+            continue;
+        }
+        if (kApplied->forgotten != 0) {
             continue;
         }
         ++accepted;
@@ -234,19 +238,32 @@ RAWFRAME_TEST(HostileSavesWithAMatchingDigestApplyOnlyAsTheyCapture) {
 RAWFRAME_TEST(WhatCannotBeSavedOrAppliedIsRefused) {
     const auto kRegistry = registry();
     const Keys kKeys = keysOf(*kRegistry);
-    // A door naming a key with no identity.
+    // A door naming a key with no identity, which costs the rest nothing.
     world::World world{kRegistry};
     const world::EntityHandle kDoor = level(world);
     const world::EntityHandle kLoose = *world.create();
     RAWFRAME_EXPECT(world.insert(kDoor, kKeys.door, Door{.open = 1, .key = kLoose}).has_value());
-    RAWFRAME_EXPECT(refusedWith(capture(world, declaration(), kSpace), SaveError::UnnamedReference));
+    CaptureNotes notes;
+    const auto kWithout = capture(world, declaration(), kSpace, {}, &notes);
+    RAWFRAME_EXPECT(kWithout.has_value());
+    RAWFRAME_EXPECT((notes.unnamed == std::vector{UnnamedField{.component = "test.door", .field = "key"}}) &&
+                    notes.entities == 1);
+    if (kWithout.has_value()) {
+        const auto kRead = read(*kWithout, declaration(), *kRegistry, kSpace);
+        RAWFRAME_EXPECT(kRead.has_value() && kRead->entities[0].references[0][0] == world::PersistentEntityId{});
+    }
+    // Once that key is gone too, as in a checkpoint, and nothing is told.
+    notes = {};
+    RAWFRAME_EXPECT(world.destroy(kLoose).has_value());
+    const auto kGone = capture(world, declaration(), kSpace, {}, &notes);
+    RAWFRAME_EXPECT(kGone.has_value() && kWithout.has_value() && *kGone == *kWithout && notes.unnamed.empty());
     // Two entities holding one identity.
     world::World doubled{kRegistry};
     level(doubled);
     level(doubled);
     RAWFRAME_EXPECT(refusedWith(capture(doubled, declaration(), kSpace), SaveError::DuplicateIdentity));
-    // A reference to an identity neither the save nor the World holds
-    // leaves the World as it was.
+    // A reference to an identity neither the save nor the World holds is
+    // none, and the rest applies.
     StagedSave staged;
     staged.entities.push_back(
         StagedSave::Entity{.id = kDoorName.id(),
@@ -254,8 +271,11 @@ RAWFRAME_TEST(WhatCannotBeSavedOrAppliedIsRefused) {
                            .references = {{world::PersistentEntityId{base::Bits128{.high = 7, .low = 7}}}, {}}});
     world::World fresh{kRegistry};
     const world::EntityHandle kFreshDoor = level(fresh);
-    RAWFRAME_EXPECT(refusedWith(apply(staged, declaration(), fresh), SaveError::UnknownReference));
-    RAWFRAME_EXPECT(fresh.entityCount() == 1 && fresh.get(kFreshDoor, kKeys.door)->open == 0);
+    staged.known = {true, true};
+    RAWFRAME_EXPECT(fresh.insert(kFreshDoor, kKeys.door, Door{.open = 2, .key = kFreshDoor}).has_value());
+    const auto kApplied = apply(staged, declaration(), fresh);
+    RAWFRAME_EXPECT(kApplied.has_value() && kApplied->forgotten == 1 && fresh.entityCount() == 1);
+    RAWFRAME_EXPECT(fresh.get(kFreshDoor, kKeys.door)->open == 0 && fresh.get(kFreshDoor, kKeys.door)->key.isNull());
     // A declaration of what the World does not have, or of one component
     // twice.
     SaveDeclaration unknown = declaration();
@@ -295,6 +315,27 @@ RAWFRAME_TEST(OneEntityIsSavedAndAppliedUnderAnIdentityItNeedNotCarry) {
     const Door* door = joined.get(kNewcomer, kKeys.door);
     RAWFRAME_EXPECT(door != nullptr && door->open == 4 && door->key == kHereKey);
     RAWFRAME_EXPECT(!joined.has(kNewcomer, kKeys.persistent) && joined.entityCount() == 2);
+    // Where the key is gone, they keep all but the key.
+    world::World keyless{kRegistry};
+    const world::EntityHandle kReturned = *keyless.create();
+    const auto kWithoutKey = applyTo(*kStaged, declaration(), keyless, kReturned, kPlayer);
+    RAWFRAME_EXPECT(kWithoutKey.has_value() && kWithoutKey->forgotten == 1);
+    const Door* bare = keyless.get(kReturned, kKeys.door);
+    RAWFRAME_EXPECT(bare != nullptr && bare->open == 4 && bare->key.isNull());
+    // A door that names its holder names them again, and another player,
+    // who has no identity a save could name, none.
+    const world::EntityHandle kFriend = *played.create();
+    for (const auto& [kNamed, kKept] : {std::pair{kHero, true}, std::pair{kFriend, false}}) {
+        RAWFRAME_EXPECT(played.insert(kHero, kKeys.door, Door{.open = 4, .key = kNamed}).has_value());
+        const auto kAlone = captureEntity(played, declaration(), kSpace, kHero, kPlayer);
+        RAWFRAME_EXPECT(kAlone.has_value());
+        if (!kAlone.has_value()) {
+            continue;
+        }
+        const auto kBack = read(*kAlone, declaration(), *kRegistry, kSpace);
+        RAWFRAME_EXPECT(applyTo(*kBack, declaration(), keyless, kReturned, kPlayer).has_value());
+        RAWFRAME_EXPECT(keyless.get(kReturned, kKeys.door)->key == (kKept ? kReturned : world::EntityHandle{}));
+    }
     // Under another identity, it is not this player's.
     RAWFRAME_EXPECT(
         refusedWith(applyTo(*kStaged, declaration(), joined, kNewcomer, kDoorName.id()), SaveError::Mismatch));
@@ -342,6 +383,21 @@ RAWFRAME_TEST(ASaveOfAnEarlierDeclarationIsMigratedByFieldName) {
     RAWFRAME_EXPECT(door.open == 1 && door.creak == 0 && door.key.isNull());
     RAWFRAME_EXPECT(kStaged->entities[0].references[0].size() == 1 &&
                     kStaged->entities[0].references[0][0] == kKeyName.id());
+    // A component added since is not taken from who has it: the save says
+    // nothing of it, where it says of the key's entity that it is no door.
+    const auto kBefore = registry();
+    const Keys kKeys = keysOf(*kBefore);
+    SaveDeclaration doorsAlone = declaration();
+    doorsAlone.components.pop_back();
+    world::World earlier{kBefore};
+    level(earlier);
+    world::World now{kBefore};
+    const world::EntityHandle kDoor = level(now);
+    RAWFRAME_EXPECT(now.insert(kDoor, kKeys.key, Key{.teeth = 3}).has_value());
+    const auto kEarlier = capture(earlier, doorsAlone, kSpace);
+    const auto kAdded = read(*kEarlier, declaration(), *kBefore, kSpace);
+    RAWFRAME_EXPECT(kAdded.has_value() && kAdded->migrated && apply(*kAdded, declaration(), now).has_value());
+    RAWFRAME_EXPECT(now.has(kDoor, kKeys.key) && now.get(kDoor, kKeys.key)->teeth == 3);
     // Read under the declaration it was written with, nothing migrates.
     const auto kRegistry = registry();
     RAWFRAME_EXPECT(!read(kSaved, declaration(), *kRegistry, kSpace)->migrated);

@@ -4,17 +4,23 @@
 #include "rawframe/composition/composition.h"
 #include "rawframe/diagnostics/router.h"
 #include "rawframe/test/executors.h"
+#include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world_runtime/errors.h"
 #include "rawframe/world_runtime/players.h"
 #include "rawframe/world_runtime/registrar.h"
+#include "rawframe/world_runtime/save.h"
 #include "rawframe/world_runtime/simulation.h"
 #include "rawframe/world_runtime/system_failures.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <fstream>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace rawframe;
@@ -551,3 +557,201 @@ RAWFRAME_TEST(ASystemThatFailsEveryTickIsSaidOnceAMinute) {
                     (std::vector<std::pair<std::string, std::string>>{
                         {"failed", "1"}, {"failed", "3600"}, {"failed", "1800"}, {"runs_again", "5460"}}));
 }
+
+#if RAWFRAME_FILE_SYSTEM && RAWFRAME_THREADS
+namespace {
+
+/// A game that keeps the positions of its players and of what is its own.
+class Visits final : public composition::Participant, public world_runtime::SavePlan {
+public:
+    explicit Visits(world_runtime::Simulation& of) noexcept : simulation(&of) {
+    }
+    [[nodiscard]] result::Result<const world_save::SaveDeclaration*> saveDeclaration() const override {
+        return &hall;
+    }
+    [[nodiscard]] const world_save::SaveDeclaration* playerSaveDeclaration() const noexcept override {
+        return &declaration;
+    }
+    composition::CapabilityObject provide(std::string_view) noexcept override {
+        return composition::provideAs<world_runtime::SavePlan>(*this);
+    }
+
+    world_runtime::Simulation* simulation;
+    world_save::SaveDeclaration declaration = keeping("visitor");
+    world_save::SaveDeclaration hall = keeping("hall");
+
+private:
+    static world_save::SaveDeclaration keeping(std::string document) {
+        return {.document = std::move(document),
+                .components = {{.id = Position::kComponentTypeId,
+                                .mark = 1,
+                                .fields = {{.name = "x", .offset = 0, .kind = world_save::FieldKind::I64}}}}};
+    }
+};
+
+class Door final : public composition::Participant {};
+
+Visits* visits = nullptr;
+world_runtime::PlayerPresence* presence = nullptr;
+
+result::Result<composition::ParticipantOwner> makeVisits(composition::ParticipantContext& context) noexcept {
+    RAWFRAME_TRY_ASSIGN(world_runtime::Simulation* const kSimulation, context.capability(world_runtime::kSimulation));
+    RAWFRAME_TRY(kSimulation->addComponent<world::Persistent>());
+    RAWFRAME_TRY(kSimulation->addComponent<Position>());
+    visits = new Visits{*kSimulation};
+    return composition::ParticipantOwner{visits};
+}
+
+result::Result<composition::ParticipantOwner> makeDoor(composition::ParticipantContext& context) noexcept {
+    RAWFRAME_TRY_ASSIGN(presence, context.capability(world_runtime::kPlayerPresence));
+    return composition::ParticipantOwner{new Door};
+}
+
+constexpr std::string_view kPlans[] = {world_runtime::kSavePlan.name};
+constexpr std::string_view kNeedsPresence[] = {world_runtime::kPlayerPresence.name};
+
+void registerVisits(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.visits",
+        .factory = &makeVisits,
+        .scope = composition::LifetimeScope::World,
+        .providedCapabilities = kPlans,
+        .requiredCapabilities = kNeeds,
+        .lifecycle = {.stopBudget = MonotonicDuration::fromMilliseconds(10)},
+    });
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.door",
+        .factory = &makeDoor,
+        .scope = composition::LifetimeScope::World,
+        .requiredCapabilities = kNeedsPresence,
+        .lifecycle = {.stopBudget = MonotonicDuration::fromMilliseconds(10)},
+    });
+}
+
+} // namespace
+
+RAWFRAME_TEST(APlayerFindsTheirNewestSaveAndOneRefusedIsKeptAgain) {
+    const std::array<composition::RegistrarEntry, 3> kEntries = {
+        composition::RegistrarEntry{"world_runtime", &world_runtime::registerParticipants, world_runtime::kScopes},
+        composition::RegistrarEntry{"saves", &world_runtime::registerSaves, world_runtime::kScopes},
+        composition::RegistrarEntry{"visits_test", &registerVisits, world_runtime::kScopes}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kEntries, .shutdownBudget = MonotonicDuration::fromSeconds(2)},
+        problems);
+    RAWFRAME_EXPECT(kPlan.has_value());
+    const std::filesystem::path kDirectory = test::scratchDirectory("visits");
+    const auto kConfiguration = composition::Configuration::parse(
+        "save.namespace = 00000000000000000000000000000001\nsave.directory = " + kDirectory.generic_string() + "\n");
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    execution::Executor io{{.kind = execution::ExecutorKind::BlockingIo, .workers = 1}};
+    Said said;
+    diagnostics::Sink* const kSinks[] = {&said};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &io,
+                                                                   .emitter = router.emitter(),
+                                                                   .configuration = &*kConfiguration}};
+    // What a server left that ended in the middle of a write is taken away.
+    std::filesystem::create_directories(kDirectory);
+    const std::filesystem::path kLeft = kDirectory / "world.rfsave.partial-7";
+    std::ofstream{kLeft} << "half";
+    std::filesystem::last_write_time(kLeft, std::filesystem::file_time_type::clock::now() - std::chrono::hours{2});
+    RAWFRAME_EXPECT(composition.start().has_value() && visits != nullptr && presence != nullptr);
+    if (visits == nullptr || presence == nullptr) {
+        return;
+    }
+    world::World& world = *visits->simulation->world();
+    const auto kPosition = *world.registry().key<Position>();
+    const world_runtime::PlayerIdentity kWho{base::Bits128{.high = 7, .low = 9}};
+    // Joins, says where they stand, and leaves from `x`.
+    const auto kVisit = [&](std::int64_t x) {
+        const world::EntityHandle kPlayer = *world.create();
+        RAWFRAME_EXPECT(world.insert(kPlayer, kPosition, Position{0}).has_value());
+        presence->joined(world, kPlayer, kWho);
+        const std::int64_t kFound = world.get(kPlayer, kPosition)->x;
+        RAWFRAME_EXPECT(world.insert(kPlayer, kPosition, Position{x}).has_value());
+        presence->leaving(world, kPlayer, kWho);
+        RAWFRAME_EXPECT(world.destroy(kPlayer).has_value());
+        return kFound;
+    };
+    const auto kSaid = [&said](std::string_view code) {
+        return std::ranges::count(said.records, code, &std::pair<std::string, std::string>::first);
+    };
+    RAWFRAME_EXPECT(!std::filesystem::exists(kLeft));
+    // The disk is busy with another's: nothing they leave is written yet.
+    std::atomic<bool> busy{true};
+    const execution::OwnerId kOther{0x7e57};
+    RAWFRAME_EXPECT(io.admitOwner(kOther, {.maximumPendingTasks = 1}).has_value());
+    RAWFRAME_EXPECT(io.submit(kOther, execution::Priority::Normal, [&busy]() noexcept {
+                          busy.wait(true);
+                      }).has_value());
+    RAWFRAME_EXPECT(kVisit(5) == 0);
+    RAWFRAME_EXPECT(kVisit(6) == 5);
+    RAWFRAME_EXPECT(kVisit(7) == 6);
+    busy = false;
+    busy.notify_all();
+    const auto kSettled = [&] {
+        for (int each = 0; each < 5000 && kSaid("save_kept") == 0; ++each) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            iterate(composition, 0, clock.now());
+        }
+    };
+    kSettled();
+    // One write for the three.
+    RAWFRAME_EXPECT(kSaid("save_kept") == 1);
+    // Their file damaged, they play without it, and it is not written over;
+    // that is said. The good one back, they are kept as before.
+    const std::filesystem::path kFile = kDirectory / "p-00000000000000070000000000000009.rfsave";
+    std::filesystem::copy_file(kFile, kDirectory / "good");
+    std::ofstream{kFile} << "damaged";
+    RAWFRAME_EXPECT(kVisit(8) == 0);
+    RAWFRAME_EXPECT(kSaid("player_save_refused") == 1 && kSaid("player_save_not_kept") == 1);
+    std::filesystem::rename(kDirectory / "good", kFile);
+    RAWFRAME_EXPECT(kVisit(9) == 7);
+    RAWFRAME_EXPECT(kVisit(10) == 9);
+    // The World follows ten seconds after somebody left, and with it one who
+    // stays is kept, as they are every five minutes.
+    const std::filesystem::path kWorld = kDirectory / "world.rfsave";
+    RAWFRAME_EXPECT(!std::filesystem::exists(kWorld));
+    const world::EntityHandle kStays = *world.create();
+    RAWFRAME_EXPECT(world.insert(kStays, kPosition, Position{0}).has_value());
+    presence->joined(world, kStays, kWho);
+    clock.advance(MonotonicDuration::fromSeconds(10));
+    iterate(composition, 0, clock.now());
+    for (int each = 0; each < 5000 && !std::filesystem::exists(kWorld); ++each) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    RAWFRAME_EXPECT(std::filesystem::exists(kWorld));
+    RAWFRAME_EXPECT(world.insert(kStays, kPosition, Position{11}).has_value());
+    clock.advance(MonotonicDuration::fromSeconds(300));
+    iterate(composition, 0, clock.now());
+    RAWFRAME_EXPECT(kVisit(12) == 11);
+    // A World that grows is told of before its save is past the limit, and
+    // past it the error says by how much, while its players are still kept.
+    const auto kPersistent = *world.registry().key<world::Persistent>();
+    const auto kGrow = [&](std::uint64_t from, std::uint64_t to) {
+        for (std::uint64_t each = from; each < to; ++each) {
+            const world::EntityHandle kThing = *world.create();
+            RAWFRAME_EXPECT(world.insert(kThing, kPersistent, world::Persistent{.high = 1, .low = each}).has_value());
+            RAWFRAME_EXPECT(world.insert(kThing, kPosition, Position{1}).has_value());
+        }
+        clock.advance(MonotonicDuration::fromSeconds(300));
+        iterate(composition, 0, clock.now());
+    };
+    kGrow(1, 50'000);
+    RAWFRAME_EXPECT(kSaid("save_near_limit") == 0);
+    kGrow(50'000, 53'000);
+    RAWFRAME_EXPECT(kSaid("save_near_limit") == 1 && kSaid("save_keep_failed") == 0);
+    kGrow(53'000, 66'000);
+    RAWFRAME_EXPECT(kSaid("save_keep_failed") == 1 && kVisit(13) == 12);
+    composition.stop();
+    visits = nullptr;
+    presence = nullptr;
+    std::filesystem::remove_all(kDirectory);
+}
+#endif

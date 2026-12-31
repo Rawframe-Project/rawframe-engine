@@ -1,5 +1,7 @@
 #include "rawframe/base/files.h"
 
+#include "rawframe/base/secure_random.h"
+
 #if RAWFRAME_FILE_SYSTEM
 
 #include <chrono>
@@ -7,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 
@@ -22,6 +25,9 @@
 namespace rawframe::base {
 
 namespace {
+
+/// What follows a file's name in that of its unfinished one, before a number.
+constexpr std::string_view kPartial = ".partial-";
 
 #if defined(__unix__) || defined(__APPLE__)
 /// `bytes` written to the file `path` opened with `flags`, never through a
@@ -183,14 +189,32 @@ void flushDirectory([[maybe_unused]] const std::filesystem::path& directory) noe
 #endif
 }
 
+void clearUnfinished(const std::filesystem::path& directory) noexcept {
+    std::error_code ended;
+    for (std::filesystem::directory_iterator each{directory, ended};
+         !ended && each != std::filesystem::directory_iterator{};
+         each.increment(ended)) {
+        const std::string kName = each->path().filename().string();
+        const std::size_t kAt = kName.rfind(kPartial);
+        if (kAt == std::string::npos ||
+            kName.find_first_not_of("0123456789", kAt + kPartial.size()) != std::string::npos) {
+            continue;
+        }
+        std::error_code error;
+        const auto kWritten = std::filesystem::last_write_time(each->path(), error);
+        if (!error && std::filesystem::file_time_type::clock::now() - kWritten > std::chrono::hours{1}) {
+            std::filesystem::remove(each->path(), error);
+        }
+    }
+}
+
 bool replaceFile(const std::filesystem::path& path, std::span<const std::byte> bytes) noexcept {
+    // A name of its own, which nobody can know before: another process that
+    // puts the same file at the same moment writes another, and no link that a
+    // directory came with stands where it goes.
     std::filesystem::path partial = path;
-    partial += ".partial";
+    partial += std::string{kPartial} + std::to_string(secureRandomWord());
     std::error_code error;
-    // What is at the partial file's place, one a crash left or a link a
-    // directory came with, is taken away, and the partial file made new:
-    // never written through to what a link names.
-    std::filesystem::remove(partial, error);
 #if defined(__unix__) || defined(__APPLE__)
     const bool kWritten = writeOpened(partial, bytes, O_CREAT | O_EXCL);
 #else

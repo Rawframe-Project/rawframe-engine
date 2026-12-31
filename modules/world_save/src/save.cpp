@@ -251,21 +251,40 @@ void writeHeader(Writer& writer,
 
 namespace {
 
+/// Refused for its size, with what it came to: whoever reads that has to know
+/// what grew.
+std::unexpected<result::Error> pastLimit(std::string_view why, std::size_t is, std::size_t limit) {
+    return std::unexpected{fail(result::ErrorClass::ResourceExhausted, SaveError::LimitExceeded, why)
+                               .error()
+                               .withContext("is", std::to_string(is))
+                               .withContext("limit", std::to_string(limit))};
+}
+
 /// The document of `kept`, each entity saved under the identity paired
 /// with it, in ascending identity; references name what the World's
-/// persistent entities are named.
-result::Result<std::vector<std::byte>>
-captureOf(world::World& world,
-          const SaveDeclaration& declaration,
-          base::Bits128 space,
-          const SaveLimits& limits,
-          const std::map<world::PersistentEntityId, world::EntityHandle>& kKept) {
+/// persistent entities are named, and of one saved `alone`, itself by its
+/// pair. One to what has no name is none, and told in `notes`.
+result::Result<std::vector<std::byte>> captureOf(world::World& world,
+                                                 const SaveDeclaration& declaration,
+                                                 base::Bits128 space,
+                                                 const SaveLimits& limits,
+                                                 const std::map<world::PersistentEntityId, world::EntityHandle>& kKept,
+                                                 bool alone,
+                                                 CaptureNotes* notes) {
     RAWFRAME_TRY_ASSIGN(const std::vector<Resolved> kResolved, resolve(declaration, world.registry()));
-    RAWFRAME_TRY_ASSIGN(const auto kHeld, persistentEntities(world));
-    std::map<world::EntityHandle, world::PersistentEntityId> names;
-    for (const auto& [id, entity] : kHeld) {
-        names.emplace(entity, id);
-    }
+    // Asked of each entity named, not of the whole World: a hundred players
+    // are saved in one turn.
+    const auto kPersistent = world.registry().find(world::Persistent::kComponentTypeId);
+    const auto kNameOf = [&](world::EntityHandle entity) {
+        if (alone && entity == kKept.begin()->second) {
+            return kKept.begin()->first;
+        }
+        world::Persistent name;
+        if (kPersistent.has_value() && world.hasErased(entity, *kPersistent)) {
+            std::memcpy(static_cast<void*>(&name), world.getErased(entity, *kPersistent), sizeof name);
+        }
+        return name.named() ? name.id() : world::PersistentEntityId{};
+    };
 
     Writer body;
     std::uint32_t kept = 0;
@@ -278,9 +297,7 @@ captureOf(world::World& world,
             continue;
         }
         if (++kept > limits.maximumEntities) {
-            return fail(result::ErrorClass::ResourceExhausted,
-                        SaveError::LimitExceeded,
-                        "a save holds more entities than its limit");
+            return pastLimit("a save holds more entities than its limit", kKept.size(), limits.maximumEntities);
         }
         body.identity(id.value);
         body.number(present);
@@ -295,17 +312,17 @@ captureOf(world::World& world,
                 world::EntityHandle named;
                 std::memcpy(&named, bytes.data() + kOffset, sizeof named);
                 std::memset(bytes.data() + kOffset, 0, sizeof named);
-                if (named.isNull()) {
-                    references.push_back(world::PersistentEntityId{});
-                    continue;
+                const world::PersistentEntityId kName =
+                    named.isNull() || !world.alive(named) ? world::PersistentEntityId{} : kNameOf(named);
+                if (notes != nullptr && !named.isNull() && world.alive(named) && kName == world::PersistentEntityId{}) {
+                    const auto& kFields = declaration.components[index].fields;
+                    const UnnamedField kField{.component = std::string{kResolved[index].descriptor->name},
+                                              .field = std::ranges::find(kFields, kOffset, &SavedField::offset)->name};
+                    if (!std::ranges::contains(notes->unnamed, kField)) {
+                        notes->unnamed.push_back(kField);
+                    }
                 }
-                const auto kName = names.find(named);
-                if (kName == names.end()) {
-                    return fail(result::ErrorClass::FailedPrecondition,
-                                SaveError::UnnamedReference,
-                                "a saved value names an entity that has no persistent identity");
-                }
-                references.push_back(kName->second);
+                references.push_back(kName);
             }
             body.bytes(bytes);
         }
@@ -320,18 +337,24 @@ captureOf(world::World& world,
     out.bytes(body.out());
     const base::Sha256Digest kDigest = base::sha256(out.out());
     out.bytes(kDigest);
+    if (notes != nullptr) {
+        notes->entities = kept;
+    }
     if (out.out().size() > limits.maximumBytes) {
-        return fail(result::ErrorClass::ResourceExhausted, SaveError::LimitExceeded, "a save is larger than its limit");
+        return pastLimit("a save is larger than its limit", out.out().size(), limits.maximumBytes);
     }
     return std::move(out.out());
 }
 
 } // namespace
 
-result::Result<std::vector<std::byte>>
-capture(world::World& world, const SaveDeclaration& declaration, base::Bits128 space, const SaveLimits& limits) {
+result::Result<std::vector<std::byte>> capture(world::World& world,
+                                               const SaveDeclaration& declaration,
+                                               base::Bits128 space,
+                                               const SaveLimits& limits,
+                                               CaptureNotes* notes) {
     RAWFRAME_TRY_ASSIGN(const auto kHeld, persistentEntities(world));
-    return captureOf(world, declaration, space, limits, kHeld);
+    return captureOf(world, declaration, space, limits, kHeld, false, notes);
 }
 
 result::Result<std::vector<std::byte>> captureEntity(world::World& world,
@@ -339,13 +362,14 @@ result::Result<std::vector<std::byte>> captureEntity(world::World& world,
                                                      base::Bits128 space,
                                                      world::EntityHandle entity,
                                                      world::PersistentEntityId as,
-                                                     const SaveLimits& limits) {
+                                                     const SaveLimits& limits,
+                                                     CaptureNotes* notes) {
     if (!world.alive(entity) || as.value == base::Bits128{}) {
         return fail(result::ErrorClass::InvalidArgument,
                     SaveError::InvalidDeclaration,
                     "an entity saved alone is alive and saved under an identity");
     }
-    return captureOf(world, declaration, space, limits, {{as, entity}});
+    return captureOf(world, declaration, space, limits, {{as, entity}}, true, notes);
 }
 
 namespace {
@@ -573,11 +597,13 @@ result::Result<StagedSave> read(std::span<const std::byte> bytes,
         migrated = migrated || !read.same;
         written.push_back(std::move(read));
     }
-    for (const SavedComponent& component : declaration.components) {
-        migrated = migrated || std::ranges::none_of(written, [&component](const Written& each) {
-                       return each.id == component.id;
-                   });
+    std::vector<bool> known(declaration.components.size());
+    for (const Written& each : written) {
+        if (each.declared.has_value()) {
+            known[*each.declared] = true;
+        }
     }
+    migrated = migrated || std::ranges::contains(known, false);
 
     RAWFRAME_TRY_ASSIGN(const std::uint32_t kCount, reader.number<std::uint32_t>());
     if (kCount > limits.maximumEntities) {
@@ -585,7 +611,7 @@ result::Result<StagedSave> read(std::span<const std::byte> bytes,
                     SaveError::LimitExceeded,
                     "a save holds more entities than its limit");
     }
-    StagedSave staged{.entities = {}, .migrated = migrated};
+    StagedSave staged{.entities = {}, .known = std::move(known), .migrated = migrated};
     staged.entities.reserve(kCount);
     world::PersistentEntityId last;
     const std::uint64_t kWritten = written.size() == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << written.size()) - 1U;
@@ -678,7 +704,10 @@ result::Result<Applied> applyWith(const StagedSave& staged,
     for (std::size_t index = 0; index < staged.entities.size(); ++index) {
         saved.emplace(staged.entities[index].id, index);
     }
-    // Every reference names something before anything changes.
+    const auto kHolds = [&](const world::PersistentEntityId& named) {
+        return named.value == base::Bits128{} || saved.contains(named) || kHeld.contains(named);
+    };
+    Applied applied;
     std::size_t valueBytes = 0;
     std::size_t commands = 0;
     for (const StagedSave::Entity& entity : staged.entities) {
@@ -689,18 +718,13 @@ result::Result<Applied> applyWith(const StagedSave& staged,
                 valueBytes += kResolved[component].descriptor->size + alignof(std::max_align_t);
             }
             for (const world::PersistentEntityId& named : entity.references[component]) {
-                if (named.value != base::Bits128{} && !saved.contains(named) && !kHeld.contains(named)) {
-                    return fail(result::ErrorClass::FailedPrecondition,
-                                SaveError::UnknownReference,
-                                "a save names an identity neither it nor the World holds");
-                }
+                applied.forgotten += kHolds(named) ? 0 : 1;
             }
         }
     }
 
     world::CommandBuffer buffer{
         world::CommandBufferSettings{.maximumCommands = commands, .maximumValueBytes = valueBytes}};
-    Applied applied;
     // Every new entity first, so a value may name any of them.
     std::vector<world::CommandTarget> targets;
     targets.reserve(staged.entities.size());
@@ -718,7 +742,7 @@ result::Result<Applied> applyWith(const StagedSave& staged,
     // What a reference becomes: nothing, an entity the save updates or
     // makes, or one the World holds that the save does not.
     const auto kHandleOf = [&](const world::PersistentEntityId& named) {
-        if (named.value == base::Bits128{}) {
+        if (named.value == base::Bits128{} || !kHolds(named)) {
             return world::EntityHandle{};
         }
         const auto kSaved = saved.find(named);
@@ -740,7 +764,9 @@ result::Result<Applied> applyWith(const StagedSave& staged,
         }
         for (std::size_t component = 0; component < kResolved.size(); ++component) {
             if (!entity.values[component].has_value()) {
-                RAWFRAME_TRY(buffer.removeErased(targets[index], kResolved[component].runtime));
+                if (component < staged.known.size() && staged.known[component]) {
+                    RAWFRAME_TRY(buffer.removeErased(targets[index], kResolved[component].runtime));
+                }
                 continue;
             }
             std::vector<std::byte> value = *entity.values[component];

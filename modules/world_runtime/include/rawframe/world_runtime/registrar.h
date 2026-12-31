@@ -40,7 +40,8 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
 ///   save.directory      where slots are kept; saves are off without it
 ///   save.slot           the slot, 1 to 64 of a-z, 0-9, _, - (world)
 ///   save.namespace      the persistence namespace, 32 hex digits
-///   save.every_seconds  keep every this often; 0 keeps only at stop (0)
+///   save.every_seconds  keep the World and who plays every this often; 0
+///                       keeps them only at stop and as they leave (300)
 ///
 /// A kept save that does not read stops the start, so the next keep cannot
 /// overwrite it. A World restored from a checkpoint (`checkpoint.restore`)

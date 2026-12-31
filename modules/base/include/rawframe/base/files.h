@@ -40,13 +40,19 @@ namespace rawframe::base {
 /// the platform keeps none of its own.
 void flushDirectory(const std::filesystem::path& directory) noexcept;
 
-/// `bytes` put at `path` whole or not at all: written beside it under
-/// `.partial`, made new there, then moved over it; a link at `path` is
+/// `bytes` put at `path` whole or not at all: written beside it under a name
+/// of its own (`.partial-` and a number), then moved over it, so of two
+/// that put one file at once the later stays, whole; a link at `path` is
 /// replaced, not followed. A file a handle other than readWholeFile's
 /// holds open cannot be replaced on Windows for that moment, so the move is
 /// tried again for up to half a second. Whether it is in place; the partial file is gone
-/// either way. The directory must exist.
+/// either way, unless the process ends in between: `clearUnfinished` takes away such. The directory must exist.
 [[nodiscard]] bool replaceFile(const std::filesystem::path& path, std::span<const std::byte> bytes) noexcept;
+
+/// Takes away what processes that ended in the middle of a replaceFile left in
+/// `directory`: files of such a name that nothing wrote to for an hour, since
+/// another process may be writing one now.
+void clearUnfinished(const std::filesystem::path& directory) noexcept;
 
 } // namespace rawframe::base
 

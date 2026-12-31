@@ -12,7 +12,7 @@
 // migrated as it is read, by field name, with no game code: a
 // field kept keeps its value, widened if its kind grew; a field added
 // starts at nought; a field or component removed is dropped; a component
-// added is absent. Any other change is refused.
+// added is one the save says nothing of. Any other change is refused.
 //
 // The container, little-endian throughout:
 //
@@ -96,24 +96,47 @@ struct SaveLimits {
     std::size_t maximumBytes = std::size_t{64} << 20U;
 };
 
+/// A field whose value named a live entity without a persistent identity as it
+/// was saved.
+struct UnnamedField {
+    std::string component;
+    std::string field;
+
+    friend auto operator<=>(const UnnamedField&, const UnnamedField&) = default;
+};
+
+/// What a capture is to be told of, beside its bytes.
+struct CaptureNotes {
+    /// Each such field once, however many entities have it.
+    std::vector<UnnamedField> unnamed;
+    std::size_t entities = 0;
+};
+
 /// Captures `declaration`'s projection of `world`: every entity with a
 /// persistent identity and at least one declared component. The World is
-/// only read. Refused: a declaration that does not fit the registry, two
-/// entities holding one identity, a value naming an entity that has none,
-/// and a capture over the limits.
-[[nodiscard]] result::Result<std::vector<std::byte>>
-capture(world::World& world, const SaveDeclaration& declaration, base::Bits128 space, const SaveLimits& limits = {});
+/// only read. A value naming an entity that is gone names none; so does one
+/// naming a live entity without an identity, a player say, since a save that
+/// were refused for it would leave the World unkept for as long as it lasts.
+/// Such fields are told in `notes`. Refused: a declaration that does
+/// not fit the registry, two entities holding one identity, and a capture over
+/// the limits.
+[[nodiscard]] result::Result<std::vector<std::byte>> capture(world::World& world,
+                                                             const SaveDeclaration& declaration,
+                                                             base::Bits128 space,
+                                                             const SaveLimits& limits = {},
+                                                             CaptureNotes* notes = nullptr);
 
 /// Captures `declaration`'s components of the one entity `entity`, saved
 /// under the identity `as`, which it need not carry: a player's document,
 /// kept under the player's identity. References name the World's persistent
-/// entities, as in `capture`.
+/// entities, as in `capture`, and the entity itself by `as`.
 [[nodiscard]] result::Result<std::vector<std::byte>> captureEntity(world::World& world,
                                                                    const SaveDeclaration& declaration,
                                                                    base::Bits128 space,
                                                                    world::EntityHandle entity,
                                                                    world::PersistentEntityId as,
-                                                                   const SaveLimits& limits = {});
+                                                                   const SaveLimits& limits = {},
+                                                                   CaptureNotes* notes = nullptr);
 
 /// A read save: every value checked, in the declaration's layout, waiting
 /// to be applied.
@@ -126,6 +149,9 @@ struct StagedSave {
         std::vector<std::vector<world::PersistentEntityId>> references;
     };
     std::vector<Entity> entities;
+    /// Per declared component, whether the save was written by a declaration
+    /// that had it, and so says which entities lack it.
+    std::vector<bool> known;
     /// Whether it was written under another declaration and migrated.
     bool migrated = false;
 };
@@ -147,22 +173,26 @@ struct Applied {
     /// made for identities it did not hold.
     std::size_t updated = 0;
     std::size_t created = 0;
+    /// References to what neither the save nor the World holds, which became
+    /// none.
+    std::size_t forgotten = 0;
 };
 
 /// Applies `staged` to `world`, whose structure must be unlocked: an entity
 /// holding a saved identity takes its saved values, and loses a declared
-/// component the save says it lacks; an identity the World lacks gets a new
-/// entity. Everything is checked before the World is touched: the
-/// declaration against the registry, identities held twice, and every
-/// reference naming what the save or the World holds. Then it applies as
-/// one command buffer.
+/// component the save says it lacks, but none that was declared since it was
+/// written; an identity the World lacks gets a new entity. A reference to what
+/// neither the save nor the World holds, gone since or never saved, becomes
+/// none and is counted: it keeps nobody from the rest. The declaration and
+/// identities held twice are checked before the World is touched. Then it
+/// applies as one command buffer.
 [[nodiscard]] result::Result<Applied>
 apply(const StagedSave& staged, const SaveDeclaration& declaration, world::World& world);
 
 /// Applies a save of one entity, captured by `captureEntity` under `as`, to
 /// the live `entity`, which takes its values as `apply` would have an entity
-/// holding `as`. Refused (`mismatch`) for a save holding another entity or
-/// more than one.
+/// holding `as`. Refused (`mismatch`) for a save holding another entity
+/// or more than one.
 [[nodiscard]] result::Result<Applied> applyTo(const StagedSave& staged,
                                               const SaveDeclaration& declaration,
                                               world::World& world,

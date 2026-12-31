@@ -32,7 +32,7 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     // Kept again: the new save whole, and nothing left beside it.
     RAWFRAME_EXPECT(store.keep("world", kSecond).has_value());
     RAWFRAME_EXPECT(store.load("world", 1024) == kSecond);
-    RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "world.rfsave.partial"));
+    RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kDirectory}, {}) == 1);
     RAWFRAME_EXPECT(refusedWith(store.load("world", 39), SaveError::LimitExceeded));
     // One store at a time holds a slot, until it goes; another slot is free.
     {
@@ -44,6 +44,15 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     // Where nothing can be held, that is said, and no other store blamed.
     const auto kNowhere = DirectorySaveStore{kDirectory / "world.rfsave"}.hold("world");
     RAWFRAME_EXPECT(kNowhere.has_value() && *kNowhere);
+    // One that is there and cannot be opened, as a link to itself, or on
+    // Windows a folder, is not taken for none: whoever is told of none writes
+    // over it.
+    std::error_code unlinked;
+    std::filesystem::create_symlink("shut.rfsave", kDirectory / "shut.rfsave", unlinked);
+    if (unlinked) {
+        std::filesystem::create_directory(kDirectory / "shut.rfsave");
+    }
+    RAWFRAME_EXPECT(refusedWith(store.load("shut", 1024), SaveError::StorageFailed));
     // Slots are plain names, so none reaches outside the directory.
     for (const std::string_view kSlot : {"", "../world", "World", "a/b", "a.b"}) {
         RAWFRAME_EXPECT(refusedWith(store.keep(kSlot, kFirst), SaveError::InvalidSlot));

@@ -71,10 +71,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return 0;
     }
     world::World world{registry()};
-    if (!apply(*kRead, declaration(), world).has_value()) {
+    const auto kApplied = apply(*kRead, declaration(), world);
+    if (!kApplied.has_value()) {
         if (world.entityCount() != 0) {
             std::abort();
         }
+        return 0;
+    }
+    // A reference to nothing is none from here on.
+    if (kApplied->forgotten != 0) {
         return 0;
     }
     const auto kAgain = capture(world, declaration(), kSpace);

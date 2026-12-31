@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <string>
+#include <system_error>
 
 #if RAWFRAME_FILE_SYSTEM
 
@@ -61,9 +63,20 @@ result::Result<std::vector<std::byte>> DirectorySaveStore::load(std::string_view
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     RAWFRAME_TRY(checkSlot(slot));
     const std::filesystem::path kPath = directory_ / (std::string{slot} + std::string{kSuffix});
+    errno = 0;
     std::FILE* file = std::fopen(kPath.string().c_str(), "rb");
     if (file == nullptr) {
-        return failed(result::ErrorClass::NotFound, SaveError::Absent, "no save is kept under this slot");
+        // None only where the system says so. One that is there and shut, by
+        // its rights or by a program that holds it, would be written over.
+        const int kWhy = errno;
+        if (kWhy == ENOENT) {
+            return failed(result::ErrorClass::NotFound, SaveError::Absent, "no save is kept under this slot");
+        }
+        return std::unexpected{
+            failed(result::ErrorClass::Unavailable, SaveError::StorageFailed, "a kept save cannot be opened")
+                .error()
+                .withContext("path", kPath.string())
+                .withContext("why", std::generic_category().message(kWhy))};
     }
     std::vector<std::byte> bytes;
     std::array<std::byte, 65536> chunk{};

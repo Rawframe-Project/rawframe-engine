@@ -1,3 +1,4 @@
+#include "rawframe/base/files.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/world_runtime/errors.h"
@@ -8,9 +9,13 @@
 #include "rawframe/world_save/errors.h"
 #include "rawframe/world_save/store.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <filesystem>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -38,6 +43,10 @@ constexpr EventIdentity kKept{"world_runtime", "save_kept"};
 constexpr EventIdentity kKeepFailed{"world_runtime", "save_keep_failed"};
 constexpr EventIdentity kPlayerLoaded{"world_runtime", "player_save_loaded"};
 constexpr EventIdentity kPlayerRefused{"world_runtime", "player_save_refused"};
+constexpr EventIdentity kForgot{"world_runtime", "save_reference_gone"};
+constexpr EventIdentity kPlayerUnkept{"world_runtime", "player_save_not_kept"};
+constexpr EventIdentity kNearLimit{"world_runtime", "save_near_limit"};
+constexpr EventIdentity kUnnamed{"world_runtime", "save_reference_unnamed"};
 constexpr EventIdentity kSuperseded{"world_runtime", "save_superseded"};
 
 constexpr std::string_view kNeeds[] = {kSimulation.name};
@@ -50,6 +59,20 @@ constexpr std::string_view kAfter[] = {"rawframe.world_runtime.checkpoints"};
 std::unexpected<result::Error> misconfigured(std::string_view why) {
     return result::fail(
         result::ErrorClass::InvalidArgument, kWorldRuntimeDomain, code(WorldRuntimeError::SaveMisconfigured), why);
+}
+
+/// How soon the World is kept again once somebody left, where
+/// `save.every_seconds` is longer.
+constexpr execution::MonotonicDuration kAfterLeaving = execution::MonotonicDuration::fromSeconds(10);
+
+/// What a failure was about, as its owner recorded it: a file, a size.
+std::string contextOf(const result::Error& error) {
+    std::string context;
+    for (const result::ContextField& each : error.context()) {
+        context += context.empty() ? "" : "; ";
+        context += std::string{each.key} + ": " + std::string{each.value};
+    }
+    return context;
 }
 
 /// A player's slot: `p-` and the identity in hex.
@@ -67,11 +90,12 @@ std::string playerSlot(PlayerIdentity identity) {
 /// The World's save and each player's. The World's slot is
 /// loaded when the World starts and kept every `save.every_seconds` and
 /// when it stops; a player's is applied to the player's entity when they
-/// join and kept when they leave. Captures happen between ticks on the Host
-/// thread; writes go on a queue one blocking-I/O worker empties in order, so
-/// two writes to one slot keep the later. A kept save that does not read is
-/// never written over: the World's stops the start, and a player's leaves
-/// that player unkept until an operator looks.
+/// join, and kept with the World and when they leave. Captures happen between ticks on the Host
+/// thread; writes go on a queue one blocking-I/O worker empties, where a
+/// slot's later write takes the place of the one that waits, and who joins
+/// before their own is written is given it from there. A kept save that does
+/// not read is never written over: the World's stops the start, and a
+/// player's leaves that player unkept until they join with one that reads.
 class Saves final : public composition::Participant, public PlayerPresence {
 public:
     result::Status load(composition::ParticipantContext& context) {
@@ -90,7 +114,7 @@ public:
             return misconfigured("save.namespace is the persistence namespace, 32 lowercase hex digits, not nought");
         }
         space_ = kParsed.value;
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kEvery, configuration.unsignedInteger("save.every_seconds", 0));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kEvery, configuration.unsignedInteger("save.every_seconds", 300));
         if (kEvery > 86'400) {
             return misconfigured("save.every_seconds is at most a day");
         }
@@ -103,7 +127,8 @@ public:
         if (declaration_ == nullptr && players_ == nullptr) {
             return misconfigured("save.directory needs a game that declares a save");
         }
-        store_.emplace(std::string{*kDirectory});
+        directory_ = std::string{*kDirectory};
+        store_.emplace(directory_);
         return {};
     }
 
@@ -113,6 +138,7 @@ public:
             return {};
         }
         io_ = context.blockingIoExecutor();
+        base::clearUnfinished(directory_);
         owner_ = context.owner();
         lastKept_ = context.clock().now();
         if (declaration_ != nullptr) {
@@ -143,18 +169,20 @@ public:
         return {};
     }
 
-    /// Between ticks: reports finished writes, and keeps the World when it
-    /// is due.
+    /// Between ticks: reports finished writes, and keeps the World and its
+    /// players when it is due.
     void runHostPhase(composition::HostPhase, const composition::HostFrame& frame) noexcept override {
         if (!started_) {
             return;
         }
         report();
-        if (declaration_ == nullptr || every_.nanoseconds == 0 || frame.now - lastKept_ < every_) {
+        const execution::MonotonicDuration kWait = left_ ? std::min(every_, kAfterLeaving) : every_;
+        if (every_.nanoseconds == 0 || frame.now - lastKept_ < kWait) {
             return;
         }
         lastKept_ = frame.now;
-        keepWorld();
+        left_ = false;
+        keepAll();
     }
 
     /// The World's last keep, and every write queued, on the Host thread,
@@ -189,7 +217,8 @@ public:
             return;
         }
         const std::string kSlot = playerSlot(identity);
-        auto bytes = store_->load(kSlot, limits_.maximumBytes);
+        Here& here = here_[identity] = Here{.entity = player};
+        auto bytes = newest(kSlot);
         if (!bytes.has_value() && bytes.error().domain() == world_save::kSaveDomain &&
             bytes.error().code() == world_save::code(world_save::SaveError::Absent)) {
             return;
@@ -202,34 +231,40 @@ public:
                 });
         });
         if (!applied.has_value()) {
-            unkept_.insert(identity);
+            here.kept = false;
+            const std::string kContext = contextOf(applied.error());
             emitter_.log(diagnostics::Severity::Error,
                          kPlayerRefused,
                          "a player's save did not apply; they play without it, and it is not written over",
                          {diagnostics::field("slot", std::string_view{kSlot}),
-                          diagnostics::field("error", applied.error().description())});
+                          diagnostics::field("error", applied.error().description()),
+                          diagnostics::field("context", std::string_view{kContext})});
             return;
         }
         emitter_.log(diagnostics::Severity::Info,
                      kPlayerLoaded,
                      "a player took their save",
                      {diagnostics::field("slot", std::string_view{kSlot})});
+        tellForgotten(kSlot, applied->forgotten);
     }
 
     void leaving(world::World& world, world::EntityHandle player, PlayerIdentity identity) noexcept override {
-        if (!started_ || players_ == nullptr || unkept_.contains(identity)) {
+        if (!started_ || players_ == nullptr) {
             return;
         }
-        auto bytes = world_save::captureEntity(
-            world, *players_, space_, player, world::PersistentEntityId{identity.value}, limits_);
-        if (!bytes.has_value()) {
-            emitter_.log(diagnostics::Severity::Error,
-                         kKeepFailed,
-                         "a player could not be saved",
-                         {diagnostics::field("error", bytes.error().description())});
+        const auto kHere = here_.find(identity);
+        const bool kUnkept = kHere != here_.end() && !kHere->second.kept;
+        here_.erase(identity);
+        if (kUnkept) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kPlayerUnkept,
+                         "a player left whose save did not apply as they joined; it stays as it was, and what "
+                         "they did since is not kept",
+                         {diagnostics::field("slot", std::string_view{playerSlot(identity)})});
             return;
         }
-        queue(playerSlot(identity), std::move(*bytes));
+        keepPlayer(world, player, identity, diagnostics::Severity::Info);
+        left_ = declaration_ != nullptr;
     }
 
     composition::CapabilityObject provide(std::string_view capability) noexcept override {
@@ -242,12 +277,23 @@ public:
 private:
     struct Keep {
         std::string slot;
-        std::vector<std::byte> bytes;
+        std::shared_ptr<const std::vector<std::byte>> bytes;
+        /// How loud its record is: a hundred players kept each minute are no
+        /// news.
+        diagnostics::Severity said = diagnostics::Severity::Info;
     };
     struct Outcome {
         std::string slot;
         std::size_t bytes = 0;
+        diagnostics::Severity said = diagnostics::Severity::Info;
         std::string failure;
+    };
+
+    /// A player in the World, and whether they are kept: not whose save did
+    /// not apply as they joined.
+    struct Here {
+        world::EntityHandle entity;
+        bool kept = true;
     };
 
     result::Status loadWorld() {
@@ -274,27 +320,125 @@ private:
                       diagnostics::field("updated", kApplied.updated),
                       diagnostics::field("created", kApplied.created),
                       diagnostics::field("migrated", kStaged.migrated)});
+        tellForgotten(slot_, kApplied.forgotten);
         return {};
     }
 
-    void keepWorld() noexcept {
-        auto bytes = world_save::capture(*simulation_->world(), *declaration_, space_, limits_);
+    void keepPlayer(world::World& world,
+                    world::EntityHandle player,
+                    PlayerIdentity identity,
+                    diagnostics::Severity said) noexcept {
+        world_save::CaptureNotes notes;
+        auto bytes = world_save::captureEntity(
+            world, *players_, space_, player, world::PersistentEntityId{identity.value}, limits_, &notes);
+        tellUnnamed(notes);
         if (!bytes.has_value()) {
             emitter_.log(diagnostics::Severity::Error,
                          kKeepFailed,
-                         "the World could not be saved",
-                         {diagnostics::field("error", bytes.error().description())});
+                         "a player could not be saved",
+                         {diagnostics::field("slot", std::string_view{playerSlot(identity)}),
+                          diagnostics::field("error", bytes.error().description())});
             return;
         }
-        queue(slot_, std::move(*bytes));
+        queue(playerSlot(identity), std::move(*bytes), said);
     }
 
-    /// Queues a write and, if no worker is writing, starts one; written
-    /// here instead if none can be started.
-    void queue(std::string slot, std::vector<std::byte> bytes) noexcept {
+    /// The players here and the World, from one tick: a server that ends hard
+    /// leaves what a player gave the World in one of the two alone.
+    void keepAll() noexcept {
+        world::World& world = *simulation_->world();
+        for (const auto& [identity, here] : here_) {
+            if (here.kept && world.alive(here.entity)) {
+                keepPlayer(world, here.entity, identity, diagnostics::Severity::Debug);
+            }
+        }
+        if (declaration_ != nullptr) {
+            keepWorld();
+        }
+    }
+
+    void tellForgotten(std::string_view slot, std::size_t references) noexcept {
+        if (references != 0) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kForgot,
+                         "a save names what neither it nor this World holds; those fields name nothing now",
+                         {diagnostics::field("slot", slot), diagnostics::field("references", references)});
+        }
+    }
+
+    /// Each such field once, however often it is saved.
+    void tellUnnamed(const world_save::CaptureNotes& notes) noexcept {
+        for (const world_save::UnnamedField& each : notes.unnamed) {
+            if (told_.insert(each).second) {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kUnnamed,
+                             "a saved field names an entity without a persistent identity, a player for example, and "
+                             "is saved as none",
+                             {diagnostics::field("component", std::string_view{each.component}),
+                              diagnostics::field("field", std::string_view{each.field})});
+            }
+        }
+    }
+
+    void keepWorld() noexcept {
+        world_save::CaptureNotes notes;
+        auto bytes = world_save::capture(*simulation_->world(), *declaration_, space_, limits_, &notes);
+        tellUnnamed(notes);
+        if (!bytes.has_value()) {
+            emitter_.log(diagnostics::Severity::Error,
+                         kKeepFailed,
+                         "the World could not be saved; the save kept before stays, and its players are kept",
+                         {diagnostics::field("error", bytes.error().description()),
+                          diagnostics::field("context", std::string_view{contextOf(bytes.error())})});
+            return;
+        }
+        // Said as it comes near, once, since past its limit nothing of the
+        // World is kept any more.
+        const bool kNear =
+            notes.entities > limits_.maximumEntities / 5 * 4 || bytes->size() > limits_.maximumBytes / 5 * 4;
+        if (kNear && !near_) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kNearLimit,
+                         "the World's save is past four fifths of its limit, and past the limit it is not kept",
+                         {diagnostics::field("entities", notes.entities),
+                          diagnostics::field("mostEntities", limits_.maximumEntities),
+                          diagnostics::field("bytes", bytes->size()),
+                          diagnostics::field("mostBytes", limits_.maximumBytes)});
+        }
+        near_ = kNear;
+        queue(slot_, std::move(*bytes), diagnostics::Severity::Info);
+    }
+
+    /// The newest save of `slot`: one that waits to be written, or is being
+    /// written, before the one the store has.
+    result::Result<std::vector<std::byte>> newest(const std::string& slot) {
         {
             const std::lock_guard kLock{mutex_};
-            queued_.push_back(Keep{.slot = std::move(slot), .bytes = std::move(bytes)});
+            const auto kQueued = std::ranges::find(queued_, slot, &Keep::slot);
+            if (kQueued != queued_.end()) {
+                return *kQueued->bytes;
+            }
+            if (current_.bytes != nullptr && current_.slot == slot) {
+                return *current_.bytes;
+            }
+        }
+        return store_->load(slot, limits_.maximumBytes);
+    }
+
+    /// Queues a write, in place of one of the same slot that waits, and, if no
+    /// worker is writing, starts one; written here instead if none can be
+    /// started.
+    void queue(std::string slot, std::vector<std::byte> bytes, diagnostics::Severity said) noexcept {
+        {
+            const std::lock_guard kLock{mutex_};
+            auto held = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
+            const auto kQueued = std::ranges::find(queued_, slot, &Keep::slot);
+            if (kQueued != queued_.end()) {
+                kQueued->bytes = std::move(held);
+                kQueued->said = said;
+            } else {
+                queued_.push_back(Keep{.slot = std::move(slot), .bytes = std::move(held), .said = said});
+            }
         }
         if (writing_.exchange(true, std::memory_order_acq_rel)) {
             return;
@@ -336,12 +480,15 @@ private:
                 }
                 next = std::move(queued_.front());
                 queued_.pop_front();
+                current_ = next;
             }
-            auto kept = store_->keep(next.slot, next.bytes);
+            auto kept = store_->keep(next.slot, *next.bytes);
             const std::lock_guard kLock{mutex_};
+            current_ = Keep{};
             outcomes_.push_back(
                 Outcome{.slot = std::move(next.slot),
-                        .bytes = next.bytes.size(),
+                        .bytes = next.bytes->size(),
+                        .said = next.said,
                         .failure = kept.has_value() ? std::string{} : std::string{kept.error().description()}});
         }
     }
@@ -354,7 +501,7 @@ private:
         }
         for (const Outcome& outcome : outcomes) {
             if (outcome.failure.empty()) {
-                emitter_.log(diagnostics::Severity::Info,
+                emitter_.log(outcome.said,
                              kKept,
                              "a save was kept",
                              {diagnostics::field("slot", std::string_view{outcome.slot}),
@@ -372,6 +519,7 @@ private:
     Simulation* simulation_ = nullptr;
     const world_save::SaveDeclaration* declaration_ = nullptr;
     const world_save::SaveDeclaration* players_ = nullptr;
+    std::filesystem::path directory_;
     std::optional<world_save::DirectorySaveStore> store_;
     world_save::SaveLimits limits_;
     std::string slot_;
@@ -388,10 +536,18 @@ private:
     world::TickIndex startedAt_{};
     /// Whether a checkpoint restore brings the World instead.
     bool restoring_ = false;
-    /// Players whose kept save did not apply.
-    std::set<PlayerIdentity> unkept_;
+    std::map<PlayerIdentity, Here> here_;
+    std::set<world_save::UnnamedField> told_;
+    /// Whether the World's last save was near its limit.
+    bool near_ = false;
+    /// Whether a player was kept as they left since the World was: theirs is
+    /// of a later tick than the World's then.
+    bool left_ = false;
     base::Mutex mutex_;
+    /// One for each slot.
     std::deque<Keep> queued_;
+    /// What is being written.
+    Keep current_;
     std::vector<Outcome> outcomes_;
     std::atomic<bool> writing_{false};
 };
