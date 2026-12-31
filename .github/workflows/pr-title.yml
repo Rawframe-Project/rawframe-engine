@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   title:
-    uses: Rawframe-Project/.github/.github/workflows/pr-title.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
+    uses: Rawframe-Project/.github/.github/workflows/pr-title.yml@86d4c3b2b4598d97ef681c4802bb0bda38b3509d # v0.0.83
     permissions:
       pull-requests: read
     with:
@@ -19,3 +19,11 @@ jobs:
         base execution composition host world kest network replication physics navigation content cook
         packaging launcher render material ui input window audio animation localization scene authoring
         studio tooling xr web android ios games deps build check
+      # Golden values, the digest of the generated programs, a World's or a
+      # digest's 16 digits in a test (an identity made up for one begins with
+      # noughts), and a format's own number.
+      results: |
+        /golden/ .
+        /generated/.*\.digest$ .
+        ^modules/.*/tests/.*\.cpp$ (?:0x|")(?!0000)[0-9a-f]{16}\b
+        ^modules/.*\.(?:h|cpp)$ constexpr [^=]*\bk\w*(?:Version|Generation|Format)\b *=
