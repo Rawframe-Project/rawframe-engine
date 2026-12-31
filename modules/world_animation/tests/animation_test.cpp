@@ -227,6 +227,135 @@ RAWFRAME_TEST(AFigureGoesOnEvenlyBetweenItsSteps) {
     }
 }
 
+RAWFRAME_TEST(ASmallFigureGoesBetweenPosesPlayedAhead) {
+    // An arm a meter long that swings half a radian to each side once a second, more or
+    // less of it by the game's parameter.
+    using namespace animation;
+    Track swing{.bone = kRoot, .channel = Channel::Rotation, .keys = {}};
+    for (int key = 0; key < 48; ++key) {
+        const double kHalfAngle = 0.25 * std::sin(2 * std::numbers::pi * key / 48.0);
+        swing.keys.push_back({.time = key / 48.0, .value = {0, 0, std::sin(kHalfAngle), std::cos(kHalfAngle)}});
+    }
+    const auto kClip = [](std::vector<Track> tracks) {
+        return std::make_shared<const Clip>(
+            Clip{.skeleton = kSkeletonId, .duration = 1.0, .loop = Loop::Loop, .tracks = std::move(tracks)});
+    };
+    const std::vector<NamedClip> kClips{
+        {kIdleId, kClip({Track{.bone = kRoot, .channel = Channel::Rotation, .keys = {Key{.value = {0, 0, 0, 1}}}}})},
+        {kWalkId, kClip({swing})}};
+    const Graph kGraph{
+        .parameters = {Parameter{.name = "move", .id = 3, .minimum = 0.0, .maximum = 1.0}},
+        .nodes = {GraphNode{.id = 0x11, .node = ClipNode{.clip = kIdleId}},
+                  GraphNode{.id = 0x12, .node = ClipNode{.clip = kWalkId}},
+                  GraphNode{.id = 0x20,
+                            .node = BlendNode{.inputs = {BlendInput{.name = "idle", .from = {.node = 0x11}},
+                                                         BlendInput{.name = "walk",
+                                                                    .from = {.node = 0x12},
+                                                                    .weight = ParameterRef{3}}}}},
+                  GraphNode{.id = 0x30, .node = OutputNode{.pose = {.node = 0x20}}}},
+        .presentation = {}};
+    const Nearly kSmall{.error = 0.0125, .reach = 0.1, .seconds = 1.0 / 15};
+    // At more frames than ticks, and at fewer.
+    for (const int kRate : {144, 24}) {
+        Stage stage{
+            AnimationSettings{.animators = {AnimatorSettings{
+                                  .id = kLocomotion,
+                                  .graph = *CompiledGraph::compile(kGraph, rig(), kSkeletonId, kClips),
+                                  .parameters = Stride::kComponentTypeId,
+                                  .fields = {ParameterField{.parameter = {0}, .offset = offsetof(Stride, move)}}}}}};
+        std::vector<world::EntityHandle> crowd;
+        for (int each = 0; each < 32; ++each) {
+            crowd.push_back(stage.walker(1.0F));
+        }
+        Figures exact;
+        Figures small;
+        double farthest = 0;
+        std::uint64_t mostAtOnce = 0;
+        int ticked = 0;
+        const auto kFrame = [&](int frame) {
+            const int kUntil = 1 + (frame * 60 / kRate);
+            stage.run(kUntil - ticked);
+            ticked = kUntil;
+            stage.animation->show(std::fmod(frame * 60.0 / kRate, 1.0));
+            exact.take(*stage.animation);
+            small.take(*stage.animation);
+        };
+        const auto kOff = [&](world::EntityHandle entity) {
+            const Transform kWanted = exact.shown(entity).bone(1);
+            const Transform kGot = small.nearly(entity, kSmall).bone(1);
+            return std::hypot(kWanted.translation[0] - kGot.translation[0],
+                              kWanted.translation[1] - kGot.translation[1]);
+        };
+        for (int frame = 0; frame < 2 * kRate; ++frame) {
+            kFrame(frame);
+            const std::uint64_t kBefore = small.posesMade();
+            for (const world::EntityHandle kEach : crowd) {
+                farthest = std::max(farthest, kOff(kEach));
+            }
+            if (frame >= kRate) {
+                mostAtOnce = std::max(mostAtOnce, small.posesMade() - kBefore);
+            }
+        }
+        RAWFRAME_EXPECT(farthest > 0 && farthest < 1.5 * kSmall.error);
+        // Two ticks and more to a pose, and not the whole crowd's at once.
+        RAWFRAME_EXPECT(small.posesMade() * 2 < std::uint64_t{32} * 120);
+        RAWFRAME_EXPECT(kRate < 60 || mostAtOnce < 24);
+        // Who sees it nearer has it as it is.
+        RAWFRAME_EXPECT(small.nearly(crowd[0], {.error = 0.001, .seconds = 1.0 / 15}).bone(1) ==
+                        exact.shown(crowd[0]).bone(1));
+        // A stop that nothing foretold is seen as it comes.
+        for (const world::EntityHandle kEach : crowd) {
+            stage.stride(kEach).move = 0;
+        }
+        for (int frame = 2 * kRate; frame < 3 * kRate; ++frame) {
+            kFrame(frame);
+            RAWFRAME_EXPECT(std::ranges::all_of(crowd, [&](world::EntityHandle each) {
+                return kOff(each) < kSmall.error;
+            }));
+        }
+    }
+}
+
+RAWFRAME_TEST(ASmallFigureFollowsAGoalThatMoves) {
+    // Its arm points where the game says, which no graph foretells.
+    using namespace animation;
+    const auto kStill =
+        std::make_shared<const Clip>(Clip{.skeleton = kSkeletonId, .duration = 1.0, .loop = Loop::Loop});
+    const Graph kGraph{
+        .parameters = {Parameter{.name = "aim", .id = 3}},
+        .nodes = {GraphNode{.id = 0x11, .node = ClipNode{.clip = kIdleId}},
+                  GraphNode{.id = 0x30, .node = OutputNode{.pose = {.node = 0x11}}}},
+        .modifiers = {Modifier{
+            .stage = LookAt{.bone = kRoot, .goal = {2.0, ParameterRef{3}, 0.0}, .axis = {1.0, 0.0, 0.0}}}},
+        .presentation = {}};
+    Stage stage{AnimationSettings{
+        .animators = {AnimatorSettings{
+            .id = kLocomotion,
+            .graph = *CompiledGraph::compile(kGraph, rig(), kSkeletonId, std::vector<NamedClip>{{kIdleId, kStill}}),
+            .parameters = Stride::kComponentTypeId,
+            .fields = {ParameterField{.parameter = {0}, .offset = offsetof(Stride, move)}}}}}};
+    const world::EntityHandle kEntity = stage.walker(0.0F);
+    Figures exact;
+    Figures small;
+    double farthest = 0;
+    for (int tick = 0; tick < 90; ++tick) {
+        // It stands for half a second, goes up a meter in half a second more, and stands.
+        stage.stride(kEntity).move = static_cast<float>(std::clamp((tick - 30) / 30.0, 0.0, 1.0));
+        stage.run(1);
+        for (const double kShare : {0.25, 0.75}) {
+            stage.animation->show(kShare);
+            exact.take(*stage.animation);
+            small.take(*stage.animation);
+            const Transform kWanted = exact.shown(kEntity).bone(1);
+            const Transform kGot = small.nearly(kEntity, {.error = 0.0125, .reach = 0.25, .seconds = 1.0 / 15}).bone(1);
+            farthest = std::max(
+                farthest,
+                std::hypot(kWanted.translation[0] - kGot.translation[0], kWanted.translation[1] - kGot.translation[1]));
+        }
+    }
+    RAWFRAME_EXPECT(farthest < 0.0125 && small.posesMade() < 60);
+}
+
 RAWFRAME_TEST(EventsAreCountedOnTheAnimator) {
     Stage stage;
     const world::EntityHandle kWalker = stage.walker(1.0F);

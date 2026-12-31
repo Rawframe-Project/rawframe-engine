@@ -58,9 +58,9 @@ public:
     /// Counts `iteration`, and what `composition` says each phase took.
     void add(const composition::Composition& composition, const Iteration& iteration);
     /// Once, as the Host stops: the iterations, `withoutPicture` of which took
-    /// over none, and each participant's phases but those that took less than a
-    /// thousandth of them.
-    void log(const diagnostics::Emitter& emitter, std::uint64_t withoutPicture) const noexcept;
+    /// over none, how many pictures were made beside the World, and each participant's
+    /// phases but those that took less than a thousandth of them.
+    void log(const diagnostics::Emitter& emitter, std::uint64_t withoutPicture, std::uint64_t beside) const noexcept;
 
 private:
     struct Part {

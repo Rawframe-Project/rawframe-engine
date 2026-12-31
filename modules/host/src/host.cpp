@@ -782,6 +782,7 @@ struct Host::State {
                 composition->beginBeside();
                 drawing = true;
                 drawer->begin();
+                ++picturesBeside;
                 continue;
             }
             composition->runHostPhase(kPhase, kFrame);
@@ -1061,7 +1062,7 @@ struct Host::State {
         }
         const std::size_t kConnections = composition->connections();
         logMemory();
-        phaseTimes.log(emitter, iterationsWithoutPicture);
+        phaseTimes.log(emitter, iterationsWithoutPicture, picturesBeside);
         enter(composition::HostState::Stopping, kConnections == 0 ? "drained" : "drain_ended");
         emitter.log(Severity::Info,
                     kStopping,
@@ -1185,6 +1186,8 @@ struct Host::State {
     bool drawing = false;
     /// Iterations that took over no picture, as the one before took too long.
     std::uint64_t iterationsWithoutPicture = 0;
+    /// The pictures made beside the World.
+    std::uint64_t picturesBeside = 0;
     std::vector<composition::Composition::MemoryReport> reports;
     /// Resident bytes at the last sample while running, and of them those
     /// backed by files.

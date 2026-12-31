@@ -89,7 +89,9 @@ void PhaseTimes::add(const composition::Composition& composition, const Iteratio
     }
 }
 
-void PhaseTimes::log(const diagnostics::Emitter& emitter, std::uint64_t withoutPicture) const noexcept {
+void PhaseTimes::log(const diagnostics::Emitter& emitter,
+                     std::uint64_t withoutPicture,
+                     std::uint64_t beside) const noexcept {
     if (whole_.count() == 0) {
         return;
     }
@@ -104,6 +106,7 @@ void PhaseTimes::log(const diagnostics::Emitter& emitter, std::uint64_t withoutP
                  diagnostics::field("waitedP50", rounded(waited_.at(0.50))),
                  diagnostics::field("waitedP95", rounded(waited_.at(0.95))),
                  diagnostics::field("withoutPicture", withoutPicture),
+                 diagnostics::field("picturesBeside", beside),
                  diagnostics::field("untilPresentedP50", rounded(untilPresented_.at(0.50))),
                  diagnostics::field("untilPresentedP95", rounded(untilPresented_.at(0.95)))});
     for (const Part& kPart : parts_) {
