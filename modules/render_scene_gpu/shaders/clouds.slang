@@ -34,10 +34,11 @@ public struct Clouds
     // one where there are any.
     public float4 cover;
     // The way the streaks are drawn out, and how far their layer is above the
-    // eye, in heaps.
+    // eye, in heaps; and how much of the heaps' light their shaded side has.
     public float4 along;
-    // The light a cloud gives back of the sun's, a heap and a streak, which has it
-    // longer in the evening; and of the sky's.
+    // The light a cloud gives back of the sun's, a heap, with the share of the sky the
+    // heaps hide, and a streak, which has it longer in the evening, with how much of
+    // theirs the heaps' lit side has; and of the sky's, with how much of it a heap gets.
     public float4 sun;
     public float4 high;
     public float4 around;
@@ -137,6 +138,28 @@ float ahead(float cosine, float g)
     return (1.0 - g * g) / (bent * sqrt(bent));
 }
 
+// How much of a heap is there where it is thin: some of what is behind still shows, and
+// nothing of it where it is thickest.
+static const float kHeapsBody = 0.95;
+
+// What is `seen` toward the horizon, where the heaps are too small and too many to be
+// told apart and only a share of them, `shows`, is drawn: for the rest their mean and
+// that of the gaps, as light as their thickness and their shade on each other leave
+// them. So a closed cover comes down to the land, and no clear sky shows under it. The
+// numbers are fitted to the mean of the heaps as they are drawn higher up, those toward
+// the sun, by its `cosine`, too: or its glow in them would end where the mean begins.
+float3 farHeaps(Clouds clouds, float3 seen, float shows, float cosine)
+{
+    const float hides = clouds.sun.w;
+    const float most = hides * hides * hides * hides;
+    const float on = 0.1 * pow(saturate(1.0 - hides), 0.6) * ahead(cosine, 0.75);
+    const float3 mean = clouds.sun.rgb * (0.49 - 0.3 * hides - 0.04 * most * most + on) +
+                        clouds.around.rgb * (clouds.around.w * (0.85 - 0.07 * hides - 0.08 * most * most));
+    // As much as leaves both together as dense as the heaps are higher up.
+    const float dense = hides * lerp(kHeapsBody, 1.0, most);
+    return lerp(seen, mean, dense * (1.0 - shows) / max(1.0 - dense * shows, 1e-4));
+}
+
 // The light `behind` seen along `toward` through the clouds, with theirs. A
 // share of it comes through the thickest, scattered. `straight` is how much of
 // a light as small as the sun comes through unscattered, next to nothing there.
@@ -144,15 +167,19 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
 {
     straight = 1.0;
     const float climb = max(toward.y, 0.0);
+    const float cosine = dot(toward, toSun);
     // How far off the way meets a layer, and how wide the pixel is there, for
     // each it is above the eye.
     const float2 reach = toward.xz / (climb + kLeastClimb);
     const float widens = max(length(ddx(reach)), length(ddy(reach)));
     if (climb <= 0.0)
     {
-        return behind;
+        // The strip under the horizon before the land begins has them too, and a sun
+        // half set is as far behind them.
+        const float there = saturate(1.0 + 8.0 * toward.y);
+        straight = 1.0 - clouds.sun.w * there;
+        return lerp(behind, farHeaps(clouds, behind, 0.0, cosine), there);
     }
-    const float cosine = dot(toward, toSun);
     // Into the haze toward the horizon.
     const float shows = smoothstep(0.01, 0.14, climb);
     float3 seen = behind;
@@ -193,7 +220,12 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
                                  heaped(clouds, kBendFirst, over * 0.7 + float2(0.0, 7.7), wide * 0.7, 2u, 17u));
         const float edge = clouds.cover.x;
         const float thick = heapsAt(clouds, at, wide, 6u);
-        const float body = smoothstep(edge, edge + kHeapsEdge, thick) * shows * 0.95;
+        const float whole = smoothstep(edge, edge + kHeapsEdge, thick);
+        // Under a closed cover every place is deep: neither the sun nor a streak above
+        // shines through it.
+        const float depth = max(thick - edge, 0.0) / 0.35;
+        const float deep = min(depth, 1.0);
+        const float body = whole * shows * lerp(kHeapsBody, 1.0, deep);
         if (body > 0.0)
         {
             // What of the heap is on the way to the sun: two looks along it,
@@ -201,16 +233,19 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
             const float2 flat = toSun.xz / max(length(toSun.xz), 1e-4);
             const float before = saturate((heapsAt(clouds, at + flat * 0.10, wide, 4u) - edge) / 0.3) +
                                  saturate((heapsAt(clouds, at + flat * 0.28, wide, 4u) - edge) / 0.3);
-            const float deep = saturate((thick - edge) / 0.35);
-            // Light goes on from drop to drop, so the far side of a heap is
-            // dimmer and never dark.
-            const float reaches = lerp(exp(-0.3 * before), exp(-1.5 * before), 0.55) * (1.0 - 0.25 * deep);
-            const float phase = 0.7 + 0.3 * ahead(cosine, 0.75) * exp(-2.5 * deep);
+            // The edges toward the sun are lit by it, and what lies behind another heap
+            // has what goes on from drop to drop: under a low sun next to nothing.
+            const float reaches = lerp(clouds.along.w, clouds.high.w, exp(-3.0 * before)) * (1.0 - 0.25 * deep);
+            const float phase = 0.7 + 0.3 * ahead(cosine, 0.75) * exp(-2.5 * depth * max(depth, 1.0));
             const float3 lit =
-                clouds.sun.rgb * (reaches * phase) + clouds.around.rgb * (0.7 + 0.2 * (1.0 - deep));
+                clouds.sun.rgb * (reaches * phase) + clouds.around.rgb * (clouds.around.w * (0.7 + 0.2 * (1.0 - deep)));
             seen = lerp(seen, lit, body);
-            straight *= exp(-kHeapsDepth * deep * shows);
         }
+        // The sun as well comes past the share of the pixel that has no heap yet: it is
+        // gone where the heap is whole, and not where it is hardly to be seen. Toward the
+        // horizon the gaps between them let it by, by their share of the sky.
+        straight *= lerp(1.0 - clouds.sun.w, 1.0 - whole * (1.0 - exp(-kHeapsDepth * deep)), shows);
+        seen = farHeaps(clouds, seen, shows, cosine);
     }
     return seen;
 }

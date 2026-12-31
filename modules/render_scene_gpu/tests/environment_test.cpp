@@ -528,6 +528,15 @@ RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
         RAWFRAME_EXPECT(kGiven[1][0] > 0.2F && kGiven[1][1] < 0.01F && kGiven[1][2] < 0.01F);
         RAWFRAME_EXPECT(std::abs(kGiven[2][0] - (0.5F * kGiven[1][0])) < 0.02F &&
                         std::abs(kGiven[2][0] - kGiven[2][2]) < 0.01F);
+        // Clouds that let a quarter of it by and give the other three themselves leave the
+        // top as light as it was, and the sky as it looks.
+        frame.lights.skyThrough = 0.25F;
+        frame.lights.clouds = {12000, 12000, 12000};
+        const auto kUnder = kLook(1, {0, 0, 0}, {0, 0, 0});
+        std::printf("the top under clouds %.3f, without %.3f\n", kUnder[1][1], kWhole[1][1]);
+        RAWFRAME_EXPECT(std::abs(kUnder[1][1] - kWhole[1][1]) < 0.01F && kUnder[0] == kWhole[0]);
+        frame.lights.skyThrough = 1;
+        frame.lights.clouds = {0, 0, 0};
     }
 }
 
@@ -625,6 +634,84 @@ RAWFRAME_TEST(TheSunsDiscIsAsWideAsItsAngle) {
             RAWFRAME_EXPECT(kBeside < 0.1F && (kClosed ? kSun < 0.1F : kSun > 0.9F));
         }
     }
+    // Heaps over a quarter of the sky leave three quarters of the sun, by one place and
+    // the next.
+    frame.lights.disc = {20000, 20000, 20000};
+    const auto kSunBehind = [&](const render_scene::SceneClouds& clouds) {
+        frame.clouds = clouds;
+        const auto kSky = drawn(**framer, **made, frame, {}, kTextures);
+        RAWFRAME_EXPECT(kSky.has_value());
+        return kSky.has_value() ? lightAt(*kSky, 32, 32)[1] : 0.0F;
+    };
+    const float kClear = kSunBehind({});
+    float comes = 0;
+    constexpr int kPlaces = 40;
+    for (int place = 0; place < kPlaces; ++place) {
+        comes +=
+            kSunBehind(
+                {.enabled = true, .cover = 0.25F, .above = 1, .streaksAbove = 4, .place = {place * 3.7, place * 5.3}}) /
+            kPlaces;
+    }
+    std::printf("a sun of %.2f through a quarter of heaps: %.2f\n", kClear, comes);
+    RAWFRAME_EXPECT(kClear > 0.3F && comes > 0.6F * kClear && comes < 0.9F * kClear);
+    // By the sky alone a cover is as bright as its heaps get of the sky's light.
+    frame.lights.disc = {0, 0, 0};
+    frame.lights.sky = {5000, 5000, 5000};
+    const float kAll = kSunBehind({.enabled = true, .cover = 1, .above = 1, .streaksAbove = 4});
+    const float kHalf = kSunBehind({.enabled = true, .cover = 1, .above = 1, .streaksAbove = 4, .heapsAround = 0.5F});
+    std::printf("a cover by the sky's light alone: %.3f, by half of it: %.3f\n", kAll, kHalf);
+    RAWFRAME_EXPECT(kAll > 0.05F && std::abs((kHalf / kAll) - 0.53F) < 0.05F);
+    // A closed cover comes down to the horizon as grey as it is higher up, and no blue
+    // sky shows under it.
+    frame = facing(0, 0);
+    frame.lights.sky = {1000, 2000, 5000};
+    frame.clouds = {.enabled = true,
+                    .cover = 1,
+                    .above = 1,
+                    .streaksAbove = 4,
+                    .heapsSun = {40000, 40000, 40000},
+                    .heapsAround = 0.35F,
+                    .heapsSides = {0.28F, 1}};
+    const auto kClosedLow = drawn(**framer, **made, frame, {}, kTextures);
+    RAWFRAME_EXPECT(kClosedLow.has_value());
+    if (kClosedLow.has_value()) {
+        const std::array<float, 3> kLow = lightAt(*kClosedLow, 32, 31);
+        const std::array<float, 3> kUp = lightAt(*kClosedLow, 32, 16);
+        std::printf(
+            "a closed cover by the horizon: %.3f %.3f, higher up %.3f %.3f\n", kLow[0], kLow[2], kUp[0], kUp[2]);
+        RAWFRAME_EXPECT(kUp[0] > 0.02F && std::abs((kLow[2] / kLow[0]) - (kUp[2] / kUp[0])) < 0.3F);
+        // Streaks over it do not show, a hundred times as bright.
+        frame.clouds.streaks = 1;
+        frame.clouds.streaksSun = {4e6F, 4e6F, 4e6F};
+        const auto kStreaked = drawn(**framer, **made, frame, {}, kTextures);
+        RAWFRAME_EXPECT(kStreaked.has_value() && lightAt(*kStreaked, 32, 16) == kUp &&
+                        lightAt(*kStreaked, 32, 31) == kLow);
+        frame.clouds.streaks = 0;
+    }
+    // Neither does a low sun shine through it, as bright as it is; half a cover lets half
+    // of a dim one by.
+    const auto kLowSun = [&](float cover, float light) {
+        constexpr float kUpBy = 0.0524F;
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.lights.sunWidth = 2 * std::tan(0.175F);
+        frame.lights.toSun = {0, std::sin(kUpBy), -std::cos(kUpBy)};
+        frame.lights.disc = {light, light, light};
+        frame.clouds.cover = cover;
+        frame.clouds.enabled = cover > 0;
+        frame.lights.sky = {0, 0, 0};
+        frame.clouds.heapsSun = {0, 0, 0};
+        const auto kSky = drawn(**framer, **made, frame, {}, kTextures);
+        RAWFRAME_EXPECT(kSky.has_value());
+        return kSky.has_value() ? lightAt(*kSky, 32, 30)[1] : 1.0F;
+    };
+    const float kBare = kLowSun(0, 20000);
+    const float kShut = kLowSun(1, 2e9F);
+    const float kBroken = kLowSun(0.5F, 20000);
+    std::printf("a sun at three degrees: %.3f, behind half a cover %.3f, a brighter one behind a closed %.3f\n",
+                kBare,
+                kBroken,
+                kShut);
+    RAWFRAME_EXPECT(kBare > 0.2F && kShut < 0.01F && kBroken > 0.25F * kBare && kBroken < 0.75F * kBare);
 }
 
 RAWFRAME_TEST(ASkyBetweenTwoPicturesIsTheirMix) {

@@ -166,6 +166,19 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
     return block;
 }
 
+std::array<float, 3> underClouds(const render_scene::SceneLights& lights, const FrameBlock& block) noexcept {
+    std::array<float, 3> made{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const float kUp =
+            block.environment[3] > 0.5F
+                ? (block.irradiance[0][channel] * 0.282095F) + (block.irradiance[1][channel] * 0.488603F) -
+                      (block.irradiance[6][channel] * 0.315392F) - (block.irradiance[8][channel] * 0.546274F)
+                : 1.0F;
+        made[channel] = (lights.sky[channel] * lights.skyThrough) + (lights.clouds[channel] / std::max(kUp, 1e-3F));
+    }
+    return made;
+}
+
 render::AirBlock
 airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Horizon& horizon) noexcept {
     const render_scene::SceneAir& kAir = frame.air;
@@ -177,12 +190,14 @@ airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const
     // half sky and half ground.
     constexpr float kEveryWay = 0.25F / std::numbers::pi_v<float>;
     const bool kPictured = block.environment[3] > 0.5F;
+    const std::array<float, 3> kSkies = underClouds(frame.lights, block);
     for (std::size_t channel = 0; channel < 3; ++channel) {
         // The air's color is the sky's as it looks, not the share of it
         // the surfaces take.
-        const float kSky = frame.lights.sky[channel];
+        const float kSky = kSkies[channel];
         const float kAround = kPictured ? kSky * horizon.around[channel] : 0.5F * (kSky + frame.lights.ground[channel]);
-        const float kSun = kPictured ? kSky * horizon.sun[channel] : block.sun[channel] * kEveryWay;
+        const float kSun = kPictured ? frame.lights.sky[channel] * frame.lights.sunThrough * horizon.sun[channel]
+                                     : block.sun[channel] * kEveryWay;
         made.around[channel] = kAir.albedo[channel] * kAround;
         made.sun[channel] = kAir.albedo[channel] * kSun;
         made.toSun[channel] = block.toSun[channel];
@@ -235,7 +250,7 @@ float beginsAt(float share, float spread, float edge) noexcept {
     if (share <= 0) {
         return 1;
     }
-    const float kShare = std::clamp(share, 0.001F, 0.999F);
+    const float kShare = std::clamp(share, 0.001F, 0.99999F);
     // The normal distribution's quantile, by the logistic's.
     return 0.5F - (spread * 0.6F * std::log(kShare / (1 - kShare))) - (edge / 2);
 }
@@ -294,6 +309,10 @@ CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& blo
         made.around[channel] = kClouds.albedo[channel] * frame.lights.sky[channel] *
                                (kPictured ? block.irradiance[0][channel] * kFirstTerm : 1.0F);
     }
+    made.sun[3] = kClouds.cover;
+    made.around[3] = kClouds.heapsAround;
+    made.along[3] = kClouds.heapsSides[0];
+    made.high[3] = kClouds.heapsSides[1];
     return made;
 }
 
