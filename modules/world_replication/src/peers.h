@@ -12,6 +12,7 @@
 #include "rawframe/network/provider.h"
 #include "rawframe/world/entity.h"
 #include "rawframe/world_replication/codec.h"
+#include "rawframe/world_replication/messages.h"
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/records.h"
 #include "rawframe/world_runtime/players.h"
@@ -462,6 +463,14 @@ struct Peer {
     /// for that tick.
     std::uint64_t commandsTick = 0;
     std::size_t commandsThisTick = 0;
+    /// Its guaranteed commands past those a tick takes, checked, in order, and
+    /// the bytes of their values.
+    std::deque<PostedCommand> commandsWaiting;
+    std::size_t commandBytesWaiting = 0;
+    /// The last tick in which one of them found no room and was lost, and in how
+    /// many on end some were.
+    std::optional<std::uint64_t> commandsLostIn;
+    std::uint64_t commandsLostTicks = 0;
     /// Whether the player's values went after another's in its last publish.
     bool stoodAside = false;
     /// Closed by this side, for breaking the protocol or striking out: to

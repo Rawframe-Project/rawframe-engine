@@ -464,23 +464,71 @@ void ReplicationServer::State::onCommand(Peer& peer,
         strike(peer);
         return;
     }
+    const bool kTurn = takesCommand(peer) && (unreliable || peer.commandsWaiting.empty());
+    if (kTurn) {
+        takeCommand(peer, PostedCommand{.kind = static_cast<std::uint32_t>(kind), .value = std::move(value)});
+        return;
+    }
+    if (!unreliable && peer.commandsWaiting.size() < kMaximumCommandsWaiting &&
+        peer.commandBytesWaiting + value.size() <= kMaximumCommandBytesWaiting) {
+        peer.commandBytesWaiting += value.size();
+        peer.commandsWaiting.push_back(
+            PostedCommand{.kind = static_cast<std::uint32_t>(kind), .value = std::move(value)});
+        return;
+    }
+    ++statistics.commandsLimited;
+    if (!unreliable) {
+        loseCommand(peer);
+    }
+}
+
+bool ReplicationServer::State::takesCommand(Peer& peer) const noexcept {
     // A bound a tick, not a take: however often the host takes them, a
     // connection asks for at most so many a tick.
     if (peer.commandsTick != pumpTick) {
         peer.commandsTick = pumpTick;
         peer.commandsThisTick = 0;
     }
-    if (peer.commandsThisTick >= settings.commandsPerTick) {
-        ++statistics.commandsLimited;
-        return;
-    }
+    return peer.commandsThisTick < settings.commandsPerTick;
+}
+
+void ReplicationServer::State::takeCommand(Peer& peer, PostedCommand command) {
     ++peer.commandsThisTick;
     ++statistics.commandsTaken;
     commandConnections.push_back(peer.connection.value);
     commands.push_back(ReceivedCommand{.player = peer.player,
-                                       .kind = static_cast<std::uint32_t>(kind),
-                                       .value = std::move(value),
+                                       .kind = command.kind,
+                                       .value = std::move(command.value),
                                        .tick = world::TickIndex{pumpTick}});
+}
+
+void ReplicationServer::State::loseCommand(Peer& peer) {
+    // While the World stands its tick is the same one, which counts once.
+    if (peer.commandsLostIn == pumpTick) {
+        return;
+    }
+    if (!peer.commandsLostIn.has_value()) {
+        commandsLost.push_back(peer.connection);
+    }
+    peer.commandsLostTicks = peer.commandsLostIn == tickBefore ? peer.commandsLostTicks + 1 : 1;
+    peer.commandsLostIn = pumpTick;
+    // One who sent on while the World or the server stood has more there than fits
+    // at once, and is not to blame. One who sends more than is taken loses some in
+    // every tick: the lane cannot keep its promise, and the connection ends.
+    if (peer.commandsLostTicks > ticksASecond(peer)) {
+        sessions->close(peer.connection);
+        peer.gone = true;
+    }
+}
+
+void ReplicationServer::State::takeWaitingCommands() {
+    for (auto& [id, peer] : peers) {
+        while (!peer.commandsWaiting.empty() && takesCommand(peer)) {
+            peer.commandBytesWaiting -= peer.commandsWaiting.front().value.size();
+            takeCommand(peer, std::move(peer.commandsWaiting.front()));
+            peer.commandsWaiting.pop_front();
+        }
+    }
 }
 
 void ReplicationServer::State::onUnreliableCommand(Peer& peer, const network::SessionEvent& event) {
@@ -802,8 +850,11 @@ void ReplicationServer::forgetWorld() noexcept {
 
 void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
     State& state = *state_;
-    state.pumpTick = tick.value;
+    if (tick.value != state.pumpTick) {
+        state.tickBefore = std::exchange(state.pumpTick, tick.value);
+    }
     state.sessions->setTickOrigin(tick.value);
+    state.takeWaitingCommands();
     state.events.clear();
     state.sessions->pump(state.events);
     for (network::SessionEvent& event : state.events) {
@@ -1034,6 +1085,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
                 bytes += replica.lastSent.heapBytes();
             }
         }
+        bytes += (peer.commandsWaiting.size() * sizeof(PostedCommand)) + peer.commandBytesWaiting;
         for (const auto& [tick, waiting] : peer.waitingInputs) {
             bytes += sizeof(Waiting) + kNodeOverhead + capacityBytes(waiting.command);
         }
@@ -1201,6 +1253,10 @@ world::EntityHandle ReplicationServer::player(network::ConnectionId connection) 
 
 std::vector<Divergence> ReplicationServer::takeDivergences() {
     return std::exchange(state_->divergences, {});
+}
+
+std::vector<network::ConnectionId> ReplicationServer::takeCommandsLost() {
+    return std::exchange(state_->commandsLost, {});
 }
 
 std::vector<FallenBehind> ReplicationServer::takeFallenBehind() {
