@@ -65,6 +65,9 @@ jobs:
         env:
           RAWFRAME_REQUIRE_GPU: 1
         run: ctest --test-dir out/clang-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j3
+      - name: What the tests skipped inside themselves
+        if: ${{ !cancelled() }}
+        run: tools/inner_skips.sh out/clang-development
       # Named with their issues where they fail, and not counted.
       - name: Test what is quarantined
         if: success() || failure()
@@ -131,6 +134,9 @@ jobs:
         run: cmake --build out/clang-development -- -k 0
       - name: Test
         run: ctest --test-dir out/clang-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j4
+      - name: What the tests skipped inside themselves
+        if: ${{ !cancelled() }}
+        run: tools/inner_skips.sh out/clang-development
       # Named with their issues where they fail, and not counted.
       - name: Test what is quarantined
         if: success() || failure()
@@ -458,6 +464,9 @@ jobs:
           RAWFRAME_REQUIRE_GPU: 1
           RAWFRAME_REQUIRE_SHADER_TOOLCHAIN: 1
         run: ctest --test-dir out/windows-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j3
+      - name: What the tests skipped inside themselves
+        if: ${{ !cancelled() }}
+        run: tools/inner_skips.sh out/windows-development
       # Named with their issues where they fail, and not counted.
       - name: Test what is quarantined
         if: success() || failure()
