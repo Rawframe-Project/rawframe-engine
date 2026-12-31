@@ -55,10 +55,11 @@ public:
         if (animation_ == nullptr) {
             return;
         }
+        // First, since it asks for each pose of the last step.
+        const std::uint64_t kDigest = animation_->digest();
         const AnimationStatistics kStatistics = animation_->statistics();
         // As sixteen hex digits: every bit, never a negative number.
         std::array<char, 16> digest{};
-        const std::uint64_t kDigest = animation_->digest();
         for (std::size_t index = 0; index < digest.size(); ++index) {
             digest[index] = "0123456789abcdef"[(kDigest >> (4U * (15U - index))) & 0xFU];
         }
@@ -76,6 +77,7 @@ public:
                       diagnostics::field("requestsDropped", kStatistics.requestsDropped),
                       diagnostics::field("rootMotions", kStatistics.rootMotions),
                       diagnostics::field("stagesRun", kStatistics.stagesRun),
+                      diagnostics::field("poses", kStatistics.poses),
                       diagnostics::field("digest", std::string_view{digest.data(), digest.size()})});
     }
 

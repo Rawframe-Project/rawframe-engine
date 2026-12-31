@@ -1,5 +1,7 @@
 #include "rawframe/world_animation/animation.h"
 
+#include "rawframe/base/assert.h"
+#include "rawframe/base/platform.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world_animation/errors.h"
@@ -13,6 +15,9 @@
 #include <set>
 #include <tuple>
 #include <utility>
+#if RAWFRAME_THREADS
+#include <thread>
+#endif
 
 namespace rawframe::world_animation {
 
@@ -118,6 +123,29 @@ double read(const std::byte* data, const ParameterField& field) noexcept {
     return 0.0;
 }
 
+/// The thread of a World's last step, the only one that may ask for its poses:
+/// where there is one thread alone, always this one.
+class SteppingThread {
+public:
+#if RAWFRAME_THREADS
+    void mark() noexcept {
+        last_ = std::this_thread::get_id();
+    }
+    [[nodiscard]] bool here() const noexcept {
+        return last_ == std::this_thread::get_id();
+    }
+
+private:
+    std::thread::id last_;
+#else
+    void mark() noexcept {
+    }
+    [[nodiscard]] bool here() const noexcept {
+        return true;
+    }
+#endif
+};
+
 } // namespace
 
 animation::Transform ShownPose::bone(std::size_t at) const noexcept {
@@ -175,17 +203,26 @@ struct WorldAnimation::State {
         std::uint8_t relevance = 0;
         std::size_t settings = 0;
         animation::GraphInstance instance;
+        /// The last step's pose, once something asked for it.
         animation::Pose pose;
-        /// The step before's, while frames are shown between steps; no bones
-        /// for one that just began.
+        bool posed = false;
+        /// The step before's, while frames are shown between steps: its pose where
+        /// that was asked for, else what it is made from; neither for one that just
+        /// began.
         animation::Pose before;
+        bool posedBefore = false;
+        std::optional<animation::GraphInstance> earlier;
+        bool rootedBefore = false;
         std::vector<animation::GraphEvent> events;
+        /// Whether a step has played it.
+        bool stepped = false;
         /// Its root motion as the last step left it, where the entity takes it.
         std::optional<RootMotion> moved;
     };
     /// How far the frame shown is from the last step to the next; none where
     /// none is shown between them.
     std::optional<double> share;
+    SteppingThread thread;
     std::map<world::EntityHandle, Playing> playing;
     /// What ended in the last step with a graph that its entity plays no more, of an
     /// entity that plays none now.
@@ -205,6 +242,7 @@ struct WorldAnimation::State {
             world = &stepped;
         }
         ++statistics.steps;
+        thread.mark();
         rows.clear();
         query->forEach(stepped, [this](world::EntityHandle entity, const Animator& animator) {
             rows.emplace_back(entity, &animator);
@@ -260,6 +298,8 @@ struct WorldAnimation::State {
                 }
                 continue;
             }
+            // Before the game's parameters come in, which a stage reaches by.
+            keepBefore(*played);
             if (kRequest != 0) {
                 ++statistics.requests;
                 statistics.requestsDropped += played->instance.request(kRequest) ? 0 : 1;
@@ -271,30 +311,78 @@ struct WorldAnimation::State {
             }
             kFired(static_cast<std::uint32_t>(played->events.size()));
             statistics.eventsFired += played->events.size();
-            evaluator.evaluate(played->instance,
-                               local,
-                               settings.simulationOnly
-                                   ? std::span<const std::uint8_t>{settings.animators[played->settings].subset}
-                                   : std::span<const std::uint8_t>{});
+            played->posed = false;
             played->moved.reset();
             if (before != nullptr) {
-                animation::removeRootMotion(played->instance.graph(), local);
                 RootMotion moved = *before;
                 commitMotion(played->instance.rootMotion(), moved);
                 kMoved(moved);
                 ++statistics.rootMotions;
                 played->moved = moved;
             }
-            // The graph's stages, on the pose where the entity is; a server
-            // runs only the simulation's.
-            statistics.stagesRun += evaluator.modify(played->instance, local, settings.simulationOnly);
             writeProperties(stepped, kEntity, *played);
-            if (share.has_value()) {
-                std::swap(played->before, played->pose);
-            }
-            animation::toModelSpace(played->instance.graph().parents(), local, played->pose);
         }
         return {};
+    }
+
+    /// Keeps the pose the last step left as the step's before, or what it would be
+    /// made from, where a frame may lie between the two.
+    void keepBefore(Playing& played) const {
+        if (!share.has_value() || !played.stepped) {
+            played.stepped = true;
+            return;
+        }
+        played.posedBefore = played.posed;
+        played.rootedBefore = played.moved.has_value();
+        if (played.posed) {
+            std::swap(played.before, played.pose);
+            played.earlier.reset();
+        } else {
+            played.earlier = played.instance;
+        }
+    }
+
+    /// The pose `instance` stands in, in model space, without the root's motion
+    /// where the entity takes it.
+    void pose(const Playing& played, const animation::GraphInstance& instance, bool rooted, animation::Pose& into) {
+        evaluator.evaluate(instance,
+                           local,
+                           settings.simulationOnly
+                               ? std::span<const std::uint8_t>{settings.animators[played.settings].subset}
+                               : std::span<const std::uint8_t>{});
+        if (rooted) {
+            animation::removeRootMotion(instance.graph(), local);
+        }
+        // The graph's stages, on the pose where the entity is; a server
+        // runs only the simulation's.
+        statistics.stagesRun += evaluator.modify(instance, local, settings.simulationOnly);
+        animation::toModelSpace(instance.graph().parents(), local, into);
+        ++statistics.poses;
+    }
+
+    /// The entity where it is played, to be asked about its pose, which writes.
+    Playing* askedAbout(world::EntityHandle entity) {
+        const auto kFound = playing.find(entity);
+        RAWFRAME_ASSERT(kFound == playing.end() || thread.here(),
+                        "a pose is asked for on the thread that steps its World");
+        return kFound == playing.end() ? nullptr : &kFound->second;
+    }
+
+    /// The last step's pose, made if nothing has asked for it yet.
+    const animation::Pose& posed(Playing& played) {
+        if (!played.posed) {
+            pose(played, played.instance, played.moved.has_value(), played.pose);
+            played.posed = true;
+        }
+        return played.pose;
+    }
+    /// The step before's; null for one that just began.
+    const animation::Pose* posedBefore(Playing& played) {
+        if (!played.posedBefore && played.earlier.has_value()) {
+            pose(played, *played.earlier, played.rootedBefore, played.before);
+            played.posedBefore = true;
+        }
+        return played.posedBefore ? &played.before : nullptr;
     }
 
     /// The fields the instance's clips animate, onto the entity's
@@ -382,8 +470,6 @@ struct WorldAnimation::State {
                                          .relevance = animator.relevance,
                                          .settings = static_cast<std::size_t>(kSettings - settings.animators.begin()),
                                          .instance = animation::GraphInstance{kSettings->graph},
-                                         .pose = {},
-                                         .before = {},
                                          .events = {}})
                         .first;
             ++statistics.instancesMade;
@@ -571,12 +657,12 @@ std::uint64_t WorldAnimation::digest() const noexcept {
         return 0;
     }
     base::Sha256 digested;
-    for (const auto& [kEntity, played] : state_->playing) {
+    for (auto& [kEntity, played] : state_->playing) {
         digested.update(std::as_bytes(std::span{&kEntity, 1}));
         if (played.moved.has_value()) {
             digested.update(std::as_bytes(std::span{&*played.moved, 1}));
         }
-        for (const animation::Transform& bone : played.pose.bones) {
+        for (const animation::Transform& bone : state_->posed(played).bones) {
             digested.update(std::as_bytes(std::span{bone.translation}));
             digested.update(std::as_bytes(std::span{bone.rotation}));
             digested.update(std::as_bytes(std::span{bone.scale}));
@@ -597,19 +683,19 @@ std::uint64_t WorldAnimation::digest() const noexcept {
 }
 
 const animation::Pose* WorldAnimation::pose(world::EntityHandle entity) const noexcept {
-    const auto kFound = state_->playing.find(entity);
-    return kFound == state_->playing.end() ? nullptr : &kFound->second.pose;
+    State::Playing* const kPlayed = state_->askedAbout(entity);
+    return kPlayed != nullptr ? &state_->posed(*kPlayed) : nullptr;
 }
 
 ShownPose WorldAnimation::shown(world::EntityHandle entity) const noexcept {
-    const auto kFound = state_->playing.find(entity);
-    if (kFound == state_->playing.end()) {
+    State::Playing* const kPlayed = state_->askedAbout(entity);
+    if (kPlayed == nullptr) {
         return {};
     }
-    const State::Playing& kPlayed = kFound->second;
-    const bool kBetween = state_->share.has_value() && kPlayed.before.bones.size() == kPlayed.pose.bones.size();
-    return {
-        .last = &kPlayed.pose, .before = kBetween ? &kPlayed.before : nullptr, .share = kBetween ? *state_->share : 1};
+    // At a share of one the frame shows the last pose itself, so the one before is not made.
+    const double kShare = state_->share.value_or(1);
+    const animation::Pose* const kBefore = kShare < 1 ? state_->posedBefore(*kPlayed) : nullptr;
+    return {.last = &state_->posed(*kPlayed), .before = kBefore, .share = kBefore != nullptr ? kShare : 1};
 }
 
 std::span<const base::Bits128> WorldAnimation::bones(world::EntityHandle entity) const noexcept {

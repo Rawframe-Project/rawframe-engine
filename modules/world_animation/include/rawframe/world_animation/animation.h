@@ -100,9 +100,11 @@ struct AnimationStatistics {
     std::uint64_t requests = 0;
     std::uint64_t requestsDropped = 0;
     /// Steps that moved an entity by root motion, and modifier stages that
-    /// turned bones.
+    /// turned bones, in the poses made.
     std::uint64_t rootMotions = 0;
     std::uint64_t stagesRun = 0;
+    /// Poses made: of a step's figures, those something asked for.
+    std::uint64_t poses = 0;
 };
 
 inline constexpr std::string_view kStepSystem = "rawframe.animation.step";
@@ -127,7 +129,13 @@ struct ShownPose {
     [[nodiscard]] animation::Transform bone(std::size_t at) const noexcept;
 };
 
-/// What the last step left, for the game's queries. Only from the World's
+/// What the last step left, for the game's queries. A pose is made as it is first
+/// asked for: a figure whose pose nothing asks for has its time, transitions,
+/// events, root motion, and animated fields, and costs nothing for its bones.
+///
+/// So a question writes, though it is const: it keeps the pose it made. Systems that
+/// ask may not run beside each other, nor beside kStepSystem, and no component they
+/// declare says so. Only from the World's
 /// thread, between steps or from a system.
 class AnimationQueries {
 public:
@@ -137,10 +145,11 @@ public:
     virtual ~AnimationQueries() = default;
 
     /// The entity's pose in model space (each bone relative to the entity),
-    /// in its skeleton's order, or null for an entity not played here.
+    /// in its skeleton's order, or null for an entity not played here. Made here
+    /// if nothing asked before, which writes.
     [[nodiscard]] virtual const animation::Pose* pose(world::EntityHandle entity) const noexcept = 0;
     /// The same as the frame being shown has it, which may lie between two
-    /// steps; no pose for an entity not played here.
+    /// steps; no pose for an entity not played here. Made as `pose` makes it.
     [[nodiscard]] virtual ShownPose shown(world::EntityHandle entity) const noexcept = 0;
     /// Each bone of the entity's pose by its target identity, in the same
     /// order, which a skinned mesh's joints name; none for an entity
