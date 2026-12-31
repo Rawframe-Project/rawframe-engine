@@ -369,7 +369,8 @@ enum class BlendCurve : std::uint8_t {
     CubicInOut,
 };
 
-/// Whether a transition under way may be replaced by another.
+/// Whether a transition under way may be replaced by another, which goes on from the
+/// states it has blended so far, each by its share.
 enum class Interruption : std::uint8_t {
     None,
     ByHigherPriority,

@@ -617,6 +617,7 @@ GraphInstance::GraphInstance(std::shared_ptr<const CompiledGraph> graph)
         const std::optional<CompiledGraph::Machine>& machine = graph_->steps()[at].machine;
         if (machine.has_value()) {
             machines_[at].current = machine->entry;
+            machines_[at].leaving.assign(machine->clips.size(), 0.0);
             // Never left: no cooldown holds a state back at the start.
             machines_[at].sinceLeft.assign(machine->clips.size(), std::numeric_limits<double>::infinity());
         }
@@ -685,8 +686,10 @@ void GraphInstance::weigh() {
             if (machine.move.has_value()) {
                 const CompiledGraph::Move& move = step.machine->moves[*machine.move];
                 const double kBlended = eased(move.curve, machine.elapsed / move.duration);
-                shares[machine.source] = 1.0 - kBlended;
-                shares[machine.current] = kBlended;
+                for (std::size_t each = 0; each < shares.size(); ++each) {
+                    shares[each] = machine.leaving[each] * (1.0 - kBlended);
+                }
+                shares[machine.current] += kBlended;
             } else {
                 shares[machine.current] = 1.0;
             }
@@ -1149,8 +1152,13 @@ void GraphInstance::runMachine(std::size_t step,
             return;
         }
         const CompiledGraph::Move& move = machine.moves[*taken];
-        state.source = state.current;
-        state.sinceLeft[state.source] = 0.0;
+        // It leaves what is on the screen: one broken off had not arrived.
+        const double kArrived = under != nullptr ? eased(under->curve, state.elapsed / under->duration) : 1.0;
+        for (double& share : state.leaving) {
+            share *= 1.0 - kArrived;
+        }
+        state.leaving[state.current] += kArrived;
+        state.sinceLeft[state.current] = 0.0;
         state.current = move.to;
         if (move.resetPhase) {
             for (const std::size_t kClip : *machine.clips[move.to]) {

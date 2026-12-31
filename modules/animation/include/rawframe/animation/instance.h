@@ -418,8 +418,9 @@ private:
     struct MachineState {
         std::size_t current = 0;
         std::optional<std::size_t> move;
-        /// The state a transition under way leaves.
-        std::size_t source = 0;
+        /// What a transition under way leaves: each state's share as it began, more than
+        /// one of them where it broke off another.
+        std::vector<double> leaving;
         double elapsed = 0.0;
         /// Seconds since each state was last left.
         std::vector<double> sinceLeft;
