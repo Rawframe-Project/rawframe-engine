@@ -98,16 +98,19 @@ struct SaveLimits {
 
 /// Captures `declaration`'s projection of `world`: every entity with a
 /// persistent identity and at least one declared component. The World is
-/// only read. Refused: a declaration that does not fit the registry, two
-/// entities holding one identity, a value naming an entity that has none,
-/// and a capture over the limits.
+/// only read. A value naming an entity that is gone names none. Refused: a
+/// declaration that does not fit the registry, two entities holding one
+/// identity, a value naming a live entity that has none, and a capture over
+/// the limits.
 [[nodiscard]] result::Result<std::vector<std::byte>>
 capture(world::World& world, const SaveDeclaration& declaration, base::Bits128 space, const SaveLimits& limits = {});
 
 /// Captures `declaration`'s components of the one entity `entity`, saved
 /// under the identity `as`, which it need not carry: a player's document,
 /// kept under the player's identity. References name the World's persistent
-/// entities, as in `capture`.
+/// entities, as in `capture`, and the entity itself by `as`. One to a live
+/// entity that has no identity, another player say, names none, so that it
+/// costs nobody the rest.
 [[nodiscard]] result::Result<std::vector<std::byte>> captureEntity(world::World& world,
                                                                    const SaveDeclaration& declaration,
                                                                    base::Bits128 space,

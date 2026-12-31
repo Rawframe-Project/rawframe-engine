@@ -240,6 +240,14 @@ RAWFRAME_TEST(WhatCannotBeSavedOrAppliedIsRefused) {
     const world::EntityHandle kLoose = *world.create();
     RAWFRAME_EXPECT(world.insert(kDoor, kKeys.door, Door{.open = 1, .key = kLoose}).has_value());
     RAWFRAME_EXPECT(refusedWith(capture(world, declaration(), kSpace), SaveError::UnnamedReference));
+    // Once that key is gone, the door names none, as in a checkpoint.
+    RAWFRAME_EXPECT(world.destroy(kLoose).has_value());
+    const auto kWithout = capture(world, declaration(), kSpace);
+    RAWFRAME_EXPECT(kWithout.has_value());
+    if (kWithout.has_value()) {
+        const auto kRead = read(*kWithout, declaration(), *kRegistry, kSpace);
+        RAWFRAME_EXPECT(kRead.has_value() && kRead->entities[0].references[0][0] == world::PersistentEntityId{});
+    }
     // Two entities holding one identity.
     world::World doubled{kRegistry};
     level(doubled);

@@ -253,19 +253,28 @@ namespace {
 
 /// The document of `kept`, each entity saved under the identity paired
 /// with it, in ascending identity; references name what the World's
-/// persistent entities are named.
-result::Result<std::vector<std::byte>>
-captureOf(world::World& world,
-          const SaveDeclaration& declaration,
-          base::Bits128 space,
-          const SaveLimits& limits,
-          const std::map<world::PersistentEntityId, world::EntityHandle>& kKept) {
+/// persistent entities are named. Of one saved `alone`, a reference to
+/// itself is by its pair, and one to what has no name is none.
+result::Result<std::vector<std::byte>> captureOf(world::World& world,
+                                                 const SaveDeclaration& declaration,
+                                                 base::Bits128 space,
+                                                 const SaveLimits& limits,
+                                                 const std::map<world::PersistentEntityId, world::EntityHandle>& kKept,
+                                                 bool alone) {
     RAWFRAME_TRY_ASSIGN(const std::vector<Resolved> kResolved, resolve(declaration, world.registry()));
-    RAWFRAME_TRY_ASSIGN(const auto kHeld, persistentEntities(world));
-    std::map<world::EntityHandle, world::PersistentEntityId> names;
-    for (const auto& [id, entity] : kHeld) {
-        names.emplace(entity, id);
-    }
+    // Asked of each entity named, not of the whole World: a hundred players
+    // are saved in one turn.
+    const auto kPersistent = world.registry().find(world::Persistent::kComponentTypeId);
+    const auto kNameOf = [&](world::EntityHandle entity) {
+        if (alone && entity == kKept.begin()->second) {
+            return kKept.begin()->first;
+        }
+        world::Persistent name;
+        if (kPersistent.has_value() && world.hasErased(entity, *kPersistent)) {
+            std::memcpy(static_cast<void*>(&name), world.getErased(entity, *kPersistent), sizeof name);
+        }
+        return name.named() ? name.id() : world::PersistentEntityId{};
+    };
 
     Writer body;
     std::uint32_t kept = 0;
@@ -295,17 +304,14 @@ captureOf(world::World& world,
                 world::EntityHandle named;
                 std::memcpy(&named, bytes.data() + kOffset, sizeof named);
                 std::memset(bytes.data() + kOffset, 0, sizeof named);
-                if (named.isNull()) {
-                    references.push_back(world::PersistentEntityId{});
-                    continue;
-                }
-                const auto kName = names.find(named);
-                if (kName == names.end()) {
+                const world::PersistentEntityId kName =
+                    named.isNull() || !world.alive(named) ? world::PersistentEntityId{} : kNameOf(named);
+                if (!alone && world.alive(named) && kName == world::PersistentEntityId{}) {
                     return fail(result::ErrorClass::FailedPrecondition,
                                 SaveError::UnnamedReference,
                                 "a saved value names an entity that has no persistent identity");
                 }
-                references.push_back(kName->second);
+                references.push_back(kName);
             }
             body.bytes(bytes);
         }
@@ -331,7 +337,7 @@ captureOf(world::World& world,
 result::Result<std::vector<std::byte>>
 capture(world::World& world, const SaveDeclaration& declaration, base::Bits128 space, const SaveLimits& limits) {
     RAWFRAME_TRY_ASSIGN(const auto kHeld, persistentEntities(world));
-    return captureOf(world, declaration, space, limits, kHeld);
+    return captureOf(world, declaration, space, limits, kHeld, false);
 }
 
 result::Result<std::vector<std::byte>> captureEntity(world::World& world,
@@ -345,7 +351,7 @@ result::Result<std::vector<std::byte>> captureEntity(world::World& world,
                     SaveError::InvalidDeclaration,
                     "an entity saved alone is alive and saved under an identity");
     }
-    return captureOf(world, declaration, space, limits, {{as, entity}});
+    return captureOf(world, declaration, space, limits, {{as, entity}}, true);
 }
 
 namespace {
