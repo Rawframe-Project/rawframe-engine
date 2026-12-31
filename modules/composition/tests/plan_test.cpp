@@ -55,6 +55,28 @@ RAWFRAME_TEST(OrderIsDependencyThenScopeThenIdentity) {
     RAWFRAME_EXPECT(setup.factoryCalls == 0);
 }
 
+RAWFRAME_TEST(UsersThatComeLastFollowAllThatNeedNoneOfThem) {
+    Fixture& setup = resetFixture();
+    auto frames = declare("a_frames", LifetimeScope::World);
+    frames.providedCapabilities = kRender;
+    frames.usersLast = true;
+    auto draws = declare("a_draws", LifetimeScope::World);
+    draws.requiredCapabilities = kRender;
+    auto clock = declare("clock_maker", LifetimeScope::World);
+    clock.providedCapabilities = kClock;
+    // Its name is later, and it has to wait for another besides.
+    auto chooses = declare("chooses", LifetimeScope::World);
+    chooses.requiredCapabilities = kClock;
+    setup.moduleA = {draws, chooses};
+    setup.moduleB = {frames, clock};
+
+    std::vector<Problem> problems;
+    const auto kPlan = compose(request(kBoth), problems);
+    RAWFRAME_EXPECT(kPlan.has_value() && problems.empty());
+    RAWFRAME_EXPECT(kPlan.has_value() &&
+                    (identities(*kPlan) == std::vector<std::string>{"a_frames", "clock_maker", "chooses", "a_draws"}));
+}
+
 RAWFRAME_TEST(RegistrarOrderCarriesNoMeaning) {
     Fixture& setup = resetFixture();
     auto provider = declare("provider");

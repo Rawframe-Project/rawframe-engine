@@ -1278,6 +1278,7 @@ void registerFrames(composition::ParticipantRegistrar& registrar) noexcept {
         .budgetOwner = "render",
         .hostPhases = composition::hostPhaseBit(composition::HostPhase::Present),
         .ahead = true,
+        .usersLast = true,
     });
 }
 
