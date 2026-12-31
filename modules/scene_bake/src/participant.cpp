@@ -390,12 +390,13 @@ private:
             ++probe.turns;
             return;
         }
+        std::error_code error;
+        std::filesystem::create_directories(directory_, error);
         const auto kFile = content::fileWithin(directory_, probe.path);
         if (!kFile) {
             missed(probe, "a reflection probe's picture is written within the game's directory alone");
             return;
         }
-        std::error_code error;
         std::filesystem::create_directories(kFile->parent_path(), error);
         if (!base::replaceFile(*kFile, texture_import::encodeRadiance(*kPicture))) {
             missed(probe, "a reflection probe's picture could not be written");
