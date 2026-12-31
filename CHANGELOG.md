@@ -2,6 +2,80 @@
 
 All notable changes to this project are recorded here, grouped as Added, Changed, Fixed, Removed and Security. The project uses [Semantic Versioning](https://semver.org/). Before 1.0.0, any release may change the API, the file formats and the wire protocol.
 
+## [0.14.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.13.0...v0.14.0) (2026-12-29)
+
+This release is about sound, smoke and what is seen on a poor line. A mix follows a number of the game's, takes eight more effects and can be heard from all round on headphones. Large smoke costs less, and a room keeps its light within its walls. Where a server has more to send than a player's line holds, what comes late is shown evenly and no longer in leaps. The libraries under the network move to their current security releases.
+
+**Security:** update every server that strangers reach, and the clients with it. This version has the current security releases of the two libraries that carry its connections, MsQuic 2.6.5 and OpenSSL 3.5.10 ([#1551](https://github.com/Rawframe-Project/rawframe-engine/pull/1551)). Those of 0.13.0 and before are behind them.
+
+**Updating a game from 0.13.0:**
+
+1. Cook the game again with this version's tools. Containers cooked before are refused, also those of a game's own materials.
+2. If a material has shader code of its own, ask there for a value that may be no number before anything else is done with it: `isnan(v) ? 0.0 : v`, and never `v == v ? v : 0.0` or `max(v, 0.0)`. **Breaking** below has the rest.
+3. Look again at 2D wheels and balls that were tuned by how they rolled, at particles that collide, and at worlds whose results you keep: physics gives other results from the same start.
+4. If the server's log says `connection_behind` where it was silent, send less or raise `replication.egress_bytes_per_second`.
+5. Build and export again, and update server and players together, as with every version.
+
+### Added
+
+- **Sound that follows the game:** a mixer document names `controls`. Each reads a field of the World and moves the level and pitch of buses and the values of their effects by curves, so a tunnel is heard as far as the train is in it. `sound.control` sets one that only the client knows ([#1541](https://github.com/Rawframe-Project/rawframe-engine/pull/1541)).
+- **Seeing what is heard:** `sound.peak`, `sound.rms` and `sound.band` tell a client's present systems how loud a bus is and how loud each of its ten octave bands, so that a light pulses with the music ([#1552](https://github.com/Rawframe-Project/rawframe-engine/pull/1552)).
+- **Eight more effects for a bus:** `chorus`, `flanger`, `phaser`, `tremolo`, `distortion`, `waveshaper`, `bitcrusher` and `pitch_shift` ([#1531](https://github.com/Rawframe-Project/rawframe-engine/pull/1531)).
+- **Headphones:** a game may offer sound from above, below and behind for players who wear them, by `headphones` in its mixer document. The player turns it on, by `sound.headphones` or `audio.headphones`, and it is off until then ([#1525](https://github.com/Rawframe-Project/rawframe-engine/pull/1525)).
+- **Rooms that keep their light:** `rawframe.model.Walls` beside a `ReflectionProbe` stops lamps at the sides of its box, and `rawframe.model.Crossing` lets a lamp in a window light both sides. `rawframe-bake` names the lamps that a box cuts off from what they would light ([#1470](https://github.com/Rawframe-Project/rawframe-engine/pull/1470)).
+- **Shooting from a seat:** `poseAt` in `rawframe.physics2d` and `rawframe.physics3d` says where an entity was shown to who shoots, also one who rides in something ([#1514](https://github.com/Rawframe-Project/rawframe-engine/pull/1514)).
+- **Leaves and stones in smoke** are shaded by the smoke of their effect ([#1493](https://github.com/Rawframe-Project/rawframe-engine/pull/1493)).
+- **Cuts:** a camera whose entity counts a jump (`world.jumped`) begins its picture anew, however short the way was ([#1479](https://github.com/Rawframe-Project/rawframe-engine/pull/1479)).
+- **Loading, read aloud:** a screen reader is told how far a game's loading is ([#1453](https://github.com/Rawframe-Project/rawframe-engine/pull/1453)).
+- **What a slow frame waited for:** `timeline.file` writes what each thread did and waited for to a file that Perfetto opens ([#1540](https://github.com/Rawframe-Project/rawframe-engine/pull/1540)).
+
+### Changed
+
+- **Breaking:** cook every game again. The scene's shaders are new ([#1470](https://github.com/Rawframe-Project/rawframe-engine/pull/1470), [#1508](https://github.com/Rawframe-Project/rawframe-engine/pull/1508), [#1519](https://github.com/Rawframe-Project/rawframe-engine/pull/1519)), and containers cooked before are refused ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)). A game's own material programs now also say which tools and options made them, and those made by others than this version's are refused ([#1499](https://github.com/Rawframe-Project/rawframe-engine/pull/1499)).
+- **Breaking:** on Direct3D 12 the shader code of a game's own materials has free float math, as on Metal. Ask by `isnan` or `isinf` before any comparison, `min` or `max` of a value that may be no number or endless, and never by `v != v`. Mark such a value `precise` where the shader works it out. Make random numbers from whole numbers and not from the last digits of a sine, which differ from card to card ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)).
+- **Breaking:** what comes to a client late is shown further behind, by half a second at the most, and so moves evenly where it stood still and leaped. A shot still finds it where it was seen, within `replication.compensated_lag_ms`. `connection_behind` is logged once values wait for more than six ticks. A replicated component may take 1,057 bytes, one fewer than before, and a client of your own asks for datagrams of at least 43 bytes more than the largest component ([#1529](https://github.com/Rawframe-Project/rawframe-engine/pull/1529)).
+- **Breaking:** a train is sent as one pose. What hangs on a carrier by `Attach3D` or `Attach2D` is placed by the client, to the bit where the server has it, so it holds together and costs less to send ([#1454](https://github.com/Rawframe-Project/rawframe-engine/pull/1454)).
+- **Breaking:** 2D and 3D worlds give other results from the same start. In 3D what falls lands whole and does not sink in. In 2D contacts begin in time, and a `bullet` body jointed to a body no longer stops at that body's shapes: set `collideConnected` where it is to ([#1491](https://github.com/Rawframe-Project/rawframe-engine/pull/1491)). A 2D ball that rolls fast rolls on and does not stand still ([#1546](https://github.com/Rawframe-Project/rawframe-engine/pull/1546)).
+- **Breaking:** who is let out of a vehicle or gets another seat is there at the end of that tick, and not of the next. A script that waited a tick for it need not ([#1507](https://github.com/Rawframe-Project/rawframe-engine/pull/1507)).
+- **Breaking:** `castRayAt` with a `Perception` of tick 0 finds bodies where they are now. A changed client could say that it saw nothing and hit where people had stood a second before ([#1516](https://github.com/Rawframe-Project/rawframe-engine/pull/1516)).
+- **Breaking:** a gamepad plays only a game whose window has the focus, or that a headset shows. Two clients on one screen that share the pads need `input.gamepads_unfocused = true` ([#1475](https://github.com/Rawframe-Project/rawframe-engine/pull/1475)).
+- **Breaking:** particles that collide bounce to the same height at every frame rate, a little lower than before at 60 steps a second, and `friction` works by time ([#1496](https://github.com/Rawframe-Project/rawframe-engine/pull/1496)).
+- **Breaking:** the lands that Quarry draws, and those of games that draw theirs as it does, come out as others from the same seed. A finished save stays as it was ([#1492](https://github.com/Rawframe-Project/rawframe-engine/pull/1492)).
+- **Breaking, for a host of one's own that draws a scene:** `SceneFrames::meshes()` is `extents()`, and `SceneRenderer::expect` takes extents. A client that plays from an output somebody cooks into meanwhile sets `content.recooked` ([#1467](https://github.com/Rawframe-Project/rawframe-engine/pull/1467)).
+- **Faster pictures:** smoke that fills the picture is drawn at half the side where that is worth it ([#1469](https://github.com/Rawframe-Project/rawframe-engine/pull/1469)), the haze asks each room once ([#1519](https://github.com/Rawframe-Project/rawframe-engine/pull/1519)), a pane's sun shadows reach no farther than it shows ([#1511](https://github.com/Rawframe-Project/rawframe-engine/pull/1511)), Direct3D 12's shaders have free float math ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)), and particles are played beside the rest of the scene's work ([#1501](https://github.com/Rawframe-Project/rawframe-engine/pull/1501), [#1477](https://github.com/Rawframe-Project/rawframe-engine/pull/1477)).
+- **Less work and memory:** a mesh leaves the client's memory once the graphics card has it ([#1467](https://github.com/Rawframe-Project/rawframe-engine/pull/1467)). A window that is covered or minimized chooses nothing to draw ([#1500](https://github.com/Rawframe-Project/rawframe-engine/pull/1500)).
+- **Faster cooks:** the steps of a material's program run side by side. One of Gale's took 3.9 s in place of 6.9 on four cores, for 0.8 to 1.5 GB of memory in place of 0.4 ([#1497](https://github.com/Rawframe-Project/rawframe-engine/pull/1497), [#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)).
+
+### Fixed
+
+- **Sound:**
+  - A limiter lets nothing past its threshold. It hears 1.5 ms ahead for that, so the bus it stands on is that much later ([#1464](https://github.com/Rawframe-Project/rawframe-engine/pull/1464)).
+  - Walls hide sounds at every device's rate, also below 32 kHz ([#1466](https://github.com/Rawframe-Project/rawframe-engine/pull/1466)).
+  - A device that begins to refuse is left for the default until it takes the sound again ([#1527](https://github.com/Rawframe-Project/rawframe-engine/pull/1527)). A program that comes back finds the first device that does ([#1480](https://github.com/Rawframe-Project/rawframe-engine/pull/1480)).
+  - A stop is never lost while no device is there, so no sound plays on for good ([#1474](https://github.com/Rawframe-Project/rawframe-engine/pull/1474)).
+- **Rendering:**
+  - Clear glass no longer shows a lamp as a white spot where something hides it ([#1508](https://github.com/Rawframe-Project/rawframe-engine/pull/1508)).
+  - A lit surface keeps no color of what stood before it a moment ago, with `taa` ([#1512](https://github.com/Rawframe-Project/rawframe-engine/pull/1512)).
+  - A camera that draws into a texture shows the reflections and decals of its rooms ([#1490](https://github.com/Rawframe-Project/rawframe-engine/pull/1490)).
+  - Each view gets the same share of a frame's particles, so both eyes of a headset show the same smoke ([#1488](https://github.com/Rawframe-Project/rawframe-engine/pull/1488)).
+  - A sprite's texture repeats where its region leaves it ([#1524](https://github.com/Rawframe-Project/rawframe-engine/pull/1524)).
+- **Models:** a glTF that names more than its buffers hold is refused as it is cooked. Sparse vertex data over interleaved data is read rightly, where such a mesh came out wrong ([#1555](https://github.com/Rawframe-Project/rawframe-engine/pull/1555)).
+- **Window:** the color of the loading goes where no loading covers the game ([#1465](https://github.com/Rawframe-Project/rawframe-engine/pull/1465)). On Windows a program that is told to stop does so while its window is dragged or a file dialog is open ([#1491](https://github.com/Rawframe-Project/rawframe-engine/pull/1491)).
+- **Building the engine:** a fresh tree builds with Ninja 1.11.1 again ([#1518](https://github.com/Rawframe-Project/rawframe-engine/pull/1518)).
+
+### Known limits
+
+- **A body that is removed from the World while it stands in a 3D sensor** is not told as having left: `Contact3D.exited` stays 0. Count who is in a zone by `overlapping`, which is right. In 2D it is told ([#1554](https://github.com/Rawframe-Project/rawframe-engine/issues/1554)).
+- **More moving at once than a player's budget holds** is shown up to half a second behind. Past that it still leaps. A larger `replication.egress_bytes_per_second` ends it where the player's line holds more ([#1528](https://github.com/Rawframe-Project/rawframe-engine/issues/1528)).
+- **On a Mac's own screen** the engine's window has not been seen since 0.12.0 changed how pictures are handed over. What was built, tested and timed there ran without one.
+- **On a Mac that nobody is logged in to,** a client that draws without a window waits for ever and says nothing ([#1269](https://github.com/Rawframe-Project/rawframe-engine/issues/1269)).
+- **iOS** is built and played in the simulator only, which has no graphics device: what it draws was not seen, there or on a phone.
+- **A narrow line** cannot be tried by a setting. The settings for trials delay and lose what is sent, and hold it to no number of bytes a second ([#1455](https://github.com/Rawframe-Project/rawframe-engine/issues/1455)).
+
+### Libraries
+
+Kest 0.27.0, Maul 2D 1.15.0 ([#1546](https://github.com/Rawframe-Project/rawframe-engine/pull/1546)), Maul 3D 1.16.0 and Maul Window 0.18.3 ([#1491](https://github.com/Rawframe-Project/rawframe-engine/pull/1491)), Maul Audio 0.11.0, Maul Nav 1.8.1, Maul RHI 0.52.0 ([#1539](https://github.com/Rawframe-Project/rawframe-engine/pull/1539)), Maul Tween 1.4.0, Maul Unicode 1.3.9, Maul UI 1.4.0, Maul VFX 0.27.0 ([#1496](https://github.com/Rawframe-Project/rawframe-engine/pull/1496)). MsQuic 2.6.5 and OpenSSL 3.5.10 ([#1551](https://github.com/Rawframe-Project/rawframe-engine/pull/1551)).
+
 ## [0.13.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.12.0...v0.13.0) (2026-12-28)
 
 This release is about how a game starts, joins and sounds. A game's server and client load side by side, a first picture waits only for the shaders it shows, and who joins a server is sent what stands near them first. Music changes on the beat and the bar, the loudest sounds have the voices, and nothing clicks where a sound begins or changes. Meshes are drawn by the pieces of them that are seen, and smoke holds together from every side. A game that fails tells its player why, in their language.
