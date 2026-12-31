@@ -153,6 +153,7 @@ constexpr bool kMaySubmitBeside = true;
 class FrameParticipant final : public composition::Participant, public Frames {
 public:
     result::Status load(composition::ParticipantContext& context) {
+        timeline_ = context.timeline();
         const composition::Configuration& configuration = context.configuration();
         const std::optional<std::string_view> kOffscreen = configuration.text("render.offscreen");
         if (kOffscreen.has_value() && *kOffscreen != "true" && *kOffscreen != "false") {
@@ -663,6 +664,7 @@ public:
                 return unchanged_.contains(joined);
             })) {
             lost_ = 0;
+            followed_.reset();
             ++framesUnchanged_;
             tellFrames();
             return;
@@ -698,6 +700,7 @@ public:
         }
         tellEmpty();
         if (*kMade) {
+            judgePace();
             lost_ = 0;
             ++submitted_;
             readBackRefused_ = false;
@@ -903,6 +906,7 @@ private:
         }
         if (rest_ == Rest::None && hidden()) {
             rest_ = Rest::Hidden;
+            followed_.reset();
         }
         return rest_;
     }
@@ -1047,6 +1051,16 @@ private:
         return true;
     }
 
+    /// Tells the timeline how long this picture let wait for itself, where
+    /// pictures follow each other: none is late after a pause.
+    void judgePace() noexcept {
+        const execution::MonotonicInstant kNow = clock_.now();
+        if (timeline_ != nullptr && !films() && followed_.has_value()) {
+            timeline_->judge(kNow - *followed_);
+        }
+        followed_ = kNow;
+    }
+
     /// Says the first time that the picture was gone for a frame and came back:
     /// how often, the end tells.
     void tellEmpty() {
@@ -1146,6 +1160,9 @@ private:
     /// Those of `ready_` that draw what they drew in the last frame made.
     std::unordered_set<FrameRecorder*> unchanged_;
     execution::MonotonicInstant now_;
+    execution::Timeline* timeline_ = nullptr;
+    /// When the last picture was made, where the next is to follow it.
+    std::optional<execution::MonotonicInstant> followed_;
     /// When the last frame was submitted; none before one, or once a
     /// recorder left.
     std::optional<execution::MonotonicInstant> madeAt_;

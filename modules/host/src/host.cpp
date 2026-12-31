@@ -1,7 +1,9 @@
 #include "rawframe/host/host.h"
 
 #include "phase_times.h"
+#include "rawframe/base/assert.h"
 #include "rawframe/base/files.h"
+#include "rawframe/base/threads.h"
 #include "rawframe/base/usage.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/plan.h"
@@ -19,6 +21,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <filesystem>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -66,6 +71,13 @@ constexpr std::size_t kLogBufferBytes = 1024 * 1024;
 
 /// What a timeline calls the thread that runs the Host schedule.
 constexpr std::string_view kHostThread = "host";
+
+#if RAWFRAME_FILE_SYSTEM
+/// The Host's own work on the blocking-I/O workers: a timeline's file.
+constexpr execution::OwnerId kHostOwner{1};
+/// Files a run writes for frames and ticks that took too long.
+constexpr std::uint32_t kMostTimelinesTooLong = 8;
+#endif
 
 std::int64_t wallNanoseconds() noexcept {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -144,6 +156,9 @@ struct Settings {
     /// run that records none of it.
     std::optional<std::string> timelineFile;
     execution::MonotonicDuration timelineReach = execution::MonotonicDuration::fromSeconds(5);
+    /// How long a frame or a tick may take before what led to it is written at
+    /// once; nought for any length.
+    execution::MonotonicDuration longest{};
 };
 
 /// The longest an iteration waits for the picture before it, three ticks of 60
@@ -255,6 +270,11 @@ std::optional<std::string_view> readSettings(const composition::Configuration& c
         return "timeline.seconds";
     }
     settings.timelineReach = execution::MonotonicDuration::fromSeconds(static_cast<std::int64_t>(*kReach));
+    const auto kLongest = configuration.unsignedInteger("timeline.longer_than_ms", 0);
+    if (!kLongest.has_value() || *kLongest > 60'000 || (*kLongest != 0 && !settings.timelineFile.has_value())) {
+        return "timeline.longer_than_ms";
+    }
+    settings.longest = execution::MonotonicDuration::fromMilliseconds(static_cast<std::int64_t>(*kLongest));
     if (configuration.text("host.supervisor_grace_ms")) {
         const auto kGrace = configuration.unsignedInteger("host.supervisor_grace_ms", 0);
         if (!kGrace.has_value() || *kGrace > 3'600'000) {
@@ -338,7 +358,7 @@ struct Host::State {
           emitter(router.emitter()), cpuWatch(clock.now()), ioWatch(clock.now()), drainStart(clock.now()),
           born(clock.now()) {
         if (settings.timelineFile.has_value() && !badKey) {
-            timeline.emplace(clock);
+            timeline.emplace(clock, settings.longest);
             iterates = timeline->name("iteration");
         }
     }
@@ -380,6 +400,18 @@ struct Host::State {
 
     void shutDown() noexcept {
         root->cancel(execution::CancelReason::OwnerStopping);
+#if RAWFRAME_FILE_SYSTEM
+        // The executor gives its work a second, and a long text on a slow disk
+        // may take more: what has not begun is taken back, and what has is
+        // waited for.
+        {
+            const std::scoped_lock kLock{tooLongMutex};
+            unwritten.swap(tooLong);
+        }
+        {
+            const std::scoped_lock kWritten{tooLongWriting};
+        }
+#endif
         io->stop();
         cpu->stop();
     }
@@ -431,6 +463,14 @@ struct Host::State {
                                                .emitter = emitter,
                                                .timeline = recorded()});
         root.emplace(clock);
+#if RAWFRAME_FILE_SYSTEM
+        if (timeline.has_value()) {
+            RAWFRAME_CHECK(
+                io->admitOwner(kHostOwner, execution::Quota{.maximumPendingTasks = kMostTimelinesTooLong}, "timeline")
+                    .has_value(),
+                "the first owner of a new executor is admitted");
+        }
+#endif
 
         std::vector<composition::Problem> problems;
         // What the caller lends, and whether the Host was asked to stop.
@@ -760,6 +800,7 @@ struct Host::State {
         while (io->runOne() || cpu->runOne()) {
         }
 #endif
+        writeTooLong();
         ++iteration;
         status.iteration = iteration;
         watchHealth();
@@ -795,19 +836,15 @@ struct Host::State {
         composition->endBeside();
     }
 
-    /// Writes what each thread did from the last seconds before `ended`, the
-    /// last iteration's end, to the end of the stop, where the configuration
-    /// asked for it. Only once the workers have ended: none may record meanwhile.
-    void writeTimeline([[maybe_unused]] execution::MonotonicInstant ended) noexcept {
 #if RAWFRAME_FILE_SYSTEM
-        if (!timeline.has_value()) {
-            return;
-        }
-        const TimelineText kText =
-            timelineJson(*timeline,
-                         execution::MonotonicInstant{ended.nanoseconds - settings.timelineReach.nanoseconds},
-                         roleName(request.role));
-        if (!base::replaceFile(*settings.timelineFile, std::as_bytes(std::span{kText.json}))) {
+    /// `threads` written to `path`, on any thread, and said; `tookMs` and
+    /// `which` where it is for a frame or a tick that took too long.
+    void writeTimeline(std::vector<execution::Timeline::ThreadSpans> threads,
+                       const std::string& path,
+                       std::uint64_t tookMs,
+                       std::uint64_t which) noexcept {
+        const TimelineText kText = timelineJson(*timeline, std::move(threads), roleName(request.role));
+        if (!base::replaceFile(path, std::as_bytes(std::span{kText.json}))) {
             emitter.log(Severity::Warning, kTimelineNotWritten, "the timeline's file cannot be written");
             return;
         }
@@ -816,7 +853,73 @@ struct Host::State {
                     "what each thread did last, in Chrome's trace format, which Perfetto opens",
                     {diagnostics::field("spans", kText.spans),
                      diagnostics::field("bytes", kText.json.size()),
-                     diagnostics::field("ms", kText.reach.nanoseconds / 1'000'000)});
+                     diagnostics::field("ms", kText.reach.nanoseconds / 1'000'000),
+                     diagnostics::field("tooLongMs", tookMs),
+                     diagnostics::field("long", which)});
+    }
+
+    /// The next file of a frame or a tick that took too long, unless the stop
+    /// has taken it back.
+    void writeNextTooLong() noexcept {
+        const std::scoped_lock kWriting{tooLongWriting};
+        TooLong oldest;
+        {
+            const std::scoped_lock kLock{tooLongMutex};
+            if (tooLong.empty()) {
+                return;
+            }
+            oldest = std::move(tooLong.front());
+            tooLong.erase(tooLong.begin());
+        }
+        writeTimeline(std::move(oldest.threads), oldest.path, oldest.tookMs, oldest.which);
+    }
+#endif
+
+    /// Writes what each thread did from the last seconds before `ended`, the
+    /// last iteration's end, to the end of the stop, where the configuration
+    /// asked for it. Once the workers have ended, so that nothing is missing;
+    /// then the files for long frames that no worker had begun.
+    void writeWhole([[maybe_unused]] execution::MonotonicInstant ended) noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (timeline.has_value()) {
+            writeTimeline(
+                timeline->read({ended.nanoseconds - settings.timelineReach.nanoseconds}), *settings.timelineFile, 0, 0);
+            for (TooLong& each : unwritten) {
+                writeTimeline(std::move(each.threads), each.path, each.tookMs, each.which);
+            }
+            unwritten.clear();
+        }
+#endif
+    }
+
+    /// After an iteration: where a frame or a tick took too long, what led to it
+    /// goes to a file of its own, on a worker. The first few of a run, each with
+    /// time of its own in it.
+    void writeTooLong() noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        const std::optional<execution::MonotonicDuration> kTook =
+            timeline.has_value() ? timeline->takeTooLong() : std::nullopt;
+        const execution::MonotonicInstant kNow = clock.now();
+        if (!kTook.has_value() || timelinesTooLong == kMostTimelinesTooLong ||
+            (tooLongAt.has_value() && kNow - *tooLongAt < settings.timelineReach)) {
+            return;
+        }
+        tooLongAt = kNow;
+        const std::filesystem::path kWhole{*settings.timelineFile};
+        const std::string kName =
+            kWhole.stem().string() + "-long-" + std::to_string(++timelinesTooLong) + kWhole.extension().string();
+        TooLong made{.threads = timeline->read({kNow.nanoseconds - settings.timelineReach.nanoseconds}),
+                     .path = kWhole.parent_path().empty() ? kName : (kWhole.parent_path() / kName).string(),
+                     .tookMs = static_cast<std::uint64_t>(kTook->nanoseconds / 1'000'000),
+                     .which = timelinesTooLong};
+        {
+            const std::scoped_lock kLock{tooLongMutex};
+            tooLong.push_back(std::move(made));
+        }
+        // One the queue has no room for is written at the end.
+        static_cast<void>(io->submit(kHostOwner, execution::Priority::Background, execution::Task{[this]() noexcept {
+                                         writeNextTooLong();
+                                     }}));
 #endif
     }
 
@@ -983,7 +1086,7 @@ struct Host::State {
             exit = HostExit::ShutdownTimeout;
         }
         shutDown();
-        writeTimeline(kLastIteration);
+        writeWhole(kLastIteration);
         enter(composition::HostState::Stopped, "stopped");
         emitter.log(Severity::Info,
                     kStopped,
@@ -1024,6 +1127,24 @@ struct Host::State {
     /// that records on it.
     std::optional<execution::Timeline> timeline;
     execution::SpanName iterates;
+#if RAWFRAME_FILE_SYSTEM
+    /// What led to a frame or a tick that took too long, not yet written.
+    struct TooLong {
+        std::vector<execution::Timeline::ThreadSpans> threads;
+        std::string path;
+        std::uint64_t tookMs = 0;
+        std::uint64_t which = 0;
+    };
+    /// Those a worker is to write, under `tooLongMutex`, and those the stop took
+    /// back. `tooLongWriting` is held while one is written.
+    base::Mutex tooLongMutex;
+    base::Mutex tooLongWriting;
+    std::vector<TooLong> tooLong;
+    std::vector<TooLong> unwritten;
+    /// How many there were, and when the last was asked for.
+    std::uint32_t timelinesTooLong = 0;
+    std::optional<execution::MonotonicInstant> tooLongAt;
+#endif
     std::optional<execution::Executor> cpu;
     std::optional<execution::Executor> io;
     std::optional<execution::CancellationScope> root;

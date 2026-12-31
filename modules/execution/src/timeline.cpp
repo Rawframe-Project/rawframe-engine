@@ -3,17 +3,52 @@
 #include "rawframe/execution/bounds.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <mutex>
 #include <utility>
 
 namespace rawframe::execution {
 
+/// One thread's spans. Its thread alone writes, any may read meanwhile: a slot
+/// is written once `count` says that the one there before is gone, so a reader
+/// that finds `count` unmoved past it read it whole.
 struct Timeline::Ring {
+    struct Slot {
+        std::array<std::atomic<std::uint64_t>, 4> words;
+    };
+
+    void put(const TimelineSpan& span) {
+        const std::uint64_t kAt = count.load(std::memory_order_relaxed);
+        if (slots == nullptr) {
+            slots = std::make_unique<Slot[]>(kTimelineSpansPerThread);
+        }
+        Slot& slot = slots[kAt % kTimelineSpansPerThread];
+        // Released each, so that who reads one of them reads `count` as it was
+        // before it was written, or later.
+        slot.words[0].store(static_cast<std::uint64_t>(span.began.nanoseconds), std::memory_order_release);
+        slot.words[1].store(static_cast<std::uint64_t>(span.ended.nanoseconds), std::memory_order_release);
+        slot.words[2].store(span.work, std::memory_order_release);
+        slot.words[3].store(span.name.index | (std::uint64_t{static_cast<std::uint8_t>(span.kind)} << 32U),
+                            std::memory_order_release);
+        count.store(kAt + 1, std::memory_order_release);
+    }
+
+    [[nodiscard]] TimelineSpan at(std::uint64_t index) const {
+        const Slot& slot = slots[index % kTimelineSpansPerThread];
+        const std::uint64_t kNamed = slot.words[3].load(std::memory_order_acquire);
+        return {.began = {static_cast<std::int64_t>(slot.words[0].load(std::memory_order_acquire))},
+                .ended = {static_cast<std::int64_t>(slot.words[1].load(std::memory_order_acquire))},
+                .work = slot.words[2].load(std::memory_order_acquire),
+                .name = {static_cast<std::uint32_t>(kNamed)},
+                .kind = static_cast<SpanKind>(kNamed >> 32U)};
+    }
+
     const Timeline* owner = nullptr;
     std::string thread;
     /// Made at the thread's first span: one that never does anything takes none.
-    std::unique_ptr<TimelineSpan[]> spans;
-    std::uint64_t count = 0;
+    std::unique_ptr<Slot[]> slots;
+    std::atomic<std::uint64_t> count{0};
     bool held = false;
 };
 
@@ -40,7 +75,7 @@ std::string_view cut(std::string_view text) noexcept {
 
 } // namespace
 
-Timeline::Timeline(const MonotonicSource& clock) : clock_(&clock) {
+Timeline::Timeline(const MonotonicSource& clock, MonotonicDuration longest) : clock_(&clock), longest_(longest) {
     static_cast<void>(name(kOtherName));
 }
 
@@ -95,11 +130,7 @@ void Timeline::add(const TimelineSpan& span) noexcept {
     if (kRing == nullptr || kRing->owner != this) {
         return;
     }
-    if (kRing->spans == nullptr) {
-        kRing->spans = std::make_unique<TimelineSpan[]>(kTimelineSpansPerThread);
-    }
-    kRing->spans[kRing->count % kTimelineSpansPerThread] = span;
-    ++kRing->count;
+    kRing->put(span);
 }
 
 std::uint64_t Timeline::ask(SpanName name) noexcept {
@@ -107,6 +138,23 @@ std::uint64_t Timeline::ask(SpanName name) noexcept {
     const MonotonicInstant kNow = now();
     add({.began = kNow, .ended = kNow, .work = kWork, .name = name, .kind = SpanKind::Ask});
     return kWork;
+}
+
+void Timeline::judge(MonotonicDuration took) noexcept {
+    if (longest_.nanoseconds == 0 || took <= longest_) {
+        return;
+    }
+    std::int64_t most = tooLong_.load(std::memory_order_relaxed);
+    while (took.nanoseconds > most &&
+           !tooLong_.compare_exchange_weak(most, took.nanoseconds, std::memory_order_relaxed)) {
+    }
+}
+
+std::optional<MonotonicDuration> Timeline::takeTooLong() noexcept {
+    if (tooLong_.load(std::memory_order_relaxed) == 0) {
+        return std::nullopt;
+    }
+    return MonotonicDuration{tooLong_.exchange(0, std::memory_order_relaxed)};
 }
 
 std::uint64_t Timeline::working() noexcept {
@@ -118,13 +166,22 @@ std::vector<Timeline::ThreadSpans> Timeline::read(MonotonicInstant since) const 
     std::vector<ThreadSpans> threads;
     for (const std::unique_ptr<Ring>& each : rings_) {
         ThreadSpans& made = threads.emplace_back(ThreadSpans{.thread = each->thread, .spans = {}});
-        const std::uint64_t kKept = std::min<std::uint64_t>(each->count, kTimelineSpansPerThread);
-        for (std::uint64_t at = each->count - kKept; at < each->count; ++at) {
-            const TimelineSpan& kSpan = each->spans[at % kTimelineSpansPerThread];
-            if (kSpan.ended >= since) {
+        const std::uint64_t kCount = each->count.load(std::memory_order_acquire);
+        // Of a full ring the oldest may be written over at this moment.
+        const std::uint64_t kFirst = kCount - std::min<std::uint64_t>(kCount, kTimelineSpansPerThread - 1);
+        std::vector<std::uint64_t> places;
+        for (std::uint64_t at = kFirst; at < kCount; ++at) {
+            if (const TimelineSpan kSpan = each->at(at); kSpan.ended >= since) {
                 made.spans.push_back(kSpan);
+                places.push_back(at);
             }
         }
+        // Those its thread wrote over meanwhile, or was about to, are of two.
+        const std::uint64_t kNow = each->count.load(std::memory_order_acquire);
+        const auto kWhole = std::ranges::find_if(places, [kNow](std::uint64_t at) {
+            return at + kTimelineSpansPerThread > kNow;
+        });
+        made.spans.erase(made.spans.begin(), made.spans.begin() + (kWhole - places.begin()));
     }
     return threads;
 }
