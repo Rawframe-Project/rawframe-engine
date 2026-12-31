@@ -88,9 +88,7 @@ bool unlinked(const std::filesystem::path& game, std::string_view path) {
             break;
         }
     }
-    const std::filesystem::path kResolved = std::filesystem::weakly_canonical(kRoot / std::string{path}, error);
-    const auto [kEnd, kAt] = std::ranges::mismatch(kRoot, kResolved);
-    return !error && kEnd == kRoot.end();
+    return content::fileWithin(kRoot, path).has_value();
 }
 
 /// Refused unless `path` is under the game's directory, reached through

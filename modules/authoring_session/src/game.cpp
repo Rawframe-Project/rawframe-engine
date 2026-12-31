@@ -55,6 +55,16 @@ std::optional<authoring::FieldKind> kindOf(rawframe::kest::FieldKind kind) {
 /// The game's components as authoring knows them. A type the program never
 /// lays out is not one a scene can hold, and is left out.
 
+/// Whether the file listed at `path` under the game's directory `root` is
+/// the game's own, and no link out of it.
+bool own(const std::filesystem::path& root, const std::filesystem::path& path) {
+    return rawframe::content::fileWithin(root, path.lexically_relative(root).generic_string()).has_value();
+}
+
+std::filesystem::path sidecarOf(const std::filesystem::path& source) {
+    return source.string() + std::string{rawframe::content::kSidecarSuffix};
+}
+
 } // namespace
 
 std::optional<std::string> readFile(const std::filesystem::path& path) {
@@ -183,7 +193,8 @@ std::vector<std::pair<rawframe::base::Bits128, std::filesystem::path>> scenesBes
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
         std::error_code unknown;
-        if (entry->is_regular_file(unknown) && entry->path().extension() == ".scene") {
+        if (entry->is_regular_file(unknown) && entry->path().extension() == ".scene" &&
+            own(game.parent_path(), entry->path()) && own(game.parent_path(), sidecarOf(entry->path()))) {
             const auto kIdentity = sidecarIdentity(entry->path());
             if (kIdentity.has_value()) {
                 made.emplace_back(*kIdentity, entry->path());
@@ -200,7 +211,8 @@ std::vector<std::filesystem::path> filesBeside(const std::filesystem::path& game
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
         std::error_code unknown;
-        if (entry->is_regular_file(unknown) && entry->path().extension() == extension) {
+        if (entry->is_regular_file(unknown) && entry->path().extension() == extension &&
+            own(game.parent_path(), entry->path())) {
             made.push_back(entry->path());
         }
     }
@@ -278,12 +290,10 @@ std::vector<SourceListed> sourcesBeside(const std::filesystem::path& game) {
         }
         // Its settings are written into its sidecar, so neither is a link
         // out of the game.
-        const std::string kPath = entry->path().lexically_relative(kRoot).generic_string();
-        if (!rawframe::content::fileWithin(kRoot, kPath) ||
-            !rawframe::content::fileWithin(kRoot, kPath + std::string{rawframe::content::kSidecarSuffix})) {
+        if (!own(kRoot, entry->path()) || !own(kRoot, sidecarOf(entry->path()))) {
             continue;
         }
-        const auto kText = readFile(entry->path().string() + std::string{rawframe::content::kSidecarSuffix});
+        const auto kText = readFile(sidecarOf(entry->path()));
         if (!kText.has_value()) {
             continue;
         }

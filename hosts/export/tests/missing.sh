@@ -4,7 +4,8 @@
 # it once failed a minute in, its folder half made. So does an export whose
 # tools came with a player's programs that are not all there, or are another
 # version's: it never packs some of them beside development ones. And one
-# whose game names its notices by a way out of its directory.
+# whose game names its notices by a way out of its directory, or whose icon is
+# a link out of it.
 #
 #   missing.sh <rawframe-export> <rawframe-cook> <rawframe-build> <rawframe-server> <game directory> <work directory>
 set -uo pipefail
@@ -42,3 +43,15 @@ perl -pi -e 's/^notices .*/notices ..\/said.txt/' "$work/$game/$game.game"
 "$1" "$work/$game" "$work/out" --cook "$2" --build "$3" --server "$4" --client "$4" --play "$1" >"$work/said.txt" 2>&1
 echo "notices outside: $?"
 cat "$work/said.txt"
+rm -rf "${work:?}/$game"
+cp -R "$5" "$work/$game"
+cp games/plaza/crate.png "$work/elsewhere.png"
+rm -f "$work/$game/icon.png"
+if ln -s "$work/elsewhere.png" "$work/$game/icon.png" 2>/dev/null && [ -L "$work/$game/icon.png" ]; then
+    "$1" "$work/$game" "$work/out" --cook "$2" --build "$3" --server "$4" --client "$4" --play "$1" \
+        >"$work/said.txt" 2>&1
+    echo "icon outside: $?"
+    cat "$work/said.txt"
+else
+    echo "icon outside: no links here"
+fi
