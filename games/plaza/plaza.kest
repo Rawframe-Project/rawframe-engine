@@ -245,9 +245,10 @@ fn stride(s: Stroller) -> Stroller resumes s.at {
 // Strollers walk by root motion: each step's move, turned from the
 // stroller's own frame as it was by the facing the step turned from, is
 // where its pose goes, turned as it now faces (the pose is its body's
-// middle, 1.4 meters up, so a client draws it there). Four seconds
-// each it idles, walks, and runs, and its head is told where the plaza's
-// middle is from where it now stands and faces.
+// middle, 1.4 meters above its feet, and the floor's top is at half a
+// meter, so a client draws it there). Four seconds each it idles, walks,
+// and runs, and its head is told where the plaza's middle is from where it
+// now stands and faces.
 fn stroll(count: i32, strollers: [Stroller], motions: [animation.RootMotion], poses: [physics3d.Pose3D],
           entities: [world.Entity]) {
     let i = 0
@@ -260,7 +261,7 @@ fn stroll(count: i32, strollers: [Stroller], motions: [animation.RootMotion], po
         let sin = 2.0 * s * c
         poses[i].x = poses[i].x + cos * m.moveX + sin * m.moveZ
         poses[i].z = poses[i].z - sin * m.moveX + cos * m.moveZ
-        poses[i].y = 1.4
+        poses[i].y = 1.9
         poses[i].qy = f32(m.facingY)
         poses[i].qw = f32(m.facingW)
         strollers[i].clock = strollers[i].clock + u32(1)

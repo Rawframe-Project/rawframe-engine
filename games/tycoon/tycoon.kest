@@ -29,12 +29,12 @@ const CUSTOMERS: u64 = 0x1a6375d11861b18d
 // A customer's figure and its animator (tycoon.game).
 const FIGURE: u64 = 0xf08f5a874875ee6c
 const AMBLE: u64 = 0x4d2c8e71a9f03b56
-// The figure's scale, 1.23 meters tall, and how far it is lowered so that
+// The figure's scale, 1.23 meters tall, and how far it is raised so that
 // its feet stand on the ground below a customer's body, a ball 0.35 high
 // at its middle: the figure's middle is 1.4 times its scale above its
 // feet.
 const FIGURE_SCALE: f32 = 0.6
-const FIGURE_LIFT: f32 = -0.49
+const FIGURE_LIFT: f32 = 0.49
 
 // The lot: PLOTS plots a side, PLOT meters each, HALF meters from the
 // origin to each edge.

@@ -147,14 +147,14 @@ spawn 1 plaza.spring speed=7 rawframe.physics3d.pose x=0 y=0.5 z=-8 qw=1
 spawn 1 plaza.monitor width=1.6 height=0.9 rawframe.physics3d.pose x=0 y=2.5 z=-10 qw=1
 
 # Eight strollers about the plaza, each starting its round at another time.
-spawn 1 plaza.stroller left=240 rawframe.physics3d.pose x=-12 y=1.4 z=-4 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=210 rawframe.physics3d.pose x=-6 y=1.4 z=12 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=180 rawframe.physics3d.pose x=4 y=1.4 z=-14 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=150 rawframe.physics3d.pose x=12 y=1.4 z=6 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=120 rawframe.physics3d.pose x=-18 y=1.4 z=8 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=90 rawframe.physics3d.pose x=18 y=1.4 z=-8 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=60 rawframe.physics3d.pose x=0 y=1.4 z=18 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
-spawn 1 plaza.stroller left=30 rawframe.physics3d.pose x=-2 y=1.4 z=-20 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=240 rawframe.physics3d.pose x=-12 y=1.9 z=-4 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=210 rawframe.physics3d.pose x=-6 y=1.9 z=12 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=180 rawframe.physics3d.pose x=4 y=1.9 z=-14 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=150 rawframe.physics3d.pose x=12 y=1.9 z=6 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=120 rawframe.physics3d.pose x=-18 y=1.9 z=8 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=90 rawframe.physics3d.pose x=18 y=1.9 z=-8 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=60 rawframe.physics3d.pose x=0 y=1.9 z=18 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
+spawn 1 plaza.stroller left=30 rawframe.physics3d.pose x=-2 y=1.9 z=-20 qw=1 rawframe.animation.animator graph=stroll.rfanim relevance=1 rawframe.animation.root_motion
 
 # The animators replicate, so a client plays them where it draws
 # and poses the strollers' figures; their root motion too, which
