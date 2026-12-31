@@ -35,7 +35,22 @@ inline Vector colorOf(std::uint32_t color) noexcept {
 
 using base::colorAndAlphaOf;
 
-/// The columns of a unit quaternion's turn.
+/// `rotation` made a unit quaternion; one with no length, or that is not finite, is no
+/// turn.
+inline std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept {
+    const float kLong = std::sqrt((rotation[0] * rotation[0]) + (rotation[1] * rotation[1]) +
+                                  (rotation[2] * rotation[2]) + (rotation[3] * rotation[3]));
+    if (!std::isfinite(kLong) || kLong <= 1e-6F) {
+        return {0, 0, 0, 1};
+    }
+    for (float& part : rotation) {
+        part /= kLong;
+    }
+    return rotation;
+}
+
+/// The columns of a unit quaternion's turn; one of all noughts, which a pose authored
+/// with none has, comes out as none.
 inline std::array<Vector, 3> turnOf(const std::array<float, 4>& q) noexcept {
     const float kX = q[0];
     const float kY = q[1];

@@ -106,10 +106,7 @@ void addColliderLines(const physics3d::Body3D& body,
                       const std::optional<physics3d::Velocity3D>& velocity,
                       const std::optional<physics3d::Contact3D>& contact) {
     const std::array<float, 4> kQuaternion{pose.qx, pose.qy, pose.qz, pose.qw};
-    const bool kTurned = std::ranges::any_of(kQuaternion, [](float value) {
-        return value != 0;
-    });
-    const std::array<Vector, 3> kAxes = turnOf(kTurned ? kQuaternion : std::array<float, 4>{0, 0, 0, 1});
+    const std::array<Vector, 3> kAxes = turnOf(kQuaternion);
     const Point kMiddle{pose.x, pose.y, pose.z};
     const std::array<float, 4> kColor = colliderColor(body, velocity, contact);
     const double kWide = body.width;
@@ -260,10 +257,7 @@ void addLightLines(const LightInstance& light, std::vector<SceneLine>& lines) {
         ring(light.position, kX, kZ, kRange, kLit, lines);
         return;
     }
-    const bool kTurned = std::ranges::any_of(light.rotation, [](float value) {
-        return value != 0;
-    });
-    const std::array<Vector, 3> kAxes = turnOf(kTurned ? light.rotation : std::array<float, 4>{0, 0, 0, 1});
+    const std::array<Vector, 3> kAxes = turnOf(light.rotation);
     // A spot shines along its -Z; its cone reaches a ring at its range.
     const Vector kAhead{-kAxes[2][0], -kAxes[2][1], -kAxes[2][2]};
     const Point kEnd = along(light.position, kAhead, kRange);

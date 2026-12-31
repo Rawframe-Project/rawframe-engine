@@ -57,10 +57,7 @@ std::optional<FlatSide> sideOf(const ModelInstance& instance, const Bounded& mes
             1e-3F * std::max(std::abs(kWide[0] * kScale[0]), std::abs(kWide[2] * kScale[2]))) {
         return std::nullopt;
     }
-    const bool kTurned = std::ranges::any_of(instance.rotation, [](float value) {
-        return value != 0;
-    });
-    const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance.rotation : std::array<float, 4>{0, 0, 0, 1});
+    const std::array<Vector, 3> kTurn = turnOf(instance.rotation);
     const auto kPlaced = [&](float x, float y, float z) {
         std::array<double, 3> at = instance.position;
         for (std::size_t row = 0; row < 3; ++row) {

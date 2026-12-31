@@ -389,16 +389,12 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         const Vector kPlace = {static_cast<float>(instance->position[0] - camera.eye[0]),
                                static_cast<float>(instance->position[1] - camera.eye[1]),
                                static_cast<float>(instance->position[2] - camera.eye[2])};
-        const bool kTurned = std::ranges::any_of(instance->rotation, [](float value) {
-            return value != 0;
-        });
-        const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
+        const std::array<Vector, 3> kTurn = turnOf(instance->rotation);
         const Vector kScale = {kModel.scaleX, kModel.scaleY, kModel.scaleZ};
         const Bounded& kBounds = kMesh->second;
         if (kBounds.ground.has_value()) {
             // Turned by nothing, or by the unit quaternion either way.
-            const bool kLevel =
-                !kTurned || (instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0);
+            const bool kLevel = instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0;
             if (kLevel && kScale == Vector{1, 1, 1}) {
                 SceneGround& shown = frame.grounds.emplace_back(*kBounds.ground);
                 shown.entity = instance->entity;
@@ -958,10 +954,7 @@ void Scene::State::nameHidden(const Bounded& bounds,
                               float near,
                               float shadows) {
     const Model& model = instance.model;
-    const bool kTurned = std::ranges::any_of(instance.rotation, [](float value) {
-        return value != 0;
-    });
-    const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance.rotation : std::array<float, 4>{0, 0, 0, 1});
+    const std::array<Vector, 3> kTurn = turnOf(instance.rotation);
     // One scaled to nothing is as large as its mesh once it is shown.
     Vector scale = {model.scaleX, model.scaleY, model.scaleZ};
     for (float& axis : scale) {

@@ -8,18 +8,6 @@
 
 namespace rawframe::render_scene {
 
-std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept {
-    const float kLong = std::sqrt((rotation[0] * rotation[0]) + (rotation[1] * rotation[1]) +
-                                  (rotation[2] * rotation[2]) + (rotation[3] * rotation[3]));
-    if (!std::isfinite(kLong) || kLong <= 1e-6F) {
-        return {0, 0, 0, 1};
-    }
-    for (float& part : rotation) {
-        part /= kLong;
-    }
-    return rotation;
-}
-
 std::array<std::array<float, 3>, 3> axesOf(const SceneProbe& probe) noexcept {
     return turnOf(probe.turn);
 }
