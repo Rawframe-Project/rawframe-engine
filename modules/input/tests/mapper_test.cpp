@@ -264,6 +264,40 @@ RAWFRAME_TEST(TheNodeThatSawThePressSeesTheRelease) {
     rig.mapper->commit(4);
     RAWFRAME_EXPECT(!rig.mapper->committed(kFirst, kConfirm).on && !rig.mapper->committed(kFirst, kJump).on &&
                     rig.mapper->releasedThisTick(kFirst, kConfirm) && rig.mapper->releasedThisTick(kFirst, kJump));
+    // The menu goes with space held: its confirm lasts until space comes up,
+    // and only a new press jumps.
+    rig.press(kKeyboard, key("space"));
+    rig.mapper->commit(5);
+    rig.mapper->deactivate(kFirst, kMenu);
+    rig.mapper->commit(6);
+    RAWFRAME_EXPECT(rig.mapper->committed(kFirst, kConfirm).on && !rig.mapper->committed(kFirst, kJump).on);
+    rig.release(kKeyboard, key("space"));
+    rig.mapper->commit(7);
+    RAWFRAME_EXPECT(rig.mapper->releasedThisTick(kFirst, kConfirm) && !rig.mapper->pressedThisTick(kFirst, kJump));
+    rig.press(kKeyboard, key("space"));
+    rig.mapper->commit(8);
+    RAWFRAME_EXPECT(rig.mapper->pressedThisTick(kFirst, kJump));
+    // One begun in the game is the game's again after a menu that had a text field.
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kMenu).has_value());
+    rig.mapper->setTextEditing(true);
+    rig.mapper->setTextEditing(false);
+    RAWFRAME_EXPECT(!rig.now(kJump).on && !rig.now(kConfirm).on);
+    rig.mapper->deactivate(kFirst, kMenu);
+    RAWFRAME_EXPECT(rig.now(kJump).on && !rig.now(kConfirm).on);
+}
+
+RAWFRAME_TEST(AStickLetGoNeedsNotReadNought) {
+    Rig rig;
+    // Pushed before its context comes, it moves nothing.
+    rig.mapper->setEnabled(kFirst, kOnFoot, false);
+    rig.press(kPad, pad("stick_left"), 1, 0);
+    rig.mapper->update();
+    rig.mapper->setEnabled(kFirst, kOnFoot, true);
+    RAWFRAME_EXPECT(!rig.now(kMove).on);
+    // Let go, it rests a little off its middle, within its deadzone of 0.25, as a worn one does.
+    rig.press(kPad, pad("stick_left"), 0.22F, 0);
+    rig.press(kPad, pad("stick_left"), 1, 0);
+    RAWFRAME_EXPECT(rig.now(kMove).on);
 }
 
 RAWFRAME_TEST(TextEditingGatesTheKeyboard) {
