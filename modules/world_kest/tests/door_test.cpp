@@ -116,8 +116,9 @@ std::uint32_t callsMade(world::World& world, schema::ComponentTypeId component =
 RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {
     play("hostile3d.game", 30, [](world::World& world) {
         // Ten kinds of value, in each of seven arguments and in all at once,
-        // through ten doors, and the one that tells where a body was.
-        RAWFRAME_EXPECT(callsMade(world) == 10 * 8 * 12);
+        // through ten doors, and those that tell where a body was and what went
+        // into it.
+        RAWFRAME_EXPECT(callsMade(world) == 10 * 8 * 14);
         // One that asks without end pays for what it is told of, and is stopped.
         RAWFRAME_EXPECT(callsMade(world, schema::ComponentTypeId::fromText("5d1c0f6e-0c5b-4c0f-9d5e-6a2f1b7e8c31")) ==
                         0);
@@ -131,7 +132,7 @@ RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {
 
 RAWFRAME_TEST(EveryTwoDimensionalQueryAnswersHostileValues) {
     play("hostile2d.game", 30, [](world::World& world) {
-        RAWFRAME_EXPECT(callsMade(world) == 10 * 6 * 12);
+        RAWFRAME_EXPECT(callsMade(world) == 10 * 6 * 14);
         auto bodies =
             *world::Query<world::Read<physics2d::Body2D>, world::Read<physics2d::Pose2D>>::resolve(world.registry());
         bodies.forEach(world, [](world::EntityHandle, const physics2d::Body2D& body, const physics2d::Pose2D& pose) {

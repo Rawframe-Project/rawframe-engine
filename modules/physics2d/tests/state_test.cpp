@@ -42,6 +42,21 @@ RAWFRAME_TEST(ARestoredWorldStepsAsTheOneItWasTakenOf) {
     second.run(120);
     RAWFRAME_EXPECT(second.physics->digest() == first.physics->digest() && second.capture() == first.capture());
 
+    // Who went into what in the last step, which no component holds whole.
+    Busy entered;
+    const world::EntityHandle kZone = entered.body({.motion = static_cast<std::uint8_t>(Motion::Static),
+                                                    .shape = static_cast<std::uint8_t>(Shape::Box),
+                                                    .sensor = true,
+                                                    .width = 2,
+                                                    .height = 2},
+                                                   {});
+    const world::EntityHandle kIn =
+        entered.body({.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.25F, .density = 1}, {});
+    entered.run(1);
+    Busy again;
+    RAWFRAME_EXPECT(restore(entered.capture(), again).empty() && again.capture() == entered.capture());
+    RAWFRAME_EXPECT(entered.physics->entered(kZone, 0) == kIn && again.physics->entered(kZone, 0) == kIn);
+
     // Another gravity: the state is left aside, and every body made anew.
     Physics2DSettings light = settings();
     light.gravityY = -2;
@@ -52,25 +67,37 @@ RAWFRAME_TEST(ARestoredWorldStepsAsTheOneItWasTakenOf) {
 }
 
 RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
-    // Gone since the step, with nothing before it to take its turn after, and
-    // with a joint to one that is there, whose room another waits for.
+    // Gone since the step, with nothing before them to take their turn after,
+    // out of a sensor, and one with a joint to one that is there, whose room
+    // another waits for.
     Physics2DSettings narrow = settings();
     narrow.jointCapacity = 1;
     Busy first{narrow};
     const Body2D kBall{.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.5F, .density = 1};
     const world::EntityHandle kGone = first.body(kBall, {});
+    const world::EntityHandle kGoneToo = first.body(kBall, {.y = 1.2});
     const world::EntityHandle kThere = first.body(kBall, {.x = 2});
     const world::EntityHandle kFar = first.body(kBall, {.x = 4});
+    const world::EntityHandle kZone = first.body({.motion = static_cast<std::uint8_t>(Motion::Static),
+                                                  .shape = static_cast<std::uint8_t>(Shape::Box),
+                                                  .sensor = true,
+                                                  .width = 0.8F,
+                                                  .height = 3},
+                                                 {});
     const world::EntityHandle kWaiting = *first.world.create();
     first.give(*first.world.create(), Joint2D{.a = kGone, .b = kThere, .anchorBX = -2});
     first.run(5);
     first.give(kWaiting, Joint2D{.a = kThere, .b = kFar, .anchorBX = -2});
     first.run(1);
-    must(first.world.destroy(kGone).has_value());
+    must(first.world.destroy(kGone).has_value() && first.world.destroy(kGoneToo).has_value());
     Busy second{narrow};
     RAWFRAME_EXPECT(restore(first.capture(), second).empty());
-    first.run(2);
-    second.run(2);
+    first.run(1);
+    second.run(1);
+    RAWFRAME_EXPECT(first.world.get(kZone, *first.schema->key<Contact2D>())->exited == 2);
+    RAWFRAME_EXPECT(second.capture() == first.capture());
+    first.run(1);
+    second.run(1);
     RAWFRAME_EXPECT(second.capture() == first.capture() && first.physics->statistics().jointsMade == 2);
 }
 

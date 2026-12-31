@@ -15,6 +15,7 @@
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
+#include "rawframe/physics/step_overlaps.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/errors.h"
 #include "rawframe/world/jumps.h"
@@ -70,6 +71,8 @@ struct Physics3D::State {
     /// The pairs that overlapped until a body of theirs was removed, since the
     /// last report.
     std::vector<std::pair<world::EntityHandle, world::EntityHandle>> departed;
+    /// What began and ended to overlap in the last step.
+    physics::StepOverlaps lastMet;
     /// The last tick stepped.
     std::uint64_t lastTick = 0;
     bool stepped = false;
@@ -371,6 +374,7 @@ struct Physics3D::State {
                                      .contact = *contact,
                                      .overlapping = &overlapping,
                                      .departed = &departed,
+                                     .met = &lastMet,
                                      .touching = &touching,
                                      .statistics = &statistics});
     }
@@ -1402,6 +1406,14 @@ RayHit3D Physics3D::castRayAt(double originX,
     return closest;
 }
 
+world::EntityHandle Physics3D::entered(world::EntityHandle entity, std::uint32_t index) const noexcept {
+    return physics::StepOverlaps::at(state_->lastMet.entered, entity, index);
+}
+
+world::EntityHandle Physics3D::exited(world::EntityHandle entity, std::uint32_t index) const noexcept {
+    return physics::StepOverlaps::at(state_->lastMet.exited, entity, index);
+}
+
 Pose3D Physics3D::poseAt(world::EntityHandle entity, const Pose3D& now, const physics::Moment& moment) const noexcept {
     const State& state = *state_;
     return state.attachments.poseAt(entity, now, moment, [&state](world::EntityHandle each) {
@@ -1440,6 +1452,7 @@ result::Status Physics3D::capturePart(const world::World& world, world_snapshot:
                          .joints = kState.joints,
                          .aligned = kState.drives->aligned(),
                          .overlapping = kState.overlapping,
+                         .overlaps = kState.lastMet,
                          .lastTick = kState.lastTick},
                 kState.madeAs,
                 *kState.setup,
@@ -1464,6 +1477,7 @@ result::Result<bool> Physics3D::restorePart(const world::World& world, world_sna
     state.overlapping = std::move(kept->overlapping);
     state.departed = std::move(kept->departed);
     state.owners = std::move(kept->owners);
+    state.lastMet = std::move(kept->overlaps);
     state.lastTick = kept->lastTick;
     state.stepped = true;
     ++state.reachVersion;

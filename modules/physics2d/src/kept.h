@@ -9,6 +9,7 @@
 #include "joints.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/physics/filters.h"
+#include "rawframe/physics/step_overlaps.h"
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/world_snapshot/part.h"
 
@@ -30,6 +31,10 @@ struct Kept {
     std::map<world::EntityHandle, MappedJoint> joints;
     std::map<world::EntityHandle, Aligned> aligned;
     ShapeOwners owners;
+    /// Those of the bodies whose entity was gone as this was taken, each as of
+    /// one that no World has, for the next step to tell them apart.
+    ShapeOwners departed;
+    physics::StepOverlaps overlaps;
     std::uint64_t lastTick = 0;
 };
 
@@ -39,6 +44,7 @@ struct KeptView {
     const std::map<world::EntityHandle, Mapped>& mapped;
     const std::map<world::EntityHandle, MappedJoint>& joints;
     const std::map<world::EntityHandle, Aligned>& aligned;
+    const physics::StepOverlaps& overlaps;
     std::uint64_t lastTick;
 };
 

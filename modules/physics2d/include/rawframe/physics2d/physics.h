@@ -165,6 +165,14 @@ public:
     /// themselves, unless they ride, and what is not known are at `now`.
     [[nodiscard]] virtual Pose2D
     poseAt(world::EntityHandle entity, const Pose2D& now, const physics::Moment& moment) const noexcept = 0;
+    /// The `index`th body that began, or that ended, to overlap `entity` in the
+    /// last step, in the order its Contact2D counts them in; the null entity past
+    /// the last, and for one that was gone as the step ended. A body needs no
+    /// Contact2D for it.
+    [[nodiscard]] virtual world::EntityHandle entered(world::EntityHandle entity,
+                                                      std::uint32_t index) const noexcept = 0;
+    [[nodiscard]] virtual world::EntityHandle exited(world::EntityHandle entity,
+                                                     std::uint32_t index) const noexcept = 0;
     /// A circle of `radius` swept from the origin along `toward`: the first
     /// body it meets, as a ray's answer; one it starts inside is met
     /// `inside`, at its start, with no normal (start_solid).
@@ -257,6 +265,8 @@ public:
                                      std::uint64_t among) const noexcept override;
     [[nodiscard]] Pose2D
     poseAt(world::EntityHandle entity, const Pose2D& now, const physics::Moment& moment) const noexcept override;
+    [[nodiscard]] world::EntityHandle entered(world::EntityHandle entity, std::uint32_t index) const noexcept override;
+    [[nodiscard]] world::EntityHandle exited(world::EntityHandle entity, std::uint32_t index) const noexcept override;
     [[nodiscard]] RayHit2D castCircle(double originX,
                                       double originY,
                                       float radius,

@@ -11,6 +11,7 @@
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
+#include "rawframe/physics/step_overlaps.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/errors.h"
 #include "rawframe/world/jumps.h"
@@ -56,6 +57,8 @@ struct Physics2D::State {
     std::vector<std::pair<world::EntityHandle, world::EntityHandle>> toldEntered;
     std::vector<std::pair<world::EntityHandle, world::EntityHandle>> toldExited;
     std::vector<std::pair<world::EntityHandle, world::EntityHandle>> toldInside;
+    /// What began and ended to overlap in the last step.
+    physics::StepOverlaps lastMet;
     /// The last tick stepped.
     std::uint64_t lastTick = 0;
     bool stepped = false;
@@ -91,6 +94,9 @@ struct Physics2D::State {
     /// Whose each live shape is, by its index; the generation tells a
     /// reused index from the shape an event names.
     ShapeOwners owners;
+    /// Those of the bodies removed since the last report, which tells whom each
+    /// was in.
+    ShapeOwners departed;
     /// Live sensor shapes, in entity order.
     std::vector<m2ShapeId> sensors;
     std::vector<m2ShapeId> overlaps;
@@ -277,6 +283,15 @@ struct Physics2D::State {
                                                                                   : world::EntityHandle{};
     }
 
+    /// The entity a shape was of as an overlap of it ended, one removed since
+    /// the last report too.
+    [[nodiscard]] world::EntityHandle ownerAtEnd(m2ShapeId shape) const {
+        const world::EntityHandle kOwner = ownerOf(shape);
+        const auto kWas = departed.find(shape.index1);
+        return kOwner.isNull() && kWas != departed.end() && kWas->second.first == shape.generation ? kWas->second.second
+                                                                                                   : kOwner;
+    }
+
     /// The query filter that sees the shapes of the class `among`, its
     /// solids and sensors by its two bits, or all.
     [[nodiscard]] std::optional<m2QueryFilter> amongFilter(std::uint64_t among) const noexcept {
@@ -372,6 +387,7 @@ struct Physics2D::State {
         toldEntered.clear();
         toldExited.clear();
         toldInside.clear();
+        lastMet.clear();
         for (const Row& row : rows) {
             Contact2D* const kContact = contactOf(world, row.entity);
             if (kContact != nullptr) {
@@ -420,6 +436,7 @@ struct Physics2D::State {
                 continue;
             }
             ++statistics.overlapsBegun;
+            physics::StepOverlaps::add(lastMet.entered, kA, kB);
             for (const auto& [kSelf, kOther] : {std::pair{kA, kB}, std::pair{kB, kA}}) {
                 if (Contact2D* const kContact = contactOf(world, kSelf)) {
                     ++kContact->entered;
@@ -428,18 +445,23 @@ struct Physics2D::State {
             }
         }
         for (std::int32_t index = 0; index < kOverlaps.endCount; ++index) {
-            if (!firstTelling(toldExited,
-                              ownerOf(kOverlaps.endEvents[index].sensorShapeId),
-                              ownerOf(kOverlaps.endEvents[index].visitorShapeId))) {
+            const world::EntityHandle kA = ownerAtEnd(kOverlaps.endEvents[index].sensorShapeId);
+            const world::EntityHandle kB = ownerAtEnd(kOverlaps.endEvents[index].visitorShapeId);
+            if (!firstTelling(toldExited, kA, kB)) {
                 continue;
             }
-            for (const m2ShapeId kShape :
-                 {kOverlaps.endEvents[index].sensorShapeId, kOverlaps.endEvents[index].visitorShapeId}) {
-                if (Contact2D* const kContact = contactOf(world, ownerOf(kShape))) {
+            // One that is gone from the World has no name any more.
+            physics::StepOverlaps::add(lastMet.exited,
+                                       world.alive(kA) ? kA : world::EntityHandle{},
+                                       world.alive(kB) ? kB : world::EntityHandle{});
+            for (const world::EntityHandle kSide : {kA, kB}) {
+                if (Contact2D* const kContact = contactOf(world, kSide)) {
                     ++kContact->exited;
                 }
             }
         }
+        lastMet.sort();
+        departed.clear();
         // What touches and overlaps now.
         touching.resize(std::max<std::size_t>(touching.size(), 64));
         std::int32_t total =
@@ -599,11 +621,13 @@ struct Physics2D::State {
 
     void remove(Mapped& entry) {
         if (!entry.refused) {
-            owners.erase(entry.shape.index1);
-            owners.erase(entry.trigger.index1);
-            for (const m2ShapeId kPiece : entry.pieces) {
-                owners.erase(kPiece.index1);
-            }
+            // The library tells the ends of its overlaps after the step.
+            const auto kLeave = [this](m2ShapeId shape) {
+                departed.insert(owners.extract(shape.index1));
+            };
+            kLeave(entry.shape);
+            kLeave(entry.trigger);
+            std::ranges::for_each(entry.pieces, kLeave);
             // Every made body is live until here: only this destroys one.
             static_cast<void>(m2DestroyBody(physics, entry.body));
             ++statistics.bodiesRemoved;
@@ -1316,6 +1340,14 @@ RayHit2D Physics2D::castRayAt(double originX,
     return closest;
 }
 
+world::EntityHandle Physics2D::entered(world::EntityHandle entity, std::uint32_t index) const noexcept {
+    return physics::StepOverlaps::at(state_->lastMet.entered, entity, index);
+}
+
+world::EntityHandle Physics2D::exited(world::EntityHandle entity, std::uint32_t index) const noexcept {
+    return physics::StepOverlaps::at(state_->lastMet.exited, entity, index);
+}
+
 Pose2D Physics2D::poseAt(world::EntityHandle entity, const Pose2D& now, const physics::Moment& moment) const noexcept {
     const State& state = *state_;
     return state.attachments.poseAt(entity, now, moment, [&state](world::EntityHandle each) {
@@ -1353,6 +1385,7 @@ result::Status Physics2D::capturePart(const world::World& world, world_snapshot:
                          .mapped = kState.mapped,
                          .joints = kState.joints,
                          .aligned = kState.drives->aligned(),
+                         .overlaps = kState.lastMet,
                          .lastTick = kState.lastTick},
                 kState.madeAs,
                 *kState.setup,
@@ -1375,6 +1408,8 @@ result::Result<bool> Physics2D::restorePart(const world::World& world, world_sna
     state.joints = std::move(kept->joints);
     state.drives->restore(std::move(kept->aligned));
     state.owners = std::move(kept->owners);
+    state.departed = std::move(kept->departed);
+    state.lastMet = std::move(kept->overlaps);
     state.lastTick = kept->lastTick;
     state.stepped = true;
     ++state.reachVersion;

@@ -5,6 +5,7 @@ module hostile3d
 
 import hostile
 import rawframe.physics3d
+import rawframe.world
 
 fn poke3(count: i32, pokes: [hostile.Poke]) {
     let calls: u32 = 0
@@ -52,7 +53,13 @@ fn poke3(count: i32, pokes: [hostile.Poke]) {
             if physics3d.poseAt(under.entity, pose, hostile.moment(kind)).y == 0.0 {
                 hits = hits + u32(1)
             }
-            calls = calls + u32(12)
+            if physics3d.entered(under.entity, hostile.index(kind)) != world.nobody() {
+                hits = hits + u32(1)
+            }
+            if physics3d.exited(world.nobody(), hostile.index(kind)) != world.nobody() {
+                hits = hits + u32(1)
+            }
+            calls = calls + u32(14)
             at = at + 1
         }
         kind = kind + 1

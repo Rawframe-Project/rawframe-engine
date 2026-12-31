@@ -10,6 +10,7 @@
 #include "meshes.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/physics/filters.h"
+#include "rawframe/physics/step_overlaps.h"
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/world_snapshot/part.h"
 
@@ -33,6 +34,7 @@ struct Kept {
     /// next step to tell.
     std::vector<std::pair<world::EntityHandle, world::EntityHandle>> departed;
     ShapeOwners owners;
+    physics::StepOverlaps overlaps;
     std::uint64_t lastTick = 0;
 };
 
@@ -43,6 +45,7 @@ struct KeptView {
     const std::map<world::EntityHandle, MappedJoint>& joints;
     const std::map<world::EntityHandle, Aligned>& aligned;
     const std::map<std::pair<world::EntityHandle, world::EntityHandle>, std::uint32_t>& overlapping;
+    const physics::StepOverlaps& overlaps;
     std::uint64_t lastTick;
 };
 
