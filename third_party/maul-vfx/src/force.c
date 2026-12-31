@@ -281,7 +281,7 @@ static float Hold(float x, float low, float bound)
 
 mvfxWords4 mvfxForceDraw(uint32_t instanceSeed, int32_t owner, bool gas, int32_t index)
 {
-    return mvfxPcg4d((mvfxWords4){
+    return mvfxHashWords((mvfxWords4){
         instanceSeed,
         ((uint32_t)owner * 0x9E3779B9u) ^ FORCE_SALT,
         (uint32_t)index,

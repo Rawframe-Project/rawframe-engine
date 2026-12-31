@@ -364,7 +364,7 @@ void mvfxDrawVector(const mvfxCompiledVector* source, float age, const float (*p
         }
         break;
     case mvfx_sourceGradient:
-        mvfxGradientTableAt(source->gradient, mvfxUnitFloat(mvfxPcg4dMix(words).x), base);
+        mvfxGradientTableAt(source->gradient, mvfxUnitFloat(mvfxMixWords(words).x), base);
         break;
     case mvfx_sourceGradientOverAge:
         mvfxGradientTableAt(source->gradient, age, base);

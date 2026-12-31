@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// Counter-based random numbers: pcg4d, the four-in, four-out hash of
-// Jarzynski and Olano ("Hash Functions for GPU Rendering", JCGT 9(3),
-// 2020). A value depends only on its four coordinates (a seed, an emitter
-// and module salt, a particle's serial and a counter), never on the order
-// values are drawn in, and it is 32-bit integer arithmetic alone, so a GPU
-// computes the same bits.
+// Counter-based random numbers: a hash of four words into four. A value
+// depends only on its four coordinates (a seed, an emitter and module salt,
+// a particle's serial and a counter), never on the order values are drawn
+// in, and it is 32-bit integer arithmetic alone, so a GPU computes the same
+// bits (rhi/kernels/shared/hash_words.wgsl).
+//
+// The hash is the library's own. Every step can be undone, so different
+// coordinates never give the same four words. Its five constants are the
+// first 160 bits after the point of the golden ratio, in order: four are
+// added, so that small coordinates do not start alike, and the fifth
+// multiplies. Two rounds leave words that hang together and three pass
+// every test it was held to. A draw takes four, for room; a place in a
+// lattice takes three (docs/internals/determinism.md).
 
 #ifndef MAUL_VFX_SRC_RANDOM_H
 #define MAUL_VFX_SRC_RANDOM_H
@@ -22,31 +29,56 @@ typedef struct mvfxWords4
     uint32_t w;
 } mvfxWords4;
 
-// One round of pcg4d's permutation: each word gains the product of two
-// others, in order, each step reading the words already updated.
-static inline mvfxWords4 mvfxPcg4dMix(mvfxWords4 v)
+// One round: each word's high half folded into its low half and the word
+// multiplied, which carries low bits up, and then each word added to the
+// next around the ring, each reading the word already updated. Of words the
+// hash gave, one round draws more.
+static inline mvfxWords4 mvfxMixWords(mvfxWords4 v)
 {
-    v.x += v.y * v.w;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v.w += v.y * v.z;
+    v.x = (v.x ^ v.x >> 16u) * 0x1082276Bu;
+    v.y = (v.y ^ v.y >> 16u) * 0x1082276Bu;
+    v.z = (v.z ^ v.z >> 16u) * 0x1082276Bu;
+    v.w = (v.w ^ v.w >> 16u) * 0x1082276Bu;
+    v.x += v.w;
+    v.y += v.x;
+    v.z += v.y;
+    v.w += v.z;
     return v;
 }
 
-// pcg4d: a linear congruential step on each word, a round, a xor of each
-// word's high half into its low half, and a second round.
-static inline mvfxWords4 mvfxPcg4d(mvfxWords4 v)
+// The hash of a place in a lattice, for a noise's gradients and a neighbor
+// grid's keys: three rounds, and a last fold for the low bits. A noise
+// takes eight of these an octave for every particle, so there a round more
+// is felt, and nothing is drawn from them that a weakness no test found
+// could show in.
+static inline mvfxWords4 mvfxHashPlace(mvfxWords4 v)
 {
-    v.x = v.x * 1664525u + 1013904223u;
-    v.y = v.y * 1664525u + 1013904223u;
-    v.z = v.z * 1664525u + 1013904223u;
-    v.w = v.w * 1664525u + 1013904223u;
-    v = mvfxPcg4dMix(v);
-    v.x ^= v.x >> 16u;
-    v.y ^= v.y >> 16u;
-    v.z ^= v.z >> 16u;
-    v.w ^= v.w >> 16u;
-    return mvfxPcg4dMix(v);
+    v.x += 0x9E3779B9u;
+    v.y += 0x7F4A7C15u;
+    v.z += 0xF39CC060u;
+    v.w += 0x5CEDC834u;
+    v = mvfxMixWords(mvfxMixWords(mvfxMixWords(v)));
+    v.x ^= v.x >> 15u;
+    v.y ^= v.y >> 15u;
+    v.z ^= v.z >> 15u;
+    v.w ^= v.w >> 15u;
+    return v;
+}
+
+// The hash every random draw comes from: four rounds, and the same last
+// fold.
+static inline mvfxWords4 mvfxHashWords(mvfxWords4 v)
+{
+    v.x += 0x9E3779B9u;
+    v.y += 0x7F4A7C15u;
+    v.z += 0xF39CC060u;
+    v.w += 0x5CEDC834u;
+    v = mvfxMixWords(mvfxMixWords(mvfxMixWords(mvfxMixWords(v))));
+    v.x ^= v.x >> 15u;
+    v.y ^= v.y >> 15u;
+    v.z ^= v.z >> 15u;
+    v.w ^= v.w >> 15u;
+    return v;
 }
 
 // A word as a float in [0, 1): its top 24 bits times 2^-24, exact in

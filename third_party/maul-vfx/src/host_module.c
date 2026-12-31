@@ -312,7 +312,7 @@ void mvfxRunHostModules(mvfxInstance* instance, int32_t emitter, mvfxModuleStage
             continue;
         }
         mvfxWords4 seed =
-            mvfxPcg4d((mvfxWords4){instance->seed, (uint32_t)emitter, (uint32_t)m, HOST_SALT});
+            mvfxHashWords((mvfxWords4){instance->seed, (uint32_t)emitter, (uint32_t)m, HOST_SALT});
         const double* anchor = instance->emitters[emitter].anchor;
         mvfxModuleCall call = {
             .particles = ArraysOf(instance, emitter, stage == mvfx_stageAfterMotion),
@@ -336,7 +336,7 @@ void mvfxDrawModuleRandom(const mvfxModuleCall* call, uint32_t serial, uint32_t 
                           uint32_t wordsOut[4])
 {
     mvfxWords4 words =
-        mvfxPcg4d((mvfxWords4){call->seed, serial, stream, (uint32_t)(uint64_t)call->endTick});
+        mvfxHashWords((mvfxWords4){call->seed, serial, stream, (uint32_t)(uint64_t)call->endTick});
     wordsOut[0] = words.x;
     wordsOut[1] = words.y;
     wordsOut[2] = words.z;

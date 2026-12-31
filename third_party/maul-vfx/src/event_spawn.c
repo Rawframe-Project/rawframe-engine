@@ -24,7 +24,7 @@ MVFX_NODISCARD static bool IsSpawning(const mvfxInstance* instance,
 
 uint64_t mvfxEventBirthKey(uint32_t source, int64_t tick, int32_t index)
 {
-    mvfxWords4 words = mvfxPcg4d((mvfxWords4){
+    mvfxWords4 words = mvfxHashWords((mvfxWords4){
         (uint32_t)(uint64_t)tick, (uint32_t)((uint64_t)tick >> 32u), (uint32_t)index, KEY_SALT});
     return (uint64_t)source | (uint64_t)(0x80000000u | (words.x >> 1u)) << 32u;
 }
@@ -35,8 +35,8 @@ static int32_t CountOf(const mvfxInstance* instance, int32_t emitter, const mvfx
 {
     uint32_t span = (uint32_t)(spawn->maxCount - spawn->minCount) + 1u;
     mvfxWords4 words =
-        mvfxPcg4d((mvfxWords4){instance->seed, (uint32_t)emitter,
-                               EVENT_SALT ^ (uint32_t)(uint64_t)event->tick, event->serial});
+        mvfxHashWords((mvfxWords4){instance->seed, (uint32_t)emitter,
+                                   EVENT_SALT ^ (uint32_t)(uint64_t)event->tick, event->serial});
     return spawn->minCount + (int32_t)(((uint64_t)words.x * span) >> 32u);
 }
 

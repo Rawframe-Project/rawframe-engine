@@ -3,7 +3,7 @@
 //
 // Curl noise: three of Perlin's improved gradient noises (Perlin,
 // "Improving Noise", SIGGRAPH 2002) with analytic gradients, their
-// gradients at each lattice point picked by pcg4d of the point and a
+// gradients at each lattice point picked by the hash of the point and a
 // seed, and the curl of their sum over octaves (Bridson, Hourihan and
 // Nordenstam, "Curl-Noise for Procedural Fluid Flow", SIGGRAPH 2007).
 

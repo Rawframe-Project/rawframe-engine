@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// Neighbor grids. A particle's key is pcg4d of its integer cell
+// Neighbor grids. A particle's key is the hash of its integer cell
 // coordinates masked to the table; a counting sort by key, placing from
 // the last particle down, keeps particles of a key in their order, so a
 // query visits its neighbors in one order on every platform.

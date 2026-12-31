@@ -14,6 +14,7 @@
 #include "maul-vfx/context.h"
 #include "maul-vfx/gas.h"
 #include "maul-vfx/instance.h"
+#include "maul-vfx/plan.h"
 
 #include <stdint.h>
 
@@ -109,7 +110,7 @@ MVFX_NODISCARD bool mvfxTestWriteWaterFaces(mvfxContext* context, mvfxInstanceId
 MVFX_NODISCARD bool mvfxTestHashInstance(const mvfxContext* context, mvfxInstanceId instance,
                                          uint64_t* hash);
 
-// The next six exist only so the GPU part's harness (test/rhi_harness.c)
+// The next eight exist only so the GPU part's harness (test/rhi_harness.c)
 // can lock-step a CPU instance with a planned one of the same effect:
 // read its stored values as the GPU's are read, set them to the GPU's
 // after each step so both paths step from the same state, and find again
@@ -165,6 +166,23 @@ MVFX_NODISCARD bool mvfxTestWaterReach(const mvfxContext* context, mvfxInstanceI
 // instance. A planned instance's plan gives its own (mvfxPlannedLiquid);
 // no public call gives a CPU instance's.
 int32_t mvfxTestLiquidSubsteps(const mvfxContext* context, mvfxInstanceId instance, int64_t ticks);
+
+// A place's signed distance to the surface of a planned heightfield or
+// distance grid, as the CPU path takes it (mvfxFieldDistance): infinity
+// outside its box, for another kind and for a grid that is gone. No public
+// call gives one, and a contact so near a surface that the paths' places
+// decide it may count on one path only.
+float mvfxTestGridGap(const mvfxContext* context, const mvfxPlannedCollider* collider,
+                      const float place[3]);
+
+// How far the nearest particle a surface gas wraps lies from a cell's
+// center, over the gas's reach, as the last step found it: infinity
+// without a particle, and for an id that names no live instance or a gas
+// that is no surface. A cell whose nearest lies at 1 but for a rounding
+// holds a particle's distance on one path and the reach on the other; no
+// public call tells such a cell.
+float mvfxTestSurfaceNearest(const mvfxContext* context, mvfxInstanceId instance, int32_t gas,
+                             const int32_t cell[3]);
 
 // Runs the convex search rigid hulls meet by between the hulls of a's and
 // b's points (x, y and z each, countA and countB of them, from 1 to

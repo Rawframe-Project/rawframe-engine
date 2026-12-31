@@ -28,10 +28,10 @@ static inline int32_t mvfxGridCell(float x, float inverseCell)
     return (int32_t)c;
 }
 
-// A cell's key: pcg4d of its coordinates masked to a table.
+// A cell's key: the hash of its coordinates masked to a table.
 static inline uint32_t mvfxCellKey(const int32_t cell[3], uint32_t mask)
 {
-    mvfxWords4 h = mvfxPcg4d(
+    mvfxWords4 h = mvfxHashPlace(
         (mvfxWords4){(uint32_t)cell[0], (uint32_t)cell[1], (uint32_t)cell[2], MVFX_GRID_SALT});
     return h.x & mask;
 }
@@ -39,8 +39,8 @@ static inline uint32_t mvfxCellKey(const int32_t cell[3], uint32_t mask)
 // A cell's key at a level of a hierarchical grid.
 static inline uint32_t mvfxLevelKey(const int32_t cell[3], int32_t level, uint32_t mask)
 {
-    mvfxWords4 h = mvfxPcg4d((mvfxWords4){(uint32_t)cell[0], (uint32_t)cell[1], (uint32_t)cell[2],
-                                          MVFX_GRID_SALT + (uint32_t)level});
+    mvfxWords4 h = mvfxHashPlace((mvfxWords4){(uint32_t)cell[0], (uint32_t)cell[1],
+                                              (uint32_t)cell[2], MVFX_GRID_SALT + (uint32_t)level});
     return h.x & mask;
 }
 

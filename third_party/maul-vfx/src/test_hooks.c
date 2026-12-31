@@ -5,15 +5,18 @@
 
 #include "test_hooks.h"
 
+#include "collide.h"
 #include "convex.h"
 #include "effect.h"
 #include "gas.h"
 #include "gas_liquid.h"
+#include "grid_api.h"
 #include "instance.h"
 #include "instance_api.h"
 #include "plexus.h"
 #include "water.h"
 
+#include <math.h>
 #include <string.h>
 
 bool mvfxTestSetOwed(mvfxContext* context, mvfxInstanceId instance, int32_t emitter, uint64_t owed)
@@ -145,6 +148,54 @@ int64_t mvfxTestReadGasSolid(const mvfxContext* context, mvfxInstanceId instance
         out[i] = state->solid[i];
     }
     return compiled->cells;
+}
+
+float mvfxTestGridGap(const mvfxContext* context, const mvfxPlannedCollider* collider,
+                      const float place[3])
+{
+    const mvfxGrid* grid = mvfxContextGrid(context, collider->grid);
+    bool field =
+        collider->kind == mvfx_colliderHeightfield || collider->kind == mvfx_colliderDistance;
+    if (grid == nullptr || !field)
+    {
+        return INFINITY;
+    }
+    mvfxResolvedCollider resolved = {.kind = collider->kind,
+                                     .inside = collider->inside,
+                                     .grid = grid,
+                                     .scale = collider->scale,
+                                     .grow = collider->grow};
+    memcpy(resolved.center, collider->center, sizeof resolved.center);
+    memcpy(resolved.halfExtents, collider->halfExtents, sizeof resolved.halfExtents);
+    memcpy(resolved.rotation, collider->rotation, sizeof resolved.rotation);
+    float normal[3];
+    return mvfxFieldDistance(&resolved, place, normal);
+}
+
+float mvfxTestSurfaceNearest(const mvfxContext* context, mvfxInstanceId instance, int32_t gas,
+                             const int32_t cell[3])
+{
+    const mvfxCompiledGas* compiled = nullptr;
+    const mvfxGasState* state = GasOf(context, instance, gas, &compiled);
+    if (state == nullptr || compiled->def.kind != mvfx_gasSurface)
+    {
+        return INFINITY;
+    }
+    const mvfxInstance* live = mvfxContextInstance(context, instance);
+    int32_t count = live->emitters[compiled->emitter].count;
+    float nearest = INFINITY;
+    for (int32_t i = 0; i < count; ++i)
+    {
+        float square = 0.0f;
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            float d = state->room.local[(size_t)k * (size_t)state->room.capacity + (size_t)i] -
+                      ((float)cell[k] + 0.5f);
+            square += d * d;
+        }
+        nearest = fminf(nearest, square);
+    }
+    return sqrtf(nearest) * compiled->def.cellSize / mvfxSurfaceReach(compiled);
 }
 
 bool mvfxTestWriteWaterDepth(mvfxContext* context, mvfxInstanceId instance, int32_t water,

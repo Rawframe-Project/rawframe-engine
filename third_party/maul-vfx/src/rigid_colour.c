@@ -102,7 +102,7 @@ void mvfxColourBodyPairs(mvfxEmitterState* state, int32_t count)
     for (int32_t r = 0; r < runs; ++r)
     {
         const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
-        mvfxWords4 h = mvfxPcg4d((mvfxWords4){(uint32_t)c->a, (uint32_t)c->b, PAIR_SALT, 0u});
+        mvfxWords4 h = mvfxHashWords((mvfxWords4){(uint32_t)c->a, (uint32_t)c->b, PAIR_SALT, 0u});
         state->rigidRunKeys[r] = (uint64_t)h.x << 32u | (uint64_t)(0xFFFFFFFFu - (uint32_t)r);
     }
     SortKeys(state->rigidRunKeys, runs);

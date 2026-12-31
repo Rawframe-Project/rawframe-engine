@@ -173,11 +173,11 @@ static int64_t PeekDistance(const mvfxInstance* instance, int32_t emitter, mvfxB
 }
 
 // The particles a burst's firing spawns: none when its chance fails, else
-// a count drawn from its range, by pcg4d at the firing.
+// a count drawn from its range, by the hash at the firing.
 static int64_t BurstCount(const mvfxInstance* instance, int32_t emitter, int32_t burstIndex,
                           const mvfxCompiledBurst* burst, const mvfxBurstCursor* cursor)
 {
-    mvfxWords4 words = mvfxPcg4d((mvfxWords4){
+    mvfxWords4 words = mvfxHashWords((mvfxWords4){
         instance->seed,
         ((uint32_t)emitter * 0x9E3779B9u) ^ ((uint32_t)burstIndex * 0x85EBCA6Bu) ^ BURST_SALT,
         (uint32_t)cursor->loop + (uint32_t)(cursor->firing >> 32u) * 0x9E3779B9u,
