@@ -2,15 +2,15 @@
 // mirror takes the mirror's picture where its own reflection, turned by its
 // material's normal, goes on to what is reflected there. Any other takes
 // the screen-space reflections:
-// from each point the prepass left smooth enough, its
-// reflection is followed through the World in steps, each seen from the
-// eye, until it passes behind what the prepass left there by less than a
-// step and a half; the meeting is narrowed by halving four times, and what
-// the view saw there the frame before, where that place was then, is what
-// the point reflects. Its weight fades as the surface roughens, toward the
-// target's edges, toward the far end of the distance, and for reflections
-// turning back toward the eye, which the view cannot have seen. It reads
-// only where its fragment is, so the vertex half passes nothing on.
+// from each point the prepass left smooth enough, its reflection is followed
+// through the World in steps, each seen from the eye, until it passes behind
+// what the prepass left there by less than a step and a half; the meeting is
+// narrowed by halving four times, and where a face that looks toward it is
+// there, what the view saw there the frame before, where that place was then,
+// is what the point reflects. Its weight fades as the surface roughens, toward
+// the target's edges, toward the far end of the distance, and for reflections
+// turning back toward the eye, which the view cannot have seen. It reads only
+// where its fragment is, so the vertex half passes nothing on.
 
 import air;
 import light;
@@ -437,6 +437,21 @@ float4 followed(int2 at, float3 place, float4 surface)
         return float4(0.0);
     }
     const float3 onNow = seenAt(reflections.viewProjection, met);
+    // A way that goes past behind a thin thing meets nothing, and is found as far
+    // behind it as the steps are long. One that meets a face ends within the last
+    // halving's length of its plane, twice that for the depth's own steps.
+    const int2 texel = int2(clamp(onNow.xy, float2(0.0), float2(0.99999)) * size);
+    const float stands = solid.Load(int3(texel, 0));
+    // What is seen through a surface one sees into has left no normal.
+    if (stands > 0.0 && stands == depth.Load(int3(texel, 0)))
+    {
+        const float3 face = met * (near / (stands * max(onNow.z, 1e-6)));
+        const float3 outward = normalize(surfaces.Load(int3(texel, 0)).xyz);
+        if (dot(toward, outward) >= 0.0 || abs(dot(met - face, outward)) > step / 8.0 + 0.002 * onNow.z)
+        {
+            return float4(0.0);
+        }
+    }
     const float2 fromEdge = min(onNow.xy, 1.0 - onNow.xy);
     const float edge = smoothstep(0.0, 0.1, min(fromEdge.x, fromEdge.y));
     const float fade = 1.0 - smoothstep(0.7, 1.0, farther / distance);
