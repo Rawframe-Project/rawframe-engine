@@ -273,15 +273,27 @@ RAWFRAME_TEST(AnotherGraphEndsWhatLasted) {
         Clip{.skeleton = kSkeletonId,
              .duration = 1.0,
              .loop = Loop::Loop,
+             .tracks = {Track{.bone = kRoot, .channel = Channel::Translation, .keys = {Key{.value = {1, 0, 0}}}}},
              .events = {ClipEvent{.event = kFootstep, .name = "guard", .time = 0.0, .until = 0.99}}});
     const Graph kGraph{.parameters = {},
                        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kWalkId}},
                                  GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
                        .presentation = {}};
-    const std::vector<NamedClip> kClips{{kWalkId, kGuard}};
-    const auto kGuarding = *CompiledGraph::compile(kGraph, rig(), kSkeletonId, kClips);
-    Stage stage{AnimationSettings{.animators = {AnimatorSettings{.id = kLocomotion, .graph = kGuarding}}}};
+    // A variant of it, whose clip is twice as long and has no event.
+    const std::vector<NamedClip> kClips{
+        {kIdleId, std::make_shared<const Clip>(Clip{.skeleton = kSkeletonId, .duration = 2.0, .loop = Loop::Loop})},
+        {kWalkId, kGuard}};
+    Graph longbow = kGraph;
+    longbow.nodes[0].node = ClipNode{.clip = kIdleId};
+    const auto kPlayed = [&](const Graph& graph) {
+        return *CompiledGraph::compile(graph, rig(), kSkeletonId, kClips);
+    };
+    constexpr std::uint64_t kLongbow = kLocomotion + 1;
+    Stage stage{AnimationSettings{.animators = {AnimatorSettings{.id = kLocomotion, .graph = kPlayed(kGraph)},
+                                                AnimatorSettings{.id = kLongbow, .graph = kPlayed(longbow)}}}};
     const world::EntityHandle kEntity = stage.walker(0.0F);
+    const world::EntityHandle kUnasked = stage.walker(0.0F);
+    stage.animation->show(0.5);
     const auto kEdge = [&stage, kEntity](EventEdge edge) {
         const std::span<const GraphEvent> kEvents = stage.animation->events(kEntity);
         return stage.animator(kEntity).events == 1 && kEvents.size() == 1 && kEvents[0].edge == edge;
@@ -290,6 +302,23 @@ RAWFRAME_TEST(AnotherGraphEndsWhatLasted) {
     RAWFRAME_EXPECT(kEdge(EventEdge::Begin) && stage.animation->during(kEntity, kFootstep) == 1.0);
     stage.run(5);
     RAWFRAME_EXPECT(stage.animator(kEntity).events == 0 && stage.animation->during(kEntity, kFootstep) == 1.0);
+    RAWFRAME_EXPECT(stage.animation->pose(kEntity)->bones[0].translation[0] == 1.0);
+    // The same graph with another clip: the event that lasted has its end, and the clip goes
+    // on where it was, past the beginning of its own.
+    stage.animator(kEntity).graph = kLongbow;
+    stage.animator(kUnasked).graph = kLongbow;
+    stage.run(1);
+    // A frame between the two steps goes from the one clip's pose to the other's, whether
+    // or not anything asked for the first.
+    for (const world::EntityHandle kEach : {kEntity, kUnasked}) {
+        const ShownPose kShown = stage.animation->shown(kEach);
+        RAWFRAME_EXPECT(kShown.before != nullptr && kShown.bone(0).translation[0] == 0.5 &&
+                        kShown.last->bones[0].translation[0] == 0.0);
+    }
+    RAWFRAME_EXPECT(stage.animation->statistics().instancesMade == 2 && kEdge(EventEdge::End));
+    stage.animator(kEntity).graph = kLocomotion;
+    stage.run(1);
+    RAWFRAME_EXPECT(stage.animation->statistics().instancesMade == 2 && kEdge(EventEdge::Begin));
     // No graph at all: it still hears the end, once.
     stage.animator(kEntity).graph = 0;
     stage.run(1);

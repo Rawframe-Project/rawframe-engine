@@ -1,0 +1,9 @@
+{
+  "formatVersion": 1,
+  "kind": "animation.variant",
+  "graph": "../walker.rfanim",
+  "clips": {
+    "51a0000000000001": "bc6976ef95e479d8f0201730461192da",
+    "51a0000000000002": "b450b019c1fc323c5e4f407a4e4df2a2"
+  }
+}

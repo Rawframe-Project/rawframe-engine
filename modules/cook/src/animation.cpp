@@ -6,6 +6,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/variant.h"
 #include "rawframe/cook/errors.h"
 
 namespace rawframe::cook {
@@ -24,11 +25,33 @@ result::Result<std::string> normalize(const document::Value* settings) {
     return std::string{};
 }
 
-result::Result<Artifact> cookAnimation(std::span<const std::byte> source, std::string_view, Reads&) {
+/// The graph a variant makes of the one it names: a graph like any other.
+result::Result<Artifact> cookVariant(std::string_view text, Reads& reads) {
+    RAWFRAME_TRY_ASSIGN(const animation::GraphVariant kVariant, animation::readVariant(text));
+    RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kBytes, reads.file(kVariant.graph));
+    const std::string_view kBase{reinterpret_cast<const char*>(kBytes.data()), kBytes.size()};
+    if (animation::documentKind(kBase) != animation::DocumentKind::Graph) {
+        return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
+                                                           kCookDomain,
+                                                           code(CookError::BadReference),
+                                                           "a variant is of a graph, never of another variant")
+                                                  .error()
+                                                  .withContext("name", kVariant.graph)};
+    }
+    RAWFRAME_TRY_ASSIGN(animation::Graph base, animation::readGraph(kBase));
+    RAWFRAME_TRY_ASSIGN(const animation::Graph kMade, animation::varied(std::move(base), kVariant));
+    RAWFRAME_TRY_ASSIGN(const std::string kText, animation::writeGraph(kMade));
+    const auto kWritten = std::as_bytes(std::span{kText.data(), kText.size()});
+    return Artifact{.type = content::ResourceTypeId{animation::kGraphType},
+                    .representation = *content::RepresentationId::parse(animation::kGraphRepresentation),
+                    .bytes = {kWritten.begin(), kWritten.end()}};
+}
+
+result::Result<Artifact> cookAnimation(std::span<const std::byte> source, std::string_view, Reads& reads) {
     const std::string_view kText{reinterpret_cast<const char*>(source.data()), source.size()};
     const std::optional<animation::DocumentKind> kKind = animation::documentKind(kText);
     if (!kKind.has_value()) {
-        return refuse("an animation document is a skeleton, a clip, a graph, or a mask");
+        return refuse("an animation document is a skeleton, a clip, a graph, a variant of one, or a mask");
     }
     base::Bits128 type;
     std::string_view representation;
@@ -55,6 +78,8 @@ result::Result<Artifact> cookAnimation(std::span<const std::byte> source, std::s
         type = animation::kMaskType;
         representation = animation::kMaskRepresentation;
         break;
+    case animation::DocumentKind::Variant:
+        return cookVariant(kText, reads);
     }
     Artifact made{.type = content::ResourceTypeId{type},
                   .representation = *content::RepresentationId::parse(representation),

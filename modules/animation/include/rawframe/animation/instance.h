@@ -23,6 +23,7 @@
 #include "rawframe/animation/sample.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/base/bits128.h"
+#include "rawframe/base/sha256.h"
 #include "rawframe/result/result.h"
 
 #include <array>
@@ -131,6 +132,10 @@ public:
     /// The skeleton's root motion source; none keeps the motion in the pose.
     [[nodiscard]] const std::optional<RootMotionSource>& rootMotion() const noexcept {
         return rootMotion_;
+    }
+    /// Whether `other` is this graph but for the clips its nodes play.
+    [[nodiscard]] bool variesFrom(const CompiledGraph& other) const noexcept {
+        return shape_ == other.shape_;
     }
 
     /// A transition's condition as it plays.
@@ -298,6 +303,9 @@ private:
     std::vector<base::Bits128> bones_;
     std::optional<RootMotionSource> rootMotion_;
     EvaluationLimits limits_;
+    /// What the graph is but for which clips it plays, and its skeleton: the same for
+    /// each variant of a graph.
+    base::Sha256Digest shape_{};
 };
 
 /// What of an event is told: a moment, or one that lasts beginning or ending.
@@ -388,6 +396,11 @@ public:
     [[nodiscard]] std::optional<std::pair<std::size_t, double>> transition(std::size_t step) const noexcept;
     /// None for a step that is no one-shot's.
     [[nodiscard]] std::optional<ShotView> shot(std::size_t step) const;
+    /// Goes on in `graph`, one that is this one but for its clips: every state,
+    /// transition, shot, and parameter as it is, and each clip as far through as it
+    /// was. Appends the end of what lasted in a clip that is another now. False, and
+    /// nothing done, for any other graph.
+    [[nodiscard]] bool become(std::shared_ptr<const CompiledGraph> graph, std::vector<GraphEvent>& events);
     [[nodiscard]] double weight(std::size_t step) const noexcept {
         return weights_[step];
     }
@@ -463,6 +476,10 @@ private:
     /// last weigh shares them.
     void blendRootMotion();
     void runMachine(std::size_t step, double delta, std::span<const std::pair<std::size_t, std::uint64_t>> heard);
+    /// Makes room for the events of the clip step `at`, none of them told.
+    void takeEvents(std::size_t at);
+    /// Appends the end of each event that lasts and is in at the step `at`.
+    void leave(std::size_t at, std::vector<GraphEvent>& events);
     /// The state the machine's target names, if any.
     [[nodiscard]] std::optional<std::size_t> targetOf(const CompiledGraph::Machine& machine) const;
     [[nodiscard]] bool holds(const CompiledGraph::Test& test,

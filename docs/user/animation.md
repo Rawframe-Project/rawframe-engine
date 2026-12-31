@@ -9,6 +9,7 @@ Animation is authored as `.rfanim` documents, each with a sidecar:
 - a **skeleton**: bones in order, each with a stable identity and a bind pose;
 - a **clip**: tracks of keys over a duration, events and sync markers, and property tracks and flipbooks;
 - a **graph**: what plays, driven by typed parameters: clips, blends, blend spaces, additive layers, one-shots, state machines with transitions, masks, two-bone IK and look-at, and root motion;
+- a **variant**: a graph with other clips;
 - a **mask**: the bones a part of a graph owns.
 
 A glTF's skin and animations become documents with:
@@ -66,6 +67,21 @@ fn watch(count: i32, arms: [Arms], entities: [world.Entity]) {
 ```
 
 `stance`, a `u32` of `Arms`, is the target: set to `HELD`, the sword is drawn. `SWORD` is the machine's node, a `u64`.
+
+One graph serves every weapon a figure holds: a variant names the graph, by its path, and by the clip node the clip that node plays instead.
+
+```json
+{
+  "formatVersion": 1,
+  "kind": "animation.variant",
+  "graph": "walker.rfanim",
+  "clips": {
+    "1f00000000000001": "52771075251e7361deaecf4939c72e56"
+  }
+}
+```
+
+An `animator` line names a variant as it names a graph. Between animators of one graph and its variants an entity goes on: its states, transitions and shots stay as they are, and each clip is as far through as it was. Changed to any other graph it starts anew. To start anew in the same graph, take the entity's Animator away for a step. The pose changes at once, so change it where the hands are out of sight or a draw hides it.
 
 A clip that plays once over what runs, as an attack or a wave does, is a shot of a `rawframe/one_shot@1` node. The node takes a `base`, and any number of shots by name:
 

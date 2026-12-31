@@ -17,7 +17,7 @@ const SIMULATION: u8 = 1
 
 // The game's animator, by the identity its `animator` line gives it; the
 // entity plays that graph from its start whenever `graph` or `relevance`
-// changes. Every step writes `events`: how many events the graph fired in
+// changes, but goes on where the graph is the same with other clips. Every step writes `events`: how many events the graph fired in
 // it, which `event` reads one by one. Setting `request` to an event's
 // identity asks the next step for the transitions whose conditions wait on
 // that event; the step clears it. A request is made only where it is

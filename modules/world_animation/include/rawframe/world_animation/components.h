@@ -22,7 +22,8 @@ struct Animator {
     static constexpr std::string_view kComponentName = "rawframe.animation.animator";
 
     /// The game's animator, by the identity its `animator` line gives it.
-    /// Changing it plays that animator's graph from its start.
+    /// Changing it plays that animator's graph from its start, or goes on where
+    /// that is the same graph with other clips.
     std::uint64_t graph = 0;
     /// animation::Relevance: `Presentation` plays where poses are drawn,
     /// `Simulation` on a dedicated server too (the declared

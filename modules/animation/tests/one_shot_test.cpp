@@ -234,9 +234,10 @@ RAWFRAME_TEST(AShotMovesTheRootByWhatItCounts) {
     RAWFRAME_EXPECT(kMoved(0.0) == 0.0);
     // Half faded in, then whole.
     RAWFRAME_EXPECT(kMoved(0.125) == (0.125 + 0.0625) / 2 && kMoved(0.25) == 0.125);
-    // Another over it: what it fades over from stands still, and none of the run shows.
+    // Another over it: the first goes on to where the second is pulled, then stands still,
+    // and none of the run shows.
     kPull(2);
-    RAWFRAME_EXPECT(kMoved(0.125) == 0.0);
+    RAWFRAME_EXPECT(kMoved(0.125) == 0.0625);
     RAWFRAME_EXPECT(kMoved(0.125) == 0.03125 / 2 && kMoved(0.25) == 0.0625);
     // And out again, to the run.
     RAWFRAME_EXPECT(kMoved(0.625) == 0.625 && kMoved(0.125) == 0.125);
