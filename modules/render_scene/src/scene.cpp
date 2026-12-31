@@ -736,7 +736,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         shadowedAlone = false;
     }
     // The probes, the lights and the decals in one clustered structure: first the
-    // rooms, since a lamp is of the one it stands in.
+    // rooms, since a lamp is of the one it stands in. All are named in slices cut from
+    // this picture's near distance, as the shaders read them.
+    frame.clusters.near = kNear;
     named.clear();
     clusterProbes(frame,
                   probes,

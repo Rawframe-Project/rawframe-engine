@@ -168,7 +168,6 @@ void clusterLights(SceneFrame& frame,
                    std::vector<ShadowAsker>& shadowed,
                    std::vector<ClusterName>& named) {
     const bool sees = view.sees;
-    frame.clusters.near = view.near;
     const std::vector<ShadowAsker> kBefore = std::exchange(shadowed, {});
     std::vector<const LightInstance*> ordered;
     for (const LightInstance& light : punctual) {
