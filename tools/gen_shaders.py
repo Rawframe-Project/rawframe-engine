@@ -481,6 +481,21 @@ def check(root):
     return 1 if found else 0
 
 
+def workingIn(folder):
+    """The folder by a path that every tool can open. On Windows Slang does not
+    write its WGSL, nor spirv-val, spirv-dis, spirv-as and spirv-cross read a
+    module, where a letter of the path is not ASCII, and the folder for temporary
+    files lies under the user's name. The short name Windows keeps for such a
+    folder is ASCII."""
+    if os.name != "nt" or folder.isascii():
+        return folder
+    short = ctypes.create_unicode_buffer(1 << 15)
+    if not ctypes.windll.kernel32.GetShortPathNameW(folder, short, len(short)) or not short.value.isascii():
+        sys.exit(f"gen_shaders: the shader tools cannot work in {ascii(folder)}: its path has letters that are not "
+                 "ASCII, and Windows keeps no short names there. Set TMP to a folder without such letters")
+    return short.value
+
+
 def endWithParent():
     """Ends with the cook that started this one, however that ends. Every tool
     runs in a group of its own, a job on Windows and a session elsewhere, which
@@ -1081,7 +1096,7 @@ def main():
         # A cook clears the directory it gave, so whatever is left at work in
         # there goes with it, however this and its tools ended.
         if os.environ.get("RAWFRAME_PARENT"):
-            tempfile.tempdir = os.path.abspath(sys.argv[3])
+            tempfile.tempdir = workingIn(os.path.abspath(sys.argv[3]))
             os.environ.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), tempfile.tempdir))
         slangc = os.path.abspath(shutil.which(SLANGC) or SLANGC)
         if driveOf(ROOT) != driveOf(slangc):
