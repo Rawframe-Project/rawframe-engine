@@ -292,6 +292,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                            ? clippedAt(kMatrices.projection, kMatrices.view, behind->normal, behind->offset)
                            : kMatrices.projection;
     frame.exposure = std::isfinite(camera.exposure) ? camera.exposure : 15.0F;
+    frame.elapsed = std::isfinite(camera.elapsed) ? std::clamp(camera.elapsed, 0.0F, 0.25F) : 0.0F;
     frame.metering = meteringOf(camera, unmetered);
     frame.grading = gradingOf(camera.grading);
     postProcessesOf(camera);
@@ -723,6 +724,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                                                                       : kTextureOf(left) < kTextureOf(right);
                              });
     temporal(camera, kSees);
+    frame.cut = !continuous;
     frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
     latest.metered = frame.metering.enabled;
     // After a cut, or for a picture that follows none, as a light bake's are,

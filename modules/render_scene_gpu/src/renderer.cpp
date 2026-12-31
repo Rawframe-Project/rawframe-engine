@@ -131,6 +131,8 @@ struct SceneRenderer::State {
     std::optional<LampShades> shades;
     /// The shadow maps.
     std::optional<ShadowPasses> shadows;
+    /// Which of its panes are drawn over its smoke.
+    Panes panes;
     /// The models' passes and their targets.
     std::optional<ModelPasses> models;
     /// The decals' textures.
@@ -328,7 +330,13 @@ struct SceneRenderer::State {
         statistics.lightSquares += frame->lightShadows.slots.size();
         statistics.lightSquaresAnew += kKeeping ? static_cast<std::uint64_t>(std::ranges::count(shadows->anew(), 1))
                                                 : frame->lightShadows.slots.size();
-        now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut, shadows->anew());
+        now.take(*frame,
+                 kUsable,
+                 open.width,
+                 open.height,
+                 statistics.modelsLeftOut,
+                 shadows->anew(),
+                 frame->samples <= 1 ? &panes : nullptr);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.block, open.width, open.height, now.placed));
@@ -548,12 +556,17 @@ struct SceneRenderer::State {
                              0};
         // Where a translucent model transmits, a copy of what lies behind
         // it for it to read.
-        const bool kTransmits = std::ranges::any_of(now.placed.translucentRuns, [](const Run& run) {
-            return run.program != nullptr && run.program->transmits;
-        });
+        const auto kTransmit = [](const Runs& runs) {
+            return std::ranges::any_of(runs, [](const Run& run) {
+                return run.program != nullptr && run.program->transmits;
+            });
+        };
+        const bool kTransmits = kTransmit(now.placed.translucentRuns);
+        const bool kOverTransmits = kTransmit(now.placed.overSmokeRuns);
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
-        RAWFRAME_TRY_ASSIGN(const bool kHalving, made(open, kTransmission, kTransmits, Effect::Bloom));
+        RAWFRAME_TRY_ASSIGN(const bool kHalving,
+                            made(open, kTransmission, kTransmits || kOverTransmits, Effect::Bloom));
         // With the ambient occlusion, the reflections, what casts nothing to
         // tell, or mirrors asked about, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
@@ -565,7 +578,9 @@ struct SceneRenderer::State {
                                      {.waters = !now.placed.waterRuns.empty(),
                                       .transmits = kTransmits,
                                       .blurred = kHalving,
-                                      .translucent = !now.placed.translucentRuns.empty()}));
+                                      .translucent = !now.placed.translucentRuns.empty(),
+                                      .overSmoke = !now.placed.overSmokeRuns.empty(),
+                                      .overSmokeTransmits = kOverTransmits}));
         // Each material's own program's pipelines, as this frame draws its
         // models; until they are made, the engine's own draw them.
         const bool kDecaled = decalAtlas->drawn() > 0;
@@ -690,6 +705,8 @@ struct SceneRenderer::State {
              .uploadBytes = kParticleBytes,
              .timed = &open}));
         unfinished = unfinished || particles->waits();
+        // The panes that all smoke seen through them lies past.
+        RAWFRAME_TRY(models->addOverSmoke(litReads));
         RAWFRAME_TRY(capturing->declare({models->scene(), models->solidDepth()}, open.width, open.height, *frame));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
@@ -921,6 +938,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(particles->record());
+        RAWFRAME_TRY(models->recordOverSmoke(kDrawing, decalAtlas->drawn() > 0));
         RAWFRAME_TRY(capturing->record());
         RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
         RAWFRAME_TRY(temporal->record(*pipelines, models->scene(), models->motion()));
@@ -997,7 +1015,7 @@ struct SceneRenderer::State {
             statistics.plantsLeftOut += stood->leftOut();
             statistics.drawCalls += declared->placed.runs.size() + declared->placed.maskedRuns.size() +
                                     declared->placed.waterRuns.size() + declared->placed.translucentRuns.size() +
-                                    mirroring->drawn();
+                                    declared->placed.overSmokeRuns.size() + mirroring->drawn();
         }
         temporal->ended(submitted);
         shades->ended(submitted);

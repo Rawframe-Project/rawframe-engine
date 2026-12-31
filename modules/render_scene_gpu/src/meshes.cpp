@@ -150,6 +150,7 @@ HeldMesh* MeshStore::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> so
                   .indexCount = static_cast<std::uint32_t>(source->indices.size()),
                   .joints = static_cast<std::uint32_t>(source->joints.size()),
                   .sizes = sizesOf(kExtent)};
+    made.parts = source->parts;
     made.source = std::move(source);
     for (std::size_t at = 0; at < kKept; ++at) {
         if (kUnits.at(at) == 0) {

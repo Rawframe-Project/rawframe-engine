@@ -51,12 +51,15 @@ public:
     /// What of a frame's models one sees through: whether any reaches what
     /// lies behind it, as water does, whether any other transmits, with the
     /// copy it reads halved into its levels when `blurred`, and whether any
-    /// is translucent but those that reach behind.
+    /// is translucent but those that reach behind; and of those drawn after the
+    /// particles, whether any is, and whether any transmits.
     struct Seeing {
         bool waters = false;
         bool transmits = false;
         bool blurred = false;
         bool translucent = false;
+        bool overSmoke = false;
+        bool overSmokeTransmits = false;
     };
 
     /// The targets declared for a frame of `width` by `height`, taking
@@ -82,6 +85,10 @@ public:
     /// the translucent models, reading that. Its picture holds nothing at first
     /// where it is `open`, no light and no cover.
     result::Status addLitPass(const std::vector<mrhiAccess>& reads, bool open = false);
+    /// After the particles, the panes over them, reading `reads` and, where one
+    /// transmits, another copy of what lies behind, which has the particles in it.
+    /// Only at one sample a pixel: the particles are in no other picture.
+    result::Status addOverSmoke(const std::vector<mrhiAccess>& reads);
 
     /// The prepass recorded, the masked runs cut, and the depth
     /// resolved unless nothing reads it.
@@ -105,6 +112,7 @@ public:
     /// halved from the one before by the bloom's halving; by the
     /// twins that lay decals when `decaled`.
     result::Status recordLit(const Drawing& with, bool decaled, std::span<const mrhiBinding> sky);
+    result::Status recordOverSmoke(const Drawing& with, bool decaled);
 
     [[nodiscard]] mrhiResourceId scene() const noexcept;
     [[nodiscard]] mrhiResourceId motion() const noexcept;
@@ -146,6 +154,24 @@ private:
                             const Runs& runs,
                             Shaded shaded);
     [[nodiscard]] mrhiDepthTarget depthTarget() const noexcept;
+    /// The passes of translucent models: the light made so far copied into `behind_`
+    /// where one of them transmits, its levels halved each from the one before, which
+    /// a rough model reads blurred, and the models over it.
+    struct GlassPasses {
+        mrhiPassId copying{};
+        std::vector<mrhiPassId> halving;
+        mrhiPassId drawing{};
+    };
+    /// A pass that draws over the lit picture, reading `reads`.
+    [[nodiscard]] mrhiPassDef overLit(const std::vector<mrhiAccess>& reads) const noexcept;
+    result::Status addGlass(const std::vector<mrhiAccess>& reads, bool transmits, const char* name, GlassPasses& into);
+    /// Up to its models' pass, begun, whose `table` then reads the copy.
+    result::Status
+    beginGlass(const GlassPasses& passes, bool transmits, const Pipelines& pipelines, std::span<mrhiBinding> table);
+    result::Status
+    drawGlass(const Drawing& with, bool decaled, std::span<mrhiBinding> table, mrhiPassId pass, const Runs& runs);
+    result::Status end(mrhiPassId pass);
+
     /// The light made so far copied into `behind_`, in `pass`.
     result::Status addBehindCopy(mrhiPassId& pass);
     result::Status recordBehindCopy(mrhiPassId pass);
@@ -178,17 +204,14 @@ private:
     mrhiPassId waterPrepass_{};
     mrhiPassId belowCopying_{};
     mrhiPassId water_{};
-    /// The copy of what lies behind, the pass copying it for the models that
-    /// transmit, and the translucent models' pass after.
+    /// The copy of what lies behind, its levels, the first its own size, and the
+    /// translucent models' passes, before the particles and after.
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     mrhiResourceId behind_{};
-    mrhiPassId copying_{};
-    mrhiPassId glass_{};
-    /// The copy's levels, the first its own size, and the passes halving
-    /// each into the next, which a rough model reads blurred.
     std::uint32_t behindLevels_ = 1;
-    std::vector<mrhiPassId> halving_;
+    GlassPasses glass_;
+    GlassPasses overSmoke_;
 };
 
 } // namespace rawframe::render_scene_gpu

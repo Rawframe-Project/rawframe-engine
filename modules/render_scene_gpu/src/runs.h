@@ -129,6 +129,8 @@ struct Placed {
     /// The masked draws', cut in the depth prepass.
     Runs maskedRuns;
     Runs translucentRuns;
+    /// Those of them that are drawn after the particles (`Panes`).
+    Runs overSmokeRuns;
     /// The translucent draws' whose material's thickness reaches what lies
     /// behind them, as water's: drawn before the others.
     Runs waterRuns;
@@ -143,10 +145,12 @@ struct Placed {
 /// The placements of `scene`'s draws whose mesh is `usable`, and their
 /// runs; each model left out for its mesh is counted in `modelsLeftOut`.
 /// `anew` says of each square of the punctual shadows whether what stands still
-/// in it is drawn anew; none where nothing is kept.
+/// in it is drawn anew; none where nothing is kept. `overSmoke` says of each draw
+/// whether it is a pane drawn after the particles; none where none is.
 [[nodiscard]] Placed placeDraws(const render_scene::SceneFrame& scene,
                                 const std::map<std::uint64_t, const HeldMesh*>& usable,
                                 std::uint64_t& modelsLeftOut,
-                                std::span<const std::uint8_t> anew = {});
+                                std::span<const std::uint8_t> anew = {},
+                                std::span<const std::uint8_t> overSmoke = {});
 
 } // namespace rawframe::render_scene_gpu

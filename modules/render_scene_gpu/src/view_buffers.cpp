@@ -27,9 +27,12 @@ void ViewBuffers::take(const render_scene::SceneFrame& frame,
                        std::uint32_t width,
                        std::uint32_t height,
                        std::uint64_t& modelsLeftOut,
-                       std::span<const std::uint8_t> anew) {
-    placed = placeDraws(frame, usable, modelsLeftOut, anew);
+                       std::span<const std::uint8_t> anew,
+                       Panes* panes) {
     block = blockOf(frame, width, height);
+    const std::vector<std::uint8_t> kOver =
+        panes != nullptr ? panes->overSmoke(frame, usable, block.unjittered) : std::vector<std::uint8_t>{};
+    placed = placeDraws(frame, usable, modelsLeftOut, anew, kOver);
     lights = lightsOf(frame);
     // The clusters, where the lights or the decals are clustered.
     const bool kClustered = block.clusterDepth[1] > 0;

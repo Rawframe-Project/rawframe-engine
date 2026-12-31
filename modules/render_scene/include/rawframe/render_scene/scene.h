@@ -896,6 +896,12 @@ struct SceneFrame {
     /// frame before, the same for the first (`Scene::shownAt`).
     std::array<double, 3> eye{0, 0, 0};
     std::array<double, 2> time{0, 0};
+    /// The seconds since the view's frame before, at most a quarter, whether the
+    /// World's time stands or not; nought where the camera tells none.
+    float elapsed = 0;
+    /// Whether the frame before is of another place, or there is none: nothing kept
+    /// from it holds for this one.
+    bool cut = false;
     /// The World's wind, now and the frame before, the same for the first
     /// (`Scene::blow`).
     std::array<SceneWind, 2> wind{};

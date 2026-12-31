@@ -52,6 +52,8 @@ struct HeldMesh {
     std::uint64_t id = 0;
     /// Until all of it is there.
     std::shared_ptr<const mesh::Mesh> source;
+    /// Its parts, for as long as it is held.
+    std::vector<mesh::Part> parts;
     std::uint32_t vertices = 0;
     /// Without the coarser pieces'.
     std::uint32_t indexCount = 0;
