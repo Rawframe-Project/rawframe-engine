@@ -108,6 +108,8 @@ struct Scene::State {
     std::optional<schema::ComponentRuntimeId> layer;
     std::vector<std::uint32_t> hiddenLayers;
     std::uint64_t modelsHidden = 0;
+    /// Of the World as it was extracted last, those that name no mesh.
+    std::size_t modelsWithoutMesh = 0;
     /// What an editor's drag holds, the last hold the World was seen to
     /// meet or move away from, and the World's pose of it when the hold
     /// (by its serial) was first seen.

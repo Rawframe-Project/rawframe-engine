@@ -1435,6 +1435,7 @@ public:
     /// them.
     void replaceMaterials(std::vector<SceneMaterial> materials, std::vector<ScenePostProcessMaterial> postProcesses);
 
+    /// The World's models that name a mesh.
     [[nodiscard]] std::span<const ModelInstance> extracted() const noexcept;
     [[nodiscard]] std::span<const Matrix> extractedPalette() const noexcept;
     [[nodiscard]] std::span<const LightInstance> extractedLights() const noexcept;

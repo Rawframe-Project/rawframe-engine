@@ -208,10 +208,13 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
-    frame.movedLeftOut = 0;
-    frame.moved[0] = packedAir(blowing.moved, camera.eye, frame.movedLeftOut);
-    frame.moved[1] = before.wind.has_value() ? before.moved : frame.moved[0];
-    latest.moved = frame.moved[0];
+    // A mirror has the view's: the same air moves what both show.
+    if (!behind.has_value()) {
+        frame.movedLeftOut = 0;
+        frame.moved[0] = packedAir(blowing.moved, camera.eye, frame.movedLeftOut);
+        frame.moved[1] = before.wind.has_value() ? before.moved : frame.moved[0];
+        latest.moved = frame.moved[0];
+    }
     frame.stars = starsOf(starsNow);
     frame.draws.clear();
     frame.named.clear();
@@ -234,7 +237,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.stands.clear();
     frame.unknownStands = 0;
     frame.standsOverLimit = 0;
-    frame.hidden = 0;
+    frame.hidden = modelsWithoutMesh;
     frame.malformed = 0;
     frame.unknownCasting.reset();
     frame.unknownMeshes = 0;
@@ -260,7 +263,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         });
     covers.into(materials, settings.limits, frame);
     stands.into(materials, settings.limits, frame);
-    namePlants();
+    if (!behind.has_value()) {
+        namePlants();
+    }
     // What the particles ask is there by now, and nothing below asks them or
     // changes it: the light, the wind and the materials.
     const bool kBeside = beside != nullptr && beside->any() && eyes.first == nullptr;
@@ -269,14 +274,17 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             playParticles(camera, eyes);
         });
     }
-    order.clear();
-    for (const ModelInstance& instance : extracted) {
-        order.push_back(&instance);
+    // A mirror has the view's.
+    if (!behind.has_value()) {
+        order.clear();
+        for (const ModelInstance& instance : extracted) {
+            order.push_back(&instance);
+        }
+        std::ranges::sort(order, [](const ModelInstance* left, const ModelInstance* right) {
+            return std::tuple{left->model.mesh, left->entity, left->component} <
+                   std::tuple{right->model.mesh, right->entity, right->component};
+        });
     }
-    std::ranges::sort(order, [](const ModelInstance* left, const ModelInstance* right) {
-        return std::tuple{left->model.mesh, left->entity, left->component} <
-               std::tuple{right->model.mesh, right->entity, right->component};
-    });
     // A camera that sees nothing culls everything.
     const bool kSees = seesOf(camera);
     const auto [kRight, kUp, kForward] = kSees ? axesOf(camera) : axesOf(0, 0);
@@ -358,11 +366,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             continue;
         }
-        if (instance->casts == Casts::Hidden || kModel.mesh == 0 || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 ||
+        if (instance->casts == Casts::Hidden || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 ||
             kModel.scaleY == 0 || kModel.scaleZ == 0) {
             ++frame.hidden;
             // It may be shown the next moment: named after all that is drawn.
-            if (const auto kHidden = meshes.find(kModel.mesh); kHidden != meshes.end()) {
+            if (const auto kHidden = meshes.find(kModel.mesh); !behind.has_value() && kHidden != meshes.end()) {
                 nameHidden(kHidden->second, *instance, camera.eye, kAspect, kNear, kCastsFrom);
             }
             continue;
@@ -415,6 +423,39 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             return at;
         };
+        // Whether a sphere lies wholly before the near plane, beside the view,
+        // or behind the glass of a mirror.
+        const auto kOutside = [&](const Vector& center, float radius) {
+            const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
+                                  (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
+                                  -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
+            return kSeen[2] - radius > -kNear ||
+                   (behind.has_value() && (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
+                                                  (behind->normal[2] * center[2]) + behind->offset <
+                                              -radius) ||
+                   std::ranges::any_of(kPlanes, [&](const Vector& plane) {
+                       return (plane[0] * kSeen[0]) + (plane[1] * kSeen[1]) + (plane[2] * kSeen[2]) > radius;
+                   });
+        };
+        // Whether a mirror leaves such a sphere out: farther than it shows, from
+        // the eye or for a pane from the pane, or too small.
+        const auto kLeftOut = [&](const Vector& center, float radius) {
+            const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
+            const float kFrom = behind->pane ? (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
+                                                   (behind->normal[2] * center[2]) + behind->offset
+                                             : kAway;
+            return (behind->reach > 0 && kFrom - radius > behind->reach) || radius < behind->smallest * kTall * kAway;
+        };
+        // Nothing of a mirror's is named, and one without shadows of its own needs
+        // no more of what it does not show.
+        if (behind.has_value() && frame.shadows.count == 0 && kBounds.chunks.empty() && instance->joints == 0) {
+            const Vector kCenter = kPlaced(kBounds.center);
+            const float kRadius = reachOf(kBounds, false, kLargest);
+            if (!kSees || kOutside(kCenter, kRadius) || kLeftOut(kCenter, kRadius)) {
+                ++frame.culled;
+                continue;
+            }
+        }
         SceneDraw draw{
             .mesh = kModel.mesh, .castsNothing = instance->casts == Casts::Nothing, .entity = instance->entity};
         for (std::size_t column = 0; column < 3; ++column) {
@@ -492,20 +533,6 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             return kProgram != nullptr && kProgram->moves;
         };
         bool hidden = instance->casts == Casts::Unseen;
-        // Whether a sphere lies wholly before the near plane, beside the view,
-        // or behind the glass of a mirror.
-        const auto kOutside = [&](const Vector& center, float radius) {
-            const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
-                                  (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
-                                  -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
-            return kSeen[2] - radius > -kNear ||
-                   (behind.has_value() && (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
-                                                  (behind->normal[2] * center[2]) + behind->offset <
-                                              -radius) ||
-                   std::ranges::any_of(kPlanes, [&](const Vector& plane) {
-                       return (plane[0] * kSeen[0]) + (plane[1] * kSeen[1]) + (plane[2] * kSeen[2]) > radius;
-                   });
-        };
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
         // among what is seen where it is in view. By their pieces where it is
@@ -562,18 +589,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             bool outside = !kSees || hidden || kOutside(center, radius);
             if (behind.has_value()) {
-                // From the eye, or for a pane from the pane.
-                const float kFrom = behind->pane ? (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
-                                                       (behind->normal[2] * center[2]) + behind->offset
-                                                 : kAway;
-                outside = outside || (behind->reach > 0 && kFrom - radius > behind->reach) ||
-                          radius < behind->smallest * kTall * kAway;
-            }
-            const std::pair<NamedFor, float> kWanted =
-                outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kCastsFrom)
-                        : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
-            for (const SceneDraw& kRun : whole) {
-                name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
+                outside = outside || kLeftOut(center, radius);
+            } else {
+                const std::pair<NamedFor, float> kWanted =
+                    outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kCastsFrom)
+                            : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
+                for (const SceneDraw& kRun : whole) {
+                    name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
+                }
             }
             if (!outside && frame.shadows.count > 0 && std::ranges::any_of(whole, [this](const SceneDraw& run) {
                     return run.material < translucent.size() && translucent[run.material];
