@@ -57,6 +57,10 @@ if [ "$windows" = 1 ]; then
 fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# A compiler cache told of a base folder names what lies in it by the way there
+# from where it builds, which the maps below would not know: a program then held
+# the builder's folders after all. Here it hands every path on as it stands.
+export CCACHE_BASEDIR=
 
 rm -rf "$prefix"
 mkdir -p "$work/openssl" "$work/msquic"
