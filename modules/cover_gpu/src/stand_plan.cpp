@@ -80,10 +80,13 @@ struct Planner {
     /// As far as the view at hand draws any plant, and any view does.
     double reach = 0;
     double farthest = 0;
-    /// The chunks any view may draw a plant of from `eye`, nearest first: a
-    /// view and its shadows have one eye, and a World any number of chunks.
+    /// The chunks any view may draw a plant of from `eye`, as the stands have
+    /// them: a view and its shadows have one eye, and a World any number of
+    /// chunks.
     std::optional<std::array<double, 3>> eye;
     std::vector<Near> about;
+    /// Those of them in the view at hand, nearest first.
+    std::vector<const Near*> seen;
 
     std::uint32_t rangeFor(std::uint32_t view, const stand::PackedLevel& level, bool shared) {
         plan.ranges.push_back({.view = view, .mesh = level.mesh, .material = level.material, .shared = shared});
@@ -167,7 +170,6 @@ struct Planner {
                 }
             }
         }
-        std::ranges::stable_sort(about, {}, &Near::from);
     }
 
     void view(std::uint32_t at, const StandView& given, std::uint32_t mostInstances) {
@@ -177,14 +179,18 @@ struct Planner {
         measureFrom(given.view.eye);
         std::vector<std::vector<std::uint32_t>> listed(stands.size());
         bool full = false;
+        seen.clear();
         for (const Near& near : about) {
-            // Each one after it is as far or farther.
-            if (near.from >= reach) {
-                break;
+            if (near.from < reach && sees(given.view, near)) {
+                seen.push_back(&near);
             }
-            if (!sees(given.view, near)) {
-                continue;
-            }
+        }
+        // Sorted once the most are out: one in ten of those in reach is seen.
+        std::ranges::stable_sort(seen, {}, [](const Near* near) {
+            return near->from;
+        });
+        for (const Near* const kSeen : seen) {
+            const Near& near = *kSeen;
             const stand::Packed& packed = *stands[near.stand].stand;
             const stand::Chunk& chunk = packed.chunks[near.chunk];
             const auto kLevels = [&](auto&& each) {
@@ -257,7 +263,8 @@ StandPlan standsPlanned(std::span<const StandAt> stands,
                         std::span<const StandView> views,
                         const MaterialPlace& materials,
                         std::uint32_t mostInstances) {
-    Planner planner{.stands = stands, .plan = {}, .asked = {}, .drawn = {}, .kinds = {}, .eye = {}, .about = {}};
+    Planner planner{
+        .stands = stands, .plan = {}, .asked = {}, .drawn = {}, .kinds = {}, .eye = {}, .about = {}, .seen = {}};
     for (const StandAt& stand : stands) {
         for (const stand::PackedKind& kind : stand.stand->kinds) {
             for (const StandView& view : views) {

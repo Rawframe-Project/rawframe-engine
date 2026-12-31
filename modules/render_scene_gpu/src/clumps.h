@@ -82,6 +82,10 @@ public:
 private:
     std::unique_ptr<cover_gpu::Covers> covers_;
     cover_gpu::Plan plan_;
+    /// What the last plans found of the grounds in reach, held so that none of
+    /// them ends while it is known by its place in memory.
+    cover_gpu::BlockGrounds kept_;
+    std::vector<std::shared_ptr<const terrain::Ground>> held_;
     /// The frame's grounds, by place, and whether each is grown on this
     /// frame with its textures held.
     std::vector<const render_scene::SceneGround*> grounds_;

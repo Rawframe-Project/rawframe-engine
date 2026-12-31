@@ -254,6 +254,7 @@ std::size_t holdToPlain(render::Device& device, const View& kView) {
     const std::vector<cover::Cleared> kLines = {
         {.points = {{12'000, -20}, {12'050, -14}, {12'128, -20}}, .meters = 3.55}};
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = kLines}};
+    BlockGrounds kept;
     const Plan kPlan = planned(
         kShown,
         kGrounds,
@@ -261,7 +262,8 @@ std::size_t holdToPlain(render::Device& device, const View& kView) {
         [](std::uint64_t material) {
             return material == 0xA1 ? 5U : 6U;
         },
-        1U << 18U);
+        1U << 18U,
+        kept);
     auto framer = render::Framer::create(device);
     RAWFRAME_EXPECT(framer.has_value());
     Grower grower{device};
@@ -379,7 +381,8 @@ RAWFRAME_TEST(ADrawIsHeldToItsRoomAndAGroundWithoutTexturesGrowsNothing) {
     const std::array<Shown, 1> kShown = {Shown{.cover = &kCover, .lines = {}}};
     const View kView{.eye = {64, 6, 64}};
     // Less room than the plan gives, as chance might need once.
-    Plan plan = planned(kShown, kGrounds, kView, {}, 1U << 18U);
+    BlockGrounds kept;
+    Plan plan = planned(kShown, kGrounds, kView, {}, 1U << 18U, kept);
     for (std::size_t range = 0; range < plan.ranges.size(); ++range) {
         plan.ranges[range].room = range == 0 ? 100 : 0;
         plan.words[(range * 4) + 1] = plan.ranges[range].room;
