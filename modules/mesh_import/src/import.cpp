@@ -484,6 +484,12 @@ result::Result<Imported> importGltf(std::span<const std::byte> source,
     if (rawframe_gltf_accessors_fit(kData.get()) == 0) {
         return badSource("an accessor or a buffer view that names more than its buffer holds");
     }
+    if (rawframe_gltf_indices_few(kData.get()) == 0) {
+        return badSource("a glTF whose accessors and primitives name more indices than an import goes through");
+    }
+    if (rawframe_gltf_sparse_rises(kData.get()) == 0) {
+        return badSource("a sparse accessor whose indices do not rise strictly below its count, as glTF requires");
+    }
     if (cgltf_validate(kData.get()) != cgltf_result_success) {
         return badSource("a glTF whose accessors, views, or nodes are not consistent");
     }

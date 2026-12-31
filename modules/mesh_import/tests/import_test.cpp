@@ -493,6 +493,25 @@ RAWFRAME_TEST(SparseAccessorsAreReadAsGltfPacksThemAndNeverPastTheirBuffers) {
     absent.replace(
         absent.find(kBuffers), kBuffers.size(), R"("byteLength": 104}, {"byteLength": 2}], "bufferViews": [)");
     RAWFRAME_EXPECT(refusedWith(importText(absent, files), MeshError::BadSource));
+    // A million indices, each as it has to be, that a thousand accessors name:
+    // as many as an import goes through, and the triangle's three are too many.
+    std::vector<std::byte>& rising = files.files["rising.bin"];
+    for (std::uint32_t each = 0; each < 1U << 20U; ++each) {
+        putU32(rising, each);
+    }
+    std::string often = kChanged(kBuffers,
+                                 R"("byteLength": 104}, {"uri": "rising.bin", "byteLength": 4194304}], )"
+                                 R"("bufferViews": [)");
+    often.replace(often.find(kViews),
+                  kViews.size(),
+                  R"("byteOffset": 96, "byteLength": 6}, {"buffer": 1, "byteOffset": 0, "byteLength": 4194304}])");
+    often.resize(often.size() - 2);
+    for (int each = 0; each < 1024; ++each) {
+        often += R"(, {"componentType": 5121, "count": 1048576, "type": "SCALAR", "sparse": {"count": 1048576, )"
+                 R"("indices": {"bufferView": 2, "componentType": 5125}, "values": {"bufferView": 2}}})";
+    }
+    often += "]}";
+    RAWFRAME_EXPECT(refusedWith(importText(often, files), MeshError::BadSource));
 }
 
 RAWFRAME_TEST(DamagedSourcesAreRefusedWithoutACrash) {

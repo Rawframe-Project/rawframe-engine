@@ -187,8 +187,11 @@ RAWFRAME_TEST(AnAnimationBecomesAClipInTheSkeletonsFrame) {
     RAWFRAME_EXPECT(kSparse.has_value() && kSparse->clips.size() == 1 &&
                     animation::writeClip(kSparse->clips[0].clip).value_or("sparse") ==
                         animation::writeClip(clip).value_or("dense"));
-    // Turns that are of three numbers each.
-    sparse.replace(sparse.find("VEC4"), 4, "VEC3");
+    // Indices that fall, and turns that are of three numbers each.
+    kPut("AQI=", "AgE=");
+    RAWFRAME_EXPECT(refusedWith(imported(sparse), AnimationError::BadSource));
+    kPut("AgE=", "AQI=");
+    kPut("VEC4", "VEC3");
     RAWFRAME_EXPECT(refusedWith(imported(sparse), AnimationError::BadSource));
     // Looped, the key at the end is the start's and goes.
     const auto kLooped = imported(arm(), true);
