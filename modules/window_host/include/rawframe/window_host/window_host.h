@@ -110,6 +110,8 @@ private:
     /// its place first; on Android, Windows, and macOS, read once a
     /// client asks, for each view, its root handed to the window.
     void followAccess(window::Windows& windows);
+    /// The window made hidden shown, over the whole screen where it was made so.
+    [[nodiscard]] result::Status show(window::Windows& windows);
 
     host::HostRequest request_;
     WindowHostSettings settings_;
@@ -155,6 +157,9 @@ private:
     /// was made for, and the root last handed to the window.
     bool accessible_ = true;
     bool accessAsked_ = false;
+    /// Whether the window has a tree of its name alone before it shows, for a
+    /// reader that looks then and not again.
+    bool readBeforeShown_ = false;
     /// What a screen reader calls the window's loading.
     std::string accessName_;
     ui::AccessPlatform accessPlatform_ = ui::AccessPlatform::Copy;
@@ -247,7 +252,8 @@ private:
     /// Lent where the window waits hidden until asked.
     view::WindowShowing showing_;
     bool showWhenAsked_ = false;
-    window::Mode shownMode_ = window::Mode::Windowed;
+    /// It was made to fill the screen.
+    bool fullscreen_ = false;
     std::vector<std::pair<window::RequestId, std::uint64_t>> dialogsShown_;
     /// The pixels of the icon `window.icon` names.
     std::vector<std::vector<std::uint8_t>> iconPixels_;

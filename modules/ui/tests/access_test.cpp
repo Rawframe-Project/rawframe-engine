@@ -152,10 +152,14 @@ RAWFRAME_TEST(WhatIsWaitedForIsReadAloneAndTheTreeAfterIt) {
     const Node kPlay = *ui.add(2);
     RAWFRAME_EXPECT(ui.attach(kRoot, kPlay).has_value());
     RAWFRAME_EXPECT(ui.setRole(kPlay, Role::Button).has_value() && ui.setName(kPlay, "Play").has_value());
-    // Read before there is a tree, focused so that it is told as it begins.
+    // A window's name alone, for a reader that looks as the window shows.
     AccessSeat seat;
+    const AccessWaiting kNamed{.name = "Stalls", .share = std::nullopt, .width = 800, .height = 600};
+    RAWFRAME_EXPECT(seat.open({}).has_value() && seat.wait(kNamed).has_value() && seat.update().has_value() &&
+                    holds(seat.access()->written(), "Stalls") && !holds(seat.access()->written(), "progressIndicator"));
+    // Read before there is a tree, focused so that it is told as it begins.
     const AccessWaiting kWaiting{.name = "Stalls", .share = 0.47F, .width = 800, .height = 600};
-    RAWFRAME_EXPECT(seat.open({}).has_value() && seat.wait(kWaiting).has_value() && seat.update().has_value());
+    RAWFRAME_EXPECT(seat.wait(kWaiting).has_value() && seat.update().has_value());
     Access* const kAccess = seat.access();
     RAWFRAME_EXPECT(kAccess != nullptr);
     if (kAccess == nullptr) {
@@ -167,11 +171,15 @@ RAWFRAME_TEST(WhatIsWaitedForIsReadAloneAndTheTreeAfterIt) {
     RAWFRAME_EXPECT(seat.seat(ui, kRoot).has_value() && seat.wait(kWaiting).has_value() && seat.update().has_value());
     RAWFRAME_EXPECT(holds(kAccess->written(), "progressIndicator") && !holds(kAccess->written(), "Play"));
     RAWFRAME_EXPECT(!kAccess->ask({.kind = AccessRequest::Kind::Press, .node = kPlay}));
+    // Its owner hears that it is read once it is, and not before.
+    RAWFRAME_EXPECT(!seat.takeOutcome().has_value());
     // Over: the tree alone, by the same access, which a browser's user has
     // turned on by hand.
     RAWFRAME_EXPECT(seat.wait(std::nullopt).has_value() && seat.update().has_value() && seat.access() == kAccess);
     RAWFRAME_EXPECT(holds(kAccess->written(), "Play") && !holds(kAccess->written(), "progressIndicator") &&
                     !kAccess->focused().has_value());
+    const auto kRead = seat.takeOutcome();
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->read);
     RAWFRAME_EXPECT(kAccess->ask({.kind = AccessRequest::Kind::Press, .node = kPlay}));
 }
 

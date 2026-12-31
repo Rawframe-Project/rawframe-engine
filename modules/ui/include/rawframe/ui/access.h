@@ -96,12 +96,12 @@ struct AccessRequest {
     friend bool operator==(const AccessRequest&, const AccessRequest&) = default;
 };
 
-/// What the user waits for before a window's UI is of any use to them, as a
-/// game that loads: read as one indicator over the whole window.
+/// What is read of a window before its UI is: a game that loads, as one
+/// indicator over the whole window, or the window's name alone.
 struct AccessWaiting {
     std::string name;
-    /// How far it is, from nought to one.
-    float share = 0;
+    /// How far it is, from nought to one; none where nothing loads.
+    std::optional<float> share;
     /// The window, in its logical pixels.
     float width = 0;
     float height = 0;
@@ -218,7 +218,8 @@ public:
     /// The UI's side: what screen readers asked since last taken.
     [[nodiscard]] std::vector<AccessRequest> takeRequests();
 
-    /// What came of making the tree's access.
+    /// What came of making the tree's access: read from when nothing is
+    /// waited for any more.
     struct Outcome {
         bool read = false;
         /// Why it is not read.

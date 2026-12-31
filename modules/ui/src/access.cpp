@@ -332,8 +332,8 @@ void Access::leave() noexcept {
 
 result::Status Access::wait(std::optional<AccessWaiting> waiting) {
     // By tenths, so that a reader that says each step has time for it.
-    if (waiting.has_value()) {
-        waiting->share = std::floor(std::clamp(waiting->share, 0.0F, 1.0F) * 10) / 10;
+    if (waiting.has_value() && waiting->share.has_value()) {
+        waiting->share = std::floor(std::clamp(*waiting->share, 0.0F, 1.0F) * 10) / 10;
     }
     if (waiting == state_->waiting) {
         return {};
@@ -472,7 +472,8 @@ result::Result<std::unique_ptr<Access>> Access::create(const AccessSettings& set
     return std::unique_ptr<Access>{new Access{std::move(state)}};
 }
 
-/// `waiting` as an update that is whole: a window and the indicator in it.
+/// `waiting` as an update that is whole: a window and the indicator in it, or
+/// the window alone, named.
 result::Status Access::State::handWaiting() {
     // No node of a tree reaches this generation, so a platform never takes one
     // for the other.
@@ -486,25 +487,30 @@ result::Status Access::State::handWaiting() {
     window.bounds = kWhole;
     window.transform = kInPlace;
     window.values = muiDefaultAccessValues();
-    window.childCount = 1;
+    const bool kLoads = waiting->share.has_value();
+    window.childCount = kLoads ? 1 : 0;
+    if (!kLoads) {
+        window.text[mui_accessLabel] = waiting->name.c_str();
+        window.textLength[mui_accessLabel] = waiting->name.size();
+    }
     muiAccessNode indicator{};
     indicator.id = kIndicator;
     indicator.role = mui_roleProgressIndicator;
     indicator.flags = mui_accessNumeric | mui_accessReadOnly | mui_accessFocusable;
     indicator.bounds = kWhole;
     indicator.transform = kInPlace;
-    indicator.value = std::round(waiting->share * 100);
+    indicator.value = std::round(waiting->share.value_or(0) * 100);
     indicator.maximum = 100;
     indicator.values = muiDefaultAccessValues();
     indicator.text[mui_accessLabel] = waiting->name.c_str();
     indicator.textLength[mui_accessLabel] = waiting->name.size();
     const std::array<const muiAccessNode*, 2> kNodes = {&window, &indicator};
     const muiAccessUpdate kUpdate{.nodes = kNodes.data(),
-                                  .nodeCount = 2,
-                                  .children = &kIndicator,
+                                  .nodeCount = kLoads ? 2U : 1U,
+                                  .children = kLoads ? &kIndicator : nullptr,
                                   .root = window.id,
-                                  .focus = kIndicator,
-                                  .childCount = 1};
+                                  .focus = kLoads ? kIndicator : window.id,
+                                  .childCount = kLoads ? 1U : 0U};
     return hand(&kUpdate);
 }
 
@@ -674,7 +680,8 @@ result::Status AccessSeat::open(const AccessSettings& settings) {
 }
 
 result::Status AccessSeat::wait(std::optional<AccessWaiting> waiting) {
-    const bool kBegins = waiting.has_value() && !waiting_.has_value();
+    const bool kWaited = waiting_.has_value();
+    const bool kBegins = waiting.has_value() && !kWaited;
     waiting_ = std::move(waiting);
     if (access_ == nullptr) {
         return kBegins ? make() : result::Status{};
@@ -682,6 +689,9 @@ result::Status AccessSeat::wait(std::optional<AccessWaiting> waiting) {
     if (!waiting_.has_value() && tree_ == nullptr) {
         access_.reset();
         return {};
+    }
+    if (!waiting_.has_value() && kWaited) {
+        outcome_ = Outcome{.read = true};
     }
     return access_->wait(shownWaiting());
 }
@@ -713,7 +723,9 @@ result::Status AccessSeat::make() {
         outcome_ = Outcome{.reason = std::string{made.error().description()}};
         return made;
     }
-    outcome_ = Outcome{.read = true};
+    if (!waiting_.has_value()) {
+        outcome_ = Outcome{.read = true};
+    }
     return {};
 }
 
