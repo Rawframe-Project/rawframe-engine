@@ -634,6 +634,12 @@ struct Physics3D::State {
     }
 
     result::Status step(world::World& world, world::TickRate rate, world::TickIndex tick) {
+        // What Maul3D steps. At another rate it would stand still and say nothing.
+        if (!(secondsOf(rate) >= M3_MIN_STEP && secondsOf(rate) <= M3_STEP_LIMIT)) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          Physics3DError::InvalidSettings,
+                          "physics step: a tick of 0.1 milliseconds to 10 seconds");
+        }
         follow(world, true);
         followJoints(world);
         drives->apply(world, physics, mapped, settings.air.get(), secondsOf(rate), statistics);
@@ -783,8 +789,7 @@ struct Physics3D::State {
                 moveCharacter(row, mapped.find(row.entity)->second, kSeconds);
             }
         }
-        // The tick's length and the substeps were checked as the step was
-        // made, and nothing else runs the world meanwhile.
+        // The tick's length and the substeps were checked.
         if (workers->any()) {
             workers->begin(static_cast<std::size_t>(m3World_GetCounters(physics).awakeCount));
         }
