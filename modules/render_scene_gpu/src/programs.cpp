@@ -292,7 +292,8 @@ void Pipelines::wantSides(const Placed& placed, bool decaled, bool sampled) {
     for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
                                        std::pair{Kind::Cut, &placed.maskedRuns},
                                        std::pair{Kind::Water, &placed.waterRuns},
-                                       std::pair{Kind::Glass, &placed.translucentRuns}}) {
+                                       std::pair{Kind::Glass, &placed.translucentRuns},
+                                       std::pair{Kind::Glass, &placed.overSmokeRuns}}) {
         for (const Run& run : *kRuns) {
             const auto kHeld = programs.find(run.program);
             // Not held yet, it is told of by `wantPrograms`, which holds it.

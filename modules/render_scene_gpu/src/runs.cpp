@@ -40,6 +40,10 @@ struct Placing {
     std::uint32_t count = 0;
     /// Whether the draws are a shadow's casters.
     bool casting = false;
+    /// Of each of the frame's draws, whether it is a pane over the smoke, and
+    /// whether those are placed now or the others.
+    std::span<const std::uint8_t> overSmoke = {};
+    bool over = false;
 
     [[nodiscard]] Side side(const render_scene::SceneDraw& draw) const noexcept {
         if (casting) {
@@ -77,8 +81,10 @@ std::uint64_t append(Placing& placing,
     // the last run, whose textures and program need no second look.
     auto lastMesh = placing.usable.end();
     std::uint32_t lastMaterial = 0;
-    for (const render_scene::SceneDraw& draw : draws) {
-        if ((kinds & bitOf(placing.look(draw.material).kind)) == 0) {
+    for (std::size_t at = 0; at < draws.size(); ++at) {
+        const render_scene::SceneDraw& draw = draws[at];
+        if ((kinds & bitOf(placing.look(draw.material).kind)) == 0 ||
+            (!placing.casting && (at < placing.overSmoke.size() && placing.overSmoke[at] != 0) != placing.over)) {
             continue;
         }
         if (lastMesh == placing.usable.end() || lastMesh->first != draw.mesh) {
@@ -205,14 +211,16 @@ Look lookOf(const render_scene::SceneFrame& scene, std::uint32_t material) noexc
 Placed placeDraws(const render_scene::SceneFrame& scene,
                   const std::map<std::uint64_t, const HeldMesh*>& usable,
                   std::uint64_t& modelsLeftOut,
-                  std::span<const std::uint8_t> anew) {
+                  std::span<const std::uint8_t> anew,
+                  std::span<const std::uint8_t> overSmoke) {
     Placed placed;
     std::vector<Look> looks;
     looks.reserve(scene.materials.size());
     for (std::uint32_t material = 0; material < scene.materials.size(); ++material) {
         looks.push_back(lookOf(scene, material));
     }
-    Placing placing{.scene = scene, .usable = usable, .looks = std::move(looks), .placed = placed};
+    Placing placing{
+        .scene = scene, .usable = usable, .looks = std::move(looks), .placed = placed, .overSmoke = overSmoke};
     const std::span<const render_scene::SceneDraw> kDraws = scene.draws;
     const std::span<const render_scene::SceneDraw> kSunCasters = scene.shadows.casters;
     const std::span<const render_scene::SceneDraw> kCasters = scene.lightShadows.casters;
@@ -222,6 +230,11 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
                                        std::pair{Kind::Water, &placed.waterRuns},
                                        std::pair{Kind::Glass, &placed.translucentRuns}}) {
         modelsLeftOut += append(placing, kDraws, bitOf(kKind), *kRuns);
+    }
+    if (!overSmoke.empty()) {
+        placing.over = true;
+        modelsLeftOut += append(placing, kDraws, bitOf(Kind::Glass), placed.overSmokeRuns);
+        placing.over = false;
     }
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];

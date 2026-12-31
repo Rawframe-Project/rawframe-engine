@@ -8,6 +8,7 @@
 #include "blocks.h"
 #include "meshes.h"
 #include "models.h"
+#include "panes.h"
 #include "rawframe/cover_gpu/plan.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
@@ -42,13 +43,15 @@ struct ViewBuffers {
 
     /// `frame`'s own, for a target of `width` by `height`: the draws whose
     /// mesh is `usable`, each other counted in `modelsLeftOut`; `anew` as
-    /// `placeDraws` has it.
+    /// `placeDraws` has it. With `panes`, those of them over the smoke behind them
+    /// are runs of their own.
     void take(const render_scene::SceneFrame& frame,
               const std::map<std::uint64_t, const HeldMesh*>& usable,
               std::uint32_t width,
               std::uint32_t height,
               std::uint64_t& modelsLeftOut,
-              std::span<const std::uint8_t> anew = {});
+              std::span<const std::uint8_t> anew = {},
+              Panes* panes = nullptr);
 
     /// The buffers declared for what was taken, what the upload pass writes
     /// added to `writes`. The blocks may still change until they are written.

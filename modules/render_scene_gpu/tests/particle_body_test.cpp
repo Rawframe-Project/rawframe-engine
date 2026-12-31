@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -569,4 +570,120 @@ RAWFRAME_TEST(TwoEyesSeeLargeSmokeAsOneDoes) {
         std::printf("eye %zu is off by %d at most from the same picture alone\n", eye, most);
         RAWFRAME_EXPECT(most <= 1);
     }
+}
+
+RAWFRAME_TEST(APaneLiesOverTheSmokeThatIsAllBehindIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // A pane three meters ahead, drawn as one sees through: gray and thick enough to
+    // hide all behind it, and seen from its back, as a window is from inside. Red
+    // smoke past it; before it; and both, as one body, over which no one order is right.
+    // Its triangles are there twice, to be drawn from either place, as pieces are.
+    mesh::Mesh twice = *leaf(-1);
+    twice.indices.insert(twice.indices.end(), twice.indices.begin(), twice.indices.end());
+    const auto kPane = std::make_shared<const mesh::Mesh>(std::move(twice));
+    const render_scene_gpu::MeshSource kMeshes = [&kPane](std::uint64_t) {
+        return kPane;
+    };
+    const std::array<float, 3> kRed = {1, 0.1F, 0.1F};
+    const Puff kPast{.color = kRed, .ahead = 8, .thickness = 6, .size = 10};
+    const Puff kNearer{.color = kRed, .ahead = 1.4F, .thickness = 6, .size = 0.8F};
+    struct As {
+        int before = 0;
+        float elapsed = 0.1F;
+        std::uint32_t firstIndex = 0;
+        /// How many times the pane is drawn.
+        std::size_t panes = 1;
+        bool cut = false;
+    };
+    const auto kSeen = [&](const char* name, SceneFrame given, bool pane, const As& as = {}) {
+        given.elapsed = as.elapsed;
+        given.cut = as.cut;
+        if (pane) {
+            given.materials.push_back(render_scene::noMaterial());
+            // Double-sided.
+            given.materials.back()[render_scene::kFlagsAt] = 64;
+            given.textures.resize(3);
+            render_scene::SceneDraw drawn = box(3, 0.4F, {0.5F, 0.5F, 0.5F, 1}, 1);
+            drawn.material = 2;
+            drawn.firstIndex = as.firstIndex;
+            drawn.indexCount = 6;
+            given.draws.assign(as.panes, drawn);
+            seenThrough(given, as.panes);
+        }
+        for (int frame = 0; frame < as.before; ++frame) {
+            static_cast<void>(drawnWhole(**framer, **made, given, kMeshes));
+        }
+        const auto kPixels = drawnWhole(**framer, **made, given, kMeshes);
+        const auto kMiddle = kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
+        const auto kBeside = kPixels.has_value() ? at(*kPixels, 32, 18) : std::array<int, 3>{-1, -1, -1};
+        std::printf("%s: %d %d %d, beside it %d %d %d\n",
+                    name,
+                    kMiddle[0],
+                    kMiddle[1],
+                    kMiddle[2],
+                    kBeside[0],
+                    kBeside[1],
+                    kBeside[2]);
+        // How many pixels in the pane are green, as the streak is.
+        int green = 0;
+        for (std::size_t pixel = 0; pixel < 81 && kPixels.has_value(); ++pixel) {
+            const std::array<int, 3> kAt = at(*kPixels, 28 + (pixel % 9), 28 + (pixel / 9));
+            green += kAt[1] > kAt[0] + 40 ? 1 : 0;
+        }
+        std::printf("%d of 81 pixels green\n", green);
+        return std::tuple{kMiddle, kBeside, green};
+    };
+    // The first is drawn while the smoke's pipelines are still made.
+    const auto [kGlass, kGlassBeside, kNone] = kSeen("a glass before it", puffs({kPast}), true);
+    const auto [kSmoke, kSmokeBeside, kNoneAlone] = kSeen("smoke alone", puffs({kPast}), false);
+    const auto [kOver, kOverBeside, kNoneOver] = kSeen("smoke before the glass", puffs({kNearer}), true);
+    const auto [kBoth, kBothBeside, kNoneBoth] = kSeen("smoke on both sides", puffs({kPast, kNearer}), true);
+    // It goes back over the smoke once none was before it for a third of a second, and not where a
+    // line of the view, as an editor's outline, is seen over it.
+    const auto [kHeld, kHeldBeside, kNoneHeld] = kSeen("the nearer just gone", puffs({kPast}), true);
+    const auto [kFast, kFastBeside, kNoneFast] =
+        kSeen("at 300 pictures a second", puffs({kPast}), true, {.before = 40, .elapsed = 1.0F / 300});
+    const auto [kPiece, kPieceBeside, kNonePiece] =
+        kSeen("drawn in another piece", puffs({kPast}), true, {.elapsed = 0, .firstIndex = 6});
+    const auto [kAgain, kAgainBeside, kNoneAgain] = kSeen("and gone for longer", puffs({kPast}), true, {.before = 3});
+    // Nor just after more panes than a frame tells apart.
+    static_cast<void>(kSeen("very many", puffs({kPast}), true, {.panes = 513}));
+    const auto [kFewer, kFewerBeside, kNoneFewer] = kSeen("one again", puffs({kPast}), true);
+    // What another place showed holds nothing back.
+    const auto [kCut, kCutBeside, kNoneCut] = kSeen("after a cut", puffs({kPast}), true, {.cut = true});
+    SceneFrame lined = puffs({kPast});
+    // Past the pane's own material: the first of the two that the lines have.
+    lined.particles.ribbons = {{.material = 3, .first = 0, .count = 2}};
+    lined.particles.ribbonPoints = {{.place = {0.25F, 0.25F, -2}, .width = 0.01F},
+                                    {.place = {0.25F, 0.3F, -2}, .width = 0.01F}};
+    const auto [kLined, kLinedBeside, kNoneLined] = kSeen("a line before it", lined, true);
+    for (const std::array<int, 3>& kStays : {kHeld, kFast, kPiece, kFewer, kLined}) {
+        RAWFRAME_EXPECT(kStays[0] > kStays[1] + 60);
+    }
+    RAWFRAME_EXPECT(std::abs(kAgain[0] - kAgain[1]) < 8 && std::abs(kCut[0] - kCut[1]) < 8);
+    RAWFRAME_EXPECT(kSmoke[0] > kSmoke[1] + 60 && std::abs(kGlass[0] - kGlass[1]) < 8);
+    RAWFRAME_EXPECT(kOver[0] > kOver[1] + 60 && kBoth[0] > kBoth[1] + 60);
+    // Beside the glass the smoke is what it was.
+    for (std::size_t each = 0; each < 3; ++each) {
+        RAWFRAME_EXPECT(std::abs(kGlassBeside.at(each) - kSmokeBeside.at(each)) <= 2);
+    }
+    // A spark that flew through the glass, slowed by the air: its streak reaches four
+    // times as far back as its speed tells, and its end is before the glass.
+    SceneFrame flown = puffs({}, 4.4F);
+    flown.particles.emitters.back().streak = 0.6F;
+    flown.particles.emitters.back().drag = 4;
+    flown.particles.records.back().size = 1;
+    flown.particles.records.back().through = 0.5F;
+    flown.particles.records.back().velocity = {0, -0.2F, -1};
+    const auto [kStreak, kStreakBeside, kGreen] = kSeen("a streak through the glass", flown, true);
+    RAWFRAME_EXPECT(kNone == 0 && kGreen > 0);
 }

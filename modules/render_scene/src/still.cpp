@@ -23,6 +23,8 @@ constexpr std::uint64_t kMirrorFrames = 8;
 /// takes from it; `held`, for what an edited World's time plays too.
 bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
     last.time = frame.time;
+    last.elapsed = frame.elapsed;
+    last.cut = frame.cut;
     // Nothing of it is drawn: a model may move behind the camera.
     last.named = frame.named;
     last.temporal.jitter = frame.temporal.jitter;

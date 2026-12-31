@@ -711,9 +711,10 @@ RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {
     away.eye = {2053, 0, 0};
     away.jumps = 1;
     const SceneFrame& kNear = rig.frame(away);
-    RAWFRAME_EXPECT(!kNear.temporal.history && kNear.metering.snap);
+    RAWFRAME_EXPECT(!kNear.temporal.history && kNear.metering.snap && kNear.cut);
     away.eye = {2056, 0, 0};
-    RAWFRAME_EXPECT(rig.frame(away).temporal.history);
+    const SceneFrame& kOn = rig.frame(away);
+    RAWFRAME_EXPECT(kOn.temporal.history && !kOn.cut && near(kOn.elapsed, 0.02F));
     // Eight jitters, each within the pixel, then again.
     for (std::uint64_t frame = 0; frame < 8; ++frame) {
         const std::array<float, 2> kJitter = temporalJitter(frame);
