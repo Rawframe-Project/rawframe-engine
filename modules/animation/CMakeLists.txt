@@ -7,5 +7,8 @@ rawframe_module(NAME animation
     DEPS graph document result base
 )
 
-rawframe_module_tests(NAME animation SOURCES tests/additive_test.cpp tests/blend_space_test.cpp tests/clip_test.cpp tests/graph_test.cpp tests/instance_test.cpp tests/mask_test.cpp tests/modifier_test.cpp tests/one_shot_test.cpp tests/phase_sync_test.cpp tests/property_test.cpp tests/root_motion_test.cpp tests/sample_test.cpp tests/skeleton_test.cpp tests/state_machine_test.cpp tests/variant_test.cpp)
+rawframe_module_tests(NAME animation SOURCES tests/additive_test.cpp tests/blend_space_test.cpp tests/clip_test.cpp tests/graph_test.cpp tests/instance_test.cpp tests/mask_test.cpp tests/modifier_test.cpp tests/one_shot_test.cpp tests/phase_sync_test.cpp tests/property_test.cpp tests/quality_test.cpp tests/root_motion_test.cpp tests/sample_test.cpp tests/skeleton_test.cpp tests/state_machine_test.cpp tests/variant_test.cpp)
+if(TARGET rawframe_animation_tests)
+    target_compile_definitions(rawframe_animation_tests PRIVATE RAWFRAME_PLAZA="${PROJECT_SOURCE_DIR}/games/plaza/")
+endif()
 rawframe_module_fuzz(NAME animation TARGET documents RUNS 10000 SEEDS tests/seeds SOURCES tests/fuzz_documents.cpp)

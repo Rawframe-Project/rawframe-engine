@@ -95,7 +95,37 @@ std::shared_ptr<const CompiledGraph> compiled(const Graph& graph = locomotion())
     return made.has_value() ? *made : nullptr;
 }
 
+/// What a refusal says beside its sentence: `key=value ` for each.
+std::string saidOf(const result::Error& error) {
+    std::string said;
+    for (const auto& field : error.context()) {
+        said += std::string{field.key} + "=" + std::string{field.value} + " ";
+    }
+    return said;
+}
+
 } // namespace
+
+RAWFRAME_TEST(ARefusedGraphNamesTheNodeAndTheClip) {
+    // A track of a bone the skeleton lacks.
+    Clip astray = *walk();
+    astray.tracks[0].bone = base::Bits128{9, 9};
+    const auto kRefused = CompiledGraph::compile(
+        locomotion(),
+        rig(),
+        kSkeletonId,
+        std::vector<NamedClip>{
+            {.id = kIdleId, .clip = idle(), .other = nullptr, .path = "idle.rfanim"},
+            {.id = kWalkId, .clip = std::make_shared<const Clip>(astray), .other = nullptr, .path = "walk.rfanim"}});
+    RAWFRAME_EXPECT(!kRefused.has_value() &&
+                    saidOf(kRefused.error()) ==
+                        "clip=00000000000000020000000000000002 path=walk.rfanim node=1f00000000000002 ");
+    // A node out of its form, by whatever of it.
+    Graph graph = locomotion();
+    std::get<BlendNode>(graph.nodes[2].node).inputs[0].weight = -1.0;
+    const auto kWritten = writeGraph(graph);
+    RAWFRAME_EXPECT(!kWritten.has_value() && saidOf(kWritten.error()) == "node=3f00000000000003 ");
+}
 
 RAWFRAME_TEST(AGraphCompilesOnlyAgainstItsClips) {
     const std::vector<NamedClip> kIdleOnly{{kIdleId, idle()}};

@@ -22,6 +22,10 @@ std::unexpected<result::Error> graphOverLimit(std::string_view why) {
     return result::fail(result::ErrorClass::InvalidArgument, kAnimationDomain, code(AnimationError::OverLimit), why);
 }
 
+std::unexpected<result::Error> atNode(result::Error error, std::uint64_t node) {
+    return std::unexpected<result::Error>{std::move(error).withContext("node", hexOf(node))};
+}
+
 const Parameter* parameterOf(const Graph& graph, std::uint64_t id) {
     const auto kFound = std::ranges::find(graph.parameters, id, &Parameter::id);
     return kFound == graph.parameters.end() ? nullptr : &*kFound;
@@ -525,11 +529,7 @@ result::Status validate(const Graph& graph, const GraphLimits& limits) {
     }
     RAWFRAME_TRY(parametersInForm(graph));
     std::size_t outputs = 0;
-    for (std::size_t at = 0; at < graph.nodes.size(); ++at) {
-        const GraphNode& node = graph.nodes[at];
-        if (node.id == 0 || (at > 0 && !(graph.nodes[at - 1].id < node.id))) {
-            return graphInvalid("a graph's nodes have an id each, once, in order");
-        }
+    const auto kInForm = [&](const GraphNode& node) -> result::Status {
         if (const auto* kClip = std::get_if<ClipNode>(&node.node)) {
             if (kClip->clip == base::Bits128{} || !scalarInForm(graph, kClip->speed, true)) {
                 return graphInvalid("a clip node names its clip, and its speed is a number or a float parameter");
@@ -594,6 +594,16 @@ result::Status validate(const Graph& graph, const GraphLimits& limits) {
                 return graphInvalid("a connection names a node of the graph and an output it has");
             }
         }
+        return {};
+    };
+    for (std::size_t at = 0; at < graph.nodes.size(); ++at) {
+        const GraphNode& node = graph.nodes[at];
+        if (node.id == 0 || (at > 0 && !(graph.nodes[at - 1].id < node.id))) {
+            return atNode(graphInvalid("a graph's nodes have an id each, once, in order").error(), node.id);
+        }
+        if (auto valid = kInForm(node); !valid.has_value()) {
+            return atNode(std::move(valid).error(), node.id);
+        }
     }
     if (outputs != 1) {
         return graphInvalid("a graph has one output node");
@@ -611,10 +621,11 @@ result::Status validate(const Graph& graph, const GraphLimits& limits) {
             }
         }
     }
-    if (std::ranges::any_of(shots, [&fed](std::uint64_t shot) {
-            return fed[shot] != 1;
-        })) {
-        return graphInvalid("a shot's clip node feeds nothing else");
+    const auto kShared = std::ranges::find_if(shots, [&fed](std::uint64_t shot) {
+        return fed[shot] != 1;
+    });
+    if (kShared != shots.end()) {
+        return atNode(graphInvalid("a shot's clip node feeds nothing else").error(), *kShared);
     }
     // Connections to nodes there, no cycle, and drawings of its nodes in
     // order: the grammar's rules.
@@ -656,8 +667,11 @@ result::Result<Graph> readGraph(std::string_view text, const GraphLimits& limits
         graph.parameters.push_back(std::move(made));
     }
     for (const graph::Node& node : kDocument.nodes) {
-        RAWFRAME_TRY_ASSIGN(GraphNode made, nodeOf(node.id, node.record));
-        graph.nodes.push_back(std::move(made));
+        auto made = nodeOf(node.id, node.record);
+        if (!made.has_value()) {
+            return atNode(std::move(made).error(), node.id);
+        }
+        graph.nodes.push_back(std::move(*made));
     }
     for (const auto& [kName, kSection] : kDocument.sections) {
         RAWFRAME_TRY_ASSIGN(graph.modifiers, modifiersOf(kSection));
@@ -701,6 +715,17 @@ std::vector<base::Bits128> masksOf(const Graph& graph) {
     const auto kRepeated = std::ranges::unique(masks);
     masks.erase(kRepeated.begin(), kRepeated.end());
     return masks;
+}
+
+std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id) {
+    const auto kFound = std::ranges::find_if(graph.nodes, [id](const GraphNode& node) {
+        const auto* kClip = std::get_if<ClipNode>(&node.node);
+        const auto* kMask = std::get_if<MaskNode>(&node.node);
+        const auto* kOneShot = std::get_if<OneShotNode>(&node.node);
+        return (kClip != nullptr && kClip->clip == id) || (kMask != nullptr && kMask->mask == id) ||
+               (kOneShot != nullptr && kOneShot->mask == id);
+    });
+    return kFound == graph.nodes.end() ? std::nullopt : std::optional{kFound->id};
 }
 
 result::Result<base::Sha256Digest> semanticHash(const Graph& graph) {

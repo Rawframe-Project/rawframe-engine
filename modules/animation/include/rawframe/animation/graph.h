@@ -369,7 +369,8 @@ enum class BlendCurve : std::uint8_t {
     CubicInOut,
 };
 
-/// Whether a transition under way may be replaced by another.
+/// Whether a transition under way may be replaced by another, which goes on from the
+/// states it has blended so far, each by its share.
 enum class Interruption : std::uint8_t {
     None,
     ByHigherPriority,
@@ -532,6 +533,9 @@ struct GraphLimits {
 
 /// Every mask the graph's mask and one-shot nodes name, each once, in identity order.
 [[nodiscard]] std::vector<base::Bits128> masksOf(const Graph& graph);
+
+/// The first node that names the clip or the mask `id`; none where no node does.
+[[nodiscard]] std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id);
 
 /// The states that a machine with a target can come to and never leave, each by
 /// its machine's node and its name, in order: a figure in one goes to no target.

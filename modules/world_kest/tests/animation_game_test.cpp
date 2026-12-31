@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -135,11 +136,12 @@ struct Played {
 
 /// Each entity with a gait, in entity order, played for `ticks` ticks at 60 Hz in a
 /// composition for `role`, `last` shown the World after the last; none
-/// when the game does not start.
+/// when the game does not start, and `refused` says what its refusal names.
 std::optional<std::vector<Played>> play(const std::filesystem::path& game,
                                         composition::TargetRole role,
                                         int ticks,
-                                        const std::function<void(world::World&)>& last = {}) {
+                                        const std::function<void(world::World&)>& last = {},
+                                        std::string* refused = nullptr) {
     std::vector<composition::Problem> problems;
     auto plan = composition::compose(
         composition::CompositionRequest{
@@ -157,7 +159,12 @@ std::optional<std::vector<Played>> play(const std::filesystem::path& game,
                                                                    .cpu = &test::cpuExecutor(),
                                                                    .blockingIo = &test::blockingIoExecutor(),
                                                                    .configuration = &*kConfiguration}};
-    if (!composition.start().has_value()) {
+    if (const auto kStarted = composition.start(); !kStarted.has_value()) {
+        for (const auto& field : kStarted.error().context()) {
+            if (refused != nullptr) {
+                *refused += std::string{field.key} + "=" + std::string{field.value} + " ";
+            }
+        }
         composition.stop();
         simulation = nullptr;
         return std::nullopt;
@@ -319,6 +326,50 @@ RAWFRAME_TEST(AProgramSendsAMachineToAStateAndIsToldItByTheSameNumber) {
         // Nobody asked, by a field left as it began: it stands where the machine enters.
         RAWFRAME_EXPECT(arms[1].stance == 0 && arms[1].at == 1 && arms[1].ready == 0);
     }
+    std::filesystem::remove_all(kGame);
+}
+
+RAWFRAME_TEST(AGamesRefusedClipIsNamedByItsPath) {
+    const std::filesystem::path kGame = writeGame("astray", "speed: f32");
+    const std::filesystem::path kClip = kGame / "rig" / "swing.rfanim";
+    // One that animates a bone its skeleton lacks, then one that does not read.
+    animation::Clip astray = *animation::readClip(readText(kClip));
+    astray.tracks[0].bone = base::Bits128{9, 9};
+    writeText(kClip, *animation::writeClip(astray));
+    std::string said;
+    RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value());
+    std::printf("%s\n", said.c_str());
+    RAWFRAME_EXPECT(said.contains("path=rig/swing.rfanim ") && said.contains("node=0000000000000001 ") &&
+                    said.contains("graph=swinging.rfanim "));
+    std::string text = readText(kClip);
+    text.replace(text.find("\"duration\""), 10, "\"durable\"");
+    writeText(kClip, text);
+    said.clear();
+    RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value());
+    std::printf("%s\n", said.c_str());
+    RAWFRAME_EXPECT(said.contains("path=rig/swing.rfanim ") && said.contains("graph=swinging.rfanim "));
+    // One that is not there: no path to tell, so what names it.
+    std::filesystem::remove(kClip);
+    std::filesystem::remove(kGame / "rig" / "swing.rfanim.rfmeta");
+    said.clear();
+    RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value());
+    std::printf("%s\n", said.c_str());
+    RAWFRAME_EXPECT(said.contains("document=000000000000000000000000000000a2 node=0000000000000001 "
+                                  "graph=swinging.rfanim ") &&
+                    !said.contains("path="));
+    std::filesystem::remove_all(kGame);
+}
+
+RAWFRAME_TEST(AGamesRefusedSkeletonIsNamedByItsPath) {
+    const std::filesystem::path kGame = writeGame("boneless", "speed: f32");
+    const std::filesystem::path kSkeleton = kGame / "rig" / "pendulum.rfanim";
+    std::string text = readText(kSkeleton);
+    text.replace(text.find("\"rotation\""), 10, "\"rotated\"");
+    writeText(kSkeleton, text);
+    std::string said;
+    RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value());
+    std::printf("%s\n", said.c_str());
+    RAWFRAME_EXPECT(said.contains("path=rig/pendulum.rfanim ") && said.contains("graph=swinging.rfanim "));
     std::filesystem::remove_all(kGame);
 }
 

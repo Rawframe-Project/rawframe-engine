@@ -54,6 +54,8 @@ struct NamedClip {
     /// The clip by its other loop, as `otherLoop` makes it, where it is shared
     /// among graphs; one a graph needs and is not given it makes for itself.
     std::shared_ptr<const Clip> other;
+    /// Where it was read from, for a refusal to say; empty where nobody knows.
+    std::string path;
 };
 
 /// `clip` by its other loop. Refuses (`BindingInvalid`) one that could not have
@@ -418,8 +420,9 @@ private:
     struct MachineState {
         std::size_t current = 0;
         std::optional<std::size_t> move;
-        /// The state a transition under way leaves.
-        std::size_t source = 0;
+        /// What a transition under way leaves: each state's share as it began, more than
+        /// one of them where it broke off another.
+        std::vector<double> leaving;
         double elapsed = 0.0;
         /// Seconds since each state was last left.
         std::vector<double> sinceLeft;

@@ -417,6 +417,9 @@ public:
     /// game's graphs name, or their clips do, its text; refused
     /// (`unreadable_file`) for any other.
     [[nodiscard]] result::Result<std::string_view> animationDocument(base::Bits128 id) const;
+    /// Where that document was read from; empty for a cooked game's, and for one
+    /// it has not.
+    [[nodiscard]] std::string_view animationPath(base::Bits128 id) const noexcept;
     /// The scenes the Composition's mods contribute, once the game has taken
     /// them under its policy: in the record's mod order,
     /// each mod's in the order of its lines. None for a game not read from a
@@ -478,7 +481,7 @@ private:
     struct Named {
         std::string name;
         std::string text;
-        /// A scene's resource identity, when known.
+        /// A scene's or an animation document's resource identity, when known.
         std::optional<base::Bits128> identity;
     };
     /// A program the description names: its entry among the files of one
@@ -507,9 +510,10 @@ private:
     result::Status readAnalyses(game_content::GameContent* content);
     /// Reads every clip and mask the animators' graphs name, every skeleton
     /// those clips name, and each animator's subset mask, each once, with
-    /// `read`, which is asked for a document of a kind by its identity.
+    /// `read`, which is asked for a document of a kind by its identity and names
+    /// it by its path where it has one.
     result::Status
-    readAnimations(const std::function<result::Result<std::string>(base::Bits128, animation::DocumentKind)>& read);
+    readAnimations(const std::function<result::Result<Named>(base::Bits128, animation::DocumentKind)>& read);
     /// Takes the mods of the Composition `content` is, if it is one, under
     /// the game's policy, and reads the scenes they contribute; with none,
     /// checks that the game fills its own required points.
@@ -559,7 +563,9 @@ private:
     std::vector<Named> graphs_;
     /// Every clip, mask, and skeleton below them, by identity, in identity
     /// order.
-    std::vector<std::pair<base::Bits128, std::string>> animations_;
+    std::vector<Named> animations_;
+    /// The one of `animations_` of identity `id`, or null.
+    [[nodiscard]] const Named* animationOf(base::Bits128 id) const noexcept;
     /// Each set of Kest files a program compiles from: one read from a
     /// directory, or one for each Kest sources resource named.
     std::vector<std::vector<kest::SourceFile>> sources_;
