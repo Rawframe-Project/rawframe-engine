@@ -72,7 +72,7 @@ static jint ChangesOf(const muiAccessNode* old, const muiAccessNode* node)
             return CHANGE_UNDEFINED;
         }
     }
-    if (muiRecordTextDiffers(old, node, mui_accessValue))
+    if (muiRecordValueDiffers(old, node))
     {
         // The value text is a state where either record shows it so.
         bool state = muiAndroidTextOf(node, MUI_ANDROID_STATE).text != nullptr ||

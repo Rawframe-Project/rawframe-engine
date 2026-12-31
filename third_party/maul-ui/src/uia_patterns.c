@@ -5,6 +5,7 @@
 // Invoke, Toggle, ExpandCollapse, ScrollItem and SelectionItem, each
 // turned into the host's actions; Text's are in src/uia_text.c.
 
+#include "access_record.h"
 #include "access_text.h"
 #include "uia.h"
 
@@ -74,7 +75,7 @@ MUI_NODISCARD static bool Has(const muiAccessNode* node, int pattern)
     case PATTERN_EXPAND_COLLAPSE:
         return (flags & mui_accessExpandable) != 0;
     case PATTERN_VALUE:
-        return node->text[mui_accessValue] != nullptr && (flags & mui_accessNumeric) == 0;
+        return muiRecordValueTextOf(node) != nullptr && (flags & mui_accessNumeric) == 0;
     case PATTERN_RANGE_VALUE:
         return (flags & mui_accessNumeric) != 0;
     case PATTERN_SCROLL:

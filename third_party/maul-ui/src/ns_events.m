@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2022 The AccessKit Authors. All rights reserved. (AccessKit)
 //
 // The NSAccessibility adapter's notifications, as AccessKit posts them: a
 // title or a value changed on the node's object, the focused element
@@ -8,6 +9,13 @@
 // window for a live node's new name, with a high priority when it is
 // assertive, and the selected text changed when an edited text's selection
 // or caret moves.
+//
+// Altered from the macOS adapter's event.rs in AccessKit.
+// Theirs: which notification tells which change, on which object, and an
+// announcement's priority.
+// Ours: C and Objective-C, what counts as a change, static text's name as
+// its value, the order, and the layout's notification.
+// Their license is in LICENSES/MIT-accesskit.txt.
 
 #include "access_record.h"
 #include "ns.h"
@@ -17,7 +25,7 @@ MUI_NODISCARD static bool ValueChanged(const muiAccessNode* old, const muiAccess
     const uint32_t state = mui_accessChecked | mui_accessMixed;
     bool numeric = (node->flags & mui_accessNumeric) != 0;
     return ((old->flags ^ node->flags) & state) != 0 || (numeric && old->value != node->value) ||
-           muiRecordTextDiffers(old, node, mui_accessValue);
+           muiRecordValueDiffers(old, node);
 }
 
 // Says a live node's name on the window.

@@ -445,19 +445,26 @@ static void FocusMoved(void* user, const muiAccessTree* tree, uint64_t old, uint
     ((muiAriaAdapter*)user)->focusMoved = true;
 }
 
-// Gives the focused node's element the DOM focus, as the page allows.
-static void TellFocus(muiAriaAdapter* adapter, bool always)
+// Gives the focused node's element the DOM focus, as the page allows. When
+// the elements lost it, it always goes on: with none to take it (the root
+// stands for no focus), to the canvas, so that the program hears its keys.
+static void TellFocus(muiAriaAdapter* adapter, bool always, bool lost)
 {
     uint64_t focus = muiAccessTree_GetFocus(adapter->tree);
     uint32_t slot = muiAriaSlotOf(adapter, focus);
+    bool given = false;
     if (slot != ARIA_NO_SLOT)
     {
-        muiAriaPageFocus(adapter->page, slot, always);
+        given = muiAriaPageFocus(adapter->page, slot, always || lost);
         const muiAccessNode* node = muiAccessTree_Find(adapter->tree, focus);
         if (node != nullptr && muiAriaKindOf(node) >= mui_ariaLine)
         {
             Select(adapter, slot, node);
         }
+    }
+    if (lost && !given)
+    {
+        muiAriaPageReturnFocus(adapter->page);
     }
 }
 
@@ -559,9 +566,10 @@ static muiResult AriaAdapterApply(muiAriaAdapter* adapter, const muiAccessUpdate
     {
         PlaceUnder(adapter, adapter->moved[i]);
     }
-    if (adapter->focusMoved)
+    bool lost = muiAriaPageTakeLost(adapter->page);
+    if (adapter->focusMoved || lost)
     {
-        TellFocus(adapter, false);
+        TellFocus(adapter, false, lost);
     }
     return status;
 }
@@ -645,7 +653,9 @@ static void Enable(muiAriaAdapter* adapter, bool pressed)
     adapter->enabled = true;
     bool focused = muiAriaPageDropButton(adapter->page);
     Restructure(adapter);
-    TellFocus(adapter, focused || pressed);
+    // With no node focused the page keeps it: a screen reader reads on from
+    // where it was, into the elements, and from the canvas it could not.
+    TellFocus(adapter, focused || pressed, false);
 }
 
 static void AriaAdapterEnable(muiAriaAdapter* adapter)

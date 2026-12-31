@@ -1,12 +1,27 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2021 The AccessKit Authors. All rights reserved. (AccessKit's node.rs)
+// Copyright 2023 The AccessKit Authors. All rights reserved. (AccessKit's filters.rs)
+// Copyright 2021 The Chromium Authors. All rights reserved. (Chromium)
 //
 // The accessibility tree's consumer: the tree as platforms see it.
 // Filtering leaves out hidden subtrees and children clipped wholly out of
 // view, and flattens generic nodes into their children; names come from
 // labels, the nodes that label, or contents; bounds are carried into the
 // root's placement through every transform.
+//
+// Filtering and names are altered from filters.rs and node.rs in
+// AccessKit's consumer, the second derived from Chromium.
+// Theirs: which nodes are left out, alone or with their subtree, in what
+// order that is asked, and that the first past each clipped edge stays; a
+// name from the label, else the labelling nodes' joined by spaces, else
+// the labels and images inside.
+// Ours: C, labelled generic nodes shown, what holds the focus kept, ARIA's
+// roles named by content and what they read of it, and the rest of the file.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
+#include "access_record.h"
 #include "access_text.h"
 #include "access_tree_store.h"
 #include "allocator.h"
@@ -622,38 +637,6 @@ static void JoinLabellers(Name* name, const muiAccessTree* tree, const muiAccess
     }
 }
 
-// Whether a role takes its name from what is inside it: ARIA 1.2's roles
-// supporting name from content (accname 1.2, step 2F). A list item's
-// name is its author's alone.
-MUI_NODISCARD static bool IsNamedByContents(muiRole role)
-{
-    switch (role)
-    {
-    case mui_roleButton:
-    case mui_roleDefaultButton:
-    case mui_roleCheckBox:
-    case mui_roleRadioButton:
-    case mui_roleSwitch:
-    case mui_roleLink:
-    case mui_roleMenuItem:
-    case mui_roleMenuItemCheckBox:
-    case mui_roleMenuItemRadio:
-    case mui_roleTab:
-    case mui_roleCell:
-    case mui_roleGridCell:
-    case mui_roleRowHeader:
-    case mui_roleColumnHeader:
-    case mui_roleRow:
-    case mui_roleListBoxOption:
-    case mui_roleTreeItem:
-    case mui_roleTooltip:
-    case mui_roleHeading:
-        return true;
-    default:
-        return false;
-    }
-}
-
 // The texts of the labels and images inside a node, in tree order, of
 // what has a label of its own, which stands for all of it, and of what
 // is named by its content; hidden subtrees give none.
@@ -683,7 +666,7 @@ static void JoinContents(Name* name, const muiAccessTree* tree, uint32_t slot)
             continue;
         }
         // One named by its content gives its own text, then its inside's.
-        if (IsNamedByContents(node->role))
+        if (muiRecordIsNamedByContents(node->role))
         {
             Join(name, node->text[mui_accessValue], node->textLength[mui_accessValue]);
         }
@@ -717,7 +700,7 @@ static muiResult AccessTreeGetName(const muiAccessTree* tree, uint64_t id, char*
         }
         // Named by contents: its own content's text (host content read
         // into its value), then what is inside it.
-        if (name.length == 0 && IsNamedByContents(node->role))
+        if (name.length == 0 && muiRecordIsNamedByContents(node->role))
         {
             Join(&name, node->text[mui_accessValue], node->textLength[mui_accessValue]);
             JoinContents(&name, tree, slot);

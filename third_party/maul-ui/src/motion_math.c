@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND SunPro
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved. (fdlibm, e_exp.c)
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. (fdlibm, e_rem_pio2.c)
 //
 // The exponential and the trigonometry reduce their argument by a
 // constant split in two parts, the first with few enough bits that its
@@ -7,6 +9,15 @@
 // fdlibm's), and evaluate a Taylor polynomial on what is left, whose next
 // term is below 1e-17. The logarithm splits off the exponent and sums the
 // series of atanh on the mantissa near 1.
+//
+// Theirs, from fdlibm's e_exp.c and e_rem_pio2.c: ln 2 and pi / 2 in two
+// parts, their inverses, and the largest exponent.
+// Ours: the reductions' steps, the series, and every function.
+// Their notices, also in LICENSES/SunPro-fdlibm.txt:
+//
+// e_rem_pio2.c was developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved.
 
 #include "motion_math.h"
 

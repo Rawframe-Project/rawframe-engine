@@ -1,9 +1,19 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2022 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2021 The Chromium Authors. All rights reserved. (Chromium)
 //
 // The UI Automation adapter's property values: control types from roles,
 // texts as BSTRs, and states, positions and landmarks from a node's flags
 // and values.
+//
+// Altered from the Windows adapter's node.rs in AccessKit, which derives
+// it from Chromium.
+// Theirs: most of the table from a role to a control type.
+// Ours: C, the entries for headers, menu items, dialogs, windows, title
+// bars, paragraphs and feeds, and how each property is read.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 #include "access_record.h"
 #include "allocator.h"

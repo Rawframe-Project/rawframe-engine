@@ -426,10 +426,8 @@ static bool runs_in_silence(const Body *body) {
 static bool carried_here(const Walk *walk, uint32_t which) {
     const KestModule *module = walk->c->module;
     uint32_t caller = (uint32_t)(walk->into - walk->c->bodies);
-    // One this backend did not write is handed to the machine, which gives it
-    // a frame of its own. A carried body is written before its caller.
-    if (module == NULL || caller >= module->count || which >= caller ||
-        !walk->c->bodies[which].written) {
+    // A carried body is written before its caller.
+    if (module == NULL || caller >= module->count || which >= caller) {
         return false;
     }
     const KestChunk *chunk = module->functions[caller];
@@ -3376,6 +3374,13 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
                          "read");
             break;
         }
+        // Said here, before a caller is written: what a caller writes for a
+        // body it carries depends on whether that body is in C.
+        if (reads > MOST_PARAMS) {
+            cannot(walk, "it calls a body with more arguments than this "
+                         "writes");
+            break;
+        }
         // What the machine answers in one instruction and gives no frame: the
         // sine and the cosine by the same lines, and the rest by C's own.
         KestAnswered answers = kest_lower_answers(c->module, which);
@@ -3455,7 +3460,10 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         if (carried) {
             c->bodies[which].carried_in = true;
         }
-        if (carried && !carried_stops(walk, which)) {
+        // One this backend did not write is run by the machine, which needs a
+        // frame to run it in, whatever it holds.
+        bool in_c = carried && c->bodies[which].written;
+        if (in_c && !carried_stops(walk, which)) {
             // A body the machine carries into this one rather than calling it
             // is given no frame there, so it is given none here: nothing in
             // this one can stop the program, so there is nothing a frame
@@ -3523,8 +3531,8 @@ static void write_op(Walk *walk, uint32_t index, const KestIrOp *op) {
         // One that can stop is given a frame, which is what says the call
         // when it does, as the machine's range for it says it. It is not
         // counted against how deep calls may nest, because the machine gives
-        // it no frame: the frames have room for one more, and a carried body
-        // calls nothing, so one is all it can take.
+        // it no frame: the frames have room for two more, for this one and for
+        // one it carries that the machine runs.
         //
         // One that cannot stop is asked for the same depth and the same room,
         // so both engines refuse the same call, and given no frame: it calls
@@ -4347,10 +4355,9 @@ bool kest_emitc_body(void *writing, const KestIrBody *body) {
 // A body nothing written calls gets nothing: the file is smaller and the
 // symbol would be a symbol nothing names.
 static void hands_over(KestEmitC *c) {
-    // First, the two a caller cannot be written around: a body this backend
-    // was never handed, whose shape is not here to write a call to, and one
-    // with more arguments than this writes out. Both are the caller's to pay
-    // for, and nothing in this tree does either.
+    // First, what a caller cannot be written around: a body this backend was
+    // never handed, whose shape is not here to write a call to. It is the
+    // caller's to pay for, and nothing in this tree does it.
     for (uint32_t i = 0; i < c->count; i++) {
         Body *body = &c->bodies[i];
         if (!body->written) {
@@ -4361,12 +4368,6 @@ static void hands_over(KestEmitC *c) {
             if (which >= c->count) {
                 body->written = false;
                 body->why = "it calls a body this was not given";
-                break;
-            }
-            if (c->bodies[which].params > MOST_PARAMS) {
-                body->written = false;
-                body->why = "it calls a body with more arguments than this "
-                            "writes";
                 break;
             }
         }

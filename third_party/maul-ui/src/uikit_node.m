@@ -9,6 +9,7 @@
 // touch. The label is the name; the value a toggle's state, a range's text
 // or number, or the node's value text; the actions are asked of the host.
 
+#include "access_record.h"
 #include "fpenv.h"
 #include "uikit.h"
 
@@ -118,7 +119,7 @@ static NSString* RangeValueOf(const muiAccessNode* node)
     {
         return RangeValueOf(node);
     }
-    return StringOf(node->text[mui_accessValue]);
+    return StringOf(muiRecordValueTextOf(node));
 }
 
 - (UIAccessibilityTraits)accessibilityTraits

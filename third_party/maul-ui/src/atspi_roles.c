@@ -1,9 +1,20 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2022 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2017 The Chromium Authors. All rights reserved. (Chromium)
 //
 // The AT-SPI adapter's roles and states: each Maul UI role's AT-SPI role,
 // the names AT-SPI gives its roles, and a node's state set from its flags.
 // The values are atspi-constants.h's.
+//
+// Altered from the AT-SPI adapter's node.rs in AccessKit, which derives it
+// from Chromium.
+// Theirs: most of the table from a role to AT-SPI's, and of the states.
+// Ours: C, the entries for switches, radio groups, number inputs, tab
+// panels, alert dialogs, groups and scroll views, the names, and a
+// window's root.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 #include "access_record.h"
 #include "atspi.h"

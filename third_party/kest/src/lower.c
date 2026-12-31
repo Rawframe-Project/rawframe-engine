@@ -2231,8 +2231,11 @@ static void made_here(Lower *lower, const KestType *type, uint16_t wide,
             : written != KEST_OP_CONST_RUN && written != KEST_OP_CONST_AT) {
         return;
     }
+    // One past what sixteen bits name is written as it comes, here and where a
+    // call through a value is: the program is refused for how many types it has
+    // when all of it is lowered.
     int32_t layout = kest_module_layout(lower->module, type);
-    if (layout < 0 || layout > UINT16_MAX ||
+    if (layout < 0 ||
         !kest_chunk_made(lower->module, lower->chunk, at, (uint16_t)layout)) {
         lower->out_of_memory = true;
     }
@@ -2855,7 +2858,7 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
     // function it finds to.
     case KEST_IR_CALL_VALUE: {
         int32_t as = kest_module_layout(lower->module, op->type);
-        if (as < 0 || as > UINT16_MAX) {
+        if (as < 0) {
             lower->out_of_memory = true;
             return;
         }

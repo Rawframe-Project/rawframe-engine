@@ -145,7 +145,8 @@ void muiAriaTextFromPage(muiAriaAdapter* adapter, uint32_t slot, uint32_t start,
 int muiAriaPageOpen(const char* host, bool deferred, const char* label, muiAriaAdapter* adapter);
 void muiAriaPageClose(int page);
 MUI_NODISCARD bool muiAriaPageDropButton(int page);
-void muiAriaPageFocus(int page, uint32_t slot, bool always);
+// Whether the element has the DOM focus then.
+MUI_NODISCARD bool muiAriaPageFocus(int page, uint32_t slot, bool always);
 void muiAriaPageAnnounce(int page, const char* text, bool assertive);
 void muiAriaPageMake(int page, uint32_t slot, muiAriaKind kind, const char* inputType,
                      const char* id);
@@ -153,6 +154,12 @@ void muiAriaPageMake(int page, uint32_t slot, muiAriaKind kind, const char* inpu
 // DOM focus.
 void muiAriaPageSelect(int page, uint32_t slot, uint32_t start, uint32_t end, bool backward);
 void muiAriaPageRemove(int page, uint32_t slot);
+
+// Whether an element removed or moved took the DOM focus with it since the
+// last call; and gives the DOM focus to the canvas just before the host,
+// else back to who had it before the elements.
+MUI_NODISCARD bool muiAriaPageTakeLost(int page);
+void muiAriaPageReturnFocus(int page);
 void muiAriaPagePlace(int page, uint32_t slot, uint32_t parent, uint32_t index);
 void muiAriaPageBox(int page, uint32_t slot, float x, float y, float width, float height);
 void muiAriaPageAttribute(int page, uint32_t slot, const char* name, const char* value);

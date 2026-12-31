@@ -1,8 +1,14 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2006 The Android Open Source Project (ScrollView)
 //
 // Scrolling: offsets within the extents layout measured, and a flag the
 // next draw list reads to move transforms.
+//
+// muiScrollIsNear is altered from isWithinDeltaOfScreen in Android's
+// ScrollView.java.
+// Theirs: the comparison. Ours: C, both axes, and the rest of the file.
+// Their license is in LICENSES/Apache-2.0-android.txt.
 
 #include "maul-ui/scroll.h"
 

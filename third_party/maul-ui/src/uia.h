@@ -7,6 +7,7 @@
 #ifndef MAUL_UI_SRC_UIA_H
 #define MAUL_UI_SRC_UIA_H
 
+#include "access_shown.h"
 #include "id_map.h"
 #include "uia_com.h"
 #include "uia_ids.h"
@@ -31,6 +32,7 @@ typedef struct muiUiaFunctions
     BOOL(WINAPI* clientsAreListening)(void);
     HRESULT(WINAPI* raiseEvent)(muiUiaSimple*, int);
     HRESULT(WINAPI* raisePropertyChanged)(muiUiaSimple*, int, VARIANT, VARIANT);
+    HRESULT(WINAPI* raiseStructureChanged)(muiUiaSimple*, int, int*, int);
     // UiaGetReservedNotSupportedValue, for a text attribute not given;
     // NULL when the module lacks it.
     HRESULT(WINAPI* reservedNotSupported)(IUnknown**);
@@ -77,6 +79,12 @@ struct muiUiaAdapter
     // focus last shown.
     bool listening;
     uint64_t toldFocus;
+    // The shown tree as clients were last told of it, kept while one
+    // listens; whether it is, and whether the apply under way may have
+    // changed it.
+    muiShown shown;
+    bool remembered;
+    bool reshaped;
     muiUiaNode* root;
     // Provider objects by node id, each holding a reference.
     muiIdMap objects;
@@ -152,6 +160,18 @@ HRESULT muiUiaSetText(VARIANT* out, const char* text, size_t length);
 void muiUiaAdded(void* user, const muiAccessTree* tree, uint64_t id);
 void muiUiaUpdated(void* user, const muiAccessTree* tree, const muiAccessNode* old);
 void muiUiaTellFocus(muiUiaAdapter* adapter);
+
+// The tree as platforms see it may have changed; and, after the apply,
+// the structure's changes raised.
+void muiUiaShownChanged(void* user, const muiAccessTree* tree);
+void muiUiaTellStructure(muiUiaAdapter* adapter);
+
+// A node's runtime id, under its fragment root's.
+enum
+{
+    RUNTIME_ID_PARTS = 3
+};
+void muiUiaRuntimeIdOf(uint64_t id, int parts[RUNTIME_ID_PARTS]);
 
 // Asks the host to perform an action on a node.
 HRESULT muiUiaPerform(muiUiaAdapter* adapter, muiAccessAction action, uint64_t target);

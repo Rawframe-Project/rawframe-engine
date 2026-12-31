@@ -1,10 +1,20 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2022 The AccessKit Authors. All rights reserved. (AccessKit)
+// Copyright 2018 The Chromium Authors. All rights reserved. (Chromium)
 //
 // The NSAccessibility adapter's roles: each Maul UI role's AppKit role and
 // subrole, as AccessKit maps them, by the strings the accessibility API
 // defines (NSAccessibilityButtonRole is "AXButton"); the roles AppKit
 // names only by their strings are WebKit's.
+//
+// Altered from the macOS adapter's node.rs in AccessKit, which derives it
+// from Chromium.
+// Theirs: the table of roles and the table of subroles.
+// Ours: C, the roles left out, and the containers, title bars and feeds
+// that are groups here.
+// Their licenses are in LICENSES/MIT-accesskit.txt and
+// LICENSES/BSD-3-Clause-chromium.txt.
 
 #include "ns.h"
 
