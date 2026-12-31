@@ -11,7 +11,7 @@
 #
 #   tools/ios_read_aloud.sh <device> <label pattern>
 #
-# idb is Facebook's (`pip install fb-idb`, with `idb_companion` from
+# idb is Facebook's (`pip install --require-hashes -r tools/python/idb.txt`, with `idb_companion` from
 # Homebrew's facebook/fb tap).
 set -uo pipefail
 device="$1"
