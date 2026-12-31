@@ -30,7 +30,7 @@ A game's `actions` line names an `input.actions` document:
 
 - **Actions** have a durable identity, a name, and one value type: `bool`, `axis1d`, `axis2d`, or `pose` (a tracked controller's grip or aim). Its `displayName` is what an export's `README.txt` lists it by; an action that says nothing to a player, such as one that tells whether a gamepad is in use, has none and is left out there.
 - **Bindings** name a device class (`keyboard`, `mouse`, `gamepad`, `touch`, `controller`) and either one control, a `negative` and `positive` pair making an axis, or a `quad` making two axes. Keys are named by their place on the keyboard (`key_w` is where W is on a US layout), so bindings survive other layouts. Axes take deadzones; digital activation takes press and release thresholds; keyboard bindings may need modifiers held.
-- **Contexts** group actions, and a player is in every context of the document. An action that no context names is never on, so the cook refuses it. A context of higher priority may claim its controls from those below it.
+- **Contexts** group actions, and a player is in every context of the document. An action that no context names is never on, so the cook refuses it. A context of higher priority may claim its controls from those below it. A press belongs to the context that had the control as it began: the B that closes a menu is the game's from its next press, and a key held since before the menu opened is still the game's.
 - **Haptics** are optional outputs (`haptics`), felt on the player's gamepads.
 
 A touch screen is virtual controls: each half of the screen a floating stick and a button.

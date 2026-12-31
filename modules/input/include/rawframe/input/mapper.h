@@ -133,7 +133,9 @@ public:
     // Routing: the contexts a player has active, as routing nodes.
     // Dispatch is by descending priority, then the most recently activated
     // first. Activating an active context, or enabling an enabled one, moves
-    // nothing; `bringToFront` does.
+    // nothing; `bringToFront` does. A press belongs to the context that had the
+    // control as it began: the B that closes a menu is not the game's, and a key
+    // held since before the menu opened is the game's again.
     [[nodiscard]] result::Status activate(PlayerSlot player, std::size_t context);
     void deactivate(PlayerSlot player, std::size_t context);
     void setEnabled(PlayerSlot player, std::size_t context, bool enabled);

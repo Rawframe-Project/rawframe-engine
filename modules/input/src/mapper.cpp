@@ -24,10 +24,12 @@ struct Held {
     float y = 0;
     /// A pose control's last report; its `x` is one while located.
     Pose pose;
-    /// Held when a node claiming it was activated: it reads as rest until
-    /// it comes to rest itself, so the node sees no press it did not see
-    /// begin.
-    bool swallowed = false;
+    /// The context that had the control as it was pressed, none where nobody had.
+    /// It is heard only while that one has it, so no context sees a press it did
+    /// not see begin, and one begun in the game comes back to the game.
+    std::optional<std::size_t> begunUnder;
+    /// The UI took the press: it reads as rest until it is let go.
+    bool taken = false;
     /// A key that went down while a text field took the keyboard:
     /// the field's until it is let go, so no gated action sees it, even
     /// after the field gives the keyboard back.
@@ -70,6 +72,8 @@ struct Player {
     std::vector<std::size_t> rankOf;
     /// Each claimed control's highest claimant's rank.
     std::map<Control, std::size_t> claims;
+    /// The context of each rank.
+    std::vector<std::size_t> contextOf;
     std::vector<Live> live;
     std::vector<ActionState> committed;
     std::vector<Edge> pendingTick;
@@ -96,6 +100,8 @@ struct Mapper::State {
     MapperStatistics statistics;
     std::vector<Device> devices;
     std::map<std::pair<std::uint32_t, Control>, Held> held;
+    /// The widest deadzone that a binding has on each stick and trigger.
+    std::map<Control, float> letGoWithin;
     std::vector<Player> players;
     std::uint64_t serial = 0;
     std::uint64_t committedTick = 0;
@@ -110,6 +116,24 @@ struct Mapper::State {
     [[nodiscard]] const Held* heldOf(DeviceId device, Control control) const noexcept {
         const auto kFound = held.find({device.value, control});
         return kFound == held.end() ? nullptr : &kFound->second;
+    }
+
+    /// Whether a finger is on the control. A stick or a trigger let go rarely reads
+    /// nought: it is let go within its bindings' deadzone. A pointer and a pose are
+    /// places, and nobody holds them.
+    [[nodiscard]] bool pressed(Control control, const Held& state) const {
+        if (positional(control) || shapeOf(control) == ControlShape::Pose) {
+            return false;
+        }
+        const auto kFound = letGoWithin.find(control);
+        const float kLetGo = kFound == letGoWithin.end() ? 0.0F : kFound->second;
+        return (state.x * state.x) + (state.y * state.y) > kLetGo * kLetGo;
+    }
+
+    /// The context that claims `control`, none where nobody does.
+    [[nodiscard]] static std::optional<std::size_t> claimantOf(const Player& player, Control control) {
+        const auto kFound = player.claims.find(control);
+        return kFound == player.claims.end() ? std::nullopt : std::optional{player.contextOf[kFound->second]};
     }
 
     /// What `action` of `player` reads of `control` on `device`, after
@@ -127,7 +151,8 @@ struct Mapper::State {
             return *found;
         }
         const std::size_t kRank = player.rankOf[action];
-        if (kRank == kUnrouted || found->swallowed) {
+        if (kRank == kUnrouted || found->taken ||
+            (pressed(control, *found) && found->begunUnder != claimantOf(player, control))) {
             return {};
         }
         const auto kClaim = player.claims.find(control);
@@ -300,9 +325,8 @@ struct Mapper::State {
         return {};
     }
 
-    /// The player's routing after a change: ranks, claims, and what the
-    /// node just activated (if any) must not see pressed.
-    void routingChanged(std::uint8_t slot, std::optional<std::size_t> activated) {
+    /// The player's routing after a change: ranks and claims.
+    void routingChanged(std::uint8_t slot) {
         Player& player = players[slot];
         for (Live& live : player.live) {
             live.pinned = live.pinned || live.state.on;
@@ -320,12 +344,10 @@ struct Mapper::State {
         });
         std::ranges::fill(player.rankOf, kUnrouted);
         player.claims.clear();
-        std::optional<std::size_t> activatedRank;
+        player.contextOf.clear();
         for (std::size_t rank = 0; rank < order.size(); ++rank) {
             const Context& context = set.contexts[order[rank]->context];
-            if (activated == order[rank]->context) {
-                activatedRank = rank;
-            }
+            player.contextOf.push_back(order[rank]->context);
             for (const std::size_t kAction : context.actions) {
                 if (player.rankOf[kAction] != kUnrouted) {
                     continue;
@@ -342,22 +364,6 @@ struct Mapper::State {
                         if (kControl.valid()) {
                             player.claims.try_emplace(kControl, rank);
                         }
-                    }
-                }
-            }
-        }
-        if (activatedRank) {
-            for (const auto& [kControl, kRank] : player.claims) {
-                if (kRank != *activatedRank) {
-                    continue;
-                }
-                for (const Device& device : devices) {
-                    if (device.player != slot) {
-                        continue;
-                    }
-                    const auto kHeld = held.find({device.id.value, kControl});
-                    if (kHeld != held.end() && !kHeld->second.resting()) {
-                        kHeld->second.swallowed = true;
                     }
                 }
             }
@@ -404,6 +410,7 @@ struct Mapper::State {
         const bool kTaken = takenByUi(slot, event);
         Held& state = held[{event.device.value, event.control}];
         const bool kWasResting = state.resting();
+        const bool kWasPressed = pressed(event.control, state);
         switch (shapeOf(event.control)) {
         case ControlShape::Digital:
             state.x = event.x != 0 ? 1.0F : 0.0F;
@@ -441,13 +448,17 @@ struct Mapper::State {
         } else if (kWasResting && textEditing && event.control.device == DeviceClass::Keyboard) {
             state.typed = true;
         }
-        if (state.resting()) {
-            state.swallowed = false;
-        } else if (kTaken) {
-            // Read as rest until it comes to rest: the release is the UI's
-            // too.
-            state.swallowed = true;
-            ++statistics.uiTaken;
+        if (!pressed(event.control, state)) {
+            state.taken = false;
+        } else {
+            if (!kWasPressed) {
+                state.begunUnder = claimantOf(players[slot], event.control);
+            }
+            if (kTaken) {
+                // The release is the UI's too.
+                state.taken = true;
+                ++statistics.uiTaken;
+            }
         }
         evaluate(slot);
     }
@@ -494,6 +505,16 @@ result::Result<std::unique_ptr<Mapper>> Mapper::create(ActionSet set, const Mapp
     auto state = std::make_unique<State>();
     state->set = std::move(set);
     state->limits = limits;
+    for (const Action& action : state->set.actions) {
+        for (const Binding& binding : action.bindings) {
+            const Control kControl = binding.controls[0];
+            if (binding.composite == Composite::None && shapeOf(kControl) != ControlShape::Digital &&
+                !relative(kControl)) {
+                float& within = state->letGoWithin[kControl];
+                within = std::max(within, binding.deadzoneLower);
+            }
+        }
+    }
     state->players.resize(limits.players);
     for (Player& player : state->players) {
         player.rankOf.assign(state->set.actions.size(), kUnrouted);
@@ -575,7 +596,7 @@ result::Status Mapper::activate(PlayerSlot player, std::size_t context) {
                             "more active contexts than the limit allows");
     }
     target.nodes.push_back(Node{.context = context, .enabled = true, .serial = ++state.serial});
-    state.routingChanged(player.value, context);
+    state.routingChanged(player.value);
     return {};
 }
 
@@ -587,7 +608,7 @@ void Mapper::deactivate(PlayerSlot player, std::size_t context) {
     if (std::erase_if(state.players[player.value].nodes, [context](const Node& node) {
             return node.context == context;
         }) != 0) {
-        state.routingChanged(player.value, std::nullopt);
+        state.routingChanged(player.value);
     }
 }
 
@@ -599,7 +620,7 @@ void Mapper::setEnabled(PlayerSlot player, std::size_t context, bool enabled) {
     for (Node& node : state.players[player.value].nodes) {
         if (node.context == context && node.enabled != enabled) {
             node.enabled = enabled;
-            state.routingChanged(player.value, enabled ? std::optional{context} : std::nullopt);
+            state.routingChanged(player.value);
         }
     }
 }
@@ -612,7 +633,7 @@ void Mapper::bringToFront(PlayerSlot player, std::size_t context) {
     for (Node& node : state.players[player.value].nodes) {
         if (node.context == context) {
             node.serial = ++state.serial;
-            state.routingChanged(player.value, std::nullopt);
+            state.routingChanged(player.value);
         }
     }
 }
