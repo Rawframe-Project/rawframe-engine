@@ -38,6 +38,7 @@ struct Position {
 
 struct Moved {
     x: f32
+    on: bool
 }
 
 extern fn Messages.moved(to: world.Entity, value: Moved)
@@ -53,7 +54,7 @@ extern fn Players.terminate(player: world.Entity, note: text)
 fn tell(count: i32, positions: [Position], entities: [world.Entity]) {
     let i = 0
     while i < count {
-        Messages.moved(entities[i], Moved(positions[i].x))
+        Messages.moved(entities[i], Moved(positions[i].x, true))
         i = i + 1
     }
     if positions[0].x > 100.0 {
@@ -64,13 +65,13 @@ fn tell(count: i32, positions: [Position], entities: [world.Entity]) {
 // Tells everyone the first place, who sees each entity its place, and
 // the position's holders the last.
 fn announce(count: i32, positions: [Position], entities: [world.Entity]) {
-    MessagesToAll.moved(Moved(positions[0].x))
+    MessagesToAll.moved(Moved(positions[0].x, true))
     let i = 0
     while i < count {
-        MessagesSeeing.moved(entities[i], Moved(positions[i].x))
+        MessagesSeeing.moved(entities[i], Moved(positions[i].x, true))
         i = i + 1
     }
-    MessagesHolding.moved(Moved(positions[count - 1].x))
+    MessagesHolding.moved(Moved(positions[count - 1].x, true))
 }
 
 // Ends the session of each past two, then refuses past a hundred.
@@ -168,7 +169,7 @@ struct Run {
 
 float valueOf(const world_replication::PostedMessage& message) {
     float value = 0;
-    RAWFRAME_EXPECT(message.value.size() == sizeof value);
+    RAWFRAME_EXPECT(message.value.size() == 2 * sizeof value && message.value[sizeof value] == std::byte{1});
     std::memcpy(&value, message.value.data(), sizeof value);
     return value;
 }
@@ -178,7 +179,7 @@ float valueOf(const world_replication::PostedMessage& message) {
 RAWFRAME_TEST(AServersMessagesAreKeptWithTheRunThatSentThem) {
     const GameDescription kGame = game();
     auto doors = MessageDoors::create(kGame, *program(), MessageDoors::Role::Send);
-    RAWFRAME_EXPECT(doors.has_value() && (*doors)->largest() == sizeof(float));
+    RAWFRAME_EXPECT(doors.has_value() && (*doors)->largest() == 2 * sizeof(float));
     if (!doors.has_value()) {
         return;
     }
@@ -262,15 +263,16 @@ RAWFRAME_TEST(AClientReadsTheMessagesThatArrived) {
     const std::array<KestColumn, 1> kColumns = {
         KestColumn{.component = Position::kComponentTypeId, .element = "Position", .access = world::Access::Write}};
     Run run{**doors, "read", kColumns, {0}};
-    const auto kMessage = [](std::uint32_t kind, float x, std::size_t size = sizeof(float)) {
+    const auto kMessage = [](std::uint32_t kind, float x, std::size_t size = 8, std::uint8_t on = 1) {
         world_replication::ReceivedMessage made{.kind = kind, .value = std::vector<std::byte>(size)};
+        made.value[sizeof x] = std::byte{on};
         std::memcpy(made.value.data(), &x, std::min(size, sizeof x));
         return made;
     };
-    // The last of what arrived for the tick; one of another kind, or not
-    // its kind's size, is left unread.
-    const std::array<world_replication::ReceivedMessage, 4> kArrived = {
-        kMessage(0, 4), kMessage(0, 7), kMessage(3, 9), kMessage(0, 11, 8)};
+    // The last of what arrived for the tick; one of another kind, not its
+    // kind's size, or with a truth that is none is left unread.
+    const std::array<world_replication::ReceivedMessage, 5> kArrived = {
+        kMessage(0, 4), kMessage(0, 7), kMessage(3, 9), kMessage(0, 11, 12), kMessage(0, 13, 8, 2)};
     (*doors)->arrived(kArrived);
     RAWFRAME_EXPECT(run.once() && run.at(0).y == 7);
     // A tick with nothing arrived reads nothing.

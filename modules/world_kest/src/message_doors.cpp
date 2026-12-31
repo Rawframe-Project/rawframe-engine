@@ -40,6 +40,11 @@ MessageDoors::create(const GameDescription& game, const kest::Program& program, 
         kind.owner = made.get();
         kind.kind = static_cast<std::uint32_t>(index);
         kind.size = kLayout->size;
+        for (const kest::Field& field : kLayout->fields) {
+            if (field.kind == kest::FieldKind::Bool || field.kind == kest::FieldKind::Held) {
+                kind.truths.push_back(field.offset);
+            }
+        }
         kind.kestType = message.kestType;
         kind.send = "Messages." + message.name;
         kind.everyone = "MessagesToAll." + message.name;
@@ -151,9 +156,17 @@ void MessageDoors::arrived(std::span<const world_replication::ReceivedMessage> m
         kind->arrived.clear();
     }
     for (const world_replication::ReceivedMessage& message : arrived_) {
-        // A value not the size of its kind is not that kind's: left unread.
-        if (message.kind < kinds_.size() && message.value.size() == kinds_[message.kind]->size) {
-            kinds_[message.kind]->arrived.emplace_back(message.value);
+        // A value that is not its kind's, by its size or by a truth that is
+        // neither nought nor one, is left unread. A number may be any, as in
+        // the server's World.
+        if (message.kind >= kinds_.size() || message.value.size() != kinds_[message.kind]->size) {
+            continue;
+        }
+        Kind& kind = *kinds_[message.kind];
+        if (std::ranges::all_of(kind.truths, [&message](std::size_t at) {
+                return message.value[at] <= std::byte{1};
+            })) {
+            kind.arrived.emplace_back(message.value);
         }
     }
 }
