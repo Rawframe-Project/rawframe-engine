@@ -537,8 +537,21 @@ function(rawframe_shader_containers)
         string(SUBSTRING "${name}" 0 1 first)
         string(TOUPPER "${first}" first)
         string(SUBSTRING "${name}" 1 -1 rest)
-        rawframe_embedded_file(TARGET ${arg_TARGET}
-                               FILE "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/${name}${RAWFRAME_SHADER_SUFFIX}.mrsc"
+        set(container "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/${name}${RAWFRAME_SHADER_SUFFIX}.mrsc")
+        if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
+            # Whoever opens a page downloads what is in it, so the SPIR-V that
+            # no browser reads stays out.
+            find_package(Python3 REQUIRED COMPONENTS Interpreter)
+            set(whole "${container}")
+            set(container "${CMAKE_CURRENT_BINARY_DIR}/generated/${name}.mrsc")
+            add_custom_command(
+                OUTPUT "${container}"
+                COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/web_container.py" "${whole}" "${container}"
+                DEPENDS "${whole}" "${PROJECT_SOURCE_DIR}/tools/web_container.py"
+                COMMENT "Shortening ${name}.mrsc for a page"
+                VERBATIM)
+        endif()
+        rawframe_embedded_file(TARGET ${arg_TARGET} FILE "${container}"
                                HEADER "${name}_container.h" SYMBOL "k${first}${rest}Container")
     endforeach()
 endfunction()
