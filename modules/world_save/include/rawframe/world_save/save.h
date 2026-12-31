@@ -41,6 +41,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::world_save {
@@ -96,27 +97,40 @@ struct SaveLimits {
     std::size_t maximumBytes = std::size_t{64} << 20U;
 };
 
+/// A field whose value named a live entity without a persistent identity as it
+/// was saved. Both names are the registry's and the declaration's own.
+struct UnnamedField {
+    std::string_view component;
+    std::string_view field;
+
+    friend auto operator<=>(const UnnamedField&, const UnnamedField&) = default;
+};
+
 /// Captures `declaration`'s projection of `world`: every entity with a
 /// persistent identity and at least one declared component. The World is
-/// only read. A value naming an entity that is gone names none. Refused: a
-/// declaration that does not fit the registry, two entities holding one
-/// identity, a value naming a live entity that has none, and a capture over
+/// only read. A value naming an entity that is gone names none; so does one
+/// naming a live entity without an identity, a player say, since a save that
+/// were refused for it would leave the World unkept for as long as it lasts.
+/// Such a field is added to `unnamed`, once. Refused: a declaration that does
+/// not fit the registry, two entities holding one identity, and a capture over
 /// the limits.
-[[nodiscard]] result::Result<std::vector<std::byte>>
-capture(world::World& world, const SaveDeclaration& declaration, base::Bits128 space, const SaveLimits& limits = {});
+[[nodiscard]] result::Result<std::vector<std::byte>> capture(world::World& world,
+                                                             const SaveDeclaration& declaration,
+                                                             base::Bits128 space,
+                                                             const SaveLimits& limits = {},
+                                                             std::vector<UnnamedField>* unnamed = nullptr);
 
 /// Captures `declaration`'s components of the one entity `entity`, saved
 /// under the identity `as`, which it need not carry: a player's document,
 /// kept under the player's identity. References name the World's persistent
-/// entities, as in `capture`, and the entity itself by `as`. One to a live
-/// entity that has no identity, another player say, names none, so that it
-/// costs nobody the rest.
+/// entities, as in `capture`, and the entity itself by `as`.
 [[nodiscard]] result::Result<std::vector<std::byte>> captureEntity(world::World& world,
                                                                    const SaveDeclaration& declaration,
                                                                    base::Bits128 space,
                                                                    world::EntityHandle entity,
                                                                    world::PersistentEntityId as,
-                                                                   const SaveLimits& limits = {});
+                                                                   const SaveLimits& limits = {},
+                                                                   std::vector<UnnamedField>* unnamed = nullptr);
 
 /// A read save: every value checked, in the declaration's layout, waiting
 /// to be applied.

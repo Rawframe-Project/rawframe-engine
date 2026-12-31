@@ -234,20 +234,24 @@ RAWFRAME_TEST(HostileSavesWithAMatchingDigestApplyOnlyAsTheyCapture) {
 RAWFRAME_TEST(WhatCannotBeSavedOrAppliedIsRefused) {
     const auto kRegistry = registry();
     const Keys kKeys = keysOf(*kRegistry);
-    // A door naming a key with no identity.
+    // A door naming a key with no identity, which costs the rest nothing.
     world::World world{kRegistry};
     const world::EntityHandle kDoor = level(world);
     const world::EntityHandle kLoose = *world.create();
     RAWFRAME_EXPECT(world.insert(kDoor, kKeys.door, Door{.open = 1, .key = kLoose}).has_value());
-    RAWFRAME_EXPECT(refusedWith(capture(world, declaration(), kSpace), SaveError::UnnamedReference));
-    // Once that key is gone, the door names none, as in a checkpoint.
-    RAWFRAME_EXPECT(world.destroy(kLoose).has_value());
-    const auto kWithout = capture(world, declaration(), kSpace);
+    std::vector<UnnamedField> unnamed;
+    const auto kWithout = capture(world, declaration(), kSpace, {}, &unnamed);
     RAWFRAME_EXPECT(kWithout.has_value());
+    RAWFRAME_EXPECT((unnamed == std::vector{UnnamedField{.component = "test.door", .field = "key"}}));
     if (kWithout.has_value()) {
         const auto kRead = read(*kWithout, declaration(), *kRegistry, kSpace);
         RAWFRAME_EXPECT(kRead.has_value() && kRead->entities[0].references[0][0] == world::PersistentEntityId{});
     }
+    // Once that key is gone too, as in a checkpoint, and nothing is told.
+    unnamed.clear();
+    RAWFRAME_EXPECT(world.destroy(kLoose).has_value());
+    const auto kGone = capture(world, declaration(), kSpace, {}, &unnamed);
+    RAWFRAME_EXPECT(kGone.has_value() && kWithout.has_value() && *kGone == *kWithout && unnamed.empty());
     // Two entities holding one identity.
     world::World doubled{kRegistry};
     level(doubled);

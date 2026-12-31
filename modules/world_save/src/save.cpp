@@ -253,14 +253,15 @@ namespace {
 
 /// The document of `kept`, each entity saved under the identity paired
 /// with it, in ascending identity; references name what the World's
-/// persistent entities are named. Of one saved `alone`, a reference to
-/// itself is by its pair, and one to what has no name is none.
+/// persistent entities are named, and of one saved `alone`, itself by its
+/// pair. One to what has no name is none, and told in `unnamed`.
 result::Result<std::vector<std::byte>> captureOf(world::World& world,
                                                  const SaveDeclaration& declaration,
                                                  base::Bits128 space,
                                                  const SaveLimits& limits,
                                                  const std::map<world::PersistentEntityId, world::EntityHandle>& kKept,
-                                                 bool alone) {
+                                                 bool alone,
+                                                 std::vector<UnnamedField>* unnamed) {
     RAWFRAME_TRY_ASSIGN(const std::vector<Resolved> kResolved, resolve(declaration, world.registry()));
     // Asked of each entity named, not of the whole World: a hundred players
     // are saved in one turn.
@@ -306,10 +307,14 @@ result::Result<std::vector<std::byte>> captureOf(world::World& world,
                 std::memset(bytes.data() + kOffset, 0, sizeof named);
                 const world::PersistentEntityId kName =
                     named.isNull() || !world.alive(named) ? world::PersistentEntityId{} : kNameOf(named);
-                if (!alone && world.alive(named) && kName == world::PersistentEntityId{}) {
-                    return fail(result::ErrorClass::FailedPrecondition,
-                                SaveError::UnnamedReference,
-                                "a saved value names an entity that has no persistent identity");
+                if (unnamed != nullptr && !named.isNull() && world.alive(named) &&
+                    kName == world::PersistentEntityId{}) {
+                    const auto& kFields = declaration.components[index].fields;
+                    const UnnamedField kField{.component = kResolved[index].descriptor->name,
+                                              .field = std::ranges::find(kFields, kOffset, &SavedField::offset)->name};
+                    if (!std::ranges::contains(*unnamed, kField)) {
+                        unnamed->push_back(kField);
+                    }
                 }
                 references.push_back(kName);
             }
@@ -334,10 +339,13 @@ result::Result<std::vector<std::byte>> captureOf(world::World& world,
 
 } // namespace
 
-result::Result<std::vector<std::byte>>
-capture(world::World& world, const SaveDeclaration& declaration, base::Bits128 space, const SaveLimits& limits) {
+result::Result<std::vector<std::byte>> capture(world::World& world,
+                                               const SaveDeclaration& declaration,
+                                               base::Bits128 space,
+                                               const SaveLimits& limits,
+                                               std::vector<UnnamedField>* unnamed) {
     RAWFRAME_TRY_ASSIGN(const auto kHeld, persistentEntities(world));
-    return captureOf(world, declaration, space, limits, kHeld, false);
+    return captureOf(world, declaration, space, limits, kHeld, false, unnamed);
 }
 
 result::Result<std::vector<std::byte>> captureEntity(world::World& world,
@@ -345,13 +353,14 @@ result::Result<std::vector<std::byte>> captureEntity(world::World& world,
                                                      base::Bits128 space,
                                                      world::EntityHandle entity,
                                                      world::PersistentEntityId as,
-                                                     const SaveLimits& limits) {
+                                                     const SaveLimits& limits,
+                                                     std::vector<UnnamedField>* unnamed) {
     if (!world.alive(entity) || as.value == base::Bits128{}) {
         return fail(result::ErrorClass::InvalidArgument,
                     SaveError::InvalidDeclaration,
                     "an entity saved alone is alive and saved under an identity");
     }
-    return captureOf(world, declaration, space, limits, {{as, entity}}, true);
+    return captureOf(world, declaration, space, limits, {{as, entity}}, true, unnamed);
 }
 
 namespace {

@@ -23,8 +23,6 @@ enum class SaveError : std::uint32_t {
     Mismatch = 4,
     /// More entities or bytes than the limits allow.
     LimitExceeded = 5,
-    /// A saved value names an entity that has no persistent identity.
-    UnnamedReference = 6,
     /// A save names an identity neither it nor the World holds.
     UnknownReference = 7,
     /// Two entities of the World hold one identity.

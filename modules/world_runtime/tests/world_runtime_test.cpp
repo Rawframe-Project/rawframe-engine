@@ -564,7 +564,7 @@ namespace {
 /// A game that keeps the positions of its players and of what is its own.
 class Visits final : public composition::Participant, public world_runtime::SavePlan {
 public:
-    explicit Visits(world_runtime::Simulation& simulation) noexcept : simulation(&simulation) {
+    explicit Visits(world_runtime::Simulation& of) noexcept : simulation(&of) {
     }
     [[nodiscard]] result::Result<const world_save::SaveDeclaration*> saveDeclaration() const override {
         return &hall;

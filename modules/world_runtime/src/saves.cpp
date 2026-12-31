@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -42,6 +43,7 @@ constexpr EventIdentity kPlayerLoaded{"world_runtime", "player_save_loaded"};
 constexpr EventIdentity kPlayerRefused{"world_runtime", "player_save_refused"};
 constexpr EventIdentity kPlayerForgot{"world_runtime", "player_save_reference_gone"};
 constexpr EventIdentity kPlayerUnkept{"world_runtime", "player_save_not_kept"};
+constexpr EventIdentity kUnnamed{"world_runtime", "save_reference_unnamed"};
 constexpr EventIdentity kSuperseded{"world_runtime", "save_superseded"};
 
 constexpr std::string_view kNeeds[] = {kSimulation.name};
@@ -215,11 +217,17 @@ public:
         });
         if (!applied.has_value()) {
             here.kept = false;
+            std::string context;
+            for (const result::ContextField& each : applied.error().context()) {
+                context += context.empty() ? "" : "; ";
+                context += std::string{each.key} + ": " + std::string{each.value};
+            }
             emitter_.log(diagnostics::Severity::Error,
                          kPlayerRefused,
                          "a player's save did not apply; they play without it, and it is not written over",
                          {diagnostics::field("slot", std::string_view{kSlot}),
-                          diagnostics::field("error", applied.error().description())});
+                          diagnostics::field("error", applied.error().description()),
+                          diagnostics::field("context", std::string_view{context})});
             return;
         }
         emitter_.log(diagnostics::Severity::Info,
@@ -315,7 +323,8 @@ private:
                     PlayerIdentity identity,
                     diagnostics::Severity said) noexcept {
         auto bytes = world_save::captureEntity(
-            world, *players_, space_, player, world::PersistentEntityId{identity.value}, limits_);
+            world, *players_, space_, player, world::PersistentEntityId{identity.value}, limits_, &unnamed_);
+        tellUnnamed();
         if (!bytes.has_value()) {
             emitter_.log(diagnostics::Severity::Error,
                          kKeepFailed,
@@ -341,8 +350,24 @@ private:
         }
     }
 
+    /// Each such field once, however often it is saved.
+    void tellUnnamed() noexcept {
+        for (const world_save::UnnamedField& each : unnamed_) {
+            if (told_.insert(each).second) {
+                emitter_.log(
+                    diagnostics::Severity::Warning,
+                    kUnnamed,
+                    "a saved field names an entity without a persistent identity, a player for example, and "
+                    "is saved as none",
+                    {diagnostics::field("component", each.component), diagnostics::field("field", each.field)});
+            }
+        }
+        unnamed_.clear();
+    }
+
     void keepWorld() noexcept {
-        auto bytes = world_save::capture(*simulation_->world(), *declaration_, space_, limits_);
+        auto bytes = world_save::capture(*simulation_->world(), *declaration_, space_, limits_, &unnamed_);
+        tellUnnamed();
         if (!bytes.has_value()) {
             emitter_.log(diagnostics::Severity::Error,
                          kKeepFailed,
@@ -480,6 +505,8 @@ private:
     /// Whether a checkpoint restore brings the World instead.
     bool restoring_ = false;
     std::map<PlayerIdentity, Here> here_;
+    std::vector<world_save::UnnamedField> unnamed_;
+    std::set<world_save::UnnamedField> told_;
     /// Whether a player was kept as they left since the World was: theirs is
     /// of a later tick than the World's then.
     bool left_ = false;
