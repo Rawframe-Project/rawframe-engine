@@ -444,12 +444,13 @@ jobs:
 
   # Each push of main saves the compiler caches under its own commit: the
   # ones it replaces are deleted, or they would push the fuzz corpus out of
-  # the repository's 10 GB.
+  # the repository's 10 GB. Not where `plan` ended a run main had moved past,
+  # which saves none; a run whose parts were taken over has saved some.
   prune-caches:
-    needs: check
+    needs: [plan, check]
     if: >-
       always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      needs.check.result != 'cancelled' && needs.check.result != 'skipped'
+      needs.plan.outputs.parts
     uses: Rawframe-Project/.github/.github/workflows/cache-prune.yml@00f704173ae565f693f25f7c7fcdf646c75d0cc4 # v0.0.81
     permissions:
       actions: write
