@@ -73,7 +73,8 @@ jobs:
   # on main, and nightly at night or by hand; none for a fork's code, which is
   # not run. Main's run waits here until nothing has been pushed for five
   # minutes, and ends, cancelled, once main has moved past it: pull requests
-  # merge in rows, and the last push holds them all.
+  # merge in rows, and the last push holds them all. In a row that goes on, the
+  # first push after every twenty minutes does not wait.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -93,6 +94,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          # When this push and those before it came, newest first; a row's lie
+          # five minutes apart at most.
+          due=$(gh api "repos/$REPO/commits?sha=$GITHUB_SHA&per_page=100" --jq '
+            [.[].commit.committer.date | fromdate] as $at
+            | first(range($at | length) | select($at[.] - ($at[. + 1] // 0) > 300)) as $first
+            | def turn($push): ($at[$push] - $at[$first]) / 1200 | floor;
+            $first > 0 and turn(0) > turn(1)')
+          [ "$due" != true ] || exit 0
           for _ in {1..10}; do
             sleep 30
             newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
