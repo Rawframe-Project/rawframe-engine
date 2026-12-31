@@ -206,6 +206,13 @@ RAWFRAME_TEST(AnAnimationBecomesAClipInTheSkeletonsFrame) {
         text.replace(text.find("AAAAAAAAAD8AAIA/"), kTimes.size(), kTimes);
         RAWFRAME_EXPECT(refusedWith(imported(text, true), AnimationError::BadSource));
     }
+    // And a single key at a time that is no number, which would be an instant.
+    std::string single = arm();
+    single.replace(single.find("AAAAAAAAAD8AAIA/"), 16, "AADAfwAAAD8AAIA/");
+    for (std::size_t at = 0; (at = single.find(R"("count": 3)", at)) != std::string::npos; ++at) {
+        single.replace(at, 10, R"("count": 1)");
+    }
+    RAWFRAME_EXPECT(refusedWith(imported(single), AnimationError::BadSource));
     // A root that ends a meter on drifts that meter a period, in the
     // skeleton's frame: two back along -z.
     const auto kWalked = imported(arm("", "", 1.0F), true);
