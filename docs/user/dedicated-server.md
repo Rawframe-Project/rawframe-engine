@@ -15,7 +15,7 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `kest.game` | The game description, in development. |
 | `content.root`, `content.manifest` | Cooked content to read the game from. |
 | `content.library` | An installed library, whose active Composition the server plays. |
-| `world.tick_rate` | Ticks a second. A game with 2D physics takes 1 to 1,000,000; its physics step fails at any other rate. Players are heard at any rate; the engine's tests hold 10, 20 and 60 ticks a second. A tick is also how long an input may wait for the next one, so at 10 ticks a second a player feels up to a tenth of a second more than at 60. |
+| `world.tick_rate` | Ticks a second. A game with 2D physics takes 1 to 1,000,000; its physics step fails at any other rate. Players are heard at any rate; the engine's tests hold 10, 20 and 60 ticks a second. A tick is also how long an input may wait for the next one, so at 10 ticks a second a player feels up to a tenth of a second more than at 60. [What it does to physics](#tick-rate-and-physics). |
 | `world.maximum_ticks_per_iteration`, `world.degraded_ms`, `world.debt_limit_ms`, `world.overload_ms` | How far behind the World may fall: it catches up at most so many ticks an iteration, is degraded (admission closed) so far behind, and overloaded past the debt limit or after degrading so long, which ends it. A server started along with its own player's game, as an exported game's launcher and Studio's Play do, is never overloaded: it plays slower. |
 | `replication.endpoint` | Where players connect; replication is off without it. |
 | `replication.maximum_connections`, `replication.state_rate`, `replication.egress_bytes_per_second` | How many players, how often each is sent state, and how many bytes a second. The setting is the most for what a player knows already, and not a promise; what is new to them goes at the rate of the row below, beside it: a player has at most two seconds of it under way that their client has not said it received, and never more than 192 KiB, which is what a client surely holds between two of its reads. So on a large setting the way to the player is the bound, not the setting: some 5.9 MB a second where an answer takes two of 60 ticks, 1.9 MB where it takes a tenth of a second, 190 KB where it takes a second. The player who started the server along with their game, as an exported game's launcher and Studio's Play do, is not held to it, since their state crosses no network; over a slower link played on purpose they are. Where what changes is more than a player can be sent, their values wait, and once some have waited longer than others are shown behind (six ticks) for a second, the log says `connection_behind`, and not again before it was well for thirty: with how much waits, how much one sending holds, and the components with the most of it. It says which of two causes it has. Where the setting is too small, send less or raise it; where the player's answers come too slowly for it, their link is the bound, and only sending less helps. While a player is not yet sent all of the World, for thirty seconds at most, this is left out. |
@@ -36,6 +36,12 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `host.iteration_rate`, `host.maximum_iterations` | How often the Host iterates, and a bound for test runs. |
 | `host.drain_ms`, `host.shutdown_budget_ms` | How long a stop may wait for players, and for the server to stop. |
 | `diagnostics.minimum_severity` | The least severe record logged. |
+
+## Tick rate and physics
+
+A physics step is one tick long, worked out in the `substeps` of the game's [physics line](game-description.md#physics-and-navigation), 4 unless it says otherwise. Fewer ticks a second therefore make each part longer, and stacks and joints hold less well. A server at 30 ticks a second with `substeps 8` works in parts as long as one at 60 with 4, 240 a second. The two still do not play out the same: input, the game's systems and contacts that begin wait for the next tick.
+
+`substeps` is in the game's description and not in the server's configuration, so change the two together.
 
 ## Several servers
 

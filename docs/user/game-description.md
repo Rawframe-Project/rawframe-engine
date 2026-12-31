@@ -77,8 +77,8 @@ See [multiplayer](multiplayer.md).
 
 | Line | Meaning |
 |---|---|
-| `physics2d gravity <x> <y> [substeps <n>]` | 2D physics: the engine's `rawframe.physics2d` components and its step. |
-| `physics3d gravity <x> <y> <z>` | 3D physics, y up. A game has one physics line at most. |
+| `physics2d gravity <x> <y> [substeps <n>]` | 2D physics: the engine's `rawframe.physics2d` components and its step. Each tick is worked out in `substeps` equal parts, 1 to 64, 4 unless given: more hold stacks and joints better and cost more. How many a game needs goes with its [tick rate](dedicated-server.md#tick-rate-and-physics). |
+| `physics3d gravity <x> <y> <z> [substeps <n>]` | 3D physics, y up, with the same `substeps`. A game has one physics line at most. |
 | `collision class <name> <16 hex digits>` | A collision class. |
 | `collision rule <class> <class> collide\|trigger\|ignore` | The rule between two classes. |
 | `collision default collide\|trigger\|ignore` | The rule for every pair not listed. |
