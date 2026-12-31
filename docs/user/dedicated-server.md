@@ -52,6 +52,8 @@ A physics step is one tick long, worked out in the `substeps` of the game's [phy
 - The server ended between the writes of one turn.
 - A player left after the World's last keep. Theirs is newer than the World's then, which follows within ten seconds.
 
+**How much a World's save holds:** 65,536 entities and 64 MiB. Past four fifths of either the log warns with `save_near_limit`. Past the limit the World is no longer kept, with an error each time that says what it came to, and the players still are.
+
 ## Several servers
 
 **Each server that keeps its World needs a slot of its own.** Servers may share one `save.directory`, so that a player finds their own save on each. For a game that saves its World as well, give each server its own `save.slot`: all have `world` otherwise, and one server at a time plays by a slot. A second one is refused as it starts, before it reads the save, and ends with exit code 69.

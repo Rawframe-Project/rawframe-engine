@@ -656,6 +656,11 @@ RAWFRAME_TEST(APlayerFindsTheirNewestSaveAndOneRefusedIsKeptAgain) {
                                                                    .blockingIo = &io,
                                                                    .emitter = router.emitter(),
                                                                    .configuration = &*kConfiguration}};
+    // What a server left that ended in the middle of a write is taken away.
+    std::filesystem::create_directories(kDirectory);
+    const std::filesystem::path kLeft = kDirectory / "world.rfsave.partial-7";
+    std::ofstream{kLeft} << "half";
+    std::filesystem::last_write_time(kLeft, std::filesystem::file_time_type::clock::now() - std::chrono::hours{2});
     RAWFRAME_EXPECT(composition.start().has_value() && visits != nullptr && presence != nullptr);
     if (visits == nullptr || presence == nullptr) {
         return;
@@ -677,6 +682,7 @@ RAWFRAME_TEST(APlayerFindsTheirNewestSaveAndOneRefusedIsKeptAgain) {
     const auto kSaid = [&said](std::string_view code) {
         return std::ranges::count(said.records, code, &std::pair<std::string, std::string>::first);
     };
+    RAWFRAME_EXPECT(!std::filesystem::exists(kLeft));
     // The disk is busy with another's: nothing they leave is written yet.
     std::atomic<bool> busy{true};
     const execution::OwnerId kOther{0x7e57};
@@ -725,6 +731,24 @@ RAWFRAME_TEST(APlayerFindsTheirNewestSaveAndOneRefusedIsKeptAgain) {
     clock.advance(MonotonicDuration::fromSeconds(300));
     iterate(composition, 0, clock.now());
     RAWFRAME_EXPECT(kVisit(12) == 11);
+    // A World that grows is told of before its save is past the limit, and
+    // past it the error says by how much, while its players are still kept.
+    const auto kPersistent = *world.registry().key<world::Persistent>();
+    const auto kGrow = [&](std::uint64_t from, std::uint64_t to) {
+        for (std::uint64_t each = from; each < to; ++each) {
+            const world::EntityHandle kThing = *world.create();
+            RAWFRAME_EXPECT(world.insert(kThing, kPersistent, world::Persistent{.high = 1, .low = each}).has_value());
+            RAWFRAME_EXPECT(world.insert(kThing, kPosition, Position{1}).has_value());
+        }
+        clock.advance(MonotonicDuration::fromSeconds(300));
+        iterate(composition, 0, clock.now());
+    };
+    kGrow(1, 50'000);
+    RAWFRAME_EXPECT(kSaid("save_near_limit") == 0);
+    kGrow(50'000, 53'000);
+    RAWFRAME_EXPECT(kSaid("save_near_limit") == 1 && kSaid("save_keep_failed") == 0);
+    kGrow(53'000, 66'000);
+    RAWFRAME_EXPECT(kSaid("save_keep_failed") == 1 && kVisit(13) == 12);
     composition.stop();
     visits = nullptr;
     presence = nullptr;
