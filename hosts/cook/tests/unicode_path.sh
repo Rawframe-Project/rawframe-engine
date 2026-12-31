@@ -13,7 +13,7 @@ repository=$2
 work=$3
 
 rm -rf "$work"
-named="$work/Sıraç ğüş 日本"
+named="$work/Çığ Łódź 日本"
 mkdir -p "$named/sources"
 cp "$repository/games/plaza/paving.png" "$repository/games/plaza/paving.png.rfmeta" \
     "$repository/games/plaza/paving.rfmaterial" "$repository/games/plaza/paving.rfmaterial.rfmeta" "$named/sources/"

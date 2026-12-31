@@ -74,7 +74,7 @@ if(RAWFRAME_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/exported.sh $<TARGET_FILE:rawframe_host_export_tool>
                          $<TARGET_FILE:rawframe_host_cook_tool> $<TARGET_FILE:rawframe_host_build_tool>
                          $<TARGET_FILE:rawframe_host_dedicated_server> $<TARGET_FILE:rawframe_host_client>
-                         $<TARGET_FILE:rawframe_host_play_tool> games/tycoon ${CMAKE_CURRENT_BINARY_DIR}/stalls
+                         $<TARGET_FILE:rawframe_host_play_tool> games/tycoon "${CMAKE_CURRENT_BINARY_DIR}/Çığ Łódź 日本/stalls"
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(stalls_exported PROPERTIES
                              LABELS integration

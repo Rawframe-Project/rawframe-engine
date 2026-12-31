@@ -90,12 +90,12 @@ RAWFRAME_TEST(AChildEndsWithItsCodeAndSaysWhatItWasGiven) {
     // one in Turkish and Japanese, as UTF-8 both ways on Windows too.
     const std::filesystem::path kSaid = scratch("said.txt");
     auto said = Child::start({.program = RAWFRAME_PROCESS_CHILD,
-                              .arguments = {"say", "two words", "a \"quote\"", "back\\slash\\", "", "Sıraç 日本"},
+                              .arguments = {"say", "two words", "a \"quote\"", "back\\slash\\", "", "Łódź 日本"},
                               .output = kSaid});
     RAWFRAME_EXPECT(startedAll(said));
     if (said.has_value()) {
         RAWFRAME_EXPECT(waitFor(*said) == 0);
-        RAWFRAME_EXPECT(test::readFile(kSaid.string()) == "two words|a \"quote\"|back\\slash\\||Sıraç 日本|said\n");
+        RAWFRAME_EXPECT(test::readFile(kSaid.string()) == "two words|a \"quote\"|back\\slash\\||Łódź 日本|said\n");
     }
 }
 
