@@ -433,6 +433,24 @@ result::Status withinHeld(const cgltf_data& data, const Rig& rig) {
     return {};
 }
 
+/// Whether times rise strictly from nought or later; one that is no number
+/// does not.
+result::Status rising(std::span<const cgltf_float> times) {
+    for (std::size_t key = 0; key < times.size(); ++key) {
+        if (key == 0 ? times[key] >= 0 : times[key] > times[key - 1]) {
+            continue;
+        }
+        return std::unexpected<result::Error>{
+            badSource("an animation whose times do not rise strictly from nought or later, as glTF requires: "
+                      "two keys may not stand at one time either")
+                .error()
+                .withContext("key", std::to_string(key))
+                .withContext("time", std::to_string(times[key]))
+                .withContext("before", key == 0 ? std::string{"none"} : std::to_string(times[key - 1]))};
+    }
+    return {};
+}
+
 struct Counts {
     std::size_t skipped = 0;
     std::size_t flattened = 0;
@@ -513,6 +531,9 @@ clipOf(const cgltf_animation& source, const Rig& rig, const ImportSettings& sett
         }
         read += kKeys;
         RAWFRAME_TRY_ASSIGN(const auto kTimes, unpack(*kSampler.input, cgltf_type_scalar, 0, kKeys));
+        // Before a loop's end or an instant's rest is let go, which would hide
+        // what came in no order.
+        RAWFRAME_TRY(rising(kTimes));
         RAWFRAME_TRY_ASSIGN(
             const auto kValues,
             unpack(*kSampler.output, width == 4 ? cgltf_type_vec4 : cgltf_type_vec3, 0, kSampler.output->count));
