@@ -414,8 +414,19 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     Documents documents{reads, game};
     if (kDescription.controls && !kDescription.controls->actions.empty()) {
         RAWFRAME_TRY_ASSIGN(const std::string_view kActions, documents.keep(kDescription.controls->actions));
-        if (const auto kRead = input::readActionSet(kActions); !kRead.has_value()) {
+        const auto kRead = input::readActionSet(kActions);
+        if (!kRead.has_value()) {
             return unreadable("an actions document does not read", kDescription.controls->actions, kRead.error());
+        }
+        // Not the reader's to refuse: an editor adds an action before it puts it anywhere.
+        for (std::size_t action = 0; action < kRead->actions.size(); ++action) {
+            if (std::ranges::none_of(kRead->contexts, [action](const input::Context& context) {
+                    return std::ranges::contains(context.actions, action);
+                })) {
+                return refuse("an action that no context names is never on: name it in the \"actions\" of one of the "
+                              "document's \"contexts\"",
+                              kRead->actions[action].name);
+            }
         }
     }
     if (!kDescription.styles.empty()) {

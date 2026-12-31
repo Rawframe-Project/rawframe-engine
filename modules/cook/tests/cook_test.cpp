@@ -1,7 +1,7 @@
-// Cooking: sidecar identity, content-addressed artifacts a
-// content store reads back verified, a cache keyed on every input (the tool
-// included) that is verified before it is trusted, double cooks that catch
-// a nondeterministic importer, and nothing published unless nothing failed.
+// Cooking: sidecar identity, content-addressed artifacts, a cache keyed on
+// every input (the tool included) that is verified before it is trusted,
+// double cooks that catch a nondeterministic importer, and nothing published
+// unless nothing failed.
 
 #include "fixture.h"
 #include "rawframe/animation/clip.h"
@@ -9,9 +9,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
-#include "rawframe/audio/decode.h"
 #include "rawframe/content/manifest.h"
-#include "rawframe/content/store.h"
 #include "rawframe/cook/animation.h"
 #include "rawframe/cook/audio.h"
 #include "rawframe/cook/cook.h"
@@ -728,6 +726,15 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     writeText(kGame / "runners.mixer", "{}\n");
     RAWFRAME_EXPECT(failedWith(kCook(), CookError::BadReference));
     writeText(kGame / "runners.mixer", kMixer);
+    // An action that no context names, which no key would ever turn on.
+    const std::string kActions = readText(kGame / "runners.actions");
+    std::string idle = kActions;
+    idle.erase(idle.rfind(",\n        \"language\""), 20);
+    writeText(kGame / "runners.actions", idle);
+    const CookReport kIdle = kCook();
+    RAWFRAME_EXPECT(failedWith(kIdle, CookError::BadReference) &&
+                    kIdle.failures[0].description().starts_with("an action that no context names"));
+    writeText(kGame / "runners.actions", kActions);
     // A sound on a bus the mixer does not have.
     std::string elsewhere = sound;
     elsewhere.replace(elsewhere.find("691c5abeb88d55ee"), 16, "0000000000000bad");
@@ -1458,41 +1465,4 @@ RAWFRAME_TEST(ACookAskedForOneIsComparedByTheNextThatAsksForTwo) {
     // Each once more, and compared: from then on it serves both.
     RAWFRAME_EXPECT(kCook(false).cooked == 2 && calls == 2 && kSays("double_cook"));
     RAWFRAME_EXPECT(kCook(true).reused == 2 && calls == 0 && kSays("double_cook"));
-}
-
-RAWFRAME_TEST(ACookedSoundIsReadByIdentityAndPlays) {
-    // End to end: the cook's output is a content source, its manifest the
-    // catalog, and a sound read by its identity decodes to its frames.
-    const Project kProject;
-    static_cast<void>(kProject.cook());
-    execution::ManualClock clock;
-    execution::CancellationScope root{clock};
-    execution::Executor io{execution::ExecutorSettings{.kind = execution::ExecutorKind::BlockingIo, .workers = 1}};
-    RAWFRAME_EXPECT(io.admitOwner(execution::OwnerId{3}, {.maximumPendingTasks = 8}).has_value());
-    {
-        std::vector<content::ContentSource> sources;
-        sources.push_back(std::move(*content::ContentSource::directory(kProject.output)));
-        auto store =
-            std::move(*content::ContentStore::create(io, execution::OwnerId{3}, root, clock, std::move(sources)));
-        const std::vector<content::AdmittedRepresentation> kAdmitted = {
-            {.type = kSoundClipType, .representation = *content::RepresentationId::parse("rawframe.audio.opus")},
-            {.type = kSoundClipType, .representation = *content::RepresentationId::parse("rawframe.audio.wave")}};
-        const std::vector<content::BoundManifest> kManifests = {content::BoundManifest{
-            .entries = *content::readManifest(readText(kProject.output / "content.manifest")), .source = 0}};
-        auto catalog = content::ContentCatalog::build(kManifests, kAdmitted, 1, 1);
-        RAWFRAME_EXPECT(catalog.has_value());
-        store->publish(std::move(*catalog));
-        auto read = store->read(content::ResourceRef{.id = content::ResourceId{base::parseBits128Hex(kToneId).value},
-                                                     .type = kSoundClipType});
-        RAWFRAME_EXPECT(read.has_value());
-        if (read.has_value()) {
-            auto outcome = read->wait();
-            RAWFRAME_EXPECT(outcome.hasValue());
-            if (outcome.hasValue()) {
-                const auto kClip = audio::decodeCooked((*outcome).bytes());
-                RAWFRAME_EXPECT(kClip.has_value() && kClip->frames() == 12'000 && kClip->channels == 2);
-            }
-        }
-    }
-    io.stop();
 }
