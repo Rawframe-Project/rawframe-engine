@@ -69,10 +69,10 @@ inline constexpr std::size_t kMostUnacknowledgedDeclarations = 64;
 /// No place in a table by slot.
 inline constexpr std::size_t kNowhere = SIZE_MAX;
 /// Guaranteed commands of one connection that wait for a later tick, and the
-/// bytes of their values: as much as an honest client's side holds while the
-/// server stands still.
+/// bytes of their values: as many bytes as the transport takes in of one
+/// connection while the server stands still.
 inline constexpr std::size_t kMaximumCommandsWaiting = network::kMaximumQueuedEventRecords;
-inline constexpr std::size_t kMaximumCommandBytesWaiting = network::kMaximumQueuedEventBytes;
+inline constexpr std::size_t kMaximumCommandBytesWaiting = kClientHolds;
 /// The most bytes a declaration frame takes: its type and length, the
 /// epoch, the first ID and the count as varints of up to eight bytes, and
 /// whether the first is owned.
@@ -100,6 +100,9 @@ struct ReplicationServer::State {
     ServerReplicationStatistics statistics;
     /// The tick the last pump told, which input arriving then is before.
     std::uint64_t pumpTick = 0;
+    /// The one the pumps told before it: the same tick is told until the World
+    /// has run it, for as long as it stands.
+    std::uint64_t tickBefore = 0;
     std::uint32_t lastViewer = 0;
     std::vector<network::SessionEvent> events;
 
@@ -127,6 +130,8 @@ struct ReplicationServer::State {
     /// each one's connection: one gone by then is no one's to act on.
     std::vector<ReceivedCommand> commands;
     std::vector<std::uint64_t> commandConnections;
+    /// Whose guaranteed commands were lost for want of room, each once.
+    std::vector<network::ConnectionId> commandsLost;
 
     /// Every replicated value, encoded once and copied to each connection.
     KeptValues kept;
@@ -426,6 +431,8 @@ struct ReplicationServer::State {
     void takeCommand(Peer& peer, PostedCommand command);
     /// What waited for its turn, before anything that arrives now.
     void takeWaitingCommands();
+    /// A guaranteed command that finds no room to wait is lost.
+    void loseCommand(Peer& peer);
     void onUnreliableCommand(Peer& peer, const network::SessionEvent& event);
 
     /// The server's own checksum of the connection's predicted scope at the

@@ -81,47 +81,88 @@ RAWFRAME_TEST(APlayersCommandsReachTheServerCheckedAndBounded) {
     RAWFRAME_EXPECT(taken.empty() && scenario.server->statistics().commandsTaken == 74);
 }
 
-RAWFRAME_TEST(MoreCommandsThanMayWaitEndTheConnection) {
-    // A lane that cannot keep its promise ends: none is dropped in silence.
-    // By their number, and by their bytes well before that. Fewer in a pump
-    // than strikes, so that nothing else ends it.
+namespace {
+
+/// A player who sends `each` commands of `size` bytes a tick to a server whose
+/// World runs its ticks, or stands.
+struct Sender {
+    std::size_t size;
+    int each;
+    Scenario scenario;
+    std::vector<world_replication::ReceivedCommand> taken;
+
+    Sender(std::size_t bytes, int count, int latency = 1)
+        : size(bytes), each(count),
+          scenario{{.latency = MonotonicDuration::fromMilliseconds(latency)}, {.commandForms = {{.size = bytes}}}} {
+        for (int step = 0; step < 30; ++step) {
+            scenario.step(Steer{});
+        }
+    }
+    /// No input goes with these: one that finds its session ended is refused.
+    void step(bool sends, bool pumps = true, bool runs = true) {
+        for (int command = 0; sends && command < each; ++command) {
+            static_cast<void>(scenario.client->sendCommand({.kind = 0, .value = std::vector<std::byte>(size)}));
+        }
+        scenario.clock.advance(scenario.stepLength);
+        if (pumps) {
+            scenario.server->pump(scenario.serverWorld, scenario.tick);
+            scenario.server->takeCommands(taken);
+        }
+        if (runs) {
+            RAWFRAME_EXPECT(
+                scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60)).has_value());
+        }
+        scenario.client->pump();
+    }
+};
+
+} // namespace
+
+RAWFRAME_TEST(MoreCommandsThanAreTakenEndTheConnection) {
+    // A lane that cannot keep its promise for a second ends: by the number that
+    // waits, and by their bytes well before that. Fewer in a pump than strikes,
+    // so that nothing else ends it.
     struct Kind {
         std::size_t size;
         int each;
         int steps;
     };
-    for (const Kind& kKind : {Kind{.size = 1, .each = 250, .steps = 10}, Kind{.size = 1024, .each = 100, .steps = 6}}) {
-        Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(1)},
-                          {.commandForms = {{.size = kKind.size}}}};
-        for (int step = 0; step < 30; ++step) {
-            scenario.step(Steer{});
+    for (const Kind& kKind :
+         {Kind{.size = 1, .each = 250, .steps = 70}, Kind{.size = 1024, .each = 100, .steps = 70}}) {
+        Sender sender{kKind.size, kKind.each};
+        for (int step = 0; step < kKind.steps && sender.scenario.server->connections() == 1; ++step) {
+            sender.step(true);
         }
-        // No input goes with these: one that finds its session ended is refused.
-        std::vector<world_replication::ReceivedCommand> taken;
-        const auto kStepSending = [&](int commands) {
-            for (int command = 0; command < commands; ++command) {
-                static_cast<void>(
-                    scenario.client->sendCommand({.kind = 0, .value = std::vector<std::byte>(kKind.size)}));
-            }
-            scenario.clock.advance(scenario.stepLength);
-            scenario.server->pump(scenario.serverWorld, scenario.tick);
-            scenario.server->takeCommands(taken);
-            RAWFRAME_EXPECT(
-                scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60)).has_value());
-            scenario.client->pump();
-        };
-        // What fits waits, and is taken.
-        kStepSending(kKind.each);
-        for (int step = 0; step < 20; ++step) {
-            kStepSending(0);
-        }
-        RAWFRAME_EXPECT(taken.size() == static_cast<std::size_t>(kKind.each) && scenario.server->connections() == 1);
-        for (int step = 0; step < kKind.steps && scenario.server->connections() == 1; ++step) {
-            kStepSending(kKind.each);
-        }
-        RAWFRAME_EXPECT(scenario.server->connections() == 0 && scenario.server->statistics().commandsLimited == 1 &&
-                        scenario.server->statistics().strikes == 0);
+        RAWFRAME_EXPECT(sender.scenario.server->connections() == 0 &&
+                        sender.scenario.server->statistics().strikes == 0 &&
+                        sender.scenario.server->takeCommandsLost().size() == 1);
     }
+}
+
+RAWFRAME_TEST(APlayerStaysWhoSendsWhileTheWorldOrTheServerStands) {
+    // The World stands for a minute, as a paused game: what has no room is lost,
+    // told once, and the player plays on.
+    Sender paused{1, 1};
+    for (int step = 0; step < 3600; ++step) {
+        paused.step(true, true, false);
+    }
+    RAWFRAME_EXPECT(paused.scenario.server->connections() == 1 && paused.taken.size() == 32 &&
+                    paused.scenario.server->takeCommandsLost().size() == 1);
+    for (int step = 0; step < 60; ++step) {
+        paused.step(true);
+    }
+    RAWFRAME_EXPECT(paused.scenario.server->connections() == 1 && paused.taken.size() > 32 + 1024 &&
+                    paused.scenario.server->takeCommandsLost().empty());
+    // The server stands for two seconds while eight full commands a tick arrive,
+    // from a tenth of a second away and back.
+    Sender stalled{1024, 8, 50};
+    for (int step = 0; step < 120; ++step) {
+        stalled.step(true, false, false);
+    }
+    for (int step = 0; step < 60; ++step) {
+        stalled.step(true);
+    }
+    RAWFRAME_EXPECT(stalled.scenario.server->connections() == 1 && stalled.scenario.server->statistics().strikes == 0);
 }
 
 RAWFRAME_TEST(AMisshapenValueIsRefusedWholeAndStrikesItsSender) {

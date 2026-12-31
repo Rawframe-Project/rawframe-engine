@@ -36,6 +36,7 @@ constexpr EventIdentity kServerSummary{"replication", "server_summary"};
 constexpr EventIdentity kDivergence{"replication", "prediction_divergence"};
 constexpr EventIdentity kDivergenceCapture{"replication", "divergence_capture"};
 constexpr EventIdentity kFallenBehind{"replication", "connection_behind"};
+constexpr EventIdentity kCommandsLost{"replication", "commands_lost"};
 constexpr EventIdentity kSlowJoin{"replication", "connection_joins_slowly"};
 
 /// What the server's own player is sent per publish: more than any World
@@ -279,6 +280,13 @@ public:
                               diagnostics::field("component", index),
                               diagnostics::field("value", std::string_view{kValue})});
             }
+        }
+        for (const network::ConnectionId kLost : server_->takeCommandsLost()) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kCommandsLost,
+                         "a player's guaranteed commands were lost: more waited for the World's ticks than are kept, "
+                         "because it stood or because the player sends too many",
+                         {diagnostics::field("connection", kLost.value)});
         }
         for (const FallenBehind& behind : server_->takeFallenBehind()) {
             if (behind.joining) {

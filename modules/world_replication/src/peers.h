@@ -467,6 +467,10 @@ struct Peer {
     /// the bytes of their values.
     std::deque<PostedCommand> commandsWaiting;
     std::size_t commandBytesWaiting = 0;
+    /// The last tick in which one of them found no room and was lost, and in how
+    /// many on end some were.
+    std::optional<std::uint64_t> commandsLostIn;
+    std::uint64_t commandsLostTicks = 0;
     /// Whether the player's values went after another's in its last publish.
     bool stoodAside = false;
     /// Closed by this side, for breaking the protocol or striking out: to
