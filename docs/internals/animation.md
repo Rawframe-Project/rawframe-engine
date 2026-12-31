@@ -9,6 +9,7 @@ Animation is authored as text documents in one canonical form each, the `.rfanim
 - a **skeleton**: an ordered bone hierarchy, each bone with a stable target identity and a bind pose;
 - a **clip**: tracks of keys over a duration, with events and sync markers; property tracks and flipbooks are discrete tracks;
 - a **graph**: the one animation authority, a DAG of nodes on the shared graph grammar ([materials.md](materials.md#graph-documents)), driven by typed parameters: clips, blends, blend spaces with phase sync, additive layers, state machines with transitions, masks, two-bone IK and look-at stages, and root motion;
+- a **variant**: a graph with other clips, a source alone: it is cooked into the graph it makes;
 - a **mask**: which bones of a skeleton a part of a graph owns.
 
 A graph names its clips, and a clip its skeleton, by resource identity. `rawframe-animation from-gltf` writes a glTF's skin and animations as documents.
@@ -17,7 +18,7 @@ Every document is read and written within named limits (`SkeletonLimits`, `ClipL
 
 ## Evaluation
 
-Sampling is pure and deterministic: the same clip, time and advance give the same pose and events on every machine, with no platform trigonometry in them. A graph is compiled once against its skeleton and clips and shared by every entity that plays it; each entity keeps its own instance, advanced then posed.
+Sampling is pure and deterministic: the same clip, time and advance give the same pose and events on every machine, with no platform trigonometry in them. A graph is compiled once against its skeleton and clips and shared by every entity that plays it; each entity keeps its own instance, advanced then posed. An instance goes on in another compiled graph where the two are the same but for their clips, which a digest of each says.
 
 ## In the World
 

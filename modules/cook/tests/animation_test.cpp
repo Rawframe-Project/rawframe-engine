@@ -1,4 +1,5 @@
-// Animation documents cooked, each into a resource of its kind.
+// Animation documents cooked: each into a resource of its kind, and a graph's
+// variant into the graph it makes.
 
 #include "fixture.h"
 #include "rawframe/animation/clip.h"
@@ -6,6 +7,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/variant.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/animation.h"
 #include "rawframe/cook/audio.h"
@@ -92,8 +94,35 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
         RAWFRAME_EXPECT(kDeadEnds.size() == 1 && kDeadEnds.begin()->first == "rig/moves.rfanim" &&
                         kDeadEnds.begin()->second == std::vector<std::string>{"0000000000000002 falls"});
     }
+    writeText(kRig / "moves.rfanim", *animation::writeGraph(kGraph));
+    // A variant: a graph like any other, cooked again as its own changes.
+    const auto kVary = [&kRig](std::string_view graph) {
+        writeText(kRig / "sneaks.rfanim",
+                  *animation::writeVariant({.graph = std::string{graph}, .clips = {{1, {0, 0xb6}}}}));
+    };
+    const auto kCooked = [&kProject] {
+        const auto kEntries = content::readManifest(readText(kProject.output / "content.manifest"));
+        const auto kFound = std::ranges::find(*kEntries, base::Bits128{0, 0xb5}, [](const auto& each) {
+            return each.id.value;
+        });
+        return kFound->type.value == animation::kGraphType ? readText(kProject.output / kFound->locator) : "";
+    };
+    const auto kWanted = [](animation::Graph graph) {
+        std::get<animation::ClipNode>(graph.nodes[0].node).clip = {0, 0xb6};
+        return *animation::writeGraph(graph);
+    };
+    kVary("moves.rfanim");
+    writeText(kRig / "sneaks.rfanim.rfmeta", sidecar("000000000000000000000000000000b5", "", "rawframe.animation"));
+    RAWFRAME_EXPECT(kCook().cooked == 1 && kCooked() == kWanted(kGraph));
+    animation::Graph slower = kGraph;
+    std::get<animation::ClipNode>(slower.nodes[0].node).speed = 0.5;
+    writeText(kRig / "moves.rfanim", *animation::writeGraph(slower));
+    RAWFRAME_EXPECT(kCook().cooked == 2 && kCooked() == kWanted(slower));
+    kVary("sneaks.rfanim");
+    RAWFRAME_EXPECT(kCook().failures.size() == 1);
+    kVary("moves.rfanim");
     // Not in its one form, or of no kind the importer knows: refused.
     writeText(kRig / "walk.rfanim", *animation::writeClip(kClip) + " ");
     writeText(kRig / "moves.rfanim", "{\"kind\": \"animation.pose\"}\n");
-    RAWFRAME_EXPECT(kCook().failures.size() == 2);
+    RAWFRAME_EXPECT(kCook().failures.size() == 3);
 }

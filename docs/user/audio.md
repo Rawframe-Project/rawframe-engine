@@ -225,6 +225,8 @@ An `analysis <16 hex digits> <file>` line names the sound, and `rawframe.analysi
 | `strength(analysis, index)` | How strongly that onset stands out of the sound around it |
 | `loudness(analysis, seconds)` | Its short-term loudness over the 3 s up to then, in LUFS, every tenth of a second; -200 for silence and outside the sound |
 
+Two cooks of one WAVE file are made to give the same analysis on any machine. Those of an MP3 or Ogg Vorbis file may differ in the last bits, since decoding it may. Where machines have to agree, as a server and what predicts it do, give them one Build.
+
 The analysis is made once, by the cook, and every process reads the same numbers: the server's systems, a client's prediction and its present systems. A beat a server's system acts on is the one the player hears. An identity the game does not name reads as a silent sound with no beats. A mod brings no analysis, as it brings no sounds; its program may read the game's.
 
 The beats are what the cook finds by ear, a few milliseconds from where they were played, and a quick piece may be counted at half its pace (172 beats a minute as 86). Where the count is wrong, state the pace after `analyze` in the sidecar, `"tempo": 172` (30 to 300, whole): the cook then looks for the beats within 3 % of it. For music made to a known tempo, `sound.beatAt` counts the [grid itself](#keeping-the-beat).

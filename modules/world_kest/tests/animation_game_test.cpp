@@ -12,6 +12,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/variant.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
@@ -317,6 +318,37 @@ RAWFRAME_TEST(AProgramSendsAMachineToAStateAndIsToldItByTheSameNumber) {
         RAWFRAME_EXPECT(arms[0].stance == 3 && arms[0].at == 3 && arms[0].ready > 0);
         // Nobody asked, by a field left as it began: it stands where the machine enters.
         RAWFRAME_EXPECT(arms[1].stance == 0 && arms[1].at == 1 && arms[1].ready == 0);
+    }
+    std::filesystem::remove_all(kGame);
+}
+
+RAWFRAME_TEST(AnAnimatorMayPlayAVariantOfAGraph) {
+    // The swing that rests, of a variant whose clip stands a quarter out: no other says so.
+    const std::filesystem::path kGame = writeGame("varied", "speed: f32");
+    const base::Bits128 kStillId{0, 0xa5};
+    animation::Clip still = *animation::readClip(readText(kGame / "rig" / "swing.rfanim"));
+    still.tracks[0].keys = {animation::Key{.value = {0.25, 0, 0}}};
+    writeText(kGame / "rig" / "still.rfanim", *animation::writeClip(still));
+    writeText(kGame / "rig" / "still.rfanim.rfmeta", sidecar(kStillId));
+    const auto kVary = [&kGame, kStillId](std::string_view graph, std::uint64_t node) {
+        writeText(kGame / "rig" / "standing.rfanim",
+                  *animation::writeVariant({.graph = std::string{graph}, .clips = {{node, kStillId}}}));
+    };
+    kVary("../swinging.rfanim", 1);
+    std::string game = readText(kGame / "swing.game");
+    const std::string kRests = "speed=0 rawframe.animation.animator graph=swinging.rfanim";
+    game.replace(game.find(kRests), kRests.size(), "speed=0 rawframe.animation.animator graph=rig/standing.rfanim");
+    game.insert(game.find("spawn 1"), "animator 5a0000000000a002 rig/standing.rfanim parameters swing.gait\n");
+    writeText(kGame / "swing.game", game);
+    const auto kHalf = play(kGame, composition::TargetRole::Client, 30);
+    RAWFRAME_EXPECT(kHalf.has_value() && kHalf->size() == 3 && (*kHalf)[2].gait.reach == 0.25 &&
+                    std::abs((*kHalf)[0].gait.reach - (2.0 / 3.0)) < 1e-9);
+    // Not of a node the graph has no clip at, of itself, or of what lies outside the game.
+    for (const auto& [kGraph, kNode] : {std::pair<std::string_view, std::uint64_t>{"../swinging.rfanim", 2},
+                                        {"standing.rfanim", 1},
+                                        {"../../swinging.rfanim", 1}}) {
+        kVary(kGraph, kNode);
+        RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1).has_value());
     }
     std::filesystem::remove_all(kGame);
 }

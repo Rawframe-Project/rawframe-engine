@@ -27,6 +27,8 @@ enum class DocumentKind : std::uint8_t {
     Clip,
     Graph,
     Mask,
+    /// A source alone: it is cooked into the graph it makes.
+    Variant,
 };
 
 /// Which animation document a text says it is, by its `kind`; none for

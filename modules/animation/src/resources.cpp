@@ -22,6 +22,9 @@ std::optional<DocumentKind> documentKind(std::string_view text) {
     if (*kind->text() == "animation.mask") {
         return DocumentKind::Mask;
     }
+    if (*kind->text() == "animation.variant") {
+        return DocumentKind::Variant;
+    }
     return std::nullopt;
 }
 

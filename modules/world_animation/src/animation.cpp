@@ -215,8 +215,6 @@ struct WorldAnimation::State {
         std::optional<animation::GraphInstance> earlier;
         bool rootedBefore = false;
         std::vector<animation::GraphEvent> events;
-        /// Whether a step has played it.
-        bool stepped = false;
         /// Its root motion as the last step left it, where the entity takes it.
         std::optional<RootMotion> moved;
     };
@@ -283,6 +281,11 @@ struct WorldAnimation::State {
                     *stepped.get(kEntity, *rootMotion) = made;
                 }
             };
+            // As the last step left it: before it goes on in another graph, and before the
+            // game's parameters come in, which a stage reaches by.
+            if (const auto kPlaying = playing.find(kEntity); kPlaying != playing.end()) {
+                keepBefore(kPlaying->second);
+            }
             std::vector<animation::GraphEvent> ended;
             Playing* played = play(kEntity, *animator, ended);
             if (played == nullptr) {
@@ -300,8 +303,6 @@ struct WorldAnimation::State {
                 }
                 continue;
             }
-            // Before the game's parameters come in, which a stage reaches by.
-            keepBefore(*played);
             if (kRequest != 0) {
                 ++statistics.requests;
                 statistics.requestsDropped += played->instance.request(kRequest) ? 0 : 1;
@@ -330,8 +331,7 @@ struct WorldAnimation::State {
     /// Keeps the pose the last step left as the step's before, or what it would be
     /// made from, where a frame may lie between the two.
     void keepBefore(Playing& played) const {
-        if (!share.has_value() || !played.stepped) {
-            played.stepped = true;
+        if (!share.has_value()) {
             return;
         }
         played.posedBefore = played.posed;
@@ -444,6 +444,12 @@ struct WorldAnimation::State {
         const bool kKnown = kSettings != settings.animators.end() && kSettings->id == animator.graph &&
                             animator.relevance <= static_cast<std::uint8_t>(animation::Relevance::Simulation);
         auto found = playing.find(entity);
+        if (found != playing.end() && kKnown && found->second.animator != animator.graph &&
+            found->second.relevance == animator.relevance && found->second.instance.become(kSettings->graph, ended)) {
+            // The same graph with other clips: it goes on in it.
+            found->second.animator = animator.graph;
+            found->second.settings = static_cast<std::size_t>(kSettings - settings.animators.begin());
+        }
         if (found != playing.end() &&
             (!kKnown || found->second.animator != animator.graph || found->second.relevance != animator.relevance)) {
             found->second.instance.leave(ended);

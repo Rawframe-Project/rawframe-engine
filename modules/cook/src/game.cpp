@@ -377,9 +377,11 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             return refuse("an animator's graph the description names has a sidecar", animator.path);
         }
         RAWFRAME_TRY_ASSIGN(const content::Sidecar kSidecar, content::readSidecar(textOf(*sidecarBytes)));
+        const std::optional<animation::DocumentKind> kKind = animation::documentKind(textOf(*graphBytes));
         if (kSidecar.importer != "rawframe.animation" ||
-            animation::documentKind(textOf(*graphBytes)) != animation::DocumentKind::Graph) {
-            return refuse("an animator's graph is a graph document cooked by rawframe.animation", animator.path);
+            (kKind != animation::DocumentKind::Graph && kKind != animation::DocumentKind::Variant)) {
+            return refuse("an animator's graph is a graph document, or a variant of one, cooked by rawframe.animation",
+                          animator.path);
         }
         game.animators.push_back(world_kest::CookedGameAnimator{.path = animator.path, .graph = kSidecar.id.value});
     }

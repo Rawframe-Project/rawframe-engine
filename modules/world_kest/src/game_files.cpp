@@ -5,6 +5,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/variant.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/reads_ahead.h"
@@ -114,6 +115,32 @@ struct GameFiles::Reader {
 };
 
 namespace {
+
+/// The graph that the variant at `path`, `text`, makes, as the cook makes it.
+template <typename Reader>
+result::Result<std::string> variedGraph(const Reader& reader, std::string_view path, std::string_view text) {
+    const auto kSaying = [path](auto refused) {
+        return std::unexpected<result::Error>{std::move(refused).error().withContext("path", path)};
+    };
+    auto variant = animation::readVariant(text);
+    if (!variant.has_value()) {
+        return kSaying(std::move(variant));
+    }
+    const std::string kGraph = pathBeside(path, variant->graph);
+    if (kGraph.starts_with("..") || variant->graph.starts_with('/')) {
+        return unreadable("a variant's graph lies in the game's directory", path);
+    }
+    RAWFRAME_TRY_ASSIGN(const std::string kText, reader.read(kGraph));
+    auto graph = animation::readGraph(kText);
+    if (!graph.has_value()) {
+        return std::unexpected<result::Error>{std::move(graph).error().withContext("path", kGraph)};
+    }
+    auto made = animation::varied(std::move(*graph), *variant);
+    if (!made.has_value()) {
+        return kSaying(std::move(made));
+    }
+    return animation::writeGraph(*made);
+}
 
 /// Sources by the identity their sidecars give them, as relative paths.
 using Sources = std::vector<std::pair<base::Bits128, std::string>>;
@@ -660,6 +687,9 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         kBySidecar("rawframe.scene", "no scene beside the game has the identity an instance names")));
     for (const GameAnimator& animator : game.description_.animators) {
         RAWFRAME_TRY_ASSIGN(std::string text, reader.read(animator.path));
+        if (animation::documentKind(text) == animation::DocumentKind::Variant) {
+            RAWFRAME_TRY_ASSIGN(text, variedGraph(reader, animator.path, text));
+        }
         game.graphs_.push_back(Named{.name = animator.path, .text = std::move(text)});
     }
     RAWFRAME_TRY(game.readAnimations(
