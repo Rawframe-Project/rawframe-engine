@@ -72,17 +72,30 @@ cast(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 t
     return m2World_CastCapsuleClosest(world, &kThinner, at, translation, shape.filter, &hit);
 }
 
-/// Whether a sweep that met something with `normal` began inside it.
-[[nodiscard]] bool beganIn(m2Vec2 normal) noexcept {
-    return normal.x == 0 && normal.y == 0;
+/// Whether a sweep goes on past what it met: something it began inside, or
+/// a shape of the body it is `carried` by, if any.
+[[nodiscard]] bool passes(const m2World* world, m2ShapeId shape, m2Vec2 normal, m2BodyId carried) noexcept {
+    if (normal.x == 0 && normal.y == 0) {
+        return true;
+    }
+    if (carried.index1 == 0) {
+        return false;
+    }
+    const m2BodyId kOf = m2Shape_GetBody(world, shape);
+    return kOf.index1 == carried.index1 && kOf.generation == carried.generation;
 }
 
 /// The sweep of the thinner capsule from `at` along `translation`: the part
 /// of it that is clear, from 0 to 1. What it begins inside is left to the
 /// planes, which push out of it; all else stops it still, or a character
-/// pressed into a wall would fall through the floor.
-[[nodiscard]] float
-clearPart(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 translation) noexcept {
+/// pressed into a wall would fall through the floor. The body it is
+/// `carried` by has moved already and never stops it: a fast lift is above
+/// its rider by then.
+[[nodiscard]] float clearPart(const m2World* world,
+                              const CharacterShape& shape,
+                              m2Transform at,
+                              m2Vec2 translation,
+                              m2BodyId carried = {}) noexcept {
     const float kLength = lengthOf(translation);
     if (!(kLength > 0)) {
         return 0;
@@ -91,7 +104,7 @@ clearPart(const m2World* world, const CharacterShape& shape, m2Transform at, m2V
     if (!cast(world, shape, at, translation, closest)) {
         return 1;
     }
-    if (!beganIn(closest.normal)) {
+    if (!passes(world, closest.shapeId, closest.normal, carried)) {
         return std::max(0.0F, closest.fraction - (kSkin / kLength));
     }
     std::array<m2CastHit, kMet> hits{};
@@ -99,8 +112,8 @@ clearPart(const m2World* world, const CharacterShape& shape, m2Transform at, m2V
     const std::int32_t kCount =
         m2World_CastCapsuleAll(world, &kThinner, at, translation, shape.filter, hits.data(), kMet);
     const auto kEnd = hits.begin() + std::min(kCount, kMet);
-    const auto kStop = std::find_if(hits.begin(), kEnd, [](const m2CastHit& hit) {
-        return !beganIn(hit.normal);
+    const auto kStop = std::find_if(hits.begin(), kEnd, [&](const m2CastHit& hit) {
+        return !passes(world, hit.shapeId, hit.normal, carried);
     });
     return kStop == kEnd ? 1 : std::max(0.0F, kStop->fraction - (kSkin / kLength));
 }
@@ -373,9 +386,12 @@ bool characterFits(const m2World* world, const CharacterShape& shape, m2Transfor
            0;
 }
 
-m2Vec2
-sweepCharacter(const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2 translation) noexcept {
-    const float kPart = clearPart(world, shape, from, translation);
+m2Vec2 sweepCharacter(const m2World* world,
+                      const CharacterShape& shape,
+                      m2Transform from,
+                      m2Vec2 translation,
+                      m2BodyId carried) noexcept {
+    const float kPart = clearPart(world, shape, from, translation, carried);
     return m2Vec2{translation.x * kPart, translation.y * kPart};
 }
 

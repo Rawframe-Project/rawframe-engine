@@ -503,7 +503,7 @@ struct Physics3D::State {
             const CharacterShape kShape{
                 .radius = entry.made.width, .halfHeight = entry.halfHeight, .filter = characterFilter(entry.made)};
             const m3Pos3 kAt = m3Body_GetPosition(physics, entry.body);
-            const m3Vec3 kSwept = sweepCharacter(physics, kShape, kAt, kBy);
+            const m3Vec3 kSwept = sweepCharacter(physics, kShape, kAt, kBy, entry.riding);
             m3Body_SetTransform(physics,
                                 entry.body,
                                 m3Pos3{kAt.x + static_cast<double>(kSwept.x),

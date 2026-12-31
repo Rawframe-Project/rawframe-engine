@@ -106,17 +106,27 @@ cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 transl
     return castResult(kHit, hit);
 }
 
-/// Whether a sweep that met something with `normal` began inside it.
-[[nodiscard]] bool beganIn(m3Vec3 normal) noexcept {
-    return normal.x == 0 && normal.y == 0 && normal.z == 0;
+/// Whether a sweep goes on past what it met: something it began inside, or
+/// a shape of the body it is `carried` by, if any.
+[[nodiscard]] bool passes(const m3World* world, m3ShapeId shape, m3Vec3 normal, m3BodyId carried) noexcept {
+    if (normal.x == 0 && normal.y == 0 && normal.z == 0) {
+        return true;
+    }
+    if (carried.index1 == 0) {
+        return false;
+    }
+    const m3BodyId kOf = m3Shape_GetBody(world, shape);
+    return kOf.index1 == carried.index1 && kOf.generation == carried.generation;
 }
 
 /// The sweep of the thinner capsule from `at` along `translation`: the part
 /// of it that is clear, from 0 to 1. What it begins inside is left to the
 /// planes, which push out of it; all else stops it still, or a character
-/// pressed into a wall would fall through the floor.
-[[nodiscard]] float
-clearPart(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 translation) noexcept {
+/// pressed into a wall would fall through the floor. The body it is
+/// `carried` by has moved already and never stops it: a fast lift is above
+/// its rider by then.
+[[nodiscard]] float clearPart(
+    const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 translation, m3BodyId carried = {}) noexcept {
     const float kLength = lengthOf(translation);
     if (!(kLength > 0)) {
         return 0;
@@ -125,7 +135,7 @@ clearPart(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 t
     if (!kHit.hit) {
         return 1;
     }
-    if (!beganIn(kHit.normal)) {
+    if (!passes(world, kHit.shapeId, kHit.normal, carried)) {
         return std::max(0.0F, kHit.fraction - (kSkin / kLength));
     }
     std::array<m3CastHit, kMet> hits{};
@@ -139,8 +149,8 @@ clearPart(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 t
                                                        hits.data(),
                                                        kMet);
     const auto kEnd = hits.begin() + std::min(kCount, kMet);
-    const auto kStop = std::find_if(hits.begin(), kEnd, [](const m3CastHit& hit) {
-        return !beganIn(hit.normal);
+    const auto kStop = std::find_if(hits.begin(), kEnd, [&](const m3CastHit& hit) {
+        return !passes(world, hit.shapeId, hit.normal, carried);
     });
     return kStop == kEnd ? 1 : std::max(0.0F, kStop->fraction - (kSkin / kLength));
 }
@@ -448,8 +458,9 @@ bool characterFits(const m3World* world, const CharacterShape& shape, m3Pos3 at)
                                   static_cast<std::int32_t>(overlapped.size())) == 0;
 }
 
-m3Vec3 sweepCharacter(const m3World* world, const CharacterShape& shape, m3Pos3 from, m3Vec3 translation) noexcept {
-    return scaled(translation, clearPart(world, shape, from, translation));
+m3Vec3 sweepCharacter(
+    const m3World* world, const CharacterShape& shape, m3Pos3 from, m3Vec3 translation, m3BodyId carried) noexcept {
+    return scaled(translation, clearPart(world, shape, from, translation, carried));
 }
 
 } // namespace rawframe::physics3d
