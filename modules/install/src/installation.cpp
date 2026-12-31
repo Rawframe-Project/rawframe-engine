@@ -161,10 +161,11 @@ result::Status Installation::verify(const content::BuildManifest& manifest, Orig
 }
 
 result::Result<UpdateReport> Installation::add(const content::BuildReference& build, Origin& origin) {
-    return install(std::span{&build, 1}, origin);
+    return install(std::span{&build, 1}, origin, {});
 }
 
-result::Result<UpdateReport> Installation::install(std::span<const content::BuildReference> builds, Origin& origin) {
+result::Result<UpdateReport>
+Installation::install(std::span<const content::BuildReference> builds, Origin& origin, std::string_view engine) {
     std::vector<Target> targets;
     for (const content::BuildReference& reference : builds) {
         const std::string_view kPublisher = content::publisherOf(reference.subject);
@@ -183,6 +184,18 @@ result::Result<UpdateReport> Installation::install(std::span<const content::Buil
             target.fetched = true;
         }
         RAWFRAME_TRY(matches(target.manifest, reference));
+        const std::string& kBuiltBy = target.manifest.engine;
+        if (targets.empty() && !engine.empty() && !kBuiltBy.empty() && kBuiltBy != engine) {
+            const bool kNewer = content::laterVersion(kBuiltBy, engine);
+            return std::unexpected<result::Error>{
+                failed(result::ErrorClass::FailedPrecondition,
+                       kNewer ? InstallError::NewerEngine : InstallError::OlderEngine,
+                       kNewer ? "the game was built by a newer version of the engine than the one that plays it here"
+                              : "the game was built by an older version of the engine than the one that plays it here")
+                    .error()
+                    .withContext("built by", kBuiltBy)
+                    .withContext("played by", engine)};
+        }
         targets.push_back(std::move(target));
     }
     std::vector<content::BuildManifest> manifests;
@@ -221,11 +234,15 @@ result::Result<UpdateReport> Installation::install(std::span<const content::Buil
 }
 
 result::Result<UpdateReport> Installation::update(std::string_view record, Origin& origin) {
+    return updateFor(record, origin, {});
+}
+
+result::Result<UpdateReport> Installation::updateFor(std::string_view record, Origin& origin, std::string_view engine) {
     RAWFRAME_TRY_ASSIGN(const content::CompositionRecord kRecord, content::readComposition(record));
     std::vector<content::BuildReference> builds = {kRecord.game};
     builds.insert(builds.end(), kRecord.packages.begin(), kRecord.packages.end());
     builds.insert(builds.end(), kRecord.mods.begin(), kRecord.mods.end());
-    RAWFRAME_TRY_ASSIGN(const UpdateReport kReport, install(builds, origin));
+    RAWFRAME_TRY_ASSIGN(const UpdateReport kReport, install(builds, origin, engine));
     const base::Sha256Digest kId = content::compositionIdOf(record);
     if (installed_.active == kId) {
         return kReport;
@@ -309,7 +326,7 @@ result::Result<UpdateReport> Installation::heal(Origin& origin) {
         return UpdateReport{};
     }
     RAWFRAME_TRY_ASSIGN(const std::vector<content::BuildReference> kBuilds, buildsOf(*installed_.active));
-    return install(kBuilds, origin);
+    return install(kBuilds, origin, {});
 }
 
 result::Result<std::size_t> Installation::collect() {

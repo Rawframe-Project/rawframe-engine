@@ -5,6 +5,7 @@ rawframe_host(NAME install_tool OUTPUT rawframe-install
     SOURCES src/http_origin.cpp src/main.cpp
     DEPS http install release content result base
 )
+target_compile_definitions(rawframe_host_install_tool PRIVATE RAWFRAME_ENGINE_VERSION="${PROJECT_VERSION}")
 
 if(RAWFRAME_BUILD_TESTS)
     add_test(NAME install_usage COMMAND rawframe_host_install_tool)

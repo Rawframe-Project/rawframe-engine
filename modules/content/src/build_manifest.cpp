@@ -114,6 +114,7 @@ result::Result<BuildManifest> readBuildManifest(std::span<const std::byte> manif
                          .descriptor = ContentDigest::of(manifest),
                          .subject = {},
                          .version = {},
+                         .engine = {},
                          .entries = {},
                          .chunks = {}};
     if (opened.root != expectedRoot) {
@@ -137,6 +138,9 @@ result::Result<BuildManifest> readBuildManifest(std::span<const std::byte> manif
     }
     opened.subject = *subject;
     opened.version = *version;
+    if (const std::string* const kEngine = textOf(*identity, "engine"); kEngine != nullptr) {
+        opened.engine = *kEngine;
+    }
     std::set<std::string_view> seen;
     for (const document::Value& each : resources->items()) {
         const std::string* resource = textOf(each, "resource");

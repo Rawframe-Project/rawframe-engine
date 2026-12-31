@@ -74,6 +74,22 @@ bool validVersion(std::string_view text) noexcept {
     return numbers == 3;
 }
 
+bool laterVersion(std::string_view version, std::string_view other) noexcept {
+    version = version.substr(0, version.find_first_of("-+"));
+    other = other.substr(0, other.find_first_of("-+"));
+    for (int number = 0; number < 3; ++number) {
+        const std::string_view kMine = version.substr(0, version.find('.'));
+        const std::string_view kTheirs = other.substr(0, other.find('.'));
+        // No number begins with a nought, so the longer one is the greater.
+        if (kMine != kTheirs) {
+            return kMine.size() != kTheirs.size() ? kMine.size() > kTheirs.size() : kMine > kTheirs;
+        }
+        version.remove_prefix(std::min(version.size(), kMine.size() + 1));
+        other.remove_prefix(std::min(other.size(), kTheirs.size() + 1));
+    }
+    return false;
+}
+
 bool validSubject(std::string_view text) noexcept {
     const std::size_t kSlash = text.find('/');
     if (kSlash == std::string_view::npos) {

@@ -45,7 +45,9 @@
 // the library last followed and verifies. Whatever it ends with (an
 // update, nothing new, an origin out of reach, a refusal), the game then
 // plays what the library has active, as the server and the client read
-// it from `content.library` alone.
+// it from `content.library` alone. Where it ends with 3, the channel's game
+// is of a newer version of the engine, and the player is told, once for each
+// Release: what they were told of is kept beside the follow's log.
 //
 //   play.installer           the install program (optional)
 //   play.library             the library it updates
@@ -314,10 +316,15 @@ bool followOf(const composition::Configuration& configuration,
     return true;
 }
 
+/// What a follow ends with where the channel's game is of a newer version of the
+/// engine than this folder, and of an older one.
+constexpr int kNewerEngine = 3;
+constexpr int kOlderEngine = 4;
+
 /// Runs the install program's follow, within its time; false when a stop
 /// was asked meanwhile. What it ends with is said, never a reason not to
-/// play.
-bool followed(const Follow& follow, std::chrono::milliseconds grace) {
+/// play, and `newer` is whether it was `kNewerEngine`.
+bool followed(const Follow& follow, std::chrono::milliseconds grace, bool& newer) {
     std::vector<std::string> arguments{"follow", follow.library, follow.subject, follow.channel, follow.origin};
     if (!follow.authorities.empty()) {
         arguments.insert(arguments.end(), {"--authorities", follow.authorities});
@@ -342,6 +349,15 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace) {
     }
     if (!kInTime) {
         std::fputs("rawframe-play: following the channel took too long; playing what the library has\n", stderr);
+    } else if (kCode == kNewerEngine) {
+        newer = true;
+        std::fputs("rawframe-play: the channel's game is of a newer version of the engine, which needs a new export "
+                   "of the game; playing what the library has\n",
+                   stderr);
+    } else if (kCode == kOlderEngine) {
+        std::fputs("rawframe-play: the channel's game is of an older version of the engine than this folder; playing "
+                   "what the library has\n",
+                   stderr);
     } else if (kCode != 0) {
         std::fprintf(
             stderr, "rawframe-play: following the channel ended with %d; playing what the library has\n", kCode);
@@ -351,6 +367,22 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace) {
 
 /// Whether a player started this with nowhere to read what it writes.
 bool unread = false;
+
+/// Whether the refusal in the install program's `log`, which names the Release's
+/// sequence, is the one a player was told of last; it is from here on. Never
+/// where there is no log, or none can be kept beside it.
+bool toldBefore(const std::string& log) {
+    std::string refusal;
+    if (!unread || log.empty() || !readFile(log, refusal)) {
+        return false;
+    }
+    const std::string kKept = log + ".told";
+    if (std::string told; readFile(kKept, told) && told == refusal) {
+        return true;
+    }
+    std::ofstream{kKept, std::ios::binary | std::ios::trunc} << refusal;
+    return false;
+}
 
 /// Why the program whose log this is did not start, in its own words: the
 /// message of its last `start_failed` record; empty where there is none.
@@ -546,8 +578,12 @@ int main(int argc, char** argv) {
         return kNotStarted("a follow names the installer, the library, the subject, and the origin", 2);
     }
     bridgeStops();
-    if (follow.has_value() && !followed(*follow, kGraceTime)) {
+    bool newer = false;
+    if (follow.has_value() && !followed(*follow, kGraceTime, newer)) {
         return 1;
+    }
+    if (newer && !toldBefore(follow->log)) {
+        show(configuration, play::Told::NewerEngine);
     }
 
     const OwnFolder kOwn;

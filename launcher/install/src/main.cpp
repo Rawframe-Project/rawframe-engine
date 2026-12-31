@@ -14,7 +14,10 @@
 // pointer and the Release it names, each verified against the key set the
 // library pins for the subject's publisher, the pointer past the one the
 // library last followed, then updates to the Release's Composition. The
-// pointer it last followed is `current`, and nothing changes.
+// pointer it last followed is `current`, and nothing changes. A folder's
+// programs are of this one's version, so a game that another version of the
+// engine built is not installed, and `follow` ends with 3 where that is a newer
+// one, with 4 where it is an older one.
 //
 // An origin is a mirror laid out as a library: a directory, or an http or
 // https URL, whose certificate is verified against the system's
@@ -27,6 +30,7 @@
 #include "http_origin.h"
 #include "rawframe/content/identity.h"
 #include "rawframe/content/library.h"
+#include "rawframe/install/errors.h"
 #include "rawframe/install/installation.h"
 #include "rawframe/release/release.h"
 
@@ -115,12 +119,19 @@ int run(std::string_view command, const std::filesystem::path& library, int argc
             return 1;
         }
         auto origin = originOf(argv[5], authorities);
-        const auto kDone = origin.has_value() ? installation->follow(argv[3], *kChannel, **origin)
-                                              : rawframe::result::Result<rawframe::install::Followed>{
-                                                    std::unexpected<rawframe::result::Error>{origin.error().clone()}};
+        const auto kDone = origin.has_value()
+                               ? installation->follow(argv[3], *kChannel, **origin, RAWFRAME_ENGINE_VERSION)
+                               : rawframe::result::Result<rawframe::install::Followed>{
+                                     std::unexpected<rawframe::result::Error>{origin.error().clone()}};
         if (!kDone.has_value()) {
-            print(kDone.error());
-            return 1;
+            using rawframe::install::InstallError;
+            const rawframe::result::Error& kError = kDone.error();
+            print(kError);
+            const auto kIs = [&kError](InstallError which) {
+                return kError.domain() == rawframe::install::kInstallDomain &&
+                       kError.code() == rawframe::install::code(which);
+            };
+            return kIs(InstallError::NewerEngine) ? 3 : kIs(InstallError::OlderEngine) ? 4 : 1;
         }
         if (kDone->current) {
             std::printf("current %s %s, release %s, sequence %lld\n",

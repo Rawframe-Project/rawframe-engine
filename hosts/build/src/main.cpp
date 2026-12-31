@@ -31,7 +31,9 @@
 
 #include "rawframe/build/build.h"
 #include "rawframe/content/composition_record.h"
+#include "rawframe/content/identity.h"
 #include "rawframe/content/library.h"
+#include "rawframe/content/product.h"
 #include "rawframe/document/json.h"
 #include "rawframe/install/installation.h"
 #include "rawframe/release/release.h"
@@ -241,8 +243,32 @@ pointerIn(const std::filesystem::path& mirror, std::string_view subject, rawfram
     return pointer.has_value() ? std::optional{std::move(*pointer)} : std::nullopt;
 }
 
+/// The version of the engine that built the game of `release` in `mirror`;
+/// empty where the mirror does not say.
+std::string engineOf(const std::filesystem::path& mirror, const rawframe::base::Sha256Digest& release) {
+    const auto kRelease = rawframe::release::readRelease(readText(mirror / rawframe::content::releasePathOf(release)));
+    if (!kRelease.has_value()) {
+        return {};
+    }
+    const auto kArtifact = std::ranges::find(
+        kRelease->artifacts, rawframe::release::kCompositionMediaType, &rawframe::release::Artifact::mediaType);
+    const auto kLibrary = rawframe::content::Library::directory(mirror);
+    if (kArtifact == kRelease->artifacts.end() || !kLibrary.has_value()) {
+        return {};
+    }
+    const auto kRecord =
+        rawframe::content::readComposition(readText(mirror / rawframe::content::compositionPathOf(kArtifact->digest)));
+    const auto kKeys = kLibrary->keys(rawframe::content::publisherOf(kRelease->subject));
+    if (!kRecord.has_value() || !kKeys.has_value()) {
+        return {};
+    }
+    const auto kManifest = kLibrary->manifest(kRecord->game.build, *kKeys);
+    return kManifest.has_value() ? kManifest->engine : std::string{};
+}
+
 /// Points `subject`'s `channel` in `mirror` at `release`, the sequence after
-/// the one there.
+/// the one there. Says so where the two games are of two versions of the
+/// engine: a folder that follows the channel plays only its own version's.
 int point(const std::filesystem::path& mirror,
           std::string_view subject,
           rawframe::release::Channel channel,
@@ -267,6 +293,19 @@ int point(const std::filesystem::path& mirror,
                 static_cast<int>(rawframe::release::nameOf(channel).size()),
                 rawframe::release::nameOf(channel).data(),
                 static_cast<long long>(kPointer.sequence));
+    const std::string kNow = engineOf(mirror, release);
+    const std::string kThen = kBefore.has_value() ? engineOf(mirror, kBefore->release) : std::string{};
+    if (!kNow.empty() && !kThen.empty() && kNow != kThen) {
+        std::fprintf(stderr,
+                     "rawframe-build: warning: this game is built by engine %s, and the one before it on %.*s by %s. A "
+                     "folder takes a game of the engine it was exported with alone; one of 0.14.0 or before takes any, "
+                     "and may not start it. Export the game again for its players, and give the new folders a channel "
+                     "of their own while older ones are out.\n",
+                     kNow.c_str(),
+                     static_cast<int>(rawframe::release::nameOf(channel).size()),
+                     rawframe::release::nameOf(channel).data(),
+                     kThen.c_str());
+    }
     return 0;
 }
 

@@ -51,7 +51,8 @@ signedRecord(Origin& origin, const std::string& path, const signature::Publisher
 
 } // namespace
 
-result::Result<Followed> Installation::follow(std::string_view subject, release::Channel channel, Origin& origin) {
+result::Result<Followed>
+Installation::follow(std::string_view subject, release::Channel channel, Origin& origin, std::string_view engine) {
     RAWFRAME_TRY_ASSIGN(const signature::PublisherKeySet kKeys, library_.keys(content::publisherOf(subject)));
     const std::string kPointerPath = content::channelPathOf(subject, release::nameOf(channel));
     RAWFRAME_TRY_ASSIGN(const std::string kPointerText, signedRecord(origin, kPointerPath, kKeys));
@@ -100,13 +101,16 @@ result::Result<Followed> Installation::follow(std::string_view subject, release:
     if (content::compositionIdOf(textOf(kComposition)) != kArtifact->digest) {
         return refused(release::ReleaseError::DigestMismatch, "the Composition is not the Release's digest");
     }
-    RAWFRAME_TRY_ASSIGN(const UpdateReport kReport, update(textOf(kComposition), origin));
     const std::string kSequence = std::to_string(kPointer.sequence);
+    auto report = updateFor(textOf(kComposition), origin, engine);
+    if (!report.has_value()) {
+        return std::unexpected<result::Error>{std::move(report).error().withContext("sequence", kSequence)};
+    }
     RAWFRAME_TRY(publishFile(root_ / content::kStagingName / "sequence.part",
                              kSequencePath,
                              std::as_bytes(std::span{kSequence.data(), kSequence.size()})));
     return Followed{
-        .version = kRelease.version, .release = kPointer.release, .sequence = kPointer.sequence, .update = kReport};
+        .version = kRelease.version, .release = kPointer.release, .sequence = kPointer.sequence, .update = *report};
 }
 
 } // namespace rawframe::install

@@ -18,7 +18,10 @@ enum class Told : std::uint8_t {
     /// The last one started from this folder is not over yet.
     Closing,
     /// Another one plays from this folder, whose window cannot be brought forward.
-    Running
+    Running,
+    /// The channel has a version of the game that needs newer programs than this
+    /// folder's, so the one it has is played.
+    NewerEngine
 };
 
 /// Shows `told` under the game's `title`, in the first of the player's languages
