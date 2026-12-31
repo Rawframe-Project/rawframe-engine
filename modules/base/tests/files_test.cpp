@@ -44,7 +44,23 @@ RAWFRAME_TEST(AFileIsReplacedWhole) {
     RAWFRAME_EXPECT(contentsOf(kPath) == "first and longer");
     RAWFRAME_EXPECT(base::replaceFile(kPath, bytesOf("second")));
     RAWFRAME_EXPECT(contentsOf(kPath) == "second");
-    RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "kept.json.partial"));
+    // Two at once: neither moves the other's half into place, and nothing is
+    // left beside it.
+    const std::string kOne(std::size_t{1} << 18U, 'a');
+    const std::string kOther(std::size_t{1} << 18U, 'b');
+    std::atomic<int> failed{0};
+    const auto kPut = [&](const std::string& text) {
+        for (int each = 0; each < 40; ++each) {
+            failed += base::replaceFile(kPath, bytesOf(text)) ? 0 : 1;
+            const std::string kNow = contentsOf(kPath);
+            failed += kNow == kOne || kNow == kOther ? 0 : 1;
+        }
+    };
+    std::thread beside{kPut, kOne};
+    kPut(kOther);
+    beside.join();
+    RAWFRAME_EXPECT(failed == 0);
+    RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kDirectory}, {}) == 1);
     // Nothing at all is a file too.
     RAWFRAME_EXPECT(base::replaceFile(kPath, {}));
     RAWFRAME_EXPECT(std::filesystem::file_size(kPath) == 0);
@@ -121,10 +137,6 @@ RAWFRAME_TEST(AFileIsNeverWrittenThroughALink) {
     std::filesystem::create_directories(kDirectory);
     const std::filesystem::path kElsewhere = kDirectory / "elsewhere.txt";
     RAWFRAME_EXPECT(base::writeWholeFile(kElsewhere, bytesOf("kept")));
-    // Where the partial file goes: taken away, the file put whole.
-    std::filesystem::create_symlink(kElsewhere, kDirectory / "level.scene.partial");
-    RAWFRAME_EXPECT(base::replaceFile(kDirectory / "level.scene", bytesOf("written")));
-    RAWFRAME_EXPECT(contentsOf(kDirectory / "level.scene") == "written" && contentsOf(kElsewhere) == "kept");
     // At the file itself: replaced, not followed.
     std::filesystem::create_symlink(kElsewhere, kDirectory / "other.scene");
     RAWFRAME_EXPECT(base::replaceFile(kDirectory / "other.scene", bytesOf("written")));

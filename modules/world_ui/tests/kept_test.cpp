@@ -173,7 +173,7 @@ RAWFRAME_TEST(AKeeperWritesTheFileWholeAndReadsItBack) {
         RAWFRAME_EXPECT(keeper.read() == (Kept{.values = {{"test.track", 40.0F}}, .locale = {}}));
         keeper.keep({.values = {{"test.track", 60.0F}, {"test.box", 1.0F}}, .locale = {}}, nullptr, {});
         RAWFRAME_EXPECT(keeper.read() == (Kept{.values = {{"test.box", 1.0F}, {"test.track", 60.0F}}, .locale = {}}));
-        RAWFRAME_EXPECT(!std::filesystem::exists(kPath.string() + ".partial"));
+        RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kPath.parent_path()}, {}) == 1);
     }
     // A file that does not read is refused, and written over.
     {

@@ -32,7 +32,7 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     // Kept again: the new save whole, and nothing left beside it.
     RAWFRAME_EXPECT(store.keep("world", kSecond).has_value());
     RAWFRAME_EXPECT(store.load("world", 1024) == kSecond);
-    RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "world.rfsave.partial"));
+    RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kDirectory}, {}) == 1);
     RAWFRAME_EXPECT(refusedWith(store.load("world", 39), SaveError::LimitExceeded));
     // One store at a time holds a slot, until it goes; another slot is free.
     {

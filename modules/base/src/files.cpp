@@ -1,5 +1,7 @@
 #include "rawframe/base/files.h"
 
+#include "rawframe/base/secure_random.h"
+
 #if RAWFRAME_FILE_SYSTEM
 
 #include <chrono>
@@ -184,13 +186,12 @@ void flushDirectory([[maybe_unused]] const std::filesystem::path& directory) noe
 }
 
 bool replaceFile(const std::filesystem::path& path, std::span<const std::byte> bytes) noexcept {
+    // A name of its own, which nobody can know before: another process that
+    // puts the same file at the same moment writes another, and no link that a
+    // directory came with stands where it goes.
     std::filesystem::path partial = path;
-    partial += ".partial";
+    partial += ".partial-" + std::to_string(secureRandomWord());
     std::error_code error;
-    // What is at the partial file's place, one a crash left or a link a
-    // directory came with, is taken away, and the partial file made new:
-    // never written through to what a link names.
-    std::filesystem::remove(partial, error);
 #if defined(__unix__) || defined(__APPLE__)
     const bool kWritten = writeOpened(partial, bytes, O_CREAT | O_EXCL);
 #else
