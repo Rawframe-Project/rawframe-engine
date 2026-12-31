@@ -28,12 +28,17 @@ struct Held {
     /// It is heard only while that one has it, so no context sees a press it did
     /// not see begin, and one begun in the game comes back to the game.
     std::optional<std::size_t> begunUnder;
+    /// And when, in the order of the mapper's changes.
+    std::uint64_t begunAt = 0;
     /// The UI took the press: it reads as rest until it is let go.
     bool taken = false;
     /// A key that went down while a text field took the keyboard:
     /// the field's until it is let go, so no gated action sees it, even
     /// after the field gives the keyboard back.
     bool typed = false;
+    /// A key that was held as a text field took the keyboard: a button that it held is
+    /// let go for good, where a value comes back.
+    bool heldIntoText = false;
 
     [[nodiscard]] bool resting() const noexcept {
         return x == 0 && y == 0;
@@ -60,6 +65,9 @@ struct Live {
     /// are until it turns off, so the node that saw the press sees the
     /// release.
     bool pinned = false;
+    /// When that was: what was pressed by then stays its own, and what is pressed
+    /// later goes where it would go to any action.
+    std::uint64_t pinnedAt = 0;
     /// Whether the context it was last routed through is gated by text
     /// editing.
     bool gated = true;
@@ -144,15 +152,20 @@ struct Mapper::State {
             return {};
         }
         const Live& live = player.live[action];
-        if ((textEditing || found->typed) && control.device == DeviceClass::Keyboard && live.gated) {
+        const bool kButton = set.actions[action].type == ValueType::Bool;
+        if ((textEditing || found->typed || (kButton && found->heldIntoText)) &&
+            control.device == DeviceClass::Keyboard && live.gated) {
             return {};
         }
-        if (live.pinned) {
+        if (live.pinned && !found->taken && (!pressed(control, *found) || found->begunAt <= live.pinnedAt)) {
             return *found;
         }
         const std::size_t kRank = player.rankOf[action];
+        // A value that nobody had begins as it stands: a stick is pushed before the menu is
+        // quite gone. A button waits for a new press.
         if (kRank == kUnrouted || found->taken ||
-            (pressed(control, *found) && found->begunUnder != claimantOf(player, control))) {
+            (pressed(control, *found) && (kButton || found->begunUnder.has_value()) &&
+             found->begunUnder != claimantOf(player, control))) {
             return {};
         }
         const auto kClaim = player.claims.find(control);
@@ -329,7 +342,10 @@ struct Mapper::State {
     void routingChanged(std::uint8_t slot) {
         Player& player = players[slot];
         for (Live& live : player.live) {
-            live.pinned = live.pinned || live.state.on;
+            if (live.state.on && !live.pinned) {
+                live.pinned = true;
+                live.pinnedAt = serial;
+            }
         }
         std::vector<const Node*> order;
         for (const Node& node : player.nodes) {
@@ -445,6 +461,7 @@ struct Mapper::State {
         }
         if (state.resting()) {
             state.typed = false;
+            state.heldIntoText = false;
         } else if (kWasResting && textEditing && event.control.device == DeviceClass::Keyboard) {
             state.typed = true;
         }
@@ -453,6 +470,7 @@ struct Mapper::State {
         } else {
             if (!kWasPressed) {
                 state.begunUnder = claimantOf(players[slot], event.control);
+                state.begunAt = ++serial;
             }
             if (kTaken) {
                 // The release is the UI's too.
@@ -646,6 +664,9 @@ void Mapper::setTextEditing(bool editing) {
     // What was submitted before is applied as the gate was.
     state.update();
     state.textEditing = editing;
+    for (auto& [kKey, value] : state.held) {
+        value.heldIntoText = value.heldIntoText || (editing && !value.resting());
+    }
     for (std::size_t slot = 0; slot < state.players.size(); ++slot) {
         state.evaluate(static_cast<std::uint8_t>(slot));
     }
