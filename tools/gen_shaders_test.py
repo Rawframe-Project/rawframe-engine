@@ -311,6 +311,27 @@ class Blocks(unittest.TestCase):
                 {"table": 0, "slot": 1, "kind": "uniform_buffer", "min_size": uniform},
                 {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "min_size": listed}])))
 
+    def test_a_vertex_that_hands_on_too_much_is_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        self.addCleanup(sys.path.remove, str(ROOT / "tools"))
+        tool = __import__("gen_shaders")
+        # Two vertex entries, the longer name a whole number of words, and a pixel's.
+        # Both give a place, which lies at no location; the first two more, the other
+        # one of them, the pixel's a color.
+        words = [0x07230203, 0x10600, 0, 32, 0]
+        named = [int.from_bytes(text, "little") for text in (b"vs\0\0", b"vsCu", b"t123", b"\0\0\0\0", b"fs\0\0")]
+        for code, *rest in [
+                (15, 0, 90, named[0], 10, 11, 12), (15, 0, 91, named[1], named[2], named[3], 10, 12),
+                (15, 4, 92, named[4], 13),
+                (71, 10, 11, 0), (71, 11, 30, 0), (71, 12, 30, 5), (71, 13, 30, 0),
+                (22, 1, 32), (21, 2, 32, 0), (23, 3, 1, 4), (32, 4, 3, 3), (32, 5, 3, 2),
+                (59, 4, 10, 3), (59, 4, 11, 3), (59, 5, 12, 3), (59, 4, 13, 3)]:
+            words += [(len(rest) + 1) << 16 | code, *rest]
+        handed = tool.handedOn(words)
+        self.assertEqual(handed, {"vs": 20, "vsCut123": 4})
+        self.assertEqual([], tool.handedProblems(handed, 20))
+        self.assertEqual(1, len(tool.handedProblems(handed, 16)))
+
     def test_a_stage_that_reads_and_is_not_told_is_refused(self):
         sys.path.insert(0, str(ROOT / "tools"))
         self.addCleanup(sys.path.remove, str(ROOT / "tools"))
