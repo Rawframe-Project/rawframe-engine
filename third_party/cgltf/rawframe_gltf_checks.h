@@ -28,11 +28,9 @@ int rawframe_gltf_accessors_aligned(const cgltf_data* data);
  * cgltf_load_buffers and before cgltf_validate or any read. */
 int rawframe_gltf_accessors_fit(const cgltf_data* data);
 
-/* Whether a file's indices can be gone through in a few seconds: those of its
- * sparse accessors and of its primitives come to no more than 2^30 in all.
- * cgltf_validate goes through them once for each accessor and primitive, and a
- * few bytes of text name a view of many again, so a small file could keep an
- * import busy for hours. */
+/* A file may have 2^30 indices gone through in all, those of its sparse
+ * accessors and of its primitives. Run before cgltf_validate, which goes
+ * through them. */
 int rawframe_gltf_indices_few(const cgltf_data* data);
 
 /* Whether every sparse accessor's indices rise strictly and stay below its
