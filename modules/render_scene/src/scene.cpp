@@ -1195,6 +1195,7 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         return {};
     };
     RAWFRAME_TRY(kFound(settings.placements, sizeof(Placed), state->placements));
+    RAWFRAME_TRY(kFound(settings.turnings, sizeof(Turned), state->turnings));
     RAWFRAME_TRY(kFound(settings.castings, sizeof(Casting), state->castings));
     RAWFRAME_TRY(kFound(settings.walls, sizeof(Walls), state->walls));
     RAWFRAME_TRY(kFound(settings.crossings, sizeof(Crossing), state->crossings));

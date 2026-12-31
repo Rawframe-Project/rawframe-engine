@@ -51,6 +51,19 @@ struct Placed {
     double z = 0;
 };
 
+/// `rawframe.model.Turned` as C++ reads it: a place and a turn on top of
+/// where an entity's models would be drawn, in that one's own axes; a turn of
+/// all noughts is none.
+struct Turned {
+    float x = 0;
+    float y = 0;
+    float z = 0;
+    float qx = 0;
+    float qy = 0;
+    float qz = 0;
+    float qw = 0;
+};
+
 /// `rawframe.model.Tracked` as C++ reads it: where an entity's
 /// models are drawn each frame the headset shows its `hand` (1 the left,
 /// 2 the right), moved by `x`, `y`, and `z`.

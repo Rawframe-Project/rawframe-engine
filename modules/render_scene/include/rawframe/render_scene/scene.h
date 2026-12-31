@@ -1199,6 +1199,9 @@ struct SceneSettings {
     /// The game's components of `rawframe.model.Placed`'s type: an
     /// entity's models are drawn where the first placed one says.
     std::vector<schema::ComponentTypeId> placements;
+    /// Those of `rawframe.model.Turned`'s type: an entity's models are drawn
+    /// moved and turned as the first it has says, wherever they are drawn.
+    std::vector<schema::ComponentTypeId> turnings;
     /// The game's components of `rawframe.model.Casting`'s type: an entity's
     /// models cast as the first it has says.
     std::vector<schema::ComponentTypeId> castings;

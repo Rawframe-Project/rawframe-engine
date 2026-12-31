@@ -1,4 +1,5 @@
 #include "camera.h"
+#include "probes.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/jumps.h"
@@ -108,6 +109,35 @@ void extractRibbons(world::World& world,
             }
         });
     }
+}
+
+/// `instance` moved and turned by `turned` in its own axes; as it was by one
+/// that is not finite.
+void turn(ModelInstance& instance, const Turned& turned) noexcept {
+    const std::array<float, 7> kSaid = {turned.x, turned.y, turned.z, turned.qx, turned.qy, turned.qz, turned.qw};
+    if (!std::ranges::all_of(kSaid, [](float each) {
+            return std::isfinite(each);
+        })) {
+        return;
+    }
+    // A pose of a place alone has a turn of all noughts, which is none.
+    if (instance.rotation == std::array<float, 4>{}) {
+        instance.rotation = {0, 0, 0, 1};
+    }
+    const auto [kX, kY, kZ, kW] = instance.rotation;
+    // The way there, turned: twice across the axis, and that across it again.
+    const std::array<double, 3> kAcross = {2.0 * ((kY * turned.z) - (kZ * turned.y)),
+                                           2.0 * ((kZ * turned.x) - (kX * turned.z)),
+                                           2.0 * ((kX * turned.y) - (kY * turned.x))};
+    instance.position[0] += turned.x + (kW * kAcross[0]) + (kY * kAcross[2]) - (kZ * kAcross[1]);
+    instance.position[1] += turned.y + (kW * kAcross[1]) + (kZ * kAcross[0]) - (kX * kAcross[2]);
+    instance.position[2] += turned.z + (kW * kAcross[2]) + (kX * kAcross[1]) - (kY * kAcross[0]);
+    // `unitOf` one of all noughts is no turn.
+    const auto [kOwnX, kOwnY, kOwnZ, kOwnW] = unitOf({turned.qx, turned.qy, turned.qz, turned.qw});
+    instance.rotation = {(kW * kOwnX) + (kX * kOwnW) + (kY * kOwnZ) - (kZ * kOwnY),
+                         (kW * kOwnY) - (kX * kOwnZ) + (kY * kOwnW) + (kZ * kOwnX),
+                         (kW * kOwnZ) + (kX * kOwnY) - (kY * kOwnX) + (kZ * kOwnW),
+                         (kW * kOwnW) - (kX * kOwnX) - (kY * kOwnY) - (kZ * kOwnZ)};
 }
 
 /// What the first component of `components` that `entity` has says; no without one.
@@ -274,6 +304,12 @@ void Scene::extract(world::World& world, const world_animation::ShownPoses* pose
                             (*kHand)[0] + tracked->x, (*kHand)[1] + tracked->y, (*kHand)[2] + tracked->z};
                         instance.placed = false;
                         instance.tracked = true;
+                        break;
+                    }
+                }
+                for (const schema::ComponentRuntimeId kTurning : state.turnings) {
+                    if (const auto* turned = static_cast<const Turned*>(world.getErased(instance.entity, kTurning))) {
+                        turn(instance, *turned);
                         break;
                     }
                 }

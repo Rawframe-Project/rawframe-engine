@@ -144,6 +144,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
             RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Turned")) {
+            loaded.turnings.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Casting")) {
             loaded.castings.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Walls")) {
@@ -224,6 +226,16 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"x", offsetof(Placed, x)},
                            {"y", offsetof(Placed, y)},
                            {"z", offsetof(Placed, z)}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.turnings.empty(),
+                          "rawframe.model.Turned",
+                          sizeof(Turned),
+                          {{"x", offsetof(Turned, x)},
+                           {"y", offsetof(Turned, y)},
+                           {"z", offsetof(Turned, z)},
+                           {"qx", offsetof(Turned, qx)},
+                           {"qy", offsetof(Turned, qy)},
+                           {"qz", offsetof(Turned, qz)},
+                           {"qw", offsetof(Turned, qw)}}));
     RAWFRAME_TRY(kLaidOut(
         !loaded.castings.empty(), "rawframe.model.Casting", sizeof(Casting), {{"kind", offsetof(Casting, kind)}}));
     RAWFRAME_TRY(
