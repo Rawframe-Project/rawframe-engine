@@ -5,9 +5,11 @@
 #include "rawframe/terrain/ground.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <vector>
 
 namespace rawframe::render_scene {
 
@@ -151,9 +153,25 @@ void Skyline::stand(const Vector& center, float radius, const std::array<Vector,
 }
 
 void Skyline::land(std::span<const SceneGround> grounds) noexcept {
-    if (rooms_.empty() || std::ranges::none_of(grounds, [](const SceneGround& ground) {
-            return ground.ground != nullptr;
-        })) {
+    // Each with where it begins and ends from the eye, a cell wider: most of
+    // them have nothing under a point, and that is told without asking.
+    struct Lies {
+        const SceneGround* ground = nullptr;
+        std::array<double, 2> from{};
+        std::array<double, 2> to{};
+    };
+    std::vector<Lies> lies;
+    for (const SceneGround& kGround : grounds) {
+        if (rooms_.empty() || kGround.ground == nullptr) {
+            continue;
+        }
+        const terrain::Terrain& kTerrain = kGround.ground->terrain;
+        const std::array<double, 2> kAt = {kGround.position[0] - eye_[0], kGround.position[2] - eye_[2]};
+        lies.push_back({.ground = &kGround,
+                        .from = {kAt[0] - kTerrain.cell, kAt[1] - kTerrain.cell},
+                        .to = {kAt[0] + (kTerrain.columns * kTerrain.cell), kAt[1] + (kTerrain.rows * kTerrain.cell)}});
+    }
+    if (lies.empty()) {
         return;
     }
     for (std::size_t way = 0; way < kSkylineWays; ++way) {
@@ -162,14 +180,17 @@ void Skyline::land(std::span<const SceneGround> grounds) noexcept {
         const float kX = std::sin(kAngle);
         const float kZ = std::cos(kAngle);
         for (float away = kLandFrom; away < kReach; away *= kLandOn) {
-            for (const SceneGround& kGround : grounds) {
-                if (kGround.ground == nullptr) {
+            const auto kPointX = static_cast<double>(kX * away);
+            const auto kPointZ = static_cast<double>(kZ * away);
+            for (const Lies& kLies : lies) {
+                if (kPointX < kLies.from[0] || kPointX > kLies.to[0] || kPointZ < kLies.from[1] ||
+                    kPointZ > kLies.to[1]) {
                     continue;
                 }
-                const std::optional<double> kHeight =
-                    terrain::heightAt(kGround.ground->terrain,
-                                      eye_[0] + static_cast<double>(kX * away) - kGround.position[0],
-                                      eye_[2] + static_cast<double>(kZ * away) - kGround.position[2]);
+                const SceneGround& kGround = *kLies.ground;
+                const std::optional<double> kHeight = terrain::heightAt(kGround.ground->terrain,
+                                                                        eye_[0] + kPointX - kGround.position[0],
+                                                                        eye_[2] + kPointZ - kGround.position[2]);
                 if (kHeight.has_value()) {
                     const auto kTop = static_cast<float>(*kHeight + kGround.position[1] - eye_[1]);
                     (*rises_)[way] = std::max((*rises_)[way], kTop / away * faded(away, kFades, kReach));
