@@ -94,6 +94,8 @@ jobs:
           "-DPython3_EXECUTABLE=$((Get-Command python).Source)" "-DRAWFRAME_TEST_FILES:PATH=."
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded "-DRAWFRAME_WINDOWS_VULKAN=$env:VULKAN"
+      - name: What the compiler is told to optimize
+        run: python tools/build_flags.py "out/$PRESET"
       - name: Keep MsQuic and OpenSSL
         if: steps.quic.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

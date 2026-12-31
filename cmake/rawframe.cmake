@@ -16,6 +16,17 @@ else()
     message(FATAL_ERROR "RAWFRAME_CONFIGURATION must be debug, development, or shipping, not '${RAWFRAME_CONFIGURATION}'")
 endif()
 
+# CMake gives an optimized build with debug information /Ob1 where the compiler
+# takes MSVC's command line: only what is marked `inline` is inlined. GCC and
+# Clang inline as in a release build there, so Windows does too. Kest's machine
+# alone runs at less than half its speed without. Vendored code gets it as well,
+# since every directory is added after this one place.
+if(MSVC)
+    foreach(language IN ITEMS C CXX)
+        string(REPLACE "/Ob1" "/Ob2" CMAKE_${language}_FLAGS_RELWITHDEBINFO "${CMAKE_${language}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
+endif()
+
 # The C math library, a library of its own on POSIX and part of the C
 # runtime on Windows.
 if(WIN32)
