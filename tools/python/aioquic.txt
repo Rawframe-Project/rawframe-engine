@@ -1,18 +1,8 @@
 # The browsers' network test plays its client with aioquic. It and all it
 # brings in, at one release each and by the hashes PyPI has of it.
-aioquic==1.9.2 \
-    --hash=sha256:068b01eb65905ccacf337b99488752de9793143c0f08588aa5e6aef39dcb1b1b \
-    --hash=sha256:2036fe7e989df4da4ee132877072090436b405f933389b635ea22170cdf2bdf9 \
-    --hash=sha256:33a0392eb4346e84fd2144edacc25d8e9567dd5ebba9b82a3458df203efdc042 \
-    --hash=sha256:55241ece2e040015c36ecb78b018f14f3719fcfa81179e394609581b765e1ade \
-    --hash=sha256:599cf3c4fcde8b5c78129f3712ce5659e5e7a49b48e270e5097aa43fb5fa570c \
-    --hash=sha256:5b807a47a97d464df00896c889df3d5f07d8359c06d42ce8b5e3d0044897bcb0 \
-    --hash=sha256:97569cd13011d7b0046bbc8baa20732fd5b6f6f2c5dbc8d622e9431661a44b40 \
-    --hash=sha256:a0d333505cdaf1b8a2edc9b82ea4476e3182ee34ae87ee68d250e8d8d718b308 \
-    --hash=sha256:ac319ea6d84a023dfe565b4119fa6eb47129693fb67e19dc5b441152db026605 \
-    --hash=sha256:acfb3141e1747f6f1ce6e9213a8c53cf318ef8b2068411aa60480bcf6f7ea9a9 \
-    --hash=sha256:badbe512bc69f45e52414159a050140eab0f7ba3f91aab228e55dfa42f409504 \
-    --hash=sha256:fe18cda1b3af5ab7e892f144aee33838d3a347ffd445f71338c291394310749a
+aioquic==1.10.0 \
+    --hash=sha256:3a97a3e71662b101adb21f1c84ac7a26c007ebfd21e173e1ee4390c2509c570b \
+    --hash=sha256:ac87b152ca88cc6570b626e7cd95457c0955cb446373882c5b0f49e0255d6202
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309 \
     --hash=sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32
