@@ -72,9 +72,7 @@ jobs:
   # holds the version. Then the tier and its parts: pr on a pull request, full
   # on main, and nightly at night or by hand; none for a fork's code, which is
   # not run. Main's run waits here until nothing has been pushed for five
-  # minutes, and ends, cancelled, once main has moved past it: pull requests
-  # merge in rows, and the last push holds them all. In a row that goes on, the
-  # first push after every twenty minutes does not wait.
+  # minutes, since pull requests merge in rows and the last push holds them all.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -94,22 +92,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # When this push and those before it came, newest first; a row's lie
-          # five minutes apart at most.
-          due=$(gh api "repos/$REPO/commits?sha=$GITHUB_SHA&per_page=100" --jq '
-            [.[].commit.committer.date | fromdate] as $at
-            | first(range($at | length) | select($at[.] - ($at[. + 1] // 0) > 300)) as $first
-            | def turn($push): ($at[$push] - $at[$first]) / 1200 | floor;
-            $first > 0 and turn(0) > turn(1)')
-          [ "$due" != true ] || exit 0
-          for _ in {1..10}; do
-            sleep 30
-            newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
-            [ "$newest" = "$GITHUB_SHA" ] || break
+          # The newest push runs once main is quiet, and one that main has moved
+          # past ends, but for the first of each twenty minutes in a row that
+          # goes on (no gap of fifteen). Where a call fails, the checks run.
+          while turn=$(gh api "repos/$REPO/commits?sha=main&per_page=100" --jq '
+            map({sha, at: (.commit.committer.date | fromdate)})
+            | (now - .[0].at >= 300) as $quiet
+            | (map(.sha) | index(env.GITHUB_SHA) // 99) as $newer
+            | map(.at)[$newer:] as $at
+            | first(range($at | length) | select($at[.] - ($at[. + 1] // 0) > 900)) as $first
+            | if $newer == 0 then (if $quiet then "run" else "wait" end)
+              elif ($quiet | not) and $at[0] - $at[$first] >= 600 and
+                ($at[0] / 1200 | floor) > ($at[1] / 1200 | floor) then "run"
+              else "end" end') && [ "$turn" = wait ]; do
+            sleep 20
           done
-          [ "$newest" != "$GITHUB_SHA" ] || exit 0
-          echo "::notice::$newest is newer on main, and holds this push"
-          gh run cancel "$GITHUB_RUN_ID" --repo "$REPO"
+          [ "$turn" = end ] || exit 0
+          echo "::notice::main has moved past this push, and a newer run holds it"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$REPO" || exit 0
           sleep 90
           exit 1
       - id: plan
