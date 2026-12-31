@@ -94,24 +94,34 @@ jobs:
         run: |
           # The newest push runs once main is quiet, and one that main has moved
           # past ends, but for the first of each twenty minutes in a row that
-          # goes on (no gap of fifteen). Where a call fails, the checks run.
-          while turn=$(gh api "repos/$REPO/commits?sha=main&per_page=100" --jq '
-            map({sha, at: (.commit.committer.date | fromdate)})
-            | (now - .[0].at >= 300) as $quiet
-            | (map(.sha) | index(env.GITHUB_SHA) // 99) as $newer
-            | map(.at)[$newer:] as $at
-            | first(range($at | length) | select($at[.] - ($at[. + 1] // 0) > 900)) as $first
-            | if $newer == 0 then (if $quiet then "run" else "wait" end)
-              elif ($quiet | not) and $at[0] - $at[$first] >= 600 and
-                ($at[0] / 1200 | floor) > ($at[1] / 1200 | floor) then "run"
-              else "end" end') && [ "$turn" = wait ]; do
+          # goes on (no gap of fifteen). The checks run where three questions
+          # in a row fail, or get a list too old to hold this push.
+          unanswered=0
+          while [ "$unanswered" -lt 3 ]; do
+            turn=$(timeout 30 gh api "repos/$REPO/commits?sha=main&per_page=100" --jq '
+              map({sha, at: (.commit.committer.date | fromdate)})
+              | (now - .[0].at >= 300) as $quiet
+              | (map(.sha) | index(env.GITHUB_SHA)) as $newer
+              | map(.at)[$newer // 0:] as $at
+              | first(range($at | length) | select($at[.] - ($at[. + 1] // 0) > 900)) as $first
+              | if $newer == null then "not there"
+                elif $newer == 0 then (if $quiet then "run" else "wait" end)
+                elif ($quiet | not) and $at[0] - $at[$first] >= 600 and
+                  ($at[0] / 1200 | floor) > ($at[1] / 1200 | floor) then "run"
+                else "end" end') || turn=failed
+            case "$turn" in
+            run) exit 0 ;;
+            wait) unanswered=0 ;;
+            end)
+              echo "::notice::main has moved past this push, and a newer run holds it"
+              timeout 30 gh run cancel "$GITHUB_RUN_ID" --repo "$REPO" || true
+              sleep 90
+              exit 1
+              ;;
+            *) unanswered=$((unanswered + 1)) ;;
+            esac
             sleep 20
           done
-          [ "$turn" = end ] || exit 0
-          echo "::notice::main has moved past this push, and a newer run holds it"
-          gh run cancel "$GITHUB_RUN_ID" --repo "$REPO" || exit 0
-          sleep 90
-          exit 1
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
