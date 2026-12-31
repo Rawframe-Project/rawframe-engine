@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 from aioquic.asyncio.client import connect
 from aioquic.asyncio.protocol import QuicConnectionProtocol
-from aioquic.h3.connection import H3_ALPN, FrameType, H3Connection
+from aioquic.h3.connection import H3_ALPN, FrameType, H3Connection, H3Stream
 from aioquic.h3.events import DatagramReceived, HeadersReceived, WebTransportStreamDataReceived
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import ConnectionTerminated
@@ -104,9 +104,11 @@ async def main(url, hashes):
                 one_way = command["op"] == "uni"
                 stream = page.http.create_webtransport_stream(session, is_unidirectional=one_way)
                 if not one_way:
-                    # aioquic 0.9 does not mark its own two-way stream as the
-                    # session's; a browser reads the answers as its bytes.
-                    opened = page.http._get_or_create_stream(stream)
+                    # aioquic does not mark its own two-way stream as the
+                    # session's; a browser reads the answers as its bytes. The
+                    # stream table is reached directly, as 0.9 and 1.x differ
+                    # in how they hand a stream out.
+                    opened = page.http._stream.setdefault(stream, H3Stream(stream))
                     opened.frame_type = FrameType.WEBTRANSPORT_STREAM
                     opened.session_id = session
                 page.ours[stream] = command["id"]
