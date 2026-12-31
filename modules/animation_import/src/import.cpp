@@ -513,6 +513,14 @@ clipOf(const cgltf_animation& source, const Rig& rig, const ImportSettings& sett
         }
         read += kKeys;
         RAWFRAME_TRY_ASSIGN(const auto kTimes, unpack(*kSampler.input, cgltf_type_scalar, 0, kKeys));
+        // Before a loop's end or an instant's rest is let go, which would hide
+        // what came in no order.
+        if (kTimes.front() < 0 || std::ranges::adjacent_find(kTimes, [](cgltf_float before, cgltf_float after) {
+                                      return !(before < after);
+                                  }) != kTimes.end()) {
+            return badSource("an animation sampler whose times do not rise strictly from nought or later, as glTF "
+                             "requires");
+        }
         RAWFRAME_TRY_ASSIGN(
             const auto kValues,
             unpack(*kSampler.output, width == 4 ? cgltf_type_vec4 : cgltf_type_vec3, 0, kSampler.output->count));

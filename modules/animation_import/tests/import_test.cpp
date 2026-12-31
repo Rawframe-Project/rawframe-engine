@@ -198,6 +198,14 @@ RAWFRAME_TEST(AnAnimationBecomesAClipInTheSkeletonsFrame) {
     RAWFRAME_EXPECT(kLooped.has_value() && kLooped->clips[0].clip.loop == animation::Loop::Loop &&
                     kLooped->clips[0].clip.tracks[0].keys.size() == 2 &&
                     !kLooped->clips[0].clip.tracks[0].drift.has_value());
+    // Times in no order, or under nought, are refused, also where the keys
+    // they came with would have been let go: past a loop's end (0, 2, 1), and
+    // after an instant (0, 1, 0 and -1, -0.5, 0).
+    for (const std::string_view kTimes : {"AAAAAAAAAEAAAIA/", "AAAAAAAAgD8AAAAA", "AACAvwAAAL8AAAAA"}) {
+        std::string text = arm();
+        text.replace(text.find("AAAAAAAAAD8AAIA/"), kTimes.size(), kTimes);
+        RAWFRAME_EXPECT(refusedWith(imported(text, true), AnimationError::BadSource));
+    }
     // A root that ends a meter on drifts that meter a period, in the
     // skeleton's frame: two back along -z.
     const auto kWalked = imported(arm("", "", 1.0F), true);
@@ -318,33 +326,28 @@ RAWFRAME_TEST(AJointsTargetIsItsBonesInTheSkinsOrder) {
 }
 
 RAWFRAME_TEST(ChannelsPastWhatAClipHoldsAreRefusedBeforeTheirKeysAreRead) {
-    // Sixty channels turn one joint, all through one sampler of 65,536 keys
-    // that no buffer holds (so all nought): 4 KB of source naming 440 MB of
-    // keys. The second channel is refused, not built.
-    std::string channels;
-    for (int i = 0; i < 60; ++i) {
-        channels += std::string{i == 0 ? "" : ","} + R"({"sampler": 0, "target": {"node": 0, "path": "rotation"}})";
-    }
-    const std::string kRepeated = R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
-  "nodes": [{"name": "root"}], "skins": [{"joints": [0]}],
-  "accessors": [
-    {"componentType": 5126, "count": 65536, "type": "SCALAR", "min": [0], "max": [0]},
-    {"componentType": 5126, "count": 65536, "type": "VEC4"}
-  ],
-  "animations": [{"samplers": [{"input": 0, "output": 1}], "channels": [)" +
-                                  channels + "]}]}";
-    const auto kRepeatedOutcome = imported(kRepeated);
-    RAWFRAME_EXPECT(refusedWith(kRepeatedOutcome, AnimationError::BadSource) &&
-                    kRepeatedOutcome.error().description().find("same joint") != std::string_view::npos);
-    // The first of them in 65 animations: a mebibyte of values each, and no
-    // buffer that holds any.
+    // A second channel that turns the same joint is refused, not built.
+    std::string twice = arm();
+    constexpr std::string_view kTurn = R"({"sampler": 1, "target": {"node": 2, "path": "rotation"}},)";
+    twice.insert(twice.find(kTurn), kTurn);
+    const auto kTwice = imported(twice);
+    RAWFRAME_EXPECT(refusedWith(kTwice, AnimationError::BadSource) &&
+                    kTwice.error().description().find("same joint") != std::string_view::npos);
+    // Sixty-five animations through one sampler of 65,536 keys: a mebibyte of
+    // values each, and no buffer that holds any.
     std::string animations;
     for (int i = 0; i < 65; ++i) {
         animations += std::string{i == 0 ? "" : ","} + R"({"samplers": [{"input": 0, "output": 1}], "channels": )" +
                       R"([{"sampler": 0, "target": {"node": 0, "path": "rotation"}}]})";
     }
-    const std::string kOften =
-        kRepeated.substr(0, kRepeated.find(R"("animations")")) + R"("animations": [)" + animations + "]}";
+    const std::string kOften = R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+  "nodes": [{"name": "root"}], "skins": [{"joints": [0]}],
+  "accessors": [
+    {"componentType": 5126, "count": 65536, "type": "SCALAR", "min": [0], "max": [0]},
+    {"componentType": 5126, "count": 65536, "type": "VEC4"}
+  ],
+  "animations": [)" + animations +
+                               "]}";
     RAWFRAME_EXPECT(refusedWith(imported(kOften), AnimationError::OverLimit));
     // The arm's two channels on joints are two tracks, past a limit of one.
     const std::string kArm = arm();
