@@ -113,6 +113,14 @@ void reportContacts(world::World& world, const ContactReport& report) {
         }
         (*report.overlapping).erase(kFound);
     }
+    for (const auto& [kOne, kOther] : *report.departed) {
+        for (const world::EntityHandle kSide : {kOne, kOther}) {
+            if (Contact3D* const kContact = contactOf(world, report, kSide)) {
+                ++kContact->exited;
+            }
+        }
+    }
+    report.departed->clear();
     // What touches and overlaps now.
     for (const auto& [kBetween, kShapes] : (*report.overlapping)) {
         for (const world::EntityHandle kSide : {kBetween.first, kBetween.second}) {

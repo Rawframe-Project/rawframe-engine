@@ -25,6 +25,10 @@ struct ContactReport {
     /// Entity pairs overlapping now, lower entity first, and through how
     /// many shape pairs; the report keeps it.
     std::map<std::pair<world::EntityHandle, world::EntityHandle>, std::uint32_t>* overlapping = nullptr;
+    /// The pairs that overlapped until a body of theirs was removed, since the
+    /// last report, which tells both and empties it. A body made anew, as one
+    /// that is elsewhere now, is removed first, so its entity is still there.
+    std::vector<std::pair<world::EntityHandle, world::EntityHandle>>* departed = nullptr;
     /// Scratch for the contacts of a step, kept between steps.
     std::vector<m3ContactData>* touching = nullptr;
     Physics3DStatistics* statistics = nullptr;

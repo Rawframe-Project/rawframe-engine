@@ -50,8 +50,9 @@ RAWFRAME_TEST(ARestoredWorldStepsAsTheOneItWasTakenOf) {
 }
 
 RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
-    // Gone since the step, with nothing before it to take its turn after, and
-    // with a joint to one that is there, whose room another waits for.
+    // Gone since the step, with nothing before it to take its turn after, out
+    // of a sensor, and with a joint to one that is there, whose room another
+    // waits for.
     Physics3DSettings narrow = settings();
     narrow.jointCapacity = 1;
     Busy first{narrow};
@@ -59,6 +60,8 @@ RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
     const world::EntityHandle kGone = first.body(kBall, {});
     const world::EntityHandle kThere = first.body(kBall, {.x = 2});
     const world::EntityHandle kFar = first.body(kBall, {.x = 4});
+    const world::EntityHandle kZone =
+        first.body({.motion = static_cast<std::uint8_t>(Motion::Static), .sensor = true, .width = 0.8F}, {});
     const world::EntityHandle kWaiting = *first.world.create();
     first.give(*first.world.create(), Joint3D{.a = kGone, .b = kThere, .anchorBX = -2});
     first.run(5);
@@ -67,8 +70,12 @@ RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
     must(first.world.destroy(kGone).has_value());
     Busy second{narrow};
     RAWFRAME_EXPECT(restore(first.capture(), second).empty());
-    first.run(2);
-    second.run(2);
+    first.run(1);
+    second.run(1);
+    RAWFRAME_EXPECT(first.world.get(kZone, *first.schema->key<Contact3D>())->exited == 1);
+    RAWFRAME_EXPECT(second.capture() == first.capture());
+    first.run(1);
+    second.run(1);
     RAWFRAME_EXPECT(second.capture() == first.capture() && first.physics->statistics().jointsMade == 2);
 }
 

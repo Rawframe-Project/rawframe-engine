@@ -512,8 +512,11 @@ result::Result<std::optional<Kept>> takeBack(const world::World& world,
             shapes == 0) {
             return malformed("an overlap of a physics state is short, or of no two of its bodies");
         }
+        // One let go at once, below, takes its overlaps with it.
         if (!numbers[first].isNull()) {
             kept.overlapping.emplace(std::pair{numbers[first], numbers[second]}, shapes);
+        } else if (!numbers[second].isNull()) {
+            kept.departed.emplace_back(numbers[first], numbers[second]);
         }
     }
 

@@ -67,6 +67,9 @@ struct Physics3D::State {
     /// many pairs of shapes: an overlap begins and ends for the entities when
     /// the count leaves and returns to nought.
     std::map<std::pair<world::EntityHandle, world::EntityHandle>, std::uint32_t> overlapping;
+    /// The pairs that overlapped until a body of theirs was removed, since the
+    /// last report.
+    std::vector<std::pair<world::EntityHandle, world::EntityHandle>> departed;
     /// The last tick stepped.
     std::uint64_t lastTick = 0;
     bool stepped = false;
@@ -367,6 +370,7 @@ struct Physics3D::State {
                                      .owners = &owners,
                                      .contact = *contact,
                                      .overlapping = &overlapping,
+                                     .departed = &departed,
                                      .touching = &touching,
                                      .statistics = &statistics});
     }
@@ -520,9 +524,15 @@ struct Physics3D::State {
             static_cast<void>(m3DestroyBody(physics, entry.body));
             ++statistics.bodiesRemoved;
         }
-        // Gone with its shapes: no end will be told for them.
-        std::erase_if(overlapping, [entity](const auto& pair) {
-            return pair.first.first == entity || pair.first.second == entity;
+        // Gone with its shapes: the library tells no end that names them, so the
+        // next report does.
+        std::erase_if(overlapping, [&](const auto& pair) {
+            const auto& [kOne, kOther] = pair.first;
+            if (kOne != entity && kOther != entity) {
+                return false;
+            }
+            departed.push_back(pair.first);
+            return true;
         });
     }
 
@@ -1452,6 +1462,7 @@ result::Result<bool> Physics3D::restorePart(const world::World& world, world_sna
     state.joints = std::move(kept->joints);
     state.drives->restore(std::move(kept->aligned));
     state.overlapping = std::move(kept->overlapping);
+    state.departed = std::move(kept->departed);
     state.owners = std::move(kept->owners);
     state.lastTick = kept->lastTick;
     state.stepped = true;
