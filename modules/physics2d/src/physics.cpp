@@ -609,7 +609,7 @@ struct Physics2D::State {
             const CharacterShape kShape{
                 .radius = entry.made.width, .halfHeight = entry.halfHeight, .filter = characterFilter(entry.made)};
             const m2Transform kAt = m2Body_GetTransform(physics, entry.body);
-            const m2Vec2 kSwept = sweepCharacter(physics, kShape, kAt, kBy);
+            const m2Vec2 kSwept = sweepCharacter(physics, kShape, kAt, kBy, entry.riding);
             m2Body_SetTransform(
                 physics,
                 entry.body,

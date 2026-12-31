@@ -63,8 +63,8 @@ struct CharacterShape {
 [[nodiscard]] bool characterFits(const m2World* world, const CharacterShape& shape, m2Transform at) noexcept;
 
 /// How much of `translation` the capsule at `from` sweeps clear of what it
-/// meets: all of it when it starts inside something.
-[[nodiscard]] m2Vec2
-sweepCharacter(const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2 translation) noexcept;
+/// meets, past what it starts inside and past the body it is `carried` by.
+[[nodiscard]] m2Vec2 sweepCharacter(
+    const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2 translation, m2BodyId carried) noexcept;
 
 } // namespace rawframe::physics2d

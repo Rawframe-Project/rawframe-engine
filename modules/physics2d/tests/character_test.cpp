@@ -178,18 +178,21 @@ RAWFRAME_TEST(ACharacterRidesAPlatformAndALift) {
     RAWFRAME_EXPECT(std::abs(scene.velocity(kRider).x) < 0.001F);
     RAWFRAME_EXPECT(scene.physics->statistics().charactersCarried > 100);
 
-    // Up and down: it stays on the lift, grounded every tick once on it.
-    Scene shaft;
-    const world::EntityHandle kLift = shaft.body(kPlatform, {.x = 0, .y = 1, .c = 1}, Velocity2D{.y = 1});
-    const world::EntityHandle kPassenger = shaft.character({.x = 0, .y = 1.81, .c = 1}, 0.1F);
-    shaft.walk(kPassenger, 0);
-    for (int tick = 0; tick < 120; ++tick) {
-        if (tick == 60) {
-            shaft.velocity(kLift) = Velocity2D{.y = -1};
-        }
+    // Up and down: it stays on the lift, grounded every tick once on it,
+    // even where the lift goes further in a tick than both are high.
+    for (const float kSpeed : {1.0F, 120.0F}) {
+        Scene shaft;
+        const world::EntityHandle kLift = shaft.body(kPlatform, {.x = 0, .y = 1, .c = 1}, Velocity2D{.y = kSpeed});
+        const world::EntityHandle kPassenger = shaft.character({.x = 0, .y = 1.81, .c = 1}, 0.1F);
         shaft.walk(kPassenger, 0);
-        RAWFRAME_EXPECT(shaft.character(kPassenger).ground == static_cast<std::uint8_t>(physics::Ground::Grounded));
-        RAWFRAME_EXPECT(std::abs((shaft.pose(kPassenger).y - shaft.pose(kLift).y) - 0.8) < 0.03);
+        for (int tick = 0; tick < 120; ++tick) {
+            if (tick == 60) {
+                shaft.velocity(kLift) = Velocity2D{.y = -kSpeed};
+            }
+            shaft.walk(kPassenger, 0);
+            RAWFRAME_EXPECT(shaft.character(kPassenger).ground == static_cast<std::uint8_t>(physics::Ground::Grounded));
+            RAWFRAME_EXPECT(std::abs((shaft.pose(kPassenger).y - shaft.pose(kLift).y) - 0.8) < 0.03);
+        }
     }
 }
 
