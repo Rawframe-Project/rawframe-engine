@@ -30,6 +30,8 @@ constexpr float kSkin = 0.005F;
 constexpr float kStill = 1.0e-4F;
 /// A plane this near after the move is one the character is on.
 constexpr float kTouching = 4 * kSkin;
+/// The nearest shapes looked at along a sweep that begins inside some.
+constexpr std::int32_t kMet = 32;
 /// A surface whose normal is less upward than this is a wall or a ceiling,
 /// not a slope to slide down.
 constexpr float kSlope = 0.05F;
@@ -70,20 +72,37 @@ cast(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 t
     return m2World_CastCapsuleClosest(world, &kThinner, at, translation, shape.filter, &hit);
 }
 
+/// Whether a sweep that met something with `normal` began inside it.
+[[nodiscard]] bool beganIn(m2Vec2 normal) noexcept {
+    return normal.x == 0 && normal.y == 0;
+}
+
 /// The sweep of the thinner capsule from `at` along `translation`: the part
-/// of it that is clear, from 0 to 1. A sweep that starts inside something
-/// is left to the planes, which push out of it.
+/// of it that is clear, from 0 to 1. What it begins inside is left to the
+/// planes, which push out of it; all else stops it still, or a character
+/// pressed into a wall would fall through the floor.
 [[nodiscard]] float
 clearPart(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 translation) noexcept {
     const float kLength = lengthOf(translation);
     if (!(kLength > 0)) {
         return 0;
     }
-    m2CastHit hit{};
-    if (!cast(world, shape, at, translation, hit) || (hit.normal.x == 0 && hit.normal.y == 0)) {
+    m2CastHit closest{};
+    if (!cast(world, shape, at, translation, closest)) {
         return 1;
     }
-    return std::max(0.0F, hit.fraction - (kSkin / kLength));
+    if (!beganIn(closest.normal)) {
+        return std::max(0.0F, closest.fraction - (kSkin / kLength));
+    }
+    std::array<m2CastHit, kMet> hits{};
+    const m2Capsule kThinner = thinnerOf(shape);
+    const std::int32_t kCount =
+        m2World_CastCapsuleAll(world, &kThinner, at, translation, shape.filter, hits.data(), kMet);
+    const auto kEnd = hits.begin() + std::min(kCount, kMet);
+    const auto kStop = std::find_if(hits.begin(), kEnd, [](const m2CastHit& hit) {
+        return !beganIn(hit.normal);
+    });
+    return kStop == kEnd ? 1 : std::max(0.0F, kStop->fraction - (kSkin / kLength));
 }
 
 /// Trace and slide from `at` along `wish`: moves `at`, and says how far. A

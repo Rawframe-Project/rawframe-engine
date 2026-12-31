@@ -252,6 +252,32 @@ RAWFRAME_TEST(ACharacterCrouchesUnderALedgeAndStandsWhereThereIsRoom) {
     RAWFRAME_EXPECT(std::abs(scene.pose(kRunner).y - 1.2) < 0.02);
 }
 
+RAWFRAME_TEST(ACharacterPressedByAWallDoesNotFallThroughTheFloor) {
+    // A thin floor, and a wall that moves into the character as it falls:
+    // from twenty heights, since only some of them meet the floor in a tick
+    // that begins inside the wall.
+    for (int start = 0; start < 20; ++start) {
+        Scene scene;
+        scene.body(Body2D{.motion = static_cast<std::uint8_t>(physics::Motion::Static),
+                          .shape = static_cast<std::uint8_t>(Shape::Box),
+                          .width = 20,
+                          .height = 0.05F},
+                   {.y = 0, .c = 1});
+        scene.body(Body2D{.motion = static_cast<std::uint8_t>(physics::Motion::Kinematic),
+                          .shape = static_cast<std::uint8_t>(Shape::Box),
+                          .width = 0.5F,
+                          .height = 20},
+                   {.x = -0.8, .y = 20.1, .c = 1},
+                   Velocity2D{.x = 3});
+        const world::EntityHandle kPressed = scene.character({.y = 5 + (start * 0.05), .c = 1});
+        for (int tick = 0; tick < 30; ++tick) {
+            scene.velocity(kPressed) = Velocity2D{.y = -30};
+            scene.run(1);
+        }
+        RAWFRAME_EXPECT(scene.pose(kPressed).y > 0.7);
+    }
+}
+
 RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     // Stairs, a platform going to and fro, a crate, and a crouch on the
     // way: what a browser predicts must be what a native server steps.
