@@ -3,7 +3,8 @@
 # cooked, saying what is missing and where, and leaves no folder behind:
 # it once failed a minute in, its folder half made. So does an export whose
 # tools came with a player's programs that are not all there, or are another
-# version's: it never packs some of them beside development ones.
+# version's: it never packs some of them beside development ones. And one
+# whose game names its notices by a way out of its directory.
 #
 #   missing.sh <rawframe-export> <rawframe-cook> <rawframe-build> <rawframe-server> <game directory> <work directory>
 set -uo pipefail
@@ -34,4 +35,10 @@ cp "$4" "$work/tools/player/rawframe-server$suffix"
 cp "$4" "$work/tools/player/rawframe-client$suffix"
 "$1" "$5" "$work/out" --tools "$work/tools" --cook "$2" --build "$3" --play "$1" >"$work/said.txt" 2>&1
 echo "another player: $?"
+cat "$work/said.txt"
+game="$(basename "$5")"
+cp -R "$5" "$work/$game"
+perl -pi -e 's/^notices .*/notices ..\/said.txt/' "$work/$game/$game.game"
+"$1" "$work/$game" "$work/out" --cook "$2" --build "$3" --server "$4" --client "$4" --play "$1" >"$work/said.txt" 2>&1
+echo "notices outside: $?"
 cat "$work/said.txt"

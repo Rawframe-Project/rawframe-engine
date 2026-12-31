@@ -17,7 +17,7 @@
 
 namespace rawframe::content {
 
-/// Whether `named` can name a file of a game: `/`-separated, not from a
+/// Whether `named` can name a file of a game: UTF-8, `/`-separated, not from a
 /// root, and in it nothing that one system reads as another does: no
 /// backslash, colon, control character, or one of `<>"|?*`, no part that
 /// ends in a space or a dot, and none that Windows keeps for a device,

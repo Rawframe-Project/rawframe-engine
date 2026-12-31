@@ -104,6 +104,7 @@
 #include "rawframe/composition/configuration.h"
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/library.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/document/json.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/input/actions.h"
@@ -334,7 +335,8 @@ std::string controlsOf(const std::filesystem::path& game, const std::string& gam
     std::string text;
     // The game's sources, whose checkout may end their lines with CRLF.
     const auto kSource = [&game](const std::string& name) {
-        std::string source = readText(game / name).value_or(std::string{});
+        const auto kPath = rawframe::content::fileWithin(game, name);
+        std::string source = kPath ? readText(*kPath).value_or(std::string{}) : std::string{};
         rawframe::document::endLinesWithLineFeeds(source);
         return source;
     };
@@ -535,7 +537,8 @@ bool packageLike(std::string_view name) {
 /// What does not read is the cook's to refuse, which says where.
 std::string backgroundOf(const fs::path& game, const std::string& file) {
     const auto kSource = [&game](const std::string& name) {
-        std::string text = readText(game / name).value_or(std::string{});
+        const auto kPath = rawframe::content::fileWithin(game, name);
+        std::string text = kPath ? readText(*kPath).value_or(std::string{}) : std::string{};
         rawframe::document::endLinesWithLineFeeds(text);
         return text;
     };
@@ -736,7 +739,7 @@ int main(int argc, char** argv) {
         const auto kNamed = tools.find(name);
         return kNamed != tools.end() ? fs::absolute(kNamed->second) : toolDirectory / "web" / file;
     };
-    if (fs::exists(kOutput) && !fs::is_empty(kOutput, error)) {
+    if (fs::exists(kOutput, error) && !fs::is_empty(kOutput, error)) {
         std::fprintf(stderr, "rawframe-export: %s is not empty\n", kOutput.string().c_str());
         return 1;
     }
@@ -819,8 +822,16 @@ int main(int argc, char** argv) {
         texts.emplace_back("the license text of " + kProgram.filename().string(), licenses.back());
     }
     const std::optional<std::string> kNoticesFile = noticesOf(kGame, gameFile);
+    const auto kNotices = kNoticesFile ? rawframe::content::fileWithin(kGame, *kNoticesFile) : std::nullopt;
     if (kNoticesFile.has_value()) {
-        texts.emplace_back("the game's file of notices", kGame / *kNoticesFile);
+        if (!kNotices) {
+            std::fprintf(stderr,
+                         "rawframe-export: the game's file of notices is named by a path within its own directory, "
+                         "and not %s\n",
+                         kNoticesFile->c_str());
+            return 1;
+        }
+        texts.emplace_back("the game's file of notices", *kNotices);
     }
     for (const auto& [kWhat, kPath] : texts) {
         if (!fs::is_regular_file(kPath, error)) {
@@ -1028,7 +1039,7 @@ int main(int argc, char** argv) {
     }
     const auto kLicenses =
         licensesFor(title,
-                    kNoticesFile.has_value() ? readText(kGame / *kNoticesFile).value_or(std::string{}) : std::string{},
+                    kNotices.has_value() ? readText(*kNotices).value_or(std::string{}) : std::string{},
                     *kSets,
                     kAwaited,
                     licenses);

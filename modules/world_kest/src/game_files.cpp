@@ -218,7 +218,8 @@ result::Result<std::vector<std::string>> filesUnder(const std::filesystem::path&
     for (auto entry = std::filesystem::recursive_directory_iterator{directory, error};
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
-        if (entry->is_regular_file()) {
+        std::error_code unknown;
+        if (entry->is_regular_file(unknown)) {
             paths.push_back(entry->path().lexically_relative(directory).generic_string());
         }
     }

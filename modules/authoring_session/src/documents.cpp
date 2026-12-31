@@ -143,8 +143,8 @@ template <class Authored> result::Result<bool> Documents<Authored>::save(const s
     if (digestOf(kText) == open.onDisk) {
         return false;
     }
-    if (!base::replaceFile(std::filesystem::weakly_canonical(root_ / name),
-                           std::as_bytes(std::span{kText.data(), kText.size()}))) {
+    const auto kPath = content::fileWithin(root_, name);
+    if (!kPath || !base::replaceFile(*kPath, std::as_bytes(std::span{kText.data(), kText.size()}))) {
         return std::unexpected{failure(authoring::AuthoringError::Internal,
                                        result::ErrorClass::Unavailable,
                                        "the " + called_ + " could not be replaced")};

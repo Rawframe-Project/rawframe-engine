@@ -80,10 +80,13 @@ bool token(std::string_view text, std::size_t maximum) noexcept {
 }
 
 bool within(const std::filesystem::path& inner, const std::filesystem::path& outer) {
-    const std::filesystem::path kInner = std::filesystem::weakly_canonical(inner);
-    const std::filesystem::path kOuter = std::filesystem::weakly_canonical(outer);
+    std::error_code unresolved;
+    std::error_code unknown;
+    const std::filesystem::path kInner = std::filesystem::weakly_canonical(inner, unresolved);
+    const std::filesystem::path kOuter = std::filesystem::weakly_canonical(outer, unknown);
     const auto kMismatch = std::ranges::mismatch(kOuter, kInner);
-    return kMismatch.in1 == kOuter.end();
+    // What cannot be told apart is taken for within, which is refused.
+    return unresolved || unknown || kMismatch.in1 == kOuter.end();
 }
 
 /// What the receipt says of one artifact.

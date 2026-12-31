@@ -178,13 +178,29 @@ result::Result<Imported> importAsset(const std::filesystem::path& game,
                                    .withContext("source", source.string())};
     }
     const std::filesystem::path kDirectory = game.parent_path();
-    const std::filesystem::path kTarget = kDirectory / std::string{as};
+    const auto kUnder = content::fileWithin(kDirectory, as);
+    if (!kUnder) {
+        return std::unexpected{failure(authoring::AuthoringError::ValidationFailed,
+                                       result::ErrorClass::InvalidArgument,
+                                       "an import goes through no link out of the game's directory")
+                                   .withContext("as", std::string{as})};
+    }
+    const std::filesystem::path& kTarget = *kUnder;
     const std::filesystem::path kSidecar = kTarget.string() + std::string{content::kSidecarSuffix};
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> copies;
     if (importer == "rawframe.mesh" && source.extension() != ".glb") {
         RAWFRAME_TRY_ASSIGN(const std::vector<std::string> kNamed, namedBy(source));
         for (const std::string& kEach : kNamed) {
-            copies.emplace_back(source.parent_path() / kEach, kTarget.parent_path() / kEach);
+            const auto kFrom = content::fileWithin(source.parent_path(), kEach);
+            const auto kTo =
+                content::fileWithin(kDirectory, kEach, std::filesystem::path{as}.parent_path().generic_string());
+            if (!kFrom || !kTo) {
+                return std::unexpected{failure(authoring::AuthoringError::ValidationFailed,
+                                               result::ErrorClass::InvalidArgument,
+                                               "a glTF imported names only files under its own directory")
+                                           .withContext("uri", kEach)};
+            }
+            copies.emplace_back(*kFrom, *kTo);
         }
     }
     copies.emplace_back(source, kTarget);

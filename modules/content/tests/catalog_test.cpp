@@ -116,9 +116,9 @@ RAWFRAME_TEST(ANamedFileIsUnderItsRootOnEverySystem) {
     RAWFRAME_EXPECT(pathWithin("../b/./c.rfanim", "a/x") == "a/b/c.rfanim");
     RAWFRAME_EXPECT(pathWithin("..", "a") == "." && pathWithin("a..b/.hidden/com/lpt10/console") != std::nullopt);
     for (const std::string_view kBad :
-         {"",     "/a",       "//host/a", "\\\\host\\a", "..",     "a/../../a", "..\\a",
-          "a\\b", "c:/a",     "c:a",      "a\nb",        "a?",     "con",       "a/NUL.png",
-          "Com1", "lpt9.x/a", "aux .txt", "com\xc2\xb9", "conin$", "a./b",      "a "}) {
+         {"",         "/a",          "//host/a", "\\\\host\\a", "..",   "a/../../a", "..\\a", "a\\b",
+          "c:/a",     "c:a",         "a\nb",     "a?",          "con",  "a/NUL.png", "Com1",  "lpt9.x/a",
+          "aux .txt", "com\xc2\xb9", "conin$",   "a\xff",       "a./b", "a "}) {
         RAWFRAME_EXPECT(!pathWithin(kBad).has_value());
     }
 #if RAWFRAME_FILE_SYSTEM

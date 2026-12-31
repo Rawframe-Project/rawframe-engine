@@ -82,7 +82,7 @@ public:
          std::filesystem::path cook,
          std::filesystem::path thumbnail,
          ToolingOpener opener)
-        : game_(std::move(game)), root_(std::filesystem::weakly_canonical(root)), preview_(std::move(opener)),
+        : game_(std::move(game)), root_(content::fileWithin(root, ".").value_or(root)), preview_(std::move(opener)),
           cook_(cook), cooking_(std::move(cook)), meshPictures_{.tool = std::move(thumbnail)},
           sheets_(root_, ".styles", "style sheet"), uis_(root_, ".ui", "UI document"),
           materials_(root_, ".rfmaterial", "material instance"),
@@ -490,8 +490,8 @@ private:
         if (digestOf(kText) == open.onDisk) {
             return false;
         }
-        const std::filesystem::path kPath = std::filesystem::weakly_canonical(root_ / name);
-        if (!base::replaceFile(kPath, std::as_bytes(std::span{kText.data(), kText.size()}))) {
+        const auto kPath = content::fileWithin(root_, name);
+        if (!kPath || !base::replaceFile(*kPath, std::as_bytes(std::span{kText.data(), kText.size()}))) {
             return std::unexpected{failure(authoring::AuthoringError::Internal,
                                            result::ErrorClass::Unavailable,
                                            "the scene could not be replaced")};
@@ -952,11 +952,10 @@ private:
     /// The documents open at `path` or under it, a folder, let go: moved or
     /// removed, they are read again from where they are when next named.
     void letGoUnder(const std::string& path) {
-        const std::filesystem::path kPath = std::filesystem::weakly_canonical(root_ / path);
+        const auto kPath = content::fileWithin(root_, path);
         std::erase_if(scenes_, [&kPath](const auto& open) {
             const std::filesystem::path kOpen{open.first};
-            const auto [kEnd, kAt] = std::ranges::mismatch(kPath, kOpen);
-            return kEnd == kPath.end();
+            return kPath && std::ranges::mismatch(*kPath, kOpen).in1 == kPath->end();
         });
     }
 

@@ -3,6 +3,7 @@
 #include "rawframe/authoring/request.h"
 #include "rawframe/base/files.h"
 #include "rawframe/base/sha256.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/kest/program.h"
@@ -180,7 +181,8 @@ std::vector<std::pair<rawframe::base::Bits128, std::filesystem::path>> scenesBes
     for (auto entry = std::filesystem::recursive_directory_iterator{game.parent_path(), error};
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
-        if (entry->is_regular_file() && entry->path().extension() == ".scene") {
+        std::error_code unknown;
+        if (entry->is_regular_file(unknown) && entry->path().extension() == ".scene") {
             const auto kIdentity = sidecarIdentity(entry->path());
             if (kIdentity.has_value()) {
                 made.emplace_back(*kIdentity, entry->path());
@@ -196,7 +198,8 @@ std::vector<std::filesystem::path> filesBeside(const std::filesystem::path& game
     for (auto entry = std::filesystem::recursive_directory_iterator{game.parent_path(), error};
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
-        if (entry->is_regular_file() && entry->path().extension() == extension) {
+        std::error_code unknown;
+        if (entry->is_regular_file(unknown) && entry->path().extension() == extension) {
             made.push_back(entry->path());
         }
     }
@@ -268,7 +271,15 @@ std::vector<SourceListed> sourcesBeside(const std::filesystem::path& game) {
     for (auto entry = std::filesystem::recursive_directory_iterator{kRoot, error};
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
-        if (!entry->is_regular_file() || entry->path().extension() == rawframe::content::kSidecarSuffix) {
+        std::error_code unknown;
+        if (!entry->is_regular_file(unknown) || entry->path().extension() == rawframe::content::kSidecarSuffix) {
+            continue;
+        }
+        // Its settings are written into its sidecar, so neither is a link
+        // out of the game.
+        const std::string kPath = entry->path().lexically_relative(kRoot).generic_string();
+        if (!rawframe::content::fileWithin(kRoot, kPath) ||
+            !rawframe::content::fileWithin(kRoot, kPath + std::string{rawframe::content::kSidecarSuffix})) {
             continue;
         }
         const auto kText = readFile(entry->path().string() + std::string{rawframe::content::kSidecarSuffix});

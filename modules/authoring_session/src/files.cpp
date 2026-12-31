@@ -4,6 +4,7 @@
 #include "rawframe/authoring/errors.h"
 #include "rawframe/authoring_session/game.h"
 #include "rawframe/base/files.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/content/sidecar.h"
 
 #include <algorithm>
@@ -48,7 +49,21 @@ bool hidden(const std::filesystem::path& relative) {
 /// what a dot hides.
 bool kept(const std::filesystem::path& game, std::string_view path) {
     const std::filesystem::path kPath{std::string{path}};
-    return kPath == game.filename() || kPath == "kest.project" || hidden(kPath);
+    if (kPath == game.filename() || kPath == "kest.project" || hidden(kPath)) {
+        return true;
+    }
+    // By what the name finds too: a file system that takes `KEST.project`
+    // or a short name for the same file finds it by that.
+    const auto kRoot = content::fileWithin(game.parent_path(), ".");
+    const auto kFile = content::fileWithin(game.parent_path(), path);
+    if (!kRoot || !kFile || hidden(kFile->lexically_relative(*kRoot))) {
+        return true;
+    }
+    return std::ranges::any_of(std::array{game, game.parent_path() / "kest.project"},
+                               [&kFile](const std::filesystem::path& each) {
+                                   std::error_code none;
+                                   return std::filesystem::equivalent(*kFile, each, none);
+                               });
 }
 
 /// Whether `path` under the game's directory reaches nothing through a
@@ -178,7 +193,7 @@ std::vector<std::string> namedIn(const std::filesystem::path& game, std::string_
         std::error_code relative;
         const std::filesystem::path kRelative = std::filesystem::relative(entry->path(), kRoot, relative);
         if (hidden(kRelative)) {
-            if (entry->is_directory()) {
+            if (entry->is_directory(relative)) {
                 entry.disable_recursion_pending();
             }
             continue;
@@ -188,7 +203,7 @@ std::vector<std::string> namedIn(const std::filesystem::path& game, std::string_
             return static_cast<char>(std::tolower(each));
         });
         std::error_code sized;
-        if (entry->is_symlink() || !entry->is_regular_file() || entry->path() == game ||
+        if (entry->is_symlink(sized) || !entry->is_regular_file(sized) || entry->path() == game ||
             extension == content::kSidecarSuffix || std::ranges::contains(kUnread, extension) ||
             entry->file_size(sized) > kMostNamingBytes) {
             continue;
@@ -240,10 +255,10 @@ std::vector<std::string> foldersBeside(const std::filesystem::path& game) {
     for (auto entry = std::filesystem::recursive_directory_iterator{kRoot, error};
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
-        if (!entry->is_directory()) {
+        std::error_code relative;
+        if (!entry->is_directory(relative)) {
             continue;
         }
-        std::error_code relative;
         const std::filesystem::path kRelative = std::filesystem::relative(entry->path(), kRoot, relative);
         if (hidden(kRelative)) {
             entry.disable_recursion_pending();

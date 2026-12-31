@@ -1,6 +1,7 @@
 #include "rawframe/base/files.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/graph/graph.h"
 #include "rawframe/render_scene/frames.h"
 #include "rawframe/render_scene_gpu/captures.h"
@@ -358,7 +359,7 @@ private:
             kNotBaked,
             why,
             {diagnostics::field("texture", graph::nodeIdText(probe.environment)),
-             diagnostics::field("path", (std::filesystem::path{directory_} / probe.path).generic_string()),
+             diagnostics::field("path", probe.path),
              diagnostics::field("lacking", lacking.has_value() ? graph::nodeIdText(*lacking) : std::string{})});
     }
 
@@ -389,10 +390,14 @@ private:
             ++probe.turns;
             return;
         }
-        const std::filesystem::path kFile = std::filesystem::path{directory_} / probe.path;
+        const auto kFile = content::fileWithin(directory_, probe.path);
+        if (!kFile) {
+            missed(probe, "a reflection probe's picture is written within the game's directory alone");
+            return;
+        }
         std::error_code error;
-        std::filesystem::create_directories(kFile.parent_path(), error);
-        if (!base::replaceFile(kFile, texture_import::encodeRadiance(*kPicture))) {
+        std::filesystem::create_directories(kFile->parent_path(), error);
+        if (!base::replaceFile(*kFile, texture_import::encodeRadiance(*kPicture))) {
             missed(probe, "a reflection probe's picture could not be written");
             return;
         }
@@ -401,7 +406,7 @@ private:
                      kBaked,
                      "a reflection probe's picture baked",
                      {diagnostics::field("texture", graph::nodeIdText(probe.environment)),
-                      diagnostics::field("path", kFile.generic_string()),
+                      diagnostics::field("path", kFile->generic_string()),
                       diagnostics::field("width", std::uint64_t{width_})});
     }
 

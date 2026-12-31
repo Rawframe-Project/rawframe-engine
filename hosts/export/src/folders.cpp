@@ -395,8 +395,9 @@ bool writeApplication(const Exported& exported,
         return false;
     }
     for (const auto& kEntry : fs::recursive_directory_iterator(kApplication, error)) {
-        if (kEntry.is_regular_file()) {
-            written.push_back(fs::relative(kEntry.path(), exported.output).generic_string());
+        std::error_code unknown;
+        if (kEntry.is_regular_file(unknown)) {
+            written.push_back(kEntry.path().lexically_relative(exported.output).generic_string());
         }
     }
     return !error;

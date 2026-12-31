@@ -4,7 +4,7 @@
 # contains it.
 rawframe_host(NAME debug OUTPUT rawframe-debug
     SOURCES src/main.cpp src/adapter.cpp
-    DEPS authoring_session document result base
+    DEPS authoring_session content document result base
 )
 
 if(RAWFRAME_BUILD_TESTS)

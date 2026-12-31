@@ -1,5 +1,7 @@
 #include "rawframe/content/named_path.h"
 
+#include "rawframe/document/json.h"
+
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -61,7 +63,8 @@ template <typename Take> bool eachPart(std::string_view path, Take take) {
 } // namespace
 
 bool portablePath(std::string_view named) noexcept {
-    return !named.empty() && !named.starts_with('/') && eachPart(named, portablePart);
+    return !named.empty() && !named.starts_with('/') && document::wellFormedUtf8(named) &&
+           eachPart(named, portablePart);
 }
 
 std::optional<std::string> pathWithin(std::string_view named, std::string_view folder) {

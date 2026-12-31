@@ -116,13 +116,15 @@ result::Result<NewGame> newGame(const std::filesystem::path& from, const std::fi
     for (auto entry = std::filesystem::recursive_directory_iterator(from, error);
          !error && entry != std::filesystem::recursive_directory_iterator();
          entry.increment(error)) {
-        if (entry->is_symlink() || (!entry->is_regular_file() && !entry->is_directory())) {
+        std::error_code unknown;
+        const bool kRegular = entry->is_regular_file(unknown);
+        if (entry->is_symlink(unknown) || (!kRegular && !entry->is_directory(unknown))) {
             return std::unexpected{failure(AuthoringError::ValidationFailed,
                                            result::ErrorClass::InvalidArgument,
                                            "a template holds files and directories only")
                                        .withContext("file", entry->path().string())};
         }
-        if (!entry->is_regular_file()) {
+        if (!kRegular) {
             continue;
         }
         const std::filesystem::path kRelative = entry->path().lexically_relative(from);

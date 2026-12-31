@@ -384,9 +384,12 @@ RAWFRAME_TEST(VisualEffectsAreDeclaredByLineAndReadFromTheirDocuments) {
     std::filesystem::create_symlink(kDirectory / "sparks.rfvfx", kElsewhere / "linked.rfvfx");
     std::filesystem::copy_file(kDirectory / "sparks.rfvfx.rfmeta", kElsewhere / "linked.rfvfx.rfmeta");
     kWrite("elsewhere/p.kest", "module p\n");
+    // A link to itself is no file of the game, and ends nothing.
+    std::filesystem::create_symlink("itself.kest", kElsewhere / "itself.kest");
     for (const std::string& kNamed : {(kDirectory / "sparks.rfvfx").generic_string(),
                                       std::string{"../sparks.rfvfx"},
-                                      std::string{"linked.rfvfx"}}) {
+                                      std::string{"linked.rfvfx"},
+                                      std::string{"a\xff.rfvfx"}}) {
         kWrite("elsewhere/g.game", "program p.kest\nvfx 00000000000000e1 " + kNamed + "\n");
         RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kElsewhere / "g.game").has_value());
     }

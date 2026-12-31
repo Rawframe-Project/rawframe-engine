@@ -84,7 +84,7 @@ render_canvas: tilemap view particles game_textures game_content assets content 
 render_scene: wind view particles game_textures assets texture material graph game_content content physics3d cover stand light_volume spline terrain mesh world_replication world_animation animation world_kest kest world composition schema execution diagnostics result base
 render_scene_gpu: render render_scene view cover_gpu cover stand light_volume terrain particles_gpu particles material texture mesh composition diagnostics result base
 render_canvas_gpu: render render_canvas content world_kest view ui particles_gpu particles material texture composition execution diagnostics result base
-scene_bake: render_scene_gpu render_scene texture_import texture world_kest graph composition diagnostics result base
+scene_bake: render_scene_gpu render_scene texture_import texture world_kest graph content composition diagnostics result base
 game_textures: world_kest assets content texture execution result base
 world_localization: localization view world_kest game_content content composition execution diagnostics result base
 host: composition execution diagnostics result base
@@ -104,7 +104,7 @@ export_tool: process release audio content document input network_quic texture_i
 scene_tool: world_kest scene kest result base
 studio_tool: studio window_host render render_canvas_gpu render_scene render_scene_gpu particles_gpu host window composition result base
 author: authoring_session authoring host process world_kest kest content scene schema document execution result base
-debug: authoring_session document result base
+debug: authoring_session content document result base
 animation_tool: animation_import animation content document result base
 bake: scene_bake host game_content input_kest world_audio world_localization network_loopback render render_canvas render_canvas_gpu world_ui render_scene render_scene_gpu physics2d physics3d world_animation world_replication world_kest world_runtime composition diagnostics result base
 thumbnail_tool: render_scene_gpu render_scene render material content terrain mesh texture schema result base

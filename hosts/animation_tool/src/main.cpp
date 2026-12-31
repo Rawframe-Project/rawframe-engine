@@ -132,7 +132,12 @@ int fromGltf(const fs::path& source,
         const auto& kKept = buffers.emplace(path, std::move(bytes)).first->second;
         return std::span<const std::byte>{kKept};
     };
-    fs::create_directories(directory);
+    std::error_code unmade;
+    fs::create_directories(directory, unmade);
+    if (unmade) {
+        std::fprintf(stderr, "rawframe-animation: cannot make %s\n", directory.string().c_str());
+        return 1;
+    }
     const fs::path kSkeletonPath = directory / "skeleton.rfanim";
     const rawframe::base::Bits128 kSkeletonId = identityFor(kSkeletonPath);
     auto imported = rawframe::animation_import::importGltf(
