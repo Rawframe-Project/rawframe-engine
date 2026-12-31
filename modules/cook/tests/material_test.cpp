@@ -289,6 +289,34 @@ std::optional<ShaderTools> shaderTools() {
                        .identity = base::sha256(readText(RAWFRAME_SHADER_GENERATOR))};
 }
 
+#if defined(_WIN32)
+/// The folder for temporary files as it lies for whoever's name has letters
+/// that are not ASCII, for as long as this lives.
+class NamedTemporary {
+public:
+    explicit NamedTemporary(const fs::path& base) {
+        const fs::path kNamed = base / u8"Çığ Łódź 日本";
+        fs::create_directories(kNamed);
+        for (std::size_t at = 0; at < kNames.size(); ++at) {
+            const wchar_t* held = ::_wgetenv(kNames[at]);
+            before_[at] = held == nullptr ? L"" : held;
+            ::_wputenv_s(kNames[at], kNamed.c_str());
+        }
+    }
+    NamedTemporary(const NamedTemporary&) = delete;
+    NamedTemporary& operator=(const NamedTemporary&) = delete;
+    ~NamedTemporary() {
+        for (std::size_t at = 0; at < kNames.size(); ++at) {
+            ::_wputenv_s(kNames[at], before_[at].c_str());
+        }
+    }
+
+private:
+    static constexpr std::array<const wchar_t*, 2> kNames = {L"TMP", L"TEMP"};
+    std::array<std::wstring, 2> before_;
+};
+#endif
+
 } // namespace
 
 RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
@@ -340,6 +368,9 @@ RAWFRAME_TEST(AGraphTheBlobCannotFoldCooksWithItsOwnProgram) {
         std::puts("skip: no shader toolchain");
         return;
     }
+#if defined(_WIN32)
+    const NamedTemporary kNamed{kProject.base};
+#endif
     // Side by side: each of the five programs takes the toolchain ten seconds
     // or more, and is built twice. The check keeps them from run to run, in a
     // folder for one toolchain and one state of the engine's shaders, and
