@@ -1,5 +1,6 @@
 #include "rawframe/cook/terrain.h"
 
+#include "rawframe/content/named_path.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/terrain/ground.h"
@@ -41,6 +42,15 @@ result::Result<Artifact> cookTerrain(std::span<const std::byte> source, std::str
         const std::string& kName = of.beside[static_cast<std::size_t>(side)];
         if (kName.empty()) {
             return nullptr;
+        }
+        if (!content::portablePath(kName)) {
+            return std::unexpected<result::Error>{
+                result::fail(result::ErrorClass::InvalidArgument,
+                             kCookDomain,
+                             code(CookError::BadRead),
+                             "a terrain beside this one by a name not every system has")
+                    .error()
+                    .withContext("path", kName)};
         }
         const std::string kPath = (directories.at(&of) / kName).lexically_normal().generic_string();
         auto found = read.find(kPath);

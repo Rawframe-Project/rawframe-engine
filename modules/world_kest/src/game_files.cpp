@@ -8,6 +8,7 @@
 #include "rawframe/animation/variant.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/content/reads_ahead.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/json.h"
@@ -127,9 +128,6 @@ result::Result<std::string> variedGraph(const Reader& reader, std::string_view p
         return kSaying(std::move(variant));
     }
     const std::string kGraph = pathBeside(path, variant->graph);
-    if (kGraph.starts_with("..") || variant->graph.starts_with('/')) {
-        return unreadable("a variant's graph lies in the game's directory", path);
-    }
     RAWFRAME_TRY_ASSIGN(const std::string kText, reader.read(kGraph));
     auto graph = animation::readGraph(kText);
     if (!graph.has_value()) {
@@ -199,6 +197,17 @@ result::Result<std::string> readText(const std::filesystem::path& path, std::siz
     return text;
 }
 
+/// The text of the file a game names `named`, which is in its directory.
+result::Result<std::string>
+readNamed(const std::filesystem::path& directory, std::string_view named, std::size_t most = kLargestFile) {
+    const std::optional<std::filesystem::path> kFile = content::fileWithin(directory, named);
+    if (!kFile) {
+        return unreadable("a game names its files by a path within its own directory that every system reads alike",
+                          named);
+    }
+    return readText(*kFile, most);
+}
+
 /// Every regular file under `directory`, by its path relative to it.
 result::Result<std::vector<std::string>> filesUnder(const std::filesystem::path& directory) {
     std::vector<std::string> paths;
@@ -206,7 +215,8 @@ result::Result<std::vector<std::string>> filesUnder(const std::filesystem::path&
     for (auto entry = std::filesystem::recursive_directory_iterator{directory, error};
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
-        if (entry->is_regular_file()) {
+        std::error_code unknown;
+        if (entry->is_regular_file(unknown)) {
             paths.push_back(entry->path().lexically_relative(directory).generic_string());
         }
     }
@@ -933,11 +943,16 @@ result::Result<GameFiles> GameFiles::fromDirectory(const std::filesystem::path& 
     const std::string kDescription = path.filename().string();
     const Reader kReader{.bytes =
                              [&kDirectory, &kDescription](std::string_view relative) {
-                                 return readText(kDirectory / std::string{relative}, mostOf(relative, kDescription));
+                                 // The description is the caller's to name, not the game's.
+                                 return relative == kDescription
+                                            ? readText(kDirectory / kDescription, kLargestDescription)
+                                            : readNamed(kDirectory, relative, mostOf(relative, kDescription));
                              },
                          .exists =
                              [&kDirectory](std::string_view relative) {
-                                 return std::filesystem::is_regular_file(kDirectory / std::string{relative});
+                                 const auto kFile = content::fileWithin(kDirectory, relative);
+                                 std::error_code error;
+                                 return kFile && std::filesystem::is_regular_file(*kFile, error);
                              },
                          .list =
                              [&kDirectory] {
@@ -1436,7 +1451,7 @@ GameFiles::compileAlone(std::string_view name, const kest::CompileSettings& sett
         const std::filesystem::path& directory = *directory_;
         const Reader kReader{.bytes =
                                  [&directory](std::string_view relative) {
-                                     return readText(directory / std::string{relative});
+                                     return readNamed(directory, relative);
                                  },
                              .exists = {},
                              .list =

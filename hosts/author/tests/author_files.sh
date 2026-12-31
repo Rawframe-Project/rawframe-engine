@@ -42,6 +42,8 @@ done
 mkdir -p "$work/elsewhere"
 echo kept >"$work/elsewhere/kept.txt"
 ln -s "$work/elsewhere" "$work/plaza/elsewhere" 2>/dev/null || true
+# And one to itself, which is no file to list.
+ln -s itself "$work/plaza/itself" 2>/dev/null || true
 resource=$(sed -n 's/.*"resourceId": *"\([0-9a-f]\{32\}\)".*/\1/p' "$work/plaza/paving.png.rfmeta")
 
 reply() { grep "\"id\":$1," "$work/replies"; }
@@ -63,6 +65,7 @@ reply() { grep "\"id\":$1," "$work/replies"; }
     echo '{"kind":"authoring.make_folder","id":14,"folder":"textures"}'
     echo '{"kind":"authoring.move_file","id":15,"from":"textures","to":"textures/inner"}'
     echo '{"kind":"authoring.remove_file","id":16,"path":"kest.project"}'
+    echo '{"kind":"authoring.remove_file","id":21,"path":"KEST.project"}'
     echo '{"kind":"authoring.move_file","id":19,"from":"elsewhere/kept.txt","to":"kept.txt"}'
     echo '{"kind":"authoring.remove_file","id":20,"path":"elsewhere"}'
     echo '{"kind":"authoring.cook","id":17,"output":"'"$work/content"'","cache":null}'
@@ -97,6 +100,9 @@ reply 13 | grep -q '"code":"target_not_found"'
 reply 14 | grep -q '"code":"conflict"'
 reply 15 | grep -q '"code":"validation_failed"'
 reply 16 | grep -q '"code":"validation_failed"'
+# By letters that some file systems take for the same.
+reply 21 | grep -q '"error"'
+[[ -f "$work/plaza/kest.project" ]]
 if [ -L "$work/plaza/elsewhere" ]; then
     reply 19 | grep -q '"code":"validation_failed"'
     reply 20 | grep -q '"code":"validation_failed"'

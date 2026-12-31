@@ -13,7 +13,7 @@ The foundation every program stands on: how failures are reported, how work runs
 
 ## Failures
 
-The engine is built without exceptions and without RTTI. A function that can fail returns `result::Result<T>`, an alias of `std::expected<T, Error>`, or `result::Status` when it has no value. Every such function is `[[nodiscard]]`, and engine code never calls `.value()` on one: it throws on failure, so `tools/check_repo.py` refuses it. Code tests `has_value()` and dereferences, or propagates with `RAWFRAME_TRY` and `RAWFRAME_TRY_ASSIGN`, and builds a failure with `return fail(...)`.
+The engine is built without exceptions and without RTTI. A function that can fail returns `result::Result<T>`, an alias of `std::expected<T, Error>`, or `result::Status` when it has no value. Every such function is `[[nodiscard]]`, and engine code never calls `.value()` on one: it throws on failure, so `tools/check_repo.py` refuses it. For the same reason it refuses a call of `std::filesystem` in a module that takes no error code. Code tests `has_value()` and dereferences, or propagates with `RAWFRAME_TRY` and `RAWFRAME_TRY_ASSIGN`, and builds a failure with `return fail(...)`.
 
 An `Error` carries:
 

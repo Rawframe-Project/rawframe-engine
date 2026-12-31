@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_repo import attribution_in, inline_python_in, libm_call_in, run_blocks  # noqa: E402
+from check_repo import attribution_in, inline_python_in, libm_call_in, run_blocks, throwing_calls_in  # noqa: E402
 
 # The squash message of #38, which explains the rule and so names every
 # attribution it refuses, quoted and wrapped.
@@ -50,6 +50,14 @@ commit included.
 
 Refs #5
 """
+
+
+class FilesystemCalls(unittest.TestCase):
+    def test_a_call_without_an_error_code_is_found(self):
+        source = ("if (entry->is_symlink() ||\n    std::filesystem::is_directory(root / nameOf(a, b))) {}\n"
+                  "std::filesystem::exists(path, error); entry->is_directory(error); // each.is_directory()\n"
+                  "std::filesystem::exists(std::filesystem::status(path, error));\n")
+        self.assertEqual(throwing_calls_in(source), [(1, "is_symlink"), (2, "is_directory")])
 
 
 class Attribution(unittest.TestCase):

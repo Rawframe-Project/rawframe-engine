@@ -743,7 +743,14 @@ result::Result<std::unique_ptr<AuthoringHost>> AuthoringHost::create(network::Pr
     state->session = &session;
     state->tokens = std::move(tokens);
     if (cooks.has_value()) {
-        state->cooks = std::filesystem::weakly_canonical(*cooks);
+        std::error_code error;
+        state->cooks = std::filesystem::weakly_canonical(*cooks, error);
+        if (error) {
+            return result::fail(result::ErrorClass::NotFound,
+                                authoring::kAuthoringDomain,
+                                code(authoring::AuthoringError::TargetNotFound),
+                                "the directory of the collaborators' cooks is not found");
+        }
     }
     state->tokensStamp = stampOf(state->tokens);
     RAWFRAME_TRY_ASSIGN(state->collaborators, readTokensFile(state->tokens));

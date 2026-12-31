@@ -21,7 +21,10 @@ work=$3
 trap 'echo "author_session: failed at line $LINENO"; cut -c1-600 "$work/replies" 2>/dev/null' ERR
 
 rm -rf "$work"
-mkdir -p "$work/root"
+mkdir -p "$work/root" "$work/outside"
+# A link out of the root: a scene named by a way over it is the one it is
+# read from, and written there.
+ln -s "$work/outside" "$work/root/link" 2>/dev/null || true
 cp "$repository/games/runners/level.scene" "$work/root/level.scene"
 cp "$work/root/level.scene" "$work/original.scene"
 # The level as a checkout on Windows may have it, its lines ended with CRLF:
@@ -45,8 +48,8 @@ reply() { grep "\"id\":$1," "$work/replies"; }
     echo '{"kind":"authoring.hello","id":3,"surfaceGeneration":1}'
     echo '{"kind":"authoring.describe","id":4}'
     echo '{"kind":"authoring.apply","id":20,"scene":"level.scene","dryRun":true,"request":'"$create"'}'
-    echo '{"kind":"authoring.apply","id":5,"scene":"level.scene","request":'"$create"'}'
-    echo '{"kind":"authoring.undo","id":6,"scene":"level.scene"}'
+    echo '{"kind":"authoring.apply","id":5,"scene":"link/../level.scene","request":'"$create"'}'
+    echo '{"kind":"authoring.undo","id":6,"scene":"link/../level.scene"}'
     echo '{"kind":"authoring.end","id":7}'
     echo '{"kind":"authoring.describe","id":8}'
 } | "$author" session "$game" "$work/root" >"$work/replies" || true
@@ -64,6 +67,7 @@ fi
 # Undone within the session, the level is its very bytes again.
 reply 6 | grep -q '"undoable":0,"redoable":1'
 cmp "$work/root/level.scene" "$work/original.scene"
+[[ ! -e "$work/level.scene" ]]
 # Nothing is read past end.
 reply 7 | grep -q '"kind":"authoring.ended"'
 if grep -q '"id":8,' "$work/replies"; then

@@ -14,7 +14,7 @@ With no game it opens on its start screen: a new game from a template, the sampl
 - **Documents:** editors for materials as graphs, animation clips on a timeline and skeletons as bone trees, action sets, mixers, string tables and translations, UI documents and styles, blockouts, terrains, tilemaps, scatters and sequences, and the game description's own lines.
 - **Assets:** the game's sources by folder and kind, with their importers, import settings, cook state and thumbnails; files moved, renamed and dropped in.
 - **Playing:** Play runs the game's dedicated server and one or more clients, in the viewport or in windows of their own, with network conditions, device emulation, pause and step. Edits to a scene reach the playing game as you make them. The Profiler, Network and Live World panels read the running game.
-- **Around it:** a command palette and menus, undo and redo with the History, the Console, version control through git in the Changes tab, Export over `rawframe-export`, and joining a shared session.
+- **Around it:** a command palette and menus, undo and redo with the History, the Console, version control through git in the Changes tab, Export over `rawframe-export`, and joining a shared session, whose assets have no thumbnails.
 
 Commands are in the menus and the command palette, with shortcuts you can change; panels can be docked or moved to windows of their own.
 

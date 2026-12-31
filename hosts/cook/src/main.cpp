@@ -167,8 +167,9 @@ std::filesystem::path onPath(std::string_view name) {
         const std::size_t kEnd = std::min(path.find(kSeparator), path.size());
         const std::string_view kDirectory = path.substr(0, kEnd);
         const std::filesystem::path kFound = std::filesystem::path{std::string{kDirectory}} / kFile;
+        std::error_code unknown;
         // Windows' WindowsApps holds python.exe that opens the Store.
-        if (!kDirectory.ends_with("WindowsApps") && std::filesystem::is_regular_file(kFound)) {
+        if (!kDirectory.ends_with("WindowsApps") && std::filesystem::is_regular_file(kFound, unknown)) {
             return kFound;
         }
         path.remove_prefix(std::min(kEnd + 1, path.size()));
@@ -320,7 +321,8 @@ std::expected<rawframe::cook::ShaderTools, std::string> shaderTools(const std::o
                                        kSlangc.parent_path().parent_path() / "lib"}) {
         std::vector<fs::path> held;
         for (const fs::directory_entry& each : fs::directory_iterator{kDirectory, failed}) {
-            if (each.is_regular_file()) {
+            std::error_code unknown;
+            if (each.is_regular_file(unknown)) {
                 held.push_back(each.path());
             }
         }
@@ -330,7 +332,8 @@ std::expected<rawframe::cook::ShaderTools, std::string> shaderTools(const std::o
     // On Windows the Slang compiler's libraries are beside it.
     std::vector<fs::path> libraries;
     for (const fs::directory_entry& each : fs::directory_iterator{kSlangc.parent_path(), failed}) {
-        if (each.is_regular_file() && each.path().extension() == ".dll") {
+        std::error_code unknown;
+        if (each.is_regular_file(unknown) && each.path().extension() == ".dll") {
             libraries.push_back(each.path());
         }
     }

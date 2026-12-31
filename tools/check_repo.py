@@ -97,6 +97,10 @@ EM_DASH_ALLOWED = {
 }
 VALUE_CALL = re.compile(r"\.value\(\s*\)")
 RANDOM_DEVICE = re.compile(r"\bstd::random_device\b")
+# What asks the disk and throws where it cannot answer, unless it is given an
+# error code: a directory entry's questions, and the functions of one path.
+ENTRY_CALL = re.compile(r"(?:->|\.)(is_regular_file|is_directory|is_symlink|is_other|file_size|last_write_time|symlink_status)\(\s*\)")
+PATH_CALL = re.compile(r"\bstd::filesystem::(absolute|canonical|weakly_canonical|exists|is_regular_file|is_directory|is_symlink|is_empty|is_other|file_size|last_write_time|status|symlink_status|read_symlink|create_directory|create_directories|remove|remove_all)\(")
 # The modules whose results reach a World, physics, navigation, replication,
 # a checksum, or what the cook writes (docs/internals/determinism.md).
 DETERMINISTIC = {
@@ -285,6 +289,32 @@ def check_random_device(files, findings):
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             if RANDOM_DEVICE.search(line.split("//")[0]):
                 findings.append(f"{relative}:{number}: std::random_device; use base::secureRandomWord instead")
+
+
+def throwing_calls_in(text):
+    """The calls of std::filesystem in a source that may throw, each as its
+    line and its name. A status asked about is no question to the disk."""
+    text = re.sub(r"//[^\n]*", "", text)
+    found = [(match.start(), match.group(1)) for match in ENTRY_CALL.finditer(text)]
+    for match in PATH_CALL.finditer(text):
+        depth, arguments, at = 1, 1, match.end()
+        while depth and at < len(text):
+            depth += (text[at] in "([{") - (text[at] in ")]}")
+            arguments += depth == 1 and text[at] == ","
+            at += 1
+        given = text[match.end():at - 1]
+        if arguments == 1 and not re.search(r"[sS]tatus\w*(\(.*\))?$", given, re.DOTALL):
+            found.append((match.start(), match.group(1)))
+    return [(text.count("\n", 0, at) + 1, name) for at, name in sorted(found)]
+
+
+def check_filesystem_calls(files, findings):
+    for path in files:
+        relative = path.relative_to(ROOT)
+        if relative.parts[0] != "modules" or "tests" in relative.parts or path.suffix not in SOURCE_SUFFIXES:
+            continue
+        for number, called in throwing_calls_in(path.read_text(errors="replace")):
+            findings.append(f"{relative}:{number}: {called} without an error code throws, which ends the program")
 
 
 def libm_call_in(line):
@@ -507,6 +537,7 @@ def main():
     check_gpu_language(files, findings)
     check_value_calls(files, findings)
     check_random_device(files, findings)
+    check_filesystem_calls(files, findings)
     check_libm_calls(files, findings)
     check_bounds_literals(files, findings)
     check_sizes(files, findings, notes)

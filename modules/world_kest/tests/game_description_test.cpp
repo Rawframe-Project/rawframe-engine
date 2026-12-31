@@ -377,6 +377,22 @@ RAWFRAME_TEST(VisualEffectsAreDeclaredByLineAndReadFromTheirDocuments) {
     const auto kGame = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
     RAWFRAME_EXPECT(kGame.has_value() && kGame->vfx().size() == 1 && kGame->vfx()[0].id == 0xE1 &&
                     kGame->vfx()[0].document->emitters.size() == 1 && kGame->vfx()[0].document->emitters[0].rate == 20);
+    // Named from a root, by a way out of the game or by a link out of it,
+    // it is not read, though it is there.
+    const std::filesystem::path kElsewhere = kDirectory / "elsewhere";
+    std::filesystem::create_directories(kElsewhere);
+    std::filesystem::create_symlink(kDirectory / "sparks.rfvfx", kElsewhere / "linked.rfvfx");
+    std::filesystem::copy_file(kDirectory / "sparks.rfvfx.rfmeta", kElsewhere / "linked.rfvfx.rfmeta");
+    kWrite("elsewhere/p.kest", "module p\n");
+    // A link to itself is no file of the game, and ends nothing.
+    std::filesystem::create_symlink("itself.kest", kElsewhere / "itself.kest");
+    for (const std::string& kNamed : {(kDirectory / "sparks.rfvfx").generic_string(),
+                                      std::string{"../sparks.rfvfx"},
+                                      std::string{"linked.rfvfx"},
+                                      std::string{"a\xff.rfvfx"}}) {
+        kWrite("elsewhere/g.game", "program p.kest\nvfx 00000000000000e1 " + kNamed + "\n");
+        RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kElsewhere / "g.game").has_value());
+    }
     // One whose document does not read is no game's.
     kWrite("sparks.rfvfx", "{}\n");
     RAWFRAME_EXPECT(!world_kest::GameFiles::fromDirectory(kDirectory / "g.game").has_value());

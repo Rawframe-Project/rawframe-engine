@@ -6,6 +6,7 @@
 #include "put.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/content/manifest.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/execution/executor.h"
@@ -455,6 +456,15 @@ std::optional<result::Error> goneFrom(const std::filesystem::path& output,
         .withContext("gone", std::to_string(std::ranges::count_if(named, kGone)));
 }
 
+/// Whether the file at `sidecar` and the source it is beside are the sources'
+/// own, by names every system has: none a link out of them.
+bool ownPair(const std::filesystem::path& sources, std::string_view sidecar) {
+    return content::fileWithin(sources, sidecar) &&
+           content::fileWithin(sources, sidecar.substr(0, sidecar.size() - content::kSidecarSuffix.size()));
+}
+
+constexpr std::string_view kNotOwn = "a source that is a link out of the sources, or by a name not every system has";
+
 /// Every sidecar under `sources`, relative to it, in path order: never in
 /// the order a directory lists.
 result::Result<std::vector<std::string>> sidecarsUnder(const std::filesystem::path& sources) {
@@ -464,7 +474,8 @@ result::Result<std::vector<std::string>> sidecarsUnder(const std::filesystem::pa
          !error && entry != std::filesystem::recursive_directory_iterator{};
          entry.increment(error)) {
         const std::string kName = entry->path().filename().string();
-        if (entry->is_regular_file() && kName.ends_with(content::kSidecarSuffix) &&
+        std::error_code unknown;
+        if (entry->is_regular_file(unknown) && kName.ends_with(content::kSidecarSuffix) &&
             kName.size() > content::kSidecarSuffix.size()) {
             sidecars.push_back(entry->path().lexically_relative(sources).generic_string());
         }
@@ -686,16 +697,13 @@ result::Result<content::ResourceId> Reads::subasset(std::string_view key) {
 }
 
 result::Result<std::filesystem::path> Reads::resolve(std::string_view path) const {
-    const std::filesystem::path kAsked{path};
-    std::error_code error;
-    const std::filesystem::path kResolved =
-        kAsked.is_absolute() ? std::filesystem::path{}
-                             : std::filesystem::weakly_canonical(sources_ / directory_ / kAsked, error);
-    const std::filesystem::path kRelative = kResolved.lexically_relative(sources_);
-    if (path.empty() || kResolved.empty() || error || kRelative.empty() || *kRelative.begin() == "..") {
-        return std::unexpected<result::Error>{failure(CookError::BadRead, "a read outside the sources", path)};
+    const std::optional<std::filesystem::path> kResolved =
+        content::fileWithin(sources_, path, directory_.generic_string());
+    if (!kResolved) {
+        return std::unexpected<result::Error>{
+            failure(CookError::BadRead, "a read outside the sources, or by a name not every system has", path)};
     }
-    return kRelative;
+    return kResolved->lexically_relative(sources_);
 }
 
 result::Result<std::span<const std::byte>> Reads::file(std::string_view path) {
@@ -727,7 +735,8 @@ result::Result<std::vector<std::string>> Reads::files(std::string_view path, std
         for (auto entry = std::filesystem::recursive_directory_iterator{kDirectory, error};
              !error && entry != std::filesystem::recursive_directory_iterator{};
              entry.increment(error)) {
-            if (entry->is_regular_file() && entry->path().filename().string().ends_with(suffix)) {
+            std::error_code unknown;
+            if (entry->is_regular_file(unknown) && entry->path().filename().string().ends_with(suffix)) {
                 names.push_back(entry->path().lexically_relative(kDirectory).generic_string());
             }
         }
@@ -780,7 +789,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     }
     std::error_code error;
     const std::filesystem::path kSources = std::filesystem::canonical(request.sources, error);
-    if (error || !std::filesystem::is_directory(kSources)) {
+    if (error || !std::filesystem::is_directory(kSources, error)) {
         return std::unexpected<result::Error>{
             failure(CookError::BadRequest, "the sources are not a directory", request.sources.string())};
     }
@@ -797,6 +806,10 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     GameSounds sounds;
     std::vector<Planned> plan;
     for (const std::string& sidecar : kSidecars) {
+        if (!ownPair(kSources, sidecar)) {
+            report.failures.push_back(failure(CookError::BadRead, kNotOwn, sidecar));
+            continue;
+        }
         const auto kText = readSource(kSources / sidecar);
         if (!kText.has_value()) {
             report.failures.push_back(failure(CookError::BadSidecar, "the sidecar cannot be read", sidecar));
@@ -1080,7 +1093,7 @@ result::Result<MapReport> mapSubassets(const std::filesystem::path& sources,
                                        const std::optional<std::string>& only) {
     std::error_code error;
     const std::filesystem::path kSources = std::filesystem::canonical(sources, error);
-    if (error || !std::filesystem::is_directory(kSources)) {
+    if (error || !std::filesystem::is_directory(kSources, error)) {
         return std::unexpected<result::Error>{
             failure(CookError::BadRequest, "the sources are not a directory", sources.string())};
     }
@@ -1088,6 +1101,10 @@ result::Result<MapReport> mapSubassets(const std::filesystem::path& sources,
     MapReport report;
     for (const std::string& path : kSidecars) {
         if (only.has_value() && path != *only + std::string{content::kSidecarSuffix}) {
+            continue;
+        }
+        if (!ownPair(kSources, path)) {
+            report.failures.push_back(failure(CookError::BadRead, kNotOwn, path));
             continue;
         }
         const auto kText = readSource(kSources / path);

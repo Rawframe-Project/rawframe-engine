@@ -346,6 +346,13 @@ RAWFRAME_TEST(WhatAnImporterReadsIsAnInputToo) {
         const CookReport kRefused = cookGathered(kProject);
         RAWFRAME_EXPECT(failedWith(kRefused, CookError::BadRead));
     }
+    // Nor is a source that is a link out of them; one to itself is no file.
+    const std::filesystem::path kElsewhere = kProject.sources.parent_path() / "elsewhere.txt";
+    writeText(kElsewhere, "parts");
+    fs::remove(kProject.sources / "bundle" / "bundle.txt");
+    fs::create_symlink(kElsewhere, kProject.sources / "bundle" / "bundle.txt");
+    fs::create_symlink("itself.part", kProject.sources / "bundle" / "parts" / "itself.part");
+    RAWFRAME_EXPECT(failedWith(cookGathered(kProject), CookError::BadRead));
 }
 
 namespace {

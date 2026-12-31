@@ -1334,6 +1334,10 @@ result::Result<GameDescription> parseGame(std::string_view text) {
 }
 
 std::string pathBeside(std::string_view document, std::string_view named) {
+    // From a root it is beside nothing, and what reads it refuses it.
+    if (named.starts_with('/')) {
+        return std::string{named};
+    }
     const std::size_t kSlash = document.rfind('/');
     const std::string kJoined =
         (kSlash == std::string_view::npos ? std::string{} : std::string{document.substr(0, kSlash + 1)}) +

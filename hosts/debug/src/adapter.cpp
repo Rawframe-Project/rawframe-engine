@@ -1,5 +1,7 @@
 #include "adapter.h"
 
+#include "rawframe/content/named_path.h"
+
 #include <filesystem>
 #include <span>
 #include <string_view>
@@ -118,7 +120,12 @@ std::optional<std::filesystem::path> Adapter::editorPath(const std::string& buil
     if (gameDirectory_.empty() || !built.starts_with(kGameRoot)) {
         return std::nullopt;
     }
-    return (gameDirectory_ / built.substr(kGameRoot.size())).lexically_normal();
+    const std::string kNamed = built.substr(kGameRoot.size());
+    if (!content::fileWithin(gameDirectory_, kNamed)) {
+        return std::nullopt;
+    }
+    // As the editor names it, and not where a link of its own leads.
+    return (gameDirectory_ / kNamed).lexically_normal();
 }
 
 std::vector<Value> Adapter::handle(const Value& request) {

@@ -20,6 +20,7 @@
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation_import/import.h"
 #include "rawframe/base/secure_random.h"
+#include "rawframe/content/named_path.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/source_text.h"
 
@@ -120,17 +121,23 @@ int fromGltf(const fs::path& source,
             return std::span<const std::byte>{kFound->second};
         }
         bool found = false;
-        std::vector<std::byte> bytes = readBytes(source.parent_path() / path, found);
+        const auto kFile = rawframe::content::fileWithin(source.parent_path(), path);
+        std::vector<std::byte> bytes = kFile ? readBytes(*kFile, found) : std::vector<std::byte>{};
         if (!found) {
             return rawframe::result::fail(rawframe::result::ErrorClass::NotFound,
                                           animation::kAnimationDomain,
                                           animation::code(animation::AnimationError::BadSource),
-                                          "a buffer the glTF names cannot be read");
+                                          "a buffer the glTF names cannot be read under its own directory");
         }
         const auto& kKept = buffers.emplace(path, std::move(bytes)).first->second;
         return std::span<const std::byte>{kKept};
     };
-    fs::create_directories(directory);
+    std::error_code unmade;
+    fs::create_directories(directory, unmade);
+    if (unmade) {
+        std::fprintf(stderr, "rawframe-animation: cannot make %s\n", directory.string().c_str());
+        return 1;
+    }
     const fs::path kSkeletonPath = directory / "skeleton.rfanim";
     const rawframe::base::Bits128 kSkeletonId = identityFor(kSkeletonPath);
     auto imported = rawframe::animation_import::importGltf(

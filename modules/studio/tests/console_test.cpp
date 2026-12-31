@@ -74,6 +74,7 @@ RAWFRAME_TEST(OnlyTheGamesOwnFilesAreOpened) {
     RAWFRAME_EXPECT(!gameFile(kGame, "game/" + (kRoot / "outside.txt").string()).has_value());
     RAWFRAME_EXPECT(!gameFile(kGame, "scripts/move.kest").has_value());
     RAWFRAME_EXPECT(!gameFile(kGame, "game/").has_value());
+    RAWFRAME_EXPECT(!gameFile(kGame, "game/scripts/nul.kest").has_value());
     // A link inside the game to a file outside it is not the game's.
     std::error_code error;
     std::filesystem::create_symlink(kRoot / "outside.txt", kGame / "link.kest", error);

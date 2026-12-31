@@ -86,7 +86,8 @@ private:
 /// A path Windows takes as it is: no device names such as `nul`, no dots or
 /// spaces trimmed from the end of a name, no length limit.
 std::wstring extended(const std::filesystem::path& path) {
-    std::wstring text = std::filesystem::absolute(path).make_preferred().wstring();
+    std::error_code none;
+    std::wstring text = std::filesystem::absolute(path, none).make_preferred().wstring();
     if (text.starts_with(L"\\\\?\\")) {
         return text;
     }

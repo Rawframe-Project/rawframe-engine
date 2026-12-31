@@ -7,6 +7,6 @@ if(NOT TARGET rawframe_render_scene_gpu)
     return()
 endif()
 
-rawframe_module(NAME scene_bake SOURCES src/bake.cpp src/participant.cpp DEPS render_scene_gpu render_scene texture_import texture world_kest graph composition diagnostics result base)
+rawframe_module(NAME scene_bake SOURCES src/bake.cpp src/participant.cpp DEPS render_scene_gpu render_scene texture_import texture world_kest graph content composition diagnostics result base)
 
 rawframe_module_tests(NAME scene_bake SOURCES tests/bake_test.cpp)

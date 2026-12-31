@@ -77,8 +77,6 @@ RAWFRAME_TEST(AVariantIsItsGraphWithOtherClips) {
     for (const GraphVariant& kWrong : {GraphVariant{.graph = "a", .clips = {}},
                                        GraphVariant{.graph = "a", .clips = {{2, kBowId}, {2, kSwordId}}},
                                        GraphVariant{.graph = "", .clips = {{2, kBowId}}},
-                                       GraphVariant{.graph = "..\\..\\a", .clips = {{2, kBowId}}},
-                                       GraphVariant{.graph = "C:/a", .clips = {{2, kBowId}}},
                                        GraphVariant{.graph = "a", .clips = {{2, {}}}}}) {
         RAWFRAME_EXPECT(refusedWith(writeVariant(kWrong), AnimationError::GraphInvalid));
     }

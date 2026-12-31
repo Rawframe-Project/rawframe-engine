@@ -21,10 +21,10 @@ std::vector<std::filesystem::path> templatesIn(const std::filesystem::path& dire
     for (auto entry = std::filesystem::directory_iterator(directory, error);
          !error && entry != std::filesystem::directory_iterator();
          entry.increment(error)) {
-        if (!entry->is_directory() || entry->is_symlink()) {
+        std::error_code inner;
+        if (!entry->is_directory(inner) || entry->is_symlink(inner)) {
             continue;
         }
-        std::error_code inner;
         for (const auto& file : std::filesystem::directory_iterator(entry->path(), inner)) {
             if (file.path().extension() == ".game") {
                 found.push_back(entry->path());
@@ -206,7 +206,8 @@ result::Status ShellParticipant::showStart(ui::Node body) {
     // A name no game in the folder has yet.
     // As a Kest project is named: lowercase letters, digits, and _.
     std::string name = "my_game";
-    for (int each = 2; std::filesystem::exists(projects_ / name); ++each) {
+    std::error_code unknown;
+    for (int each = 2; std::filesystem::exists(projects_ / name, unknown); ++each) {
         name = "my_game_" + std::to_string(each);
     }
     RAWFRAME_TRY(kLabel("Name"));
