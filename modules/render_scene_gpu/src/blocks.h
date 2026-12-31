@@ -205,17 +205,18 @@ struct CloudCell {
 /// The clouds as the sky's pass reads them (std140, `clouds.slang`): what
 /// their heaps and streaks begin at in their noises, how far the heaps are
 /// above the eye in heaps, and one where there are any; the way the streaks
-/// are drawn out, and how far they are above the eye; what they give back of
-/// the sun's light and of the sky's; and where the eye is on every size of
+/// are drawn out, and how far they are above the eye; what heaps and streaks give
+/// back of the sun's light, and of the sky's; and where the eye is on every size of
 /// every noise.
 struct CloudBlock {
     std::array<float, 4> cover{};
     std::array<float, 4> along{};
     std::array<float, 4> sun{};
+    std::array<float, 4> high{};
     std::array<float, 4> around{};
     std::array<CloudCell, 22> cells{};
 };
-static_assert(sizeof(CloudBlock) == 416, "the shaders read the clouds as 416 bytes");
+static_assert(sizeof(CloudBlock) == 432, "the shaders read the clouds as 432 bytes");
 
 /// The clouds of the frame its models are drawn with `block`.
 CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept;
@@ -245,7 +246,7 @@ struct SkyBlock {
     CloudBlock clouds{};
     render::AirBlock air{};
 };
-static_assert(sizeof(SkyBlock) == 3360, "the sky's shaders read it as 3360 bytes");
+static_assert(sizeof(SkyBlock) == 3376, "the sky's shaders read it as 3376 bytes");
 
 /// The sky as the frame looks at it, given the block its models are drawn
 /// with; all but the air.

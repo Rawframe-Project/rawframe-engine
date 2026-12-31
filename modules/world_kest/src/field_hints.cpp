@@ -56,6 +56,7 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.Model", .field = "color", .color = true},
     {.type = "rawframe.model.Sun", .field = "color", .color = true},
     {.type = "rawframe.model.Sun", .field = "illuminance", .unit = "lux", .least = 0.0},
+    {.type = "rawframe.model.Sun", .field = "above", .unit = "lux", .least = 0.0},
     {.type = "rawframe.model.Sun", .field = "angle", .unit = "rad", .least = 0.0, .most = 0.35},
     {.type = "rawframe.model.Sky", .field = "color", .color = true},
     {.type = "rawframe.model.Sky", .field = "ground", .color = true},

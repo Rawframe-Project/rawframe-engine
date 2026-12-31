@@ -229,6 +229,9 @@ struct SceneLights {
     /// spans, how far its penumbra spreads for each meter between a caster
     /// and what it shades.
     float sunWidth = 0;
+    /// The sun's light above the air, in lux, which what lies high up takes as it
+    /// arrives there; nought for the ground's.
+    float sunAbove = 0;
     /// The ground's luminance below the horizon: its albedo times
     /// the sun's illuminance on it and the sky's, over π.
     std::array<float, 3> ground{0, 0, 0};
@@ -302,8 +305,8 @@ struct SceneStars {
 /// The clouds of the sky, made sound: how much of it their heaps and their
 /// streaks cover, nought to one; how far the layer of each is above the eye
 /// and where the eye is among them, in heaps, wound back by their drift; the
-/// level way the streaks are drawn out; how many times the sun's light on the
-/// ground reaches them; and the share of light they give back.
+/// level way the streaks are drawn out; the sun's light on the heaps and on the
+/// streaks, in lux; and the share of light they give back.
 struct SceneClouds {
     bool enabled = false;
     float cover = 0;
@@ -312,17 +315,26 @@ struct SceneClouds {
     float streaksAbove = 0;
     std::array<double, 2> place{0, 0};
     std::array<float, 2> along{1, 0};
-    float sunlight = 1;
+    std::array<float, 3> heapsSun{0, 0, 0};
+    std::array<float, 3> streaksSun{0, 0, 0};
     std::array<float, 3> albedo{1, 1, 1};
 
     friend bool operator==(const SceneClouds&, const SceneClouds&) = default;
 };
 
 /// The clouds a game asks for, seen from `eye` in the World's axes once
-/// they went `drift` meters along its X and Z; none for a game with none.
+/// they went `drift` meters along its X and Z, by a frame's `lights`; none for a
+/// game with none.
 [[nodiscard]] SceneClouds cloudsOf(const std::optional<Clouds>& asked,
                                    const std::array<double, 3>& eye,
-                                   const std::array<double, 2>& drift) noexcept;
+                                   const std::array<double, 2>& drift,
+                                   const SceneLights& lights) noexcept;
+
+/// How much of the sun's light above the air, red, green and blue, arrives `height`
+/// meters over the sea toward the way `toSun`: less and redder the lower it stands,
+/// and none once the Earth is before all of it. The clear air of the Earth with a
+/// thin haze, and a way that nothing bends.
+[[nodiscard]] std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSun) noexcept;
 
 /// A punctual light as the extract stage copies it out of the World, where
 /// its entity's pose puts it: a point's or a spot's.

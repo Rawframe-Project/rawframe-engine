@@ -83,7 +83,7 @@ fn dress(count: i32, bodies: [physics3d.Body3D], looks: [model.Model]) {
 fn frame(count: i32, views: [model.Camera], suns: [model.Sun]) {
     for i in 0..count {
         views[i] = model.Camera(0.0, 9.0, 15.0, 0.0, -0.5, 1.0, 0.1, 14.0, model.AGX, model.FIXED, 0.0)
-        suns[i] = model.Sun(-0.4, -1.0, -0.5, 60000.0, 0xfff2e0ff, 0.01)
+        suns[i] = model.Sun(-0.4, -1.0, -0.5, 60000.0, 0xfff2e0ff, 0.01, 128000.0)
     }
 }
 ```
@@ -462,7 +462,7 @@ fn shine(count: i32, clocks: [clock.Clock], suns: [model.Sun]) {
     for i in 0..count {
         let light = clock.sun(clock.now(clocks[i], world.tick()), 0.9, 0.0)
         suns[i] = model.Sun(light.directionX, light.directionY, light.directionZ,
-                            100000.0 * math.max(-light.directionY, 0.0), 0xfff2e0ff, 0.01)
+                            100000.0 * math.max(-light.directionY, 0.0), 0xfff2e0ff, 0.01, 128000.0)
     }
 }
 ```

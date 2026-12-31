@@ -36,8 +36,10 @@ public struct Clouds
     // The way the streaks are drawn out, and how far their layer is above the
     // eye, in heaps.
     public float4 along;
-    // The light a cloud gives back of the sun's, and of the sky's.
+    // The light a cloud gives back of the sun's, a heap and a streak, which has it
+    // longer in the evening; and of the sky's.
     public float4 sun;
+    public float4 high;
     public float4 around;
     public CloudCell cells[kCloudCells];
 }
@@ -59,6 +61,10 @@ static const float kStreaksDepth = 2.5;
 // And how deep it is to what it gives back itself: at the most it hides 70 % of the
 // sky behind it, and more than that of a light that goes straight through.
 static const float kStreaksVeil = 1.2;
+// Of the light a streak turned, how much comes from all around and not from behind it: each
+// turn keeps 0.8 of the way it had, so what an optical depth of d turned keeps
+// (e^-0.2d - e^-d) / (1 - e^-d) of it, 0.78 of it at 0.3 and 0.71 at one.
+static const float kStreaksAround = 0.27;
 static const float kHeapsDepth = 60.0;
 // The layers bend down to the horizon as if the Earth were smaller than it
 // is, by the least a way may climb: the clouds there keep their shape.
@@ -166,7 +172,15 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
                                      wide * 1.2, 7u, 37u, 0.72);
         const float past = 0.5 + 0.25 * bank + 0.3 * threads - clouds.cover.y;
         const float thin = 1.0 - exp(-kStreaksBegin * exp(kStreaksGrow * past));
-        const float3 lit = clouds.sun.rgb * (0.85 + 0.15 * ahead(cosine, 0.5)) + clouds.around.rgb * 0.4;
+        // Ice sends most light on ahead (a mean cosine of 0.8, Baran et al. 2001) and
+        // next to none is lost in it. So beside a white wall that faces the sun a streak
+        // is brighter toward it and a tenth as bright the other way, where 0.05 is what
+        // turns more than once (`tools/walk_ice_light.py`). The sky's light it only
+        // turns, and loses none: most of what comes to the eye was behind the streak, on
+        // much the same way, and some from all around. So by day it is hardly ever darker
+        // than the sky.
+        const float3 lit = clouds.high.rgb * (0.25 * ahead(cosine, 0.8) + 0.05) +
+                           lerp(seen, clouds.around.rgb, kStreaksAround);
         seen = lerp(seen, lit, (1.0 - exp(-kStreaksVeil * thin)) * shows);
         straight *= exp(-kStreaksDepth * thin * shows);
     }

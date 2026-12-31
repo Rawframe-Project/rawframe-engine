@@ -493,7 +493,7 @@ RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
     box.model[13] = -2;
     frame.draws = {box};
     // A sky all clouds, which nothing but the sky lights, is as it looks too.
-    frame.clouds = {.enabled = true, .cover = 1, .above = 1, .streaksAbove = 4, .sunlight = 0};
+    frame.clouds = {.enabled = true, .cover = 1, .above = 1, .streaksAbove = 4};
     // The same with the sky's picture and without.
     for (const std::uint64_t kSky : {kPicture, std::uint64_t{0}}) {
         frame.lights.environment = kSky;
@@ -614,12 +614,7 @@ RAWFRAME_TEST(TheSunsDiscIsAsWideAsItsAngle) {
     frame.air = {};
     frame.lights.disc = {2e9F, 2e9F, 2e9F};
     for (const bool kClosed : {false, true}) {
-        frame.clouds = {.enabled = true,
-                        .cover = kClosed ? 1.0F : 0.0F,
-                        .streaks = 1,
-                        .above = 1,
-                        .streaksAbove = 4,
-                        .sunlight = 0};
+        frame.clouds = {.enabled = true, .cover = kClosed ? 1.0F : 0.0F, .streaks = 1, .above = 1, .streaksAbove = 4};
         const auto kClouded = drawn(**framer, **made, frame, {}, kTextures);
         RAWFRAME_EXPECT(kClouded.has_value());
         if (kClouded.has_value()) {

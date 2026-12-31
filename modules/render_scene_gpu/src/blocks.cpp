@@ -284,12 +284,13 @@ CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& blo
     layOn(kCells.subspan(11, 4), kAlong * 0.09, kAcross * 0.25);
     layOn(kCells.subspan(15, 7), kAlong * 0.3, kAcross * 1.2);
     for (std::size_t channel = 0; channel < 3; ++channel) {
-        // The sun's light spread evenly, and the sky's from all around, all of
-        // it whatever share lights the ground: with a picture its mean, the
-        // first of its irradiance's terms.
+        // The sun's light on each layer spread evenly, and the sky's from all
+        // around, all of it whatever share lights the ground: with a picture its
+        // mean, the first of its irradiance's terms.
         constexpr float kFirstTerm = 0.282095F;
         const bool kPictured = block.environment[3] > 0.5F;
-        made.sun[channel] = kClouds.albedo[channel] * kClouds.sunlight * block.sun[channel] / std::numbers::pi_v<float>;
+        made.sun[channel] = kClouds.albedo[channel] * kClouds.heapsSun[channel] / std::numbers::pi_v<float>;
+        made.high[channel] = kClouds.albedo[channel] * kClouds.streaksSun[channel] / std::numbers::pi_v<float>;
         made.around[channel] = kClouds.albedo[channel] * frame.lights.sky[channel] *
                                (kPictured ? block.irradiance[0][channel] * kFirstTerm : 1.0F);
     }
