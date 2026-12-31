@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -45,9 +46,9 @@ struct Counts {
     std::atomic<int> admitting{0};
     std::atomic<int> closed{0};
     /// Connections served; one closes each iteration once admission has
-    /// closed, unless they are held.
+    /// closed, from the iteration on that they are held to.
     std::size_t connections = 0;
-    bool holdConnections = false;
+    int holdConnectionsTo = 0;
     /// The iteration a stop is asked for, and the one the participant turns
     /// unhealthy at.
     int stopAt = -1;
@@ -118,7 +119,7 @@ private:
             ++counts.admitting;
         } else {
             ++counts.closed;
-            if (counts.connections > 0 && !counts.holdConnections) {
+            if (counts.connections > 0 && counts.runWorlds >= counts.holdConnectionsTo) {
                 --counts.connections;
             }
         }
@@ -297,7 +298,7 @@ void reset() {
     counts.admitting = 0;
     counts.closed = 0;
     counts.connections = 0;
-    counts.holdConnections = false;
+    counts.holdConnectionsTo = 0;
     counts.stopAt = -1;
     counts.unhealthyAt = -1;
     counts.undone = {};
@@ -644,7 +645,7 @@ RAWFRAME_TEST(ADrainEndsWhenItsTimeIsUp) {
     std::string log;
     std::atomic<bool> stop{false};
     counts.connections = 2;
-    counts.holdConnections = true;
+    counts.holdConnectionsTo = std::numeric_limits<int>::max();
     counts.stop = &stop;
     counts.stopAt = 1;
     const auto kExit = run("host.iteration_rate = 1000\nhost.drain_ms = 30", log, &stop);
@@ -692,12 +693,13 @@ RAWFRAME_TEST(AnUnhealthyReportCountsHoweverLateItComes) {
         reset();
         stop = false;
         counts.connections = 2;
-        counts.holdConnections = true;
+        // Past what each of these waits for, so that no time decides.
+        counts.holdConnectionsTo = 10;
         counts.stop = &stop;
         counts.stopAt = 2;
         counts.unhealthyAt = 4;
         counts.unhealthyReason = reason;
-        return run("host.iteration_rate = 1000\nhost.drain_ms = 100", log, &stop);
+        return run("host.iteration_rate = 1000\nhost.drain_ms = 60000", log, &stop);
     };
     RAWFRAME_EXPECT(kDrained("test_failure") == host::HostExit::RuntimeFailure);
     RAWFRAME_EXPECT(kDrained(composition::kOverloaded) == host::HostExit::Stopped);

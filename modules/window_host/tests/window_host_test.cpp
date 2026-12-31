@@ -41,6 +41,10 @@ using namespace rawframe;
 
 namespace {
 
+/// Has each frame run one iteration, however late it comes: what the programs
+/// below do goes by both.
+constexpr std::string_view kOneAFrame = "host.step_rate = 60\n";
+
 /// The WindowHost's frames, counted; the second comes `late`, as a
 /// platform's frame held up comes.
 struct Counted final : window::Program {
@@ -680,7 +684,7 @@ RAWFRAME_TEST(slow_iterations_due_together_one_a_frame) {
 #endif
 
 RAWFRAME_TEST(a_games_cursor_image_is_shown_until_it_asks_for_a_shape) {
-    auto configuration = composition::Configuration::parse("host.maximum_iterations = 12\n");
+    auto configuration = composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 12\n");
     RAWFRAME_EXPECT(configuration.has_value());
     if (!configuration.has_value()) {
         return;
@@ -699,7 +703,7 @@ RAWFRAME_TEST(a_games_cursor_image_is_shown_until_it_asks_for_a_shape) {
 }
 
 RAWFRAME_TEST(a_press_is_called_off_when_the_window_loses_focus_or_forgets_it) {
-    auto configuration = composition::Configuration::parse("host.maximum_iterations = 18\n");
+    auto configuration = composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 18\n");
     RAWFRAME_EXPECT(configuration.has_value());
     if (!configuration.has_value()) {
         return;
@@ -725,7 +729,7 @@ RAWFRAME_TEST(a_press_is_called_off_when_the_window_loses_focus_or_forgets_it) {
 }
 
 RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
-    auto configuration = composition::Configuration::parse("host.maximum_iterations = 16\n");
+    auto configuration = composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 16\n");
     RAWFRAME_EXPECT(configuration.has_value());
     if (!configuration.has_value()) {
         return;
@@ -758,7 +762,7 @@ RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
     };
     for (const Without kWithout : {Without::Nothing, Without::Setting, Without::Headset}) {
         auto configuration = composition::Configuration::parse(
-            std::string{"host.maximum_iterations = 24\n"} +
+            std::string{kOneAFrame} + "host.maximum_iterations = 24\n" +
             (kWithout == Without::Setting ? "input.gamepads_unfocused = true\n" : ""));
         RAWFRAME_EXPECT(configuration.has_value());
         if (!configuration.has_value()) {
@@ -784,7 +788,7 @@ RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {
-    auto configuration = composition::Configuration::parse("host.maximum_iterations = 14\n");
+    auto configuration = composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 14\n");
     RAWFRAME_EXPECT(configuration.has_value());
     if (!configuration.has_value()) {
         return;
