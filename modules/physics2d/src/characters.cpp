@@ -364,8 +364,9 @@ CharacterMove moveCharacter(const m2World* world,
 }
 
 bool characterFits(const m2World* world, const CharacterShape& shape, m2Transform at) noexcept {
-    // The thinner capsule, so ground it stands a skin above is no overlap.
-    const m2Capsule kThinner = thinnerOf(shape);
+    // Thinner by two skins, so ground it stands on is no overlap: Maul2D
+    // counts what is within one skin of a shape as overlapping it.
+    const m2Capsule kThinner = capsuleOf(shape, std::max(shape.radius - (2 * kSkin), shape.radius / 2));
     std::array<m2ShapeId, 1> overlapped{};
     return m2World_OverlapCapsule(
                world, &kThinner, at, shape.filter, overlapped.data(), static_cast<std::int32_t>(overlapped.size())) ==
