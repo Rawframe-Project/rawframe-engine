@@ -18,6 +18,15 @@ rawframe-client --config client.conf --set timeline.file=timeline.json
 
 As it ends, the file holds the last seconds (`timeline.seconds`) of each thread before the stop began, and the stop itself: the Host's iterations and every participant's phases in them, each system of each tick, presented and predicted ones too, the drawing and the handing over of frames beside it, and each task on a worker, by the participant that asked for it. A wait is a span of its own. Open it at [ui.perfetto.dev](https://ui.perfetto.dev), a page of Google's. It reads the file in the browser, but the page itself reports its use to Google. Arrows lead from where work was asked for to where it was done, and from its end to the wait it ended. From the end of a slow frame, go back along them.
 
+`tools/timeline.py` goes back along them for every frame of the file and says what frames wait for, on average and in the slowest ones:
+
+```sh
+tools/timeline.py timeline.json                       # a client's frames, each to the end of its handing over
+tools/timeline.py timeline.json --each "iteration"    # a server's iterations
+```
+
+Each moment is told once, by the one span the frame could not do without. So making what stands on top faster makes the frame faster, and making what is not there faster does nothing. "Until it was begun" is the time from asking for a piece of work to its beginning, in which its thread was asleep or busy with something else, and "nothing recorded" is time in which a thread had no span, as a Host that rests until its next iteration.
+
 It is Chrome's trace format, so other viewers read it too. Each thread keeps its last 65,535 spans and the file 262,144 or some 64 MB, the newest; `timeline_written` in the log says how far back it goes. A program that crashes writes none.
 
 A slow picture that comes once in ten minutes catches itself: with `timeline.longer_than_ms=50` whatever led to a picture or a tick over 50 ms is written beside that file as it happens, `timeline-long-1.json` and on, at most eight in a run. `timeline_written` says how long it took (`tooLongMs`) and which file it is (`long`). The first pictures of a game that still loads are long too and use up the eight: set the limit above those. Files of the run before are written over one by one, so delete them first. The Host copies the rings for it, which holds it up for a moment, so the picture after one may be a little late too.

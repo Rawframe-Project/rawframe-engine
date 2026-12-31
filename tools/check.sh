@@ -139,6 +139,7 @@ rules() {
     python3 tools/quarantined_test.py -q || fail "quarantined.py's tests"
     python3 tools/affected_test.py -q || fail "affected.py's tests"
     python3 tools/build_paths_test.py -q || fail "build_paths.py's tests"
+    python3 tools/timeline_test.py -q || fail "timeline.py's tests"
     # The tool's tests change a copy of this tree, whose stamps are to be right.
     if [ -n "$uncooked" ]; then
         echo "skipped the shader containers' stamps and gen_shaders.py's tests: the branch is pushed to be cooked"
