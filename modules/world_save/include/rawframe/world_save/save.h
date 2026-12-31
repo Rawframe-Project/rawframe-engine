@@ -12,7 +12,7 @@
 // migrated as it is read, by field name, with no game code: a
 // field kept keeps its value, widened if its kind grew; a field added
 // starts at nought; a field or component removed is dropped; a component
-// added is absent. Any other change is refused.
+// added is one the save says nothing of. Any other change is refused.
 //
 // The container, little-endian throughout:
 //
@@ -126,6 +126,9 @@ struct StagedSave {
         std::vector<std::vector<world::PersistentEntityId>> references;
     };
     std::vector<Entity> entities;
+    /// Per declared component, whether the save was written by a declaration
+    /// that had it, and so says which entities lack it.
+    std::vector<bool> known;
     /// Whether it was written under another declaration and migrated.
     bool migrated = false;
 };
@@ -151,11 +154,11 @@ struct Applied {
 
 /// Applies `staged` to `world`, whose structure must be unlocked: an entity
 /// holding a saved identity takes its saved values, and loses a declared
-/// component the save says it lacks; an identity the World lacks gets a new
-/// entity. Everything is checked before the World is touched: the
-/// declaration against the registry, identities held twice, and every
-/// reference naming what the save or the World holds. Then it applies as
-/// one command buffer.
+/// component the save says it lacks, but none that was declared since it was
+/// written; an identity the World lacks gets a new entity. Everything is
+/// checked before the World is touched: the declaration against the registry,
+/// identities held twice, and every reference naming what the save or the
+/// World holds. Then it applies as one command buffer.
 [[nodiscard]] result::Result<Applied>
 apply(const StagedSave& staged, const SaveDeclaration& declaration, world::World& world);
 

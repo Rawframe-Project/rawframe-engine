@@ -573,11 +573,13 @@ result::Result<StagedSave> read(std::span<const std::byte> bytes,
         migrated = migrated || !read.same;
         written.push_back(std::move(read));
     }
-    for (const SavedComponent& component : declaration.components) {
-        migrated = migrated || std::ranges::none_of(written, [&component](const Written& each) {
-                       return each.id == component.id;
-                   });
+    std::vector<bool> known(declaration.components.size());
+    for (const Written& each : written) {
+        if (each.declared.has_value()) {
+            known[*each.declared] = true;
+        }
     }
+    migrated = migrated || std::ranges::contains(known, false);
 
     RAWFRAME_TRY_ASSIGN(const std::uint32_t kCount, reader.number<std::uint32_t>());
     if (kCount > limits.maximumEntities) {
@@ -585,7 +587,7 @@ result::Result<StagedSave> read(std::span<const std::byte> bytes,
                     SaveError::LimitExceeded,
                     "a save holds more entities than its limit");
     }
-    StagedSave staged{.entities = {}, .migrated = migrated};
+    StagedSave staged{.entities = {}, .known = std::move(known), .migrated = migrated};
     staged.entities.reserve(kCount);
     world::PersistentEntityId last;
     const std::uint64_t kWritten = written.size() == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << written.size()) - 1U;
@@ -740,7 +742,9 @@ result::Result<Applied> applyWith(const StagedSave& staged,
         }
         for (std::size_t component = 0; component < kResolved.size(); ++component) {
             if (!entity.values[component].has_value()) {
-                RAWFRAME_TRY(buffer.removeErased(targets[index], kResolved[component].runtime));
+                if (component < staged.known.size() && staged.known[component]) {
+                    RAWFRAME_TRY(buffer.removeErased(targets[index], kResolved[component].runtime));
+                }
                 continue;
             }
             std::vector<std::byte> value = *entity.values[component];

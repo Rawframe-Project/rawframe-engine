@@ -342,6 +342,21 @@ RAWFRAME_TEST(ASaveOfAnEarlierDeclarationIsMigratedByFieldName) {
     RAWFRAME_EXPECT(door.open == 1 && door.creak == 0 && door.key.isNull());
     RAWFRAME_EXPECT(kStaged->entities[0].references[0].size() == 1 &&
                     kStaged->entities[0].references[0][0] == kKeyName.id());
+    // A component added since is not taken from who has it: the save says
+    // nothing of it, where it says of the key's entity that it is no door.
+    const auto kBefore = registry();
+    const Keys kKeys = keysOf(*kBefore);
+    SaveDeclaration doorsAlone = declaration();
+    doorsAlone.components.pop_back();
+    world::World earlier{kBefore};
+    level(earlier);
+    world::World now{kBefore};
+    const world::EntityHandle kDoor = level(now);
+    RAWFRAME_EXPECT(now.insert(kDoor, kKeys.key, Key{.teeth = 3}).has_value());
+    const auto kEarlier = capture(earlier, doorsAlone, kSpace);
+    const auto kAdded = read(*kEarlier, declaration(), *kBefore, kSpace);
+    RAWFRAME_EXPECT(kAdded.has_value() && kAdded->migrated && apply(*kAdded, declaration(), now).has_value());
+    RAWFRAME_EXPECT(now.has(kDoor, kKeys.key) && now.get(kDoor, kKeys.key)->teeth == 3);
     // Read under the declaration it was written with, nothing migrates.
     const auto kRegistry = registry();
     RAWFRAME_EXPECT(!read(kSaved, declaration(), *kRegistry, kSpace)->migrated);
