@@ -88,6 +88,7 @@ struct PlannedParticipant {
     std::string budgetOwner;
     std::uint16_t hostPhases = 0;
     bool ahead = false;
+    bool usersLast = false;
 
     struct Resolved {
         std::string capability;

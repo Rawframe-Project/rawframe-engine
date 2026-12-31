@@ -132,6 +132,7 @@ void ParticipantRegistrar::submit(const ParticipantDeclaration& declaration) noe
                 .budgetOwner = std::string{declaration.budgetOwner},
                 .hostPhases = declaration.hostPhases,
                 .ahead = declaration.ahead,
+                .usersLast = declaration.usersLast,
             },
         .eligibility = declaration.eligibility,
     });
@@ -308,15 +309,19 @@ result::Result<Plan> compose(const CompositionRequest& request, std::vector<Prob
         }
     }
 
-    // Kahn's algorithm, draining ready participants by scope, then identity.
-    // One that starts ahead waits for such alone, so all of them come first.
+    // Kahn's algorithm, draining ready participants by scope, those that use one
+    // whose users come last after the others, then by identity. One that starts
+    // ahead waits for such alone, so all of them come first.
     std::vector<std::size_t> waitingOn(kCount, 0);
     std::vector<std::vector<std::size_t>> dependents(kCount);
-    using ReadyKey = std::tuple<bool, int, std::string_view, std::size_t>;
+    using ReadyKey = std::tuple<bool, int, bool, std::string_view, std::size_t>;
     std::set<ReadyKey> ready;
     const auto kReady = [&](std::size_t index) {
         const PlannedParticipant& participant = collected[index].participant;
-        ready.emplace(!participant.ahead, rank(participant.scope), participant.identity, index);
+        const bool kLast = std::ranges::any_of(participant.dependencies, [&](std::size_t provider) {
+            return collected[provider].participant.usersLast;
+        });
+        ready.emplace(!participant.ahead, rank(participant.scope), kLast, participant.identity, index);
     };
     for (std::size_t index = 0; index < kCount; ++index) {
         if (!included[index]) {
@@ -333,7 +338,7 @@ result::Result<Plan> compose(const CompositionRequest& request, std::vector<Prob
     }
     std::vector<std::size_t> order;
     while (!ready.empty()) {
-        const std::size_t kNext = std::get<3>(*ready.begin());
+        const std::size_t kNext = std::get<4>(*ready.begin());
         ready.erase(ready.begin());
         order.push_back(kNext);
         for (const std::size_t kDependent : dependents[kNext]) {

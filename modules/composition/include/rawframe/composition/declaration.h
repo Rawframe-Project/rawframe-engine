@@ -109,6 +109,12 @@ struct ParticipantDeclaration {
     /// constructed on another thread, so it depends only on what starts ahead as
     /// well.
     bool ahead = false;
+    /// Whether what uses its capabilities comes after all of the same scope that
+    /// does not, as far as their needs of each other allow: the device's frames
+    /// say so. The frame before may still be handed to the device as a phase
+    /// begins, and what needs no device is done meanwhile. Between two of a kind
+    /// the identity decides.
+    bool usersLast = false;
 };
 
 } // namespace rawframe::composition
