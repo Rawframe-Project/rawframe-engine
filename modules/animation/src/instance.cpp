@@ -208,7 +208,8 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                                                                             base::Bits128 skeletonId,
                                                                             std::span<const NamedClip> clips,
                                                                             std::span<const NamedMask> masks,
-                                                                            const EvaluationLimits& limits) {
+                                                                            const EvaluationLimits& limits,
+                                                                            BoundClips* bound) {
     RAWFRAME_TRY(validate(graph));
     if (std::ranges::any_of(graph.nodes, [](const GraphNode& node) {
             return std::holds_alternative<QuarantinedNode>(node.node);
@@ -244,7 +245,8 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     std::map<base::Bits128, std::shared_ptr<const Clip>> otherwise;
     // And what nodes share: each clip bound to the skeleton, each mask's weights,
     // and the clips each input of a machine reaches.
-    std::map<const Clip*, BoundClip> binds;
+    BoundClips own;
+    BoundClips& binds = bound != nullptr ? *bound : own;
     std::map<base::Bits128, Shared<double>> weights;
     std::map<std::size_t, Shared<std::size_t>> reaches;
     const auto kMaskOf = [&](base::Bits128 id) -> result::Result<Shared<double>> {
@@ -279,14 +281,15 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 }
                 clip = other;
             }
-            auto known = binds.find(clip.get());
+            const std::pair<base::Bits128, const Clip*> kBind{skeletonId, clip.get()};
+            auto known = binds.find(kBind);
             if (known == binds.end()) {
                 RAWFRAME_TRY_ASSIGN(BoundClip fresh, BoundClip::bind(clip, skeleton, skeletonId));
-                known = binds.emplace(clip.get(), std::move(fresh)).first;
+                known = binds.emplace(kBind, std::move(fresh)).first;
             }
-            const BoundClip& bound = known->second;
+            const BoundClip& played = known->second;
             for (std::size_t track = 0; track < clip->tracks.size() && skeleton.rootMotion.has_value(); ++track) {
-                if (bound.bone(track).value != 0) {
+                if (played.bone(track).value != 0) {
                     continue;
                 }
                 if (clip->tracks[track].channel == Channel::Translation) {
@@ -295,7 +298,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                     step.rootRotation = track;
                 }
             }
-            step.clip = bound;
+            step.clip = played;
             step.loop = clip->loop;
             step.delta = clip->additive.has_value();
             step.speed = kLiteral(kClip->speed);

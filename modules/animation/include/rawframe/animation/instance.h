@@ -28,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -77,6 +78,10 @@ struct EvaluationLimits {
     std::size_t maximumRequests = 8;
 };
 
+/// Clips bound to a skeleton, by its identity: each worked out once for all the
+/// graphs that play it. It keeps the clips it holds.
+using BoundClips = std::map<std::pair<base::Bits128, const Clip*>, BoundClip>;
+
 class CompiledGraph {
 public:
     /// Refuses (`GraphInvalid`) a graph that does not validate or holds a
@@ -85,14 +90,16 @@ public:
     /// whose mask is not among `masks` or is of another skeleton, or a
     /// stage naming a bone the skeleton lacks, or a two-bone tip without a
     /// parent and a grandparent; and (`GraphInvalid`) a field its clips
-    /// animate as both `float` and `discrete`.
+    /// animate as both `float` and `discrete`. Given `bound`, takes the clips
+    /// it holds from there, and leaves there those it binds.
     [[nodiscard]] static result::Result<std::shared_ptr<const CompiledGraph>>
     compile(const Graph& graph,
             const Skeleton& skeleton,
             base::Bits128 skeletonId,
             std::span<const NamedClip> clips,
             std::span<const NamedMask> masks = {},
-            const EvaluationLimits& limits = {});
+            const EvaluationLimits& limits = {},
+            BoundClips* bound = nullptr);
 
     /// A parameter by its machine name, as a script names it.
     [[nodiscard]] std::optional<ParameterIndex> parameter(std::string_view name) const noexcept;

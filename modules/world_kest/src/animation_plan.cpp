@@ -109,6 +109,11 @@ public:
         return compiled_[path];
     }
 
+    /// The clips its graphs play, bound to their skeleton.
+    [[nodiscard]] animation::BoundClips& bound() noexcept {
+        return bound_;
+    }
+
 private:
     template <typename Document> using Kept = std::map<base::Bits128, std::shared_ptr<const Document>>;
 
@@ -130,6 +135,7 @@ private:
     Kept<animation::Mask> masks_;
     Kept<animation::Skeleton> skeletons_;
     std::map<std::string, Compiled> compiled_;
+    animation::BoundClips bound_;
 };
 
 /// Reads and compiles the graph at `path` with the clips and masks it names.
@@ -184,8 +190,8 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
         }
         masks.push_back(animation::NamedMask{.id = kId, .mask = *mask});
     }
-    auto compiled =
-        animation::CompiledGraph::compile(*graph, *skeleton, skeletonId.value_or(base::Bits128{}), clips, masks);
+    auto compiled = animation::CompiledGraph::compile(
+        *graph, *skeleton, skeletonId.value_or(base::Bits128{}), clips, masks, {}, &documents.bound());
     if (!compiled.has_value()) {
         return within(std::move(compiled).error(), path);
     }

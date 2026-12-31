@@ -44,6 +44,9 @@ void toModelSpace(std::span<const std::optional<BoneIndex>> parents, const Pose&
 /// A clip with each track's bone found in one skeleton.
 class BoundClip {
 public:
+    /// What is worked out of the clip once: the arc from each key to the next.
+    struct Arcs;
+
     /// Refuses (`BindingInvalid`) a clip of another skeleton than
     /// `skeletonId`, a track of a bone `skeleton` lacks, or a drift on a
     /// bone other than its root.
@@ -68,6 +71,7 @@ private:
     std::shared_ptr<const Clip> clip_;
     /// Shared by its copies: every node of a graph that plays the clip.
     std::shared_ptr<const std::vector<BoneIndex>> bones_;
+    std::shared_ptr<const Arcs> arcs_;
     std::size_t boneCount_ = 0;
 };
 
