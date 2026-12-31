@@ -107,8 +107,9 @@
 // description by their sidecars in development and in the game's content
 // once cooked. `parameters` names the component whose fields, one of the
 // same name for each of the graph's parameters, set them every step: a
-// `float` from an f32, an `int` from a u32, a `bool` from a bool, and a
-// `vec2` from `<name>.x` and `<name>.y`. `subset` names a mask document
+// `float` from an f32, an `int` from a u32 or, where it names a state or a
+// shot, from an enum's case of its name, a `bool` from a bool, and a `vec2`
+// from `<name>.x` and `<name>.y`. `subset` names a mask document
 // whose bones, with every bone above them, are all a dedicated server poses,
 // so its hitboxes cost only what they read:
 //

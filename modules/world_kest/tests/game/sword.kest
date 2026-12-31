@@ -13,6 +13,14 @@ const AWAY: u32 = 1
 const DRAWN: u32 = 2
 const HELD: u32 = 3
 
+// The same states as cases, in an order of its own.
+enum Stance {
+    nowhere
+    held
+    drawn
+    away
+}
+
 struct Arms {
     stance: u32
     at: u32

@@ -179,8 +179,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -542,6 +544,22 @@ struct GraphLimits {
 
 /// The first node that names the clip or the mask `id`; none where no node does.
 [[nodiscard]] std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id);
+
+/// What an enum's cases say where its field sends a graph.
+struct CaseNumbers {
+    /// The number each case stands for: its state's or its shot's, or 0 for none.
+    std::vector<std::uint32_t> numbers;
+    /// The states and shots no case names, each by its node and its name.
+    std::vector<std::pair<std::uint64_t, std::string>> unsaid;
+};
+
+/// What an enum of `cases` says to the `int` `parameter`, which names a machine's state
+/// (`target`) or a one-shot's shot (`which`): that of the case's name. The first case may
+/// name none, and is 0. Refused: another case that names none, told of the `case`, the
+/// `node` and the `names` it has; a case that two nodes number differently; and a
+/// parameter that names neither a state nor a shot.
+[[nodiscard]] result::Result<CaseNumbers>
+caseNumbers(const Graph& graph, std::uint64_t parameter, std::span<const std::string> cases);
 
 /// The states that a machine with a target can come to and never leave, each by
 /// its machine's node and its name, in order: a figure in one goes to no target.

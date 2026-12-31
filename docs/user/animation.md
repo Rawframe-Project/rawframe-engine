@@ -27,7 +27,7 @@ animator 51f0c0de00000001 walker.rfanim parameters game.gait
 animator 51f0c0de00000002 archer.rfanim subset 5d0a7e3c91b24f68a0c3e7d1942b6f85
 ```
 
-An entity with a `rawframe.animation.animator` component plays the graph its animator names. `parameters` names a component with one field for each of the graph's parameters, which set them every step: a `float` from an f32, an `int` from a u32, a `bool` from a bool, a `vec2` from `<name>.x` and `<name>.y`. One system, `rawframe.animation.step`, plays every animator once per tick in the simulation phase.
+An entity with a `rawframe.animation.animator` component plays the graph its animator names. `parameters` names a component with one field for each of the graph's parameters, which set them every step: a `float` from an f32, an `int` from a u32 or from an enum that names a state (below), a `bool` from a bool, a `vec2` from `<name>.x` and `<name>.y`. One system, `rawframe.animation.step`, plays every animator once per tick in the simulation phase.
 
 An event is a moment of its clip, or lasts from its `time` to its `until`, as a weapon's damage does:
 
@@ -37,7 +37,7 @@ An event is a moment of its clip, or lasts from its `time` to its `until`, as a 
 
 One that lasts is told when it begins and when it ends (`AnimationEvent.edge`), and `Animation.during` says at any step whether an entity is in it. It ends too where its clip is blended out, started again, or left for another graph, so every begin has its one end. No end is told where a saved game or a checkpoint is loaded; `Animation.during` is right there too. In a looping clip its `until` may lie before its `time`: it lasts over the wrap.
 
-A `rawframe/state_machine@1` moves by the conditions of its transitions. It may also be sent: its `target` names an `int` parameter, the state to be in by its number, from 1 among the states in name order. 0 is none.
+A `rawframe/state_machine@1` moves by the conditions of its transitions. It may also be sent: its `target` names an `int` parameter, the state to be in.
 
 ```json
 "params": {
@@ -46,14 +46,30 @@ A `rawframe/state_machine@1` moves by the conditions of its transitions. It may 
   "transitions": [
 ```
 
-The machine goes there by the fewest transitions and stays until the parameter names another state, or none, by 0. On the way the target stands for the transitions' parameter and event conditions, while `phase`, `finished` and `cooldown` still hold: a sword is drawn to its end before it is held. The target is a state and not a call, so it replicates as any field does, and one who joins later starts in it. The cook cannot tell a wrong number, and a state added shifts those after it. Every state a figure can be in needs a way to each target the program names; the cook tells of a state that has no way out.
+The machine goes there by the fewest transitions and stays until the parameter names another state, or none. On the way the target stands for the transitions' parameter and event conditions, while `phase`, `finished` and `cooldown` still hold: a sword is drawn to its end before it is held. The target is a state and not a call, so it replicates as any field does, and one who joins later starts in it. Every state a figure can be in needs a way to each target the program names; the cook tells of a state that has no way out.
 
-A program asks and is told by the same numbers, so it names them once:
+A program names the state by a case of an enum of its own, called as the state is:
 
 ```kest
-const NONE: u32 = 0
-const AWAY: u32 = 1
-const DRAWN: u32 = 2
+enum Stance {
+    nowhere
+    away
+    drawn
+    held
+}
+
+struct Arms {
+    stance: Stance
+    at: u32
+    ready: u32
+}
+```
+
+`stance` is the parameter's field: set to `Stance.held`, the sword is drawn. Names are matched as the game is cooked and as it starts, so the order of the cases does not matter and a state added to the graph shifts nothing. The first case may be no state's name, and sends the machine nowhere. Any other that is no state's name is refused, with the names there are. A state without a case is no fault, and the cook tells of it. A state called as a word of Kest, such as `none`, cannot be a case.
+
+A field may be a `u32` instead, the state's number from 1 in name order, with 0 for none. The cook cannot tell a wrong number, and a state added shifts those after it. `Animation.state` answers by that number:
+
+```kest
 const HELD: u32 = 3
 
 fn watch(count: i32, arms: [Arms], entities: [world.Entity]) {
@@ -68,7 +84,7 @@ fn watch(count: i32, arms: [Arms], entities: [world.Entity]) {
 }
 ```
 
-`stance`, a `u32` of `Arms`, is the target: set to `HELD`, the sword is drawn. `SWORD` is the machine's node, a `u64`.
+`SWORD` is the machine's node, a `u64`.
 
 One graph serves every weapon a figure holds: a variant names the graph, by its path, and by the clip node the clip that node plays instead.
 
@@ -105,7 +121,7 @@ A clip that plays once over what runs, as an attack or a wave does, is a shot of
 }
 ```
 
-Each time `trigger` goes up, the shot of number `which` plays from its start, counted from 1 in name order: here 1 is the kick and 2 the strike. So a program attacks by adding one to a field of its replicated component, and everyone sees it, but not who joins later. Where a client had it too early and the server takes it back for a while, the shot plays again once it comes. A `which` of 0 stops what plays. `Animation.shot` says what plays, by the same number, and how far it is.
+Each time `trigger` goes up, the shot `which` names plays from its start, by a case of an enum or by its number from 1 in name order, as a `target` does: here 1 is the kick and 2 the strike. So a program attacks by adding one to a field of its replicated component, and everyone sees it, but not who joins later. Where a client had it too early and the server takes it back for a while, the shot plays again once it comes. A `which` of 0 stops what plays. `Animation.shot` says what plays, by the same number, and how far it is.
 
 A state machine beneath a shot goes on as if nothing covered it; the game is told only the events of what is seen. So a run hidden whole by a kick has no footsteps, and with a `mask`, under which its legs are seen, it has them.
 
