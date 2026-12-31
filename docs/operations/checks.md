@@ -49,7 +49,7 @@ When one of these changes, every container is cooked again, and so is every game
 
 ## In CI
 
-`.github/workflows/ci.yml` runs on every pull request, on every push to `main` and every night. A new push to a pull request cancels its running check. On `main` each part of the check goes at its own pace: one already going finishes, and those waiting behind it collapse into the newest push's, which holds them all. A run whose part was taken over so ends as cancelled.
+`.github/workflows/ci.yml` runs on every pull request, on every push to `main` and every night. A new push to a pull request cancels its running check. On `main` a run first waits until nothing has been pushed for five minutes, since pull requests merge in rows and the last push holds them all; a run that `main` has moved past ends as cancelled. In a row that goes on, the first push of every twenty minutes is checked all the same. After that each part of the check goes at its own pace: one already going finishes, and those waiting behind it collapse into the newest push's. A part that runs is never ended for a newer one: with a merge every few minutes none would finish, and the compiler cache that pull requests build from would stay as it was.
 
 | Job | What it guards |
 |---|---|

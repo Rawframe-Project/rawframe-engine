@@ -71,12 +71,11 @@ jobs:
   # check has already run every line such a branch holds, and no golden value
   # holds the version. Then the tier and its parts: pr on a pull request, full
   # on main, and nightly at night or by hand; none for a fork's code, which is
-  # not run. A run of a push main has already moved past ends here, cancelled:
-  # the parts wait for one another in the order they ask, so an older push that
-  # asked last would take the newer's place.
+  # not run. Main's run waits here until nothing has been pushed for five
+  # minutes, since pull requests merge in rows and the last push holds them all.
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       actions: write
       contents: read
@@ -87,18 +86,42 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
       metal: ${{ steps.plan.outputs.metal }}
     steps:
-      - name: End a run main has moved past
+      - name: Let main settle
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          newest=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          [ "$newest" != "$GITHUB_SHA" ] || exit 0
-          echo "::notice::$newest is newer on main, and holds this push"
-          gh run cancel "$GITHUB_RUN_ID" --repo "$REPO"
-          sleep 90
-          exit 1
+          # The newest push runs once main is quiet, and one that main has moved
+          # past ends, but for the first of each twenty minutes in a row that
+          # goes on (no gap of fifteen). The checks run where three questions
+          # in a row fail, or get a list too old to hold this push.
+          unanswered=0
+          while [ "$unanswered" -lt 3 ]; do
+            turn=$(timeout 30 gh api "repos/$REPO/commits?sha=main&per_page=100" --jq '
+              map({sha, at: (.commit.committer.date | fromdate)})
+              | (now - .[0].at >= 300) as $quiet
+              | (map(.sha) | index(env.GITHUB_SHA)) as $newer
+              | map(.at)[$newer // 0:] as $at
+              | first(range($at | length) | select($at[.] - ($at[. + 1] // 0) > 900)) as $first
+              | if $newer == null then "not there"
+                elif $newer == 0 then (if $quiet then "run" else "wait" end)
+                elif ($quiet | not) and $at[0] - $at[$first] >= 600 and
+                  ($at[0] / 1200 | floor) > ($at[1] / 1200 | floor) then "run"
+                else "end" end') || turn=failed
+            case "$turn" in
+            run) exit 0 ;;
+            wait) unanswered=0 ;;
+            end)
+              echo "::notice::main has moved past this push, and a newer run holds it"
+              timeout 30 gh run cancel "$GITHUB_RUN_ID" --repo "$REPO" || true
+              sleep 90
+              exit 1
+              ;;
+            *) unanswered=$((unanswered + 1)) ;;
+            esac
+            sleep 20
+          done
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
