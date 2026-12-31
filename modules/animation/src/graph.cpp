@@ -80,10 +80,18 @@ constexpr std::string_view kMaskType = "rawframe/mask@1";
 constexpr std::string_view kLineSpaceType = "rawframe/blend_space_1d@1";
 constexpr std::string_view kPlaneSpaceType = "rawframe/blend_space_2d@1";
 constexpr std::string_view kAdditiveType = "rawframe/additive@1";
+constexpr std::string_view kOneShotType = "rawframe/one_shot@1";
 
 /// Every type this engine knows; a node of any other is quarantined.
-constexpr std::array<std::string_view, 8> kKnownTypes{
-    kClipType, kBlendType, kStateMachineType, kOutputType, kMaskType, kLineSpaceType, kPlaneSpaceType, kAdditiveType};
+constexpr std::array<std::string_view, 9> kKnownTypes{kClipType,
+                                                      kBlendType,
+                                                      kStateMachineType,
+                                                      kOutputType,
+                                                      kMaskType,
+                                                      kLineSpaceType,
+                                                      kPlaneSpaceType,
+                                                      kAdditiveType,
+                                                      kOneShotType};
 
 constexpr std::array<std::string_view, 4> kTypes{"bool", "int", "float", "vec2"};
 constexpr std::array<std::string_view, 3> kReplications{"server_authoritative", "client_predicted", "local"};
@@ -126,6 +134,11 @@ std::vector<const Connection*> connectionsOf(const GraphNode& node) {
         made.push_back(&kAdditive->base);
         for (const BlendInput& layer : kAdditive->layers) {
             made.push_back(&layer.from);
+        }
+    } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node.node)) {
+        made.push_back(&kOneShot->base);
+        for (const State& shot : kOneShot->shots) {
+            made.push_back(&shot.from);
         }
     } else if (const auto* kLine = std::get_if<BlendSpace1DNode>(&node.node)) {
         for (const BlendSpacePoint& point : kLine->points) {
@@ -311,6 +324,10 @@ Value nodeValue(const Graph& graph, const GraphNode& node) {
         if (!weights.items().empty()) {
             params.add("weights", std::move(weights));
         }
+    } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node.node)) {
+        type = kOneShotType;
+        params = oneShotParams(*kOneShot);
+        inputs = oneShotInputs(*kOneShot);
     } else if (const auto* kLine = std::get_if<BlendSpace1DNode>(&node.node)) {
         type = kLineSpaceType;
         params = blendSpaceParams(*kLine);
@@ -415,6 +432,10 @@ result::Result<GraphNode> nodeOf(std::uint64_t id, const Value& record) {
         AdditiveNode made{.base = kBase->from, .layers = {}};
         read.inputs.erase(kBase);
         made.layers = std::move(read.inputs);
+        return GraphNode{.id = id, .node = std::move(made)};
+    }
+    if (kType == kOneShotType) {
+        RAWFRAME_TRY_ASSIGN(OneShotNode made, oneShotOf(params, inputs));
         return GraphNode{.id = id, .node = std::move(made)};
     }
     if (kType == kLineSpaceType) {
@@ -552,6 +573,8 @@ result::Status validate(const Graph& graph, const GraphLimits& limits) {
                                         "weighed by a number of nought or more or by a float parameter");
                 }
             }
+        } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node.node)) {
+            RAWFRAME_TRY(oneShotInForm(graph, *kOneShot, limits));
         } else if (const auto* kLine = std::get_if<BlendSpace1DNode>(&node.node)) {
             RAWFRAME_TRY(blendSpaceInForm(graph, *kLine, limits));
         } else if (const auto* kPlane = std::get_if<BlendSpace2DNode>(&node.node)) {
@@ -574,6 +597,24 @@ result::Status validate(const Graph& graph, const GraphLimits& limits) {
     }
     if (outputs != 1) {
         return graphInvalid("a graph has one output node");
+    }
+    // How many inputs each node feeds, asked only where a shot may feed but one.
+    std::map<std::uint64_t, std::size_t> fed;
+    std::vector<std::uint64_t> shots;
+    for (const GraphNode& node : graph.nodes) {
+        for (const Connection* kFrom : connectionsOf(node)) {
+            ++fed[kFrom->node];
+        }
+        if (const auto* kOneShot = std::get_if<OneShotNode>(&node.node)) {
+            for (const State& shot : kOneShot->shots) {
+                shots.push_back(shot.from.node);
+            }
+        }
+    }
+    if (std::ranges::any_of(shots, [&fed](std::uint64_t shot) {
+            return fed[shot] != 1;
+        })) {
+        return graphInvalid("a shot's clip node feeds nothing else");
     }
     // Connections to nodes there, no cycle, and drawings of its nodes in
     // order: the grammar's rules.
@@ -651,6 +692,9 @@ std::vector<base::Bits128> masksOf(const Graph& graph) {
     for (const GraphNode& node : graph.nodes) {
         if (const auto* kMask = std::get_if<MaskNode>(&node.node)) {
             masks.push_back(kMask->mask);
+        } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node.node);
+                   kOneShot != nullptr && kOneShot->mask.has_value()) {
+            masks.push_back(*kOneShot->mask);
         }
     }
     std::ranges::sort(masks);

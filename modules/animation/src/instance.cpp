@@ -11,6 +11,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <set>
 #include <tuple>
 
@@ -50,6 +51,11 @@ std::vector<std::uint64_t> inputsOf(const GraphNode& node) {
         made.push_back(kAdditive->base.node);
         for (const BlendInput& layer : kAdditive->layers) {
             made.push_back(layer.from.node);
+        }
+    } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node.node)) {
+        made.push_back(kOneShot->base.node);
+        for (const State& shot : kOneShot->shots) {
+            made.push_back(shot.from.node);
         }
     } else if (const auto* kLine = std::get_if<BlendSpace1DNode>(&node.node)) {
         for (const BlendSpacePoint& point : kLine->points) {
@@ -96,13 +102,6 @@ double valueOf(const std::vector<ParameterValue>& values, double literal, std::o
     return parameter.has_value() ? values[parameter->value][0] : literal;
 }
 
-/// How far a transition has blended, from its elapsed share of its
-/// duration.
-double blended(BlendCurve curve, double at) {
-    at = std::clamp(at, 0.0, 1.0);
-    return curve == BlendCurve::Linear ? at : at * at * (3.0 - (2.0 * at));
-}
-
 /// A blend space's phase sync onto its step, a declared leader by its
 /// point's place.
 void syncOf(const std::optional<PhaseSync>& sync, std::span<const BlendSpacePoint> points, CompiledGraph::Step& step) {
@@ -116,15 +115,20 @@ void syncOf(const std::optional<PhaseSync>& sync, std::span<const BlendSpacePoin
     }
 }
 
-/// A layer of differences added onto `pose` by `weight`: each offset
-/// scaled, each turn slerped from none and turned on after the pose's own,
-/// each factor eased from one.
-void addLayer(const Pose& layer, double weight, Pose& pose, std::span<const std::uint8_t> only) {
+/// A layer of differences added onto `pose` by `weight`, times the bone's in
+/// `mask` where it has one: each offset scaled, each turn slerped from none and
+/// turned on after the pose's own, each factor eased from one.
+void addLayer(const Pose& layer,
+              double whole,
+              Pose& pose,
+              std::span<const std::uint8_t> only,
+              const std::vector<double>* mask = nullptr) {
     constexpr std::array<double, 4> kNone{0.0, 0.0, 0.0, 1.0};
     for (std::size_t bone = 0; bone < pose.bones.size(); ++bone) {
         if (!only.empty() && only[bone] == 0) {
             continue;
         }
+        const double weight = mask != nullptr ? whole * (*mask)[bone] : whole;
         const Transform& difference = layer.bones[bone];
         Transform& made = pose.bones[bone];
         for (std::size_t each = 0; each < 3; ++each) {
@@ -147,6 +151,11 @@ std::vector<std::size_t> clipsReached(std::span<const CompiledGraph::Step> steps
         }
         if (steps[at].clip.has_value()) {
             clips.push_back(at);
+        }
+        if (steps[at].oneShot.has_value()) {
+            // A shot is over its state, not of it.
+            reached[steps[at].inputs.front()] = true;
+            continue;
         }
         for (const std::size_t kInput : steps[at].inputs) {
             reached[kInput] = true;
@@ -179,6 +188,11 @@ bool compared(Comparison comparison, double value, double with) {
 constexpr std::uint8_t kDue = 2;
 
 } // namespace
+
+double eased(BlendCurve curve, double at) noexcept {
+    at = std::clamp(at, 0.0, 1.0);
+    return curve == BlendCurve::Linear ? at : at * at * (3.0 - (2.0 * at));
+}
 
 result::Result<std::shared_ptr<const Clip>> otherLoop(const Clip& clip) {
     auto made = std::make_shared<Clip>(clip);
@@ -233,6 +247,18 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     std::map<const Clip*, BoundClip> binds;
     std::map<base::Bits128, Shared<double>> weights;
     std::map<std::size_t, Shared<std::size_t>> reaches;
+    const auto kMaskOf = [&](base::Bits128 id) -> result::Result<Shared<double>> {
+        const auto kNamed = std::ranges::find(masks, id, &NamedMask::id);
+        if (kNamed == masks.end() || kNamed->mask == nullptr) {
+            return unbound("a node's mask is among those the graph is compiled with");
+        }
+        Shared<double>& mask = weights[id];
+        if (mask == nullptr) {
+            RAWFRAME_TRY_ASSIGN(std::vector<double> each, boneWeights(*kNamed->mask, skeleton, skeletonId));
+            mask = std::make_shared<const std::vector<double>>(std::move(each));
+        }
+        return mask;
+    };
     for (const GraphNode* node : kOrder) {
         Step step;
         if (const auto* kClip = std::get_if<ClipNode>(&node->node)) {
@@ -327,18 +353,33 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             }
             syncOf(kPlane->phaseSync, kPlane->points, step);
         } else if (const auto* kMask = std::get_if<MaskNode>(&node->node)) {
-            const auto kNamed = std::ranges::find(masks, kMask->mask, &NamedMask::id);
-            if (kNamed == masks.end() || kNamed->mask == nullptr) {
-                return unbound("a mask node's mask is among those the graph is compiled with");
-            }
-            Shared<double>& mask = weights[kMask->mask];
-            if (mask == nullptr) {
-                RAWFRAME_TRY_ASSIGN(std::vector<double> each, boneWeights(*kNamed->mask, skeleton, skeletonId));
-                mask = std::make_shared<const std::vector<double>>(std::move(each));
-            }
-            step.mask = mask;
+            RAWFRAME_TRY_ASSIGN(step.mask, kMaskOf(kMask->mask));
             step.inputs.push_back(steps.at(kMask->inside.node));
             step.inputs.push_back(steps.at(kMask->outside.node));
+        } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node->node)) {
+            OneShot shot{.trigger = *kParameter(ParameterRef{kOneShot->trigger}),
+                         .fadeIn = kOneShot->fadeIn,
+                         .fadeOut = kOneShot->fadeOut,
+                         .curve = kOneShot->curve};
+            if (const auto* kPlace = std::get_if<std::int64_t>(&kOneShot->which)) {
+                shot.which = static_cast<double>(*kPlace);
+            } else {
+                shot.whichParameter = kParameter(std::get<ParameterRef>(kOneShot->which));
+            }
+            if (kOneShot->mask.has_value()) {
+                RAWFRAME_TRY_ASSIGN(step.mask, kMaskOf(*kOneShot->mask));
+            }
+            step.inputs.push_back(steps.at(kOneShot->base.node));
+            for (const State& each : kOneShot->shots) {
+                const std::size_t kShot = steps.at(each.from.node);
+                if (made->steps_[kShot].loop == Loop::Loop) {
+                    return invalid("a shot's clip does not loop");
+                }
+                made->steps_[kShot].shotOf = std::pair{made->steps_.size(), step.inputs.size()};
+                step.inputs.push_back(kShot);
+            }
+            shot.added = made->steps_[step.inputs[1]].delta;
+            step.oneShot = shot;
         } else {
             const auto& machine = std::get<StateMachineNode>(node->node);
             const auto kStateOf = [&machine](std::string_view name) {
@@ -386,10 +427,14 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
         // differences onto a pose, and every other node takes one kind.
         for (std::size_t input = 0; input < step.inputs.size(); ++input) {
             const bool kDelta = made->steps_[step.inputs[input]].delta;
-            const bool kWanted = step.additive ? input > 0 : made->steps_[step.inputs.front()].delta;
+            const bool kWanted = step.additive              ? input > 0
+                                 : step.oneShot.has_value() ? input > 0 && step.oneShot->added
+                                                            : made->steps_[step.inputs.front()].delta;
             if (kDelta != kWanted) {
-                return invalid(step.additive ? "an additive node adds differences onto a pose"
-                                             : "a node takes poses or differences, not both");
+                return invalid(step.additive              ? "an additive node adds differences onto a pose"
+                               : step.oneShot.has_value() ? "a one-shot node's base is a pose, and its shots are all "
+                                                            "poses or all differences"
+                                                          : "a node takes poses or differences, not both");
             }
         }
         if (!step.clip.has_value() && !step.additive) {
@@ -517,18 +562,25 @@ std::optional<ParameterIndex> CompiledGraph::parameter(std::uint64_t id) const n
 
 GraphInstance::GraphInstance(std::shared_ptr<const CompiledGraph> graph)
     : graph_{std::move(graph)}, playheads_(graph_->steps().size(), 0.0), weights_(graph_->steps().size(), 0.0),
-      within_(graph_->steps().size()), fresh_(graph_->steps().size(), 1), shares_(graph_->steps().size()),
-      speeds_(graph_->steps().size(), 0.0), machines_(graph_->steps().size()), leaders_(graph_->steps().size(), 0),
-      before_(graph_->steps().size(), 0.0), motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
+      beneath_(graph_->steps().size(), 0.0), within_(graph_->steps().size()), fresh_(graph_->steps().size(), 1),
+      shares_(graph_->steps().size()), speeds_(graph_->steps().size(), 0.0), machines_(graph_->steps().size()),
+      shots_(graph_->steps().size()), leaders_(graph_->steps().size(), 0), before_(graph_->steps().size(), 0.0),
+      motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
     for (std::size_t at = 0; at < graph_->parameterCount(); ++at) {
         values_.push_back(graph_->declaration(ParameterIndex{static_cast<std::uint32_t>(at)}).initial);
     }
+    const bool kListened = std::ranges::any_of(graph_->steps(), [](const CompiledGraph::Step& step) {
+        return step.machine.has_value();
+    });
     for (std::size_t at = 0; at < graph_->steps().size(); ++at) {
         const std::optional<BoundClip>& clip = graph_->steps()[at].clip;
         if (clip.has_value() && std::ranges::any_of(clip->clip().events, [](const ClipEvent& event) {
                 return event.until.has_value();
             })) {
             within_[at].assign(clip->clip().events.size(), 0);
+        }
+        if (kListened) {
+            under_.push_back(within_[at]);
         }
         const std::optional<CompiledGraph::Machine>& machine = graph_->steps()[at].machine;
         if (machine.has_value()) {
@@ -587,6 +639,8 @@ void GraphInstance::weigh() {
     // gives it to its state, or splits it along a transition under way.
     std::ranges::fill(weights_, 0.0);
     weights_.back() = 1.0;
+    std::ranges::fill(beneath_, 0.0);
+    beneath_.back() = 1.0;
     for (std::size_t at = kSteps.size(); at-- > 0;) {
         const CompiledGraph::Step& step = kSteps[at];
         if (step.clip.has_value()) {
@@ -598,11 +652,19 @@ void GraphInstance::weigh() {
             const MachineState& machine = machines_[at];
             if (machine.move.has_value()) {
                 const CompiledGraph::Move& move = step.machine->moves[*machine.move];
-                const double kBlended = blended(move.curve, machine.elapsed / move.duration);
+                const double kBlended = eased(move.curve, machine.elapsed / move.duration);
                 shares[machine.source] = 1.0 - kBlended;
                 shares[machine.current] = kBlended;
             } else {
                 shares[machine.current] = 1.0;
+            }
+        } else if (step.oneShot.has_value()) {
+            // The base whole where a shot may leave it bones, or adds onto it.
+            const Overlay kOverlay = overlayOf(at);
+            shares[0] =
+                step.mask != nullptr || step.oneShot->added ? 1.0 : std::max(0.0, 1.0 - kOverlay.shot - kOverlay.over);
+            if (shots_[at].playing.has_value()) {
+                shares[*shots_[at].playing] = kOverlay.shot;
             }
         } else if (step.mask != nullptr) {
             // Both play in full: each owns its bones, and fires its events.
@@ -633,6 +695,8 @@ void GraphInstance::weigh() {
         }
         for (std::size_t input = 0; input < step.inputs.size(); ++input) {
             weights_[step.inputs[input]] += weights_[at] * shares[input];
+            beneath_[step.inputs[input]] +=
+                beneath_[at] * (step.oneShot.has_value() && input == 0 ? 1.0 : shares[input]);
         }
     }
 }
@@ -658,102 +722,16 @@ bool GraphInstance::request(std::uint64_t event) {
     return kKept;
 }
 
-bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
-    const std::span<const CompiledGraph::Step> kSteps = graph_->steps();
-    const EvaluationLimits& limits = graph_->limits();
-    delta = std::isfinite(delta) ? delta : 0.0;
-    weigh();
-    lead();
-    before_ = playheads_;
-    // Every playhead moves, weighed or not, so a clip blended back in is
-    // where its time says; only weighed ones fire.
-    bool whole = true;
-    std::vector<EventCrossing> crossed;
-    std::vector<std::pair<std::size_t, std::uint64_t>> heard;
-    for (std::size_t at = 0; at < kSteps.size(); ++at) {
-        const CompiledGraph::Step& step = kSteps[at];
-        if (!step.clip.has_value()) {
-            continue;
-        }
-        const bool kFires = weights_[at] > limits.eventWeightThreshold;
-        const std::size_t kRoom = kFires ? limits.maximumEvents - std::min(limits.maximumEvents, events.size()) : 0;
-        crossed.clear();
-        const Clip& clip = step.clip->clip();
-        speeds_[at] = valueOf(values_, step.speed, step.speedParameter);
-        const std::size_t kLeader = step.syncedBy.has_value() ? leaders_[*step.syncedBy] : at;
-        if (kLeader != at) {
-            // A follower: at its leader's phase as the advance began (a seek,
-            // firing nothing), moving through its clip as far as the leader
-            // through its own.
-            const CompiledGraph::Step& leading = kSteps[kLeader];
-            const double kLength = leading.clip->clip().duration;
-            playheads_[at] = before_[kLeader] / kLength * clip.duration;
-            fresh_[at] = fresh_[kLeader];
-            speeds_[at] = valueOf(values_, leading.speed, leading.speedParameter) * clip.duration / kLength;
-        }
-        const double kFrom = playheads_[at];
-        const Advance kMoved = animation::advance(clip, kFrom, delta * speeds_[at], crossed, kRoom);
-        if (!motions_.empty() && step.delta) {
-            // Differences carry no root motion.
-            motions_[at] = {};
-        } else if (!motions_.empty()) {
-            const RootTracks kTracks{
-                .translation = step.rootTranslation.has_value() ? &clip.tracks[*step.rootTranslation] : nullptr,
-                .rotation = step.rootRotation.has_value() ? &clip.tracks[*step.rootRotation] : nullptr};
-            motions_[at] = motionOver(clip,
-                                      kTracks,
-                                      *graph_->rootMotion(),
-                                      graph_->bindPose().bones.front(),
-                                      playheads_[at],
-                                      delta * speeds_[at],
-                                      kMoved.time);
-        }
-        playheads_[at] = kMoved.time;
-        whole = tell(at, kFires, kFrom, crossed, events, heard) && (whole && (!kFires || !kMoved.overflowed));
-    }
-    std::ranges::fill(fresh_, 0);
-    // Then each machine, inner ones first, moves on what this advance
-    // brought: its parameters, phases, finishes, and events.
-    for (std::size_t at = 0; at < kSteps.size(); ++at) {
-        if (kSteps[at].machine.has_value()) {
-            runMachine(at, delta, heard);
-        }
-    }
-    requests_.clear();
-    weigh();
-    blendRootMotion();
-    return whole;
-}
-
-void GraphInstance::restart(std::size_t clip, double time) {
-    playheads_[clip] = time;
-    fresh_[clip] = 1;
-}
-
-bool GraphInstance::tell(std::size_t at,
+template <typename Say>
+void GraphInstance::tell(std::size_t at,
                          bool counts,
                          double from,
                          std::span<const EventCrossing> crossed,
-                         std::vector<GraphEvent>& events,
-                         std::vector<std::pair<std::size_t, std::uint64_t>>& heard) {
+                         std::vector<std::uint8_t>& within,
+                         const Say& say) {
     const Clip& clip = graph_->steps()[at].clip->clip();
-    std::vector<std::uint8_t>& within = within_[at];
-    bool whole = true;
     const auto kSay = [&](std::size_t which, EventEdge edge, bool reverse) {
-        if (events.size() >= graph_->limits().maximumEvents) {
-            whole = false;
-            return;
-        }
-        const ClipEvent& event = clip.events[which];
-        events.push_back(GraphEvent{.event = event.event,
-                                    .edge = edge,
-                                    .relevance = event.relevance,
-                                    .reverse = reverse,
-                                    .weight = weights_[at]});
-        if (edge != EventEdge::End) {
-            heard.emplace_back(at, event.event);
-        }
-        if (edge != EventEdge::Moment) {
+        if (say(which, edge, reverse) && edge != EventEdge::Moment) {
             within[which] = edge == EventEdge::Begin ? 1 : 0;
         }
     };
@@ -776,7 +754,7 @@ bool GraphInstance::tell(std::size_t at,
             }
         }
     }
-    for (const EventCrossing& each : crossed) {
+    for (const EventCrossing& each : counts ? crossed : std::span<const EventCrossing>{}) {
         if (!clip.events[each.event].until.has_value()) {
             kSay(each.event, EventEdge::Moment, each.reverse);
             continue;
@@ -804,7 +782,116 @@ bool GraphInstance::tell(std::size_t at,
             kSay(which, kIn ? EventEdge::Begin : EventEdge::End, kBack);
         }
     }
+}
+
+bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
+    const std::span<const CompiledGraph::Step> kSteps = graph_->steps();
+    const EvaluationLimits& limits = graph_->limits();
+    delta = std::isfinite(delta) ? delta : 0.0;
+    weigh();
+    lead();
+    before_ = playheads_;
+    // Every playhead moves, weighed or not, so a clip blended back in is
+    // where its time says; only weighed ones fire.
+    bool whole = true;
+    std::vector<EventCrossing> crossed;
+    std::vector<std::pair<std::size_t, std::uint64_t>> heard;
+    for (std::size_t at = 0; at < kSteps.size(); ++at) {
+        const CompiledGraph::Step& step = kSteps[at];
+        if (!step.clip.has_value()) {
+            continue;
+        }
+        const bool kFires = countOf(at) > limits.eventWeightThreshold;
+        const bool kHears = !under_.empty() && !step.shotOf.has_value() && beneath_[at] > limits.eventWeightThreshold;
+        crossed.clear();
+        const Clip& clip = step.clip->clip();
+        speeds_[at] = valueOf(values_, step.speed, step.speedParameter);
+        const std::size_t kLeader = step.syncedBy.has_value() ? leaders_[*step.syncedBy] : at;
+        if (kLeader != at) {
+            // A follower: at its leader's phase as the advance began (a seek,
+            // firing nothing), moving through its clip as far as the leader
+            // through its own.
+            const CompiledGraph::Step& leading = kSteps[kLeader];
+            const double kLength = leading.clip->clip().duration;
+            playheads_[at] = before_[kLeader] / kLength * clip.duration;
+            fresh_[at] = fresh_[kLeader];
+            speeds_[at] = valueOf(values_, leading.speed, leading.speedParameter) * clip.duration / kLength;
+        }
+        if (step.shotOf.has_value() && shots_[step.shotOf->first].playing != step.shotOf->second) {
+            // A shot stands at its start until it is pulled.
+            speeds_[at] = 0.0;
+        }
+        const double kFrom = playheads_[at];
+        const Advance kMoved =
+            animation::advance(clip, kFrom, delta * speeds_[at], crossed, kFires || kHears ? limits.maximumEvents : 0);
+        if (!motions_.empty() && step.delta) {
+            // Differences carry no root motion.
+            motions_[at] = {};
+        } else if (!motions_.empty()) {
+            const RootTracks kTracks{
+                .translation = step.rootTranslation.has_value() ? &clip.tracks[*step.rootTranslation] : nullptr,
+                .rotation = step.rootRotation.has_value() ? &clip.tracks[*step.rootRotation] : nullptr};
+            motions_[at] = motionOver(clip,
+                                      kTracks,
+                                      *graph_->rootMotion(),
+                                      graph_->bindPose().bones.front(),
+                                      playheads_[at],
+                                      delta * speeds_[at],
+                                      kMoved.time);
+        }
+        playheads_[at] = kMoved.time;
+        whole = whole && (!kFires || !kMoved.overflowed);
+        const double kCount = countOf(at);
+        tell(at, kFires, kFrom, crossed, within_[at], [&](std::size_t which, EventEdge edge, bool reverse) {
+            if (events.size() >= limits.maximumEvents) {
+                whole = false;
+                return false;
+            }
+            const ClipEvent& event = clip.events[which];
+            events.push_back(GraphEvent{.event = event.event,
+                                        .edge = edge,
+                                        .relevance = event.relevance,
+                                        .reverse = reverse,
+                                        .weight = kCount});
+            return true;
+        });
+        if (!under_.empty()) {
+            tell(at, kHears, kFrom, crossed, under_[at], [&](std::size_t which, EventEdge edge, bool) {
+                if (edge != EventEdge::End) {
+                    heard.emplace_back(at, clip.events[which].event);
+                }
+                return true;
+            });
+        }
+    }
+    std::ranges::fill(fresh_, 0);
+    // Then each machine, inner ones first, moves on what this advance
+    // brought: its parameters, phases, finishes, and events.
+    for (std::size_t at = 0; at < kSteps.size(); ++at) {
+        if (kSteps[at].machine.has_value()) {
+            runMachine(at, delta, heard);
+        } else if (kSteps[at].oneShot.has_value()) {
+            runShot(at, delta);
+        }
+    }
+    requests_.clear();
+    weigh();
+    blendRootMotion();
     return whole;
+}
+
+void GraphInstance::restart(std::size_t clip, double time) {
+    playheads_[clip] = time;
+    fresh_[clip] = 1;
+}
+
+double GraphInstance::countOf(std::size_t clip) const noexcept {
+    const auto& of = graph_->steps()[clip].shotOf;
+    if (!of.has_value()) {
+        return weights_[clip];
+    }
+    const ShotState& state = shots_[of->first];
+    return state.playing == of->second && !state.stopping.has_value() ? weights_[of->first] : 0.0;
 }
 
 void GraphInstance::leave(std::vector<GraphEvent>& events) {
@@ -816,7 +903,7 @@ void GraphInstance::leave(std::vector<GraphEvent>& events) {
                                             .edge = EventEdge::End,
                                             .relevance = event.relevance,
                                             .reverse = false,
-                                            .weight = weights_[at]});
+                                            .weight = countOf(at)});
                 within_[at][which] = 0;
             }
         }
@@ -827,9 +914,9 @@ std::optional<double> GraphInstance::during(std::uint64_t event) const noexcept 
     std::optional<double> most;
     for (std::size_t at = 0; at < within_.size(); ++at) {
         for (std::size_t which = 0; which < within_[at].size(); ++which) {
-            if (within_[at][which] != 0 && weights_[at] > graph_->limits().eventWeightThreshold &&
+            if (within_[at][which] != 0 && countOf(at) > graph_->limits().eventWeightThreshold &&
                 graph_->steps()[at].clip->clip().events[which].event == event) {
-                most = std::max(most.value_or(0.0), weights_[at]);
+                most = std::max(most.value_or(0.0), countOf(at));
             }
         }
     }
@@ -881,6 +968,22 @@ void GraphInstance::blendRootMotion() {
         if (step.additive) {
             // Layers are differences: the base's motion is the node's.
             motions_[at] = motions_[step.inputs.front()];
+            continue;
+        }
+        if (step.oneShot.has_value()) {
+            // As the pose does at the root; what a shot fades over from stands still.
+            static constexpr Transform kStill{};
+            moves.push_back(&kStill);
+            maskShares.assign(moves.size(), 0.0);
+            if (const std::optional<std::size_t> kPlaying = shots_[at].playing;
+                kPlaying.has_value() && !step.oneShot->added) {
+                const double kShown = step.mask != nullptr && !step.mask->empty() ? step.mask->front() : 1.0;
+                const Overlay kOverlay = overlayOf(at);
+                maskShares[*kPlaying] = kOverlay.shot * kShown;
+                maskShares.back() = kOverlay.over * kShown;
+            }
+            maskShares[0] = 1.0 - std::accumulate(maskShares.begin() + 1, maskShares.end(), 0.0);
+            motions_[at] = blendedMotion(moves, maskShares);
             continue;
         }
         const bool kMasked = step.mask != nullptr && !step.mask->empty();
@@ -962,11 +1065,12 @@ bool GraphInstance::heardIn(std::uint64_t event,
 }
 
 std::size_t GraphInstance::leader(const CompiledGraph::Machine& machine, std::size_t state) const {
-    // The clip that counts most in the state, the first of equals.
+    // The clip that counts most in the state, the first of equals, whatever stands
+    // over it.
     const std::vector<std::size_t>& clips = *machine.clips[state];
     std::size_t made = clips.front();
     for (const std::size_t kClip : clips) {
-        if (weights_[kClip] > weights_[made]) {
+        if (beneath_[kClip] > beneath_[made]) {
             made = kClip;
         }
     }
@@ -1023,6 +1127,35 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
             }
             continue;
         }
+        taken_.clear();
+        for (const std::size_t kInput : step.inputs) {
+            taken_.push_back(&poses_[kInput]);
+        }
+        GraphInstance::Overlay overlay;
+        if (step.oneShot.has_value()) {
+            overlay = instance.overlayOf(at);
+            const GraphInstance::ShotState& state = instance.shots_[at];
+            if (!state.playing.has_value()) {
+                made = *taken_.front();
+                continue;
+            }
+            const bool kAdded = step.oneShot->added;
+            taken_ = {taken_.front(), taken_[*state.playing]};
+            if (state.over.has_value()) {
+                over_ = kAdded ? graph.unchangedPose() : graph.bindPose();
+                kSteps[state.over->first].clip->sample(state.over->second, over_, only);
+                taken_.push_back(&over_);
+            } else {
+                overlay.over = 0.0;
+            }
+            if (kAdded) {
+                made = *taken_.front();
+                for (std::size_t each = 1; each < taken_.size(); ++each) {
+                    addLayer(*taken_[each], each == 1 ? overlay.shot : overlay.over, made, only, step.mask.get());
+                }
+                continue;
+            }
+        }
         // Weighted sums; each rotation first turned into the hemisphere of
         // the first, as q and -q are one rotation, then made unit. A mask
         // shares each bone by its weight instead.
@@ -1031,17 +1164,20 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
             if (!only.empty() && only[bone] == 0) {
                 continue;
             }
-            if (step.mask != nullptr) {
+            if (step.oneShot.has_value()) {
+                const double kShown = step.mask != nullptr ? (*step.mask)[bone] : 1.0;
+                shares = {1.0 - ((overlay.shot + overlay.over) * kShown), overlay.shot * kShown, overlay.over * kShown};
+            } else if (step.mask != nullptr) {
                 shares = {(*step.mask)[bone], 1.0 - (*step.mask)[bone]};
             }
             Transform sum{.translation = {}, .rotation = {0.0, 0.0, 0.0, 0.0}, .scale = {0.0, 0.0, 0.0}};
             const std::array<double, 4>* first = nullptr;
-            for (std::size_t input = 0; input < step.inputs.size(); ++input) {
+            for (std::size_t input = 0; input < taken_.size(); ++input) {
                 const double kShare = shares[input];
                 if (kShare == 0.0) {
                     continue;
                 }
-                const Transform& from = poses_[step.inputs[input]].bones[bone];
+                const Transform& from = taken_[input]->bones[bone];
                 if (first == nullptr) {
                     first = &from.rotation;
                 }

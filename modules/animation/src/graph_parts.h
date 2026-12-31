@@ -68,6 +68,13 @@ phaseSyncOf(const document::Value& params);
 /// Refuses (`GraphInvalid`, `OverLimit`) stages out of their rules.
 [[nodiscard]] result::Status modifiersInForm(const Graph& graph, const GraphLimits& limits);
 
+/// A one-shot node's params, and its inputs: its base and its shots.
+[[nodiscard]] document::Value oneShotParams(const OneShotNode& node);
+[[nodiscard]] document::Value oneShotInputs(const OneShotNode& node);
+[[nodiscard]] result::Result<OneShotNode> oneShotOf(const document::Value& params, const document::Value& inputs);
+/// Refuses (`GraphInvalid`, `OverLimit`) a one-shot node out of its rules.
+[[nodiscard]] result::Status oneShotInForm(const Graph& graph, const OneShotNode& node, const GraphLimits& limits);
+
 /// A blend space node's params, and its inputs: one a point.
 [[nodiscard]] document::Value blendSpaceParams(const BlendSpace1DNode& node);
 [[nodiscard]] document::Value blendSpaceParams(const BlendSpace2DNode& node);

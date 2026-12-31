@@ -157,6 +157,9 @@ public:
     /// output reaches.
     [[nodiscard]] virtual std::optional<MachineView> machine(world::EntityHandle entity,
                                                              std::uint64_t node) const noexcept = 0;
+    /// The same of a one-shot node, as the last step left it.
+    [[nodiscard]] virtual std::optional<animation::ShotView> shot(world::EntityHandle entity,
+                                                                  std::uint64_t node) const noexcept = 0;
 };
 
 class WorldAnimation final : public world_runtime::SystemContributor, public AnimationQueries {
@@ -198,6 +201,8 @@ public:
     [[nodiscard]] std::optional<double> during(world::EntityHandle entity, std::uint64_t event) const noexcept override;
     [[nodiscard]] std::optional<MachineView> machine(world::EntityHandle entity,
                                                      std::uint64_t node) const noexcept override;
+    [[nodiscard]] std::optional<animation::ShotView> shot(world::EntityHandle entity,
+                                                          std::uint64_t node) const noexcept override;
 
     struct State;
     explicit WorldAnimation(std::unique_ptr<State> state) noexcept;

@@ -8,7 +8,7 @@ Animation is authored as `.rfanim` documents, each with a sidecar:
 
 - a **skeleton**: bones in order, each with a stable identity and a bind pose;
 - a **clip**: tracks of keys over a duration, events and sync markers, and property tracks and flipbooks;
-- a **graph**: what plays, driven by typed parameters: clips, blends, blend spaces, additive layers, state machines with transitions, masks, two-bone IK and look-at, and root motion;
+- a **graph**: what plays, driven by typed parameters: clips, blends, blend spaces, additive layers, one-shots, state machines with transitions, masks, two-bone IK and look-at, and root motion;
 - a **mask**: the bones a part of a graph owns.
 
 A glTF's skin and animations become documents with:
@@ -33,6 +33,30 @@ An event is a moment of its clip, or lasts from its `time` to its `until`, as a 
 ```
 
 One that lasts is told when it begins and when it ends (`AnimationEvent.edge`), and `Animation.during` says at any step whether an entity is in it. It ends too where its clip is blended out, started again, or left for another graph, so every begin has its one end. No end is told where a saved game or a checkpoint is loaded; `Animation.during` is right there too. In a looping clip its `until` may lie before its `time`: it lasts over the wrap.
+
+A clip that plays once over what runs, as an attack or a wave does, is a shot of a `rawframe/one_shot@1` node. The node takes a `base`, and any number of shots by name:
+
+```json
+"4f00000000000004": {
+  "type": "rawframe/one_shot@1",
+  "params": {
+    "fadeIn": 0.1,
+    "fadeOut": 0.2,
+    "mask": "5d0a7e3c91b24f68a0c3e7d1942b6f85",
+    "trigger": { "parameter": "6a00000000000001" },
+    "which": { "parameter": "6a00000000000002" }
+  },
+  "inputs": {
+    "base": { "node": "1f00000000000001", "output": "pose" },
+    "kick": { "node": "2f00000000000002", "output": "pose" },
+    "strike": { "node": "3f00000000000003", "output": "pose" }
+  }
+}
+```
+
+Each time `trigger` goes up, the shot at the place `which` plays from its start: here 0 is the kick and 1 the strike, in name order. So a program attacks by adding one to a field of its replicated component, and everyone sees it, but not who joins later. Where a client had it too early and the server takes it back for a while, the shot plays again once it comes. A `which` that is no shot's, such as -1, stops what plays. `Animation.shot` says what plays and how far it is.
+
+A state machine beneath a shot goes on as if nothing covered it; the game is told only the events of what is seen. So a run hidden whole by a kick has no footsteps, and with a `mask`, under which its legs are seen, it has them.
 
 Programs read a bone's place and the events a step fired through `Animation.bone` and `Animation.event`, and may ask for a transition. Root motion moves the entity through a `RootMotion` component, and a kinematic body may follow an animated bone.
 

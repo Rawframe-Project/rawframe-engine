@@ -1,0 +1,81 @@
+{
+  "formatVersion": 1,
+  "kind": "animation.graph",
+  "interface": {
+    "parameters": {
+      "attack": {
+        "parameter": "6a00000000000001",
+        "type": "int",
+        "default": 0,
+        "replication": "server_authoritative"
+      },
+      "move": {
+        "parameter": "6a00000000000002",
+        "type": "int",
+        "default": 0,
+        "replication": "server_authoritative"
+      }
+    }
+  },
+  "graph": {
+    "0000000000000001": {
+      "type": "rawframe/clip@1",
+      "params": {
+        "clip": "00000000000000020000000000000001"
+      },
+      "inputs": {}
+    },
+    "0000000000000002": {
+      "type": "rawframe/clip@1",
+      "params": {
+        "clip": "00000000000000020000000000000002"
+      },
+      "inputs": {}
+    },
+    "0000000000000003": {
+      "type": "rawframe/clip@1",
+      "params": {
+        "clip": "00000000000000020000000000000003"
+      },
+      "inputs": {}
+    },
+    "0000000000000004": {
+      "type": "rawframe/one_shot@1",
+      "params": {
+        "fadeIn": 0.25,
+        "fadeOut": 0.25,
+        "mask": "00000000000000030000000000000001",
+        "trigger": {
+          "parameter": "6a00000000000001"
+        },
+        "which": {
+          "parameter": "6a00000000000002"
+        }
+      },
+      "inputs": {
+        "a_strike": {
+          "node": "0000000000000002",
+          "output": "pose"
+        },
+        "base": {
+          "node": "0000000000000001",
+          "output": "pose"
+        },
+        "kick": {
+          "node": "0000000000000003",
+          "output": "pose"
+        }
+      }
+    },
+    "0000000000000005": {
+      "type": "rawframe/output@1",
+      "params": {},
+      "inputs": {
+        "pose": {
+          "node": "0000000000000004",
+          "output": "pose"
+        }
+      }
+    }
+  }
+}
