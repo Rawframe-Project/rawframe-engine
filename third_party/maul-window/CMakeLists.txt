@@ -469,6 +469,23 @@ if(MAUL_WINDOW_BUILD_TESTS)
         maul_add_test(x11_hints POSIX)
         target_compile_definitions(test_x11_hints PRIVATE _POSIX_C_SOURCE=200809L)
         target_link_libraries(test_x11_hints PRIVATE PkgConfig::MWIN_TEST_XCB)
+        # The mode of a hidden window, given by a window manager on an Xvfb
+        # the test starts for itself.
+        maul_add_test(x11_hidden_mode POSIX)
+        target_compile_definitions(test_x11_hidden_mode PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_x11_hidden_mode PRIVATE PkgConfig::MWIN_TEST_XCB)
+        # hygiene: exit 77 is a missing platform, and CI fails any skipped test
+        set_tests_properties(x11_hidden_mode PROPERTIES SKIP_RETURN_CODE 77)
+        mwin_integration_tests(x11_hidden_mode)
+        # Every pair of what such a window is asked in one frame.
+        maul_add_test(x11_asks POSIX)
+        target_compile_definitions(test_x11_asks PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_x11_asks PRIVATE PkgConfig::MWIN_TEST_XCB)
+        # The backend's list of what it asks a window manager for, x11_ask.h.
+        target_include_directories(test_x11_asks PRIVATE ${PROJECT_SOURCE_DIR}/src)
+        # hygiene: exit 77 is a missing platform, and CI fails any skipped test
+        set_tests_properties(x11_asks PROPERTIES SKIP_RETURN_CODE 77)
+        mwin_integration_tests(x11_asks)
         # Occlusion by a window of the test's own connection.
         maul_add_test(x11_visibility POSIX)
         target_compile_definitions(test_x11_visibility PRIVATE _POSIX_C_SOURCE=200809L)
@@ -892,6 +909,9 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # A window made hidden, shown as its def asked.
         maul_add_test(win32_hidden_mode)
         target_link_libraries(test_win32_hidden_mode PRIVATE user32)
+        # A dialog whose owner is minimized and comes back.
+        maul_add_test(win32_owner_minimized)
+        target_link_libraries(test_win32_owner_minimized PRIVATE user32)
         # A program stopped, and a window destroyed, while Windows sizes it.
         maul_add_test(win32_size_move)
         target_link_libraries(test_win32_size_move PRIVATE user32)
@@ -905,13 +925,13 @@ if(MAUL_WINDOW_BUILD_TESTS)
                              win32_clipboard win32_drop win32_services win32_dialog win32_owned
                              win32_chrome win32_touch_keyboard win32_message_box
                              win32_window_props win32_size_move win32_dialog_prompt
-                             win32_hidden_mode
+                             win32_hidden_mode win32_owner_minimized
                              PROPERTIES RESOURCE_LOCK desktop)
         mwin_integration_tests(win32 win32_background win32_input win32_pointer win32_ime win32_system
                                win32_clipboard win32_services win32_dialog win32_owned
                                win32_chrome win32_message_box win32_window_props win32_icon
                                win32_class_icon win32_accessibility win32_size_move
-                               win32_dialog_prompt win32_hidden_mode)
+                               win32_dialog_prompt win32_hidden_mode win32_owner_minimized)
     endif()
     maul_add_header_tests()
     # The program defines mwinAndroidMain; the library only declares it.

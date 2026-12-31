@@ -18,6 +18,7 @@
 #include "x11_cursor.h"
 #include "x11_drop.h"
 #include "x11_input.h"
+#include "x11_mode.h"
 #include "x11_output.h"
 #include "x11_reply.h"
 #include "x11_resources.h"
@@ -171,29 +172,6 @@ static float ReadScale(const mwinX11Platform* platform)
     return scale;
 }
 
-// The check window a window names, 0 for none.
-static xcb_window_t CheckWindow(const mwinX11Platform* platform, xcb_window_t window)
-{
-    xcb_get_property_reply_t* reply = WindowProperty(
-        platform, window, platform->atoms[mwin_atomNetSupportingWmCheck], XCB_ATOM_WINDOW, 1);
-    xcb_window_t check = 0;
-    if (reply != nullptr && mwinX11PropertyBytes(reply) == sizeof(check))
-    {
-        memcpy(&check, platform->api.getPropertyValue(reply), sizeof(check));
-    }
-    mwinReleaseSystemMemory(reply);
-    return check;
-}
-
-// Whether an EWMH window manager runs: the root names its check window,
-// which names itself. A window manager that quit leaves the root's
-// property behind, naming a window gone.
-MWIN_NODISCARD static bool HasWindowManager(const mwinX11Platform* platform)
-{
-    xcb_window_t check = CheckWindow(platform, platform->screen->root);
-    return check != 0 && CheckWindow(platform, check) == check;
-}
-
 // Asks for RandR 1.5 and its screen change events.
 static void StartRandr(mwinX11Platform* platform)
 {
@@ -221,12 +199,6 @@ static void StartRandr(mwinX11Platform* platform)
                           XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE | XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE |
                               XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE |
                               XCB_RANDR_NOTIFY_MASK_OUTPUT_PROPERTY);
-    // A monitor set or deleted (xrandr --setmonitor, a desktop splitting
-    // a wide display) changes no output: the server tells it only as the
-    // root window's ConfigureNotify.
-    uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
-    api->changeWindowAttributes(platform->connection, platform->screen->root, XCB_CW_EVENT_MASK,
-                                &mask);
 }
 
 // Connects to the display and learns what the backend needs of it.
@@ -252,7 +224,14 @@ static mwinResult Connect(mwinX11Platform* platform)
     {
         return mwin_errorPlatform;
     }
-    platform->windowManager = HasWindowManager(platform);
+    // A window manager that comes later names itself on the root window. A
+    // monitor set or deleted (xrandr --setmonitor, a desktop splitting a
+    // wide display) changes no output: the server tells it only as the root
+    // window's ConfigureNotify.
+    const uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE;
+    api->changeWindowAttributes(platform->connection, platform->screen->root, XCB_CW_EVENT_MASK,
+                                &mask);
+    mwinX11FindManager(platform);
     platform->scale = ReadScale(platform);
     StartRandr(platform);
     mwinX11RefreshMonitors(platform);
@@ -343,6 +322,16 @@ static void Dispatch(mwinX11Platform* platform, const xcb_generic_event_t* event
         mwinX11RefreshMonitors(platform);
         return;
     }
+    if (type == XCB_PROPERTY_NOTIFY &&
+        ((const xcb_property_notify_event_t*)event)->window == platform->screen->root)
+    {
+        if (((const xcb_property_notify_event_t*)event)->atom ==
+            platform->atoms[mwin_atomNetSupportingWmCheck])
+        {
+            mwinX11FindManager(platform);
+        }
+        return;
+    }
     // Generic events, every XInput event among them, are the input's alone:
     // a pointer's every motion goes straight to it.
     if (type == XCB_GE_GENERIC)
@@ -373,6 +362,7 @@ static void Pump(mwinContext* context)
     // the deadlines checked against one more, rather than a reading for
     // each event and each check.
     platform->clockNs = 0;
+    mwinX11StartDeadlines(platform, mwinMonotonicNow());
     for (xcb_generic_event_t* event = api->pollForEvent(platform->connection); event != nullptr;
          event = api->pollForEvent(platform->connection))
     {
@@ -381,6 +371,8 @@ static void Pump(mwinContext* context)
     }
     uint64_t now = mwinMonotonicNow();
     mwinX11CheckDeadlines(platform, now);
+    mwinX11KeepBounds(platform);
+    mwinX11SendWaiting(platform);
     mwinX11CheckClipboard(platform, now);
     mwinX11CheckDrop(platform, now);
     mwinLinuxServicesPump(&platform->services, now, mwinWantsAwake(context));

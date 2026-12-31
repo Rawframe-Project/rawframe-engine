@@ -100,9 +100,13 @@ struct mwinWin32Window
     // Borderless full screen, and the placement to come back to.
     bool fullscreen;
     WINDOWPLACEMENT restore;
-    // How a window made hidden shows for the first time, maximized or
-    // minimized as its def asked; 0 otherwise.
-    int firstShow;
+    // Whether a hidden window is to show in another mode than Windows has
+    // it in, that mode, and for fullscreen the monitor's slot or -1.
+    bool hiddenAsked;
+    mwinWindowMode hiddenMode;
+    int32_t hiddenMonitor;
+    // Hidden because its owner is minimized, and shown again with it.
+    bool ownerHides;
     // The cursor the program asked for over the window: a shape, or a
     // cursor made from images when cursorImage is live.
     mwinCursorMode cursorMode;
