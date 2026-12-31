@@ -842,7 +842,12 @@ int main(int argc, char** argv) {
     // The game's own icon on its window, checked before anything is
     // made, as what the target needs is.
     if (!icon.has_value() && target == Target::Native && fs::is_regular_file(kGame / "icon.png", error)) {
-        icon = kGame / "icon.png";
+        icon = rawframe::content::fileWithin(kGame, "icon.png");
+        if (!icon.has_value()) {
+            std::fputs("rawframe-export: the game's icon.png is a link out of its directory; name one by --icon\n",
+                       stderr);
+            return 1;
+        }
     }
     std::vector<std::byte> iconTexture;
     if (icon.has_value()) {

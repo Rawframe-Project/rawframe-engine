@@ -321,22 +321,26 @@ def throwing_calls_in(text):
 
 def raw_joins_in(text):
     """The lines where a name joined to a folder is resolved by hand, which
-    says nothing of a name that is no file of that folder's."""
+    says nothing of a name that is no file of that folder's. A join in a
+    statement before the call, or in a helper, is not found."""
     text = re.sub(r"//[^\n]*", "", text)
     return [text.count("\n", 0, match.start()) + 1 for match in RESOLVED.finditer(text)
-            if " / " in arguments_at(text, match.end())[0]]
+            if re.search(r"\s/\s", arguments_at(text, match.end())[0])]
 
 
 def check_filesystem_calls(files, findings):
     for path in files:
         relative = path.relative_to(ROOT)
-        if relative.parts[0] != "modules" or "tests" in relative.parts or path.suffix not in SOURCE_SUFFIXES:
+        if (relative.parts[0] not in ("modules", "hosts") or "tests" in relative.parts
+                or path.suffix not in SOURCE_SUFFIXES):
             continue
-        for number, called in throwing_calls_in(path.read_text(errors="replace")):
-            findings.append(f"{relative}:{number}: {called} without an error code throws, which ends the program")
         if relative.parts[1] != "content":
             for number in raw_joins_in(path.read_text(errors="replace")):
                 findings.append(f"{relative}:{number}: a name resolved under a folder by hand; ask content::fileWithin")
+        if relative.parts[0] != "modules":
+            continue
+        for number, called in throwing_calls_in(path.read_text(errors="replace")):
+            findings.append(f"{relative}:{number}: {called} without an error code throws, which ends the program")
 
 
 def libm_call_in(line):

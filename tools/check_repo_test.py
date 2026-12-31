@@ -61,7 +61,8 @@ class FilesystemCalls(unittest.TestCase):
 
     def test_a_name_resolved_by_hand_is_found(self):
         source = ("weakly_canonical(root / name, error);\nweakly_canonical(root, error) / name;\n"
-                  "canonical(ownExecutable(), error).parent_path() / name;\ncanonical(root.parent_path() / name, error);\n")
+                  "canonical(ownExecutable(), error).parent_path() / name;\n"
+                  "canonical(root.parent_path() /\n    name, error);\n")
         self.assertEqual(raw_joins_in(source), [1, 4])
 
 
