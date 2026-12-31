@@ -1,5 +1,5 @@
 /* Checks Rawframe makes of a glTF that cgltf does not, before cgltf reads
- * its accessors. This file and rawframe_gltf_checks.c are ours, kept beside
+ * its accessors, and the reading of one that may be sparse. This file and rawframe_gltf_checks.c are ours, kept beside
  * cgltf's implementation so every importer that reads glTF shares them. */
 #ifndef RAWFRAME_GLTF_CHECKS_H
 #define RAWFRAME_GLTF_CHECKS_H
@@ -27,6 +27,23 @@ int rawframe_gltf_accessors_aligned(const cgltf_data* data);
  * goes through them by the stride of the data they replace. Run after
  * cgltf_load_buffers and before cgltf_validate or any read. */
 int rawframe_gltf_accessors_fit(const cgltf_data* data);
+
+/* A file may have 2^30 indices gone through in all, those of its sparse
+ * accessors and of its primitives. Run before cgltf_validate, which goes
+ * through them. */
+int rawframe_gltf_indices_few(const cgltf_data* data);
+
+/* Whether every sparse accessor's indices rise strictly and stay below its
+ * count, as glTF 2.0 requires, so that there are never more of them than
+ * elements. Run after the three above and before cgltf_validate. */
+int rawframe_gltf_sparse_rises(const cgltf_data* data);
+
+/* The floats of an accessor's elements from `first` on, `count` of them, with
+ * those that a sparse accessor replaces put in. `out` has room for all their
+ * components. Nought where they are not there or cannot be read, and then
+ * `out` holds nothing of use. The checks above come first: the first of the
+ * sparse ones asked for is found by halves, since they rise. */
+int rawframe_gltf_read_floats(const cgltf_accessor* accessor, cgltf_size first, cgltf_size count, cgltf_float* out);
 
 #ifdef __cplusplus
 }

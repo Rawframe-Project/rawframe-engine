@@ -164,6 +164,35 @@ RAWFRAME_TEST(AnAnimationBecomesAClipInTheSkeletonsFrame) {
                     turn.keys[1].interpolation == animation::Interpolation::Step &&
                     near(turn.keys[1].value[2], std::sqrt(0.5)));
     RAWFRAME_EXPECT(animation::writeClip(clip).has_value());
+    // The same clip where only the times and places that are not nought are
+    // there, each with its index.
+    std::string sparse = arm();
+    const auto kPut = [&sparse](std::string_view before, std::string_view after) {
+        const std::size_t kAt = sparse.find(before);
+        RAWFRAME_EXPECT(kAt != std::string::npos);
+        sparse.replace(kAt, before.size(), after);
+    };
+    kPut(R"("}],
+  "bufferViews": [)",
+         R"("}, {"byteLength": 2, "uri": "data:application/octet-stream;base64,AQI="}],
+  "bufferViews": [{"buffer": 1, "byteOffset": 0, "byteLength": 2},)");
+    kPut(R"({"bufferView": 0, "componentType": 5126, "count": 3, "type": "SCALAR",)",
+         R"({"sparse": {"count": 2, "indices": {"bufferView": 0, "componentType": 5121},
+     "values": {"bufferView": 1, "byteOffset": 4}}, "componentType": 5126, "count": 3, "type": "SCALAR",)");
+    kPut(R"({"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"})",
+         R"({"sparse": {"count": 2, "indices": {"bufferView": 0, "componentType": 5121},
+     "values": {"bufferView": 2, "byteOffset": 12}}, "componentType": 5126, "count": 3, "type": "VEC3"})");
+    kPut(R"("bufferView": 2, "componentType")", R"("bufferView": 3, "componentType")");
+    const auto kSparse = imported(sparse);
+    RAWFRAME_EXPECT(kSparse.has_value() && kSparse->clips.size() == 1 &&
+                    animation::writeClip(kSparse->clips[0].clip).value_or("sparse") ==
+                        animation::writeClip(clip).value_or("dense"));
+    // Indices that fall, and turns that are of three numbers each.
+    kPut("AQI=", "AgE=");
+    RAWFRAME_EXPECT(refusedWith(imported(sparse), AnimationError::BadSource));
+    kPut("AgE=", "AQI=");
+    kPut("VEC4", "VEC3");
+    RAWFRAME_EXPECT(refusedWith(imported(sparse), AnimationError::BadSource));
     // Looped, the key at the end is the start's and goes.
     const auto kLooped = imported(arm(), true);
     RAWFRAME_EXPECT(kLooped.has_value() && kLooped->clips[0].clip.loop == animation::Loop::Loop &&

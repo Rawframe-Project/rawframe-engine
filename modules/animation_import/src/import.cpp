@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <rawframe_gltf_checks.h>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -324,14 +325,23 @@ result::Result<Rig> rigOf(const cgltf_skin& skin) {
     return rig;
 }
 
-/// The floats of element `index` of an accessor, as many as it has.
-std::array<double, 4> element(const cgltf_accessor& accessor, cgltf_size index, std::size_t width) {
-    std::array<cgltf_float, 4> read{};
-    cgltf_accessor_read_float(&accessor, index, read.data(), width);
-    std::array<double, 4> made{};
-    for (std::size_t each = 0; each < width; ++each) {
-        made[each] = read[each];
+/// The floats of `count` elements of a sampler's accessor from `first` on.
+result::Result<std::vector<cgltf_float>>
+unpack(const cgltf_accessor& accessor, cgltf_type type, cgltf_size first, cgltf_size count) {
+    if (accessor.type != type) {
+        return badSource("an animation sampler whose keys or values are of the wrong shape");
     }
+    std::vector<cgltf_float> read(count * cgltf_num_components(type));
+    if (rawframe_gltf_read_floats(&accessor, first, count, read.data()) == 0) {
+        return badSource("an animation sampler whose keys or values cannot be read");
+    }
+    return read;
+}
+
+/// Element `index` of what `unpack` read, `width` floats each.
+std::array<double, 4> element(std::span<const cgltf_float> values, std::size_t index, std::size_t width) {
+    std::array<double, 4> made{};
+    std::ranges::copy(values.subspan(index * width, width), made.begin());
     return made;
 }
 
@@ -402,7 +412,8 @@ clipOf(const cgltf_animation& source, const Rig& rig, const ImportSettings& sett
     for (cgltf_size i = 0; i < source.samplers_count; ++i) {
         const cgltf_accessor& kInput = *source.samplers[i].input;
         if (kInput.count != 0) {
-            clip.duration = std::max(clip.duration, element(kInput, kInput.count - 1, 1)[0]);
+            RAWFRAME_TRY_ASSIGN(const auto kLast, unpack(kInput, cgltf_type_scalar, kInput.count - 1, 1));
+            clip.duration = std::max(clip.duration, double{kLast[0]});
         }
     }
     const bool kInstantOnly = !(clip.duration > 0.0);
@@ -463,14 +474,18 @@ clipOf(const cgltf_animation& source, const Rig& rig, const ImportSettings& sett
             return overLimit("an animation with more keys than a clip may have");
         }
         read += kKeys;
+        RAWFRAME_TRY_ASSIGN(const auto kTimes, unpack(*kSampler.input, cgltf_type_scalar, 0, kKeys));
+        RAWFRAME_TRY_ASSIGN(
+            const auto kValues,
+            unpack(*kSampler.output, width == 4 ? cgltf_type_vec4 : cgltf_type_vec3, 0, kSampler.output->count));
         const bool kRoot = !rig.skeleton.bones[kBone->second].parent.has_value();
         const bool kFlatten = kCubic && channel == animation::Channel::Rotation;
         counts.flattened += kFlatten ? 1 : 0;
         animation::Track track{.bone = rig.skeleton.bones[kBone->second].target, .channel = channel, .keys = {}};
         for (std::size_t key = 0; key < kKeys; ++key) {
             const std::size_t kValueAt = kCubic ? (key * 3) + 1 : key;
-            animation::Key made{.time = element(*kSampler.input, key, 1)[0],
-                                .value = element(*kSampler.output, kValueAt, width),
+            animation::Key made{.time = kTimes[key],
+                                .value = element(kValues, kValueAt, width),
                                 .interpolation = kSampler.interpolation == cgltf_interpolation_type_step
                                                      ? animation::Interpolation::Step
                                                      : animation::Interpolation::Linear,
@@ -478,8 +493,8 @@ clipOf(const cgltf_animation& source, const Rig& rig, const ImportSettings& sett
                                 .out = {}};
             if (kCubic && !kFlatten) {
                 made.interpolation = animation::Interpolation::Cubic;
-                made.in = element(*kSampler.output, key * 3, width);
-                made.out = element(*kSampler.output, (key * 3) + 2, width);
+                made.in = element(kValues, key * 3, width);
+                made.out = element(kValues, (key * 3) + 2, width);
             }
             if (kRoot) {
                 made.value = folded(rig.placement, channel, made.value, true);
@@ -598,6 +613,12 @@ importGltf(std::span<const std::byte> source, const ReadFile& read, const Import
     }
     if (rawframe_gltf_accessors_fit(kData.get()) == 0) {
         return badSource("an accessor or a buffer view that names more than its buffer holds");
+    }
+    if (rawframe_gltf_indices_few(kData.get()) == 0) {
+        return badSource("a glTF whose accessors and primitives name more indices than an import goes through");
+    }
+    if (rawframe_gltf_sparse_rises(kData.get()) == 0) {
+        return badSource("a sparse accessor whose indices do not rise strictly below its count, as glTF requires");
     }
     if (cgltf_validate(kData.get()) != cgltf_result_success) {
         return badSource("a glTF whose accessors, views, or nodes are not consistent");
