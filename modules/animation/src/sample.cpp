@@ -30,7 +30,8 @@ double wrapped(double time, double duration) noexcept {
 
 /// From `from` into `to` at `at` in [0, 1], over `span` seconds, as the
 /// channel turns or moves.
-std::array<double, 4> between(Channel channel, const Key& from, const Key& to, double at, double span) {
+std::array<double, 4>
+between(Channel channel, const Key& from, const Key& to, double at, double span, const Arc* arc = nullptr) {
     switch (from.interpolation) {
     case Interpolation::Step:
         return from.value;
@@ -54,7 +55,7 @@ std::array<double, 4> between(Channel channel, const Key& from, const Key& to, d
     }
     }
     if (channel == Channel::Rotation) {
-        return slerp(from.value, to.value, at);
+        return arc != nullptr ? slerp(from.value, to.value, at, *arc) : slerp(from.value, to.value, at);
     }
     std::array<double, 4> made{};
     for (std::size_t each = 0; each < widthOf(channel); ++each) {
@@ -80,7 +81,68 @@ Key arrival(const Track& track) {
     return made;
 }
 
+/// `time` where the clip wraps or holds it.
+double placed(const Clip& clip, double time) noexcept {
+    time = std::isfinite(time) ? time : 0.0;
+    return clip.loop == Loop::Loop ? wrapped(time, clip.duration) : std::clamp(time, 0.0, clip.duration);
+}
+
+/// The track at `time`, one `placed` gives. `place` is how many keys the track read
+/// before had up to `time`, and becomes how many this one has: tracks of one clip
+/// are mostly keyed alike. `arcs`, where given, has the arc after each key.
+std::array<double, 4>
+sampledAt(const Clip& clip, const Track& track, double time, std::size_t& place, std::span<const Arc> arcs) {
+    const double kDuration = clip.duration;
+    const std::vector<Key>& keys = track.keys;
+    const Key& first = keys.front();
+    const Key& last = keys.back();
+    // The key at or before `time`.
+    if (place == 0 || place >= keys.size() || !(keys[place - 1].time <= time) || !(time < keys[place].time)) {
+        place = static_cast<std::size_t>(std::ranges::upper_bound(keys, time, {}, &Key::time) - keys.begin());
+    }
+    const auto kAfter = keys.begin() + static_cast<std::ptrdiff_t>(place);
+    std::array<double, 4> made{};
+    if ((keys.size() == 1 && !track.drift.has_value()) ||
+        (clip.loop == Loop::Clamp && (kAfter == keys.begin() || kAfter == keys.end()))) {
+        made = kAfter == keys.begin() ? first.value : (kAfter - 1)->value;
+    } else if (kAfter == keys.end()) {
+        // Across the wrap, from the last key to the first where the wrap
+        // arrives.
+        const double kSpan = kDuration - last.time + first.time;
+        made = between(track.channel, last, arrival(track), (time - last.time) / kSpan, kSpan);
+    } else if (kAfter == keys.begin()) {
+        // Before the first key, still on the way from the last: where the
+        // previous period's wrap was going, the first key as it is.
+        const double kSpan = kDuration - last.time + first.time;
+        Key from = last;
+        if (track.drift.has_value()) {
+            // The last key a period earlier, so the segment ends on the
+            // first key as it is.
+            if (track.channel == Channel::Rotation) {
+                from.value = normalized(multiplied(inverted(*track.drift), from.value));
+            } else {
+                for (std::size_t each = 0; each < 3; ++each) {
+                    from.value[each] -= (*track.drift)[each];
+                }
+            }
+        }
+        made = between(track.channel, from, first, (time + kDuration - last.time) / kSpan, kSpan);
+    } else {
+        const Key& from = *(kAfter - 1);
+        const double kSpan = kAfter->time - from.time;
+        made = between(
+            track.channel, from, *kAfter, (time - from.time) / kSpan, kSpan, arcs.empty() ? nullptr : &arcs[place - 1]);
+    }
+    return track.channel == Channel::Rotation ? normalized(made) : made;
+}
+
 } // namespace
+
+/// Each track's arcs from its first on; none for one that does not turn.
+struct BoundClip::Arcs {
+    std::vector<std::size_t> firsts;
+    std::vector<Arc> arcs;
+};
 
 Pose bindPose(const Skeleton& skeleton) {
     Pose pose;
@@ -159,7 +221,16 @@ BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base
         }
         bones.push_back(BoneIndex{std::get<1>(*kFound)});
     }
+    auto arcs = std::make_shared<Arcs>();
+    for (const Track& track : clip->tracks) {
+        arcs->firsts.push_back(arcs->arcs.size());
+        for (std::size_t key = 1; key < track.keys.size() && track.channel == Channel::Rotation; ++key) {
+            arcs->arcs.push_back(arcOf(track.keys[key - 1].value, track.keys[key].value));
+        }
+    }
+    arcs->firsts.push_back(arcs->arcs.size());
     BoundClip made;
+    made.arcs_ = std::move(arcs);
     made.bones_ = std::make_shared<const std::vector<BoneIndex>>(std::move(bones));
     made.clip_ = std::move(clip);
     made.boneCount_ = skeleton.bones.size();
@@ -170,12 +241,19 @@ void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> on
     RAWFRAME_CHECK(pose.bones.size() == boneCount_, "a pose of the clip's skeleton");
     RAWFRAME_CHECK(only.empty() || only.size() == boneCount_, "a subset of the clip's skeleton");
     const std::vector<BoneIndex>& kBones = *bones_;
+    const double kTime = placed(*clip_, time);
+    std::size_t place = 0;
     for (std::size_t at = 0; at < kBones.size(); ++at) {
         if (clip_->tracks[at].property.has_value() || (!only.empty() && only[kBones[at].value] == 0)) {
             continue;
         }
         const Track& track = clip_->tracks[at];
-        const std::array<double, 4> kValue = sampleTrack(*clip_, track, time);
+        const std::array<double, 4> kValue =
+            sampledAt(*clip_,
+                      track,
+                      kTime,
+                      place,
+                      std::span{arcs_->arcs}.subspan(arcs_->firsts[at], arcs_->firsts[at + 1] - arcs_->firsts[at]));
         Transform& bone = pose.bones[kBones[at].value];
         switch (track.channel) {
         case Channel::Translation:
@@ -195,48 +273,8 @@ void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> on
 }
 
 std::array<double, 4> sampleTrack(const Clip& clip, const Track& track, double time) {
-    const double kDuration = clip.duration;
-    if (!std::isfinite(time)) {
-        time = 0.0;
-    }
-    time = clip.loop == Loop::Loop ? wrapped(time, kDuration) : std::clamp(time, 0.0, kDuration);
-    const std::vector<Key>& keys = track.keys;
-    const Key& first = keys.front();
-    const Key& last = keys.back();
-    // The key at or before `time`.
-    const auto kAfter = std::ranges::upper_bound(keys, time, {}, &Key::time);
-    std::array<double, 4> made{};
-    if ((keys.size() == 1 && !track.drift.has_value()) ||
-        (clip.loop == Loop::Clamp && (kAfter == keys.begin() || kAfter == keys.end()))) {
-        made = kAfter == keys.begin() ? first.value : (kAfter - 1)->value;
-    } else if (kAfter == keys.end()) {
-        // Across the wrap, from the last key to the first where the wrap
-        // arrives.
-        const double kSpan = kDuration - last.time + first.time;
-        made = between(track.channel, last, arrival(track), (time - last.time) / kSpan, kSpan);
-    } else if (kAfter == keys.begin()) {
-        // Before the first key, still on the way from the last: where the
-        // previous period's wrap was going, the first key as it is.
-        const double kSpan = kDuration - last.time + first.time;
-        Key from = last;
-        if (track.drift.has_value()) {
-            // The last key a period earlier, so the segment ends on the
-            // first key as it is.
-            if (track.channel == Channel::Rotation) {
-                from.value = normalized(multiplied(inverted(*track.drift), from.value));
-            } else {
-                for (std::size_t each = 0; each < 3; ++each) {
-                    from.value[each] -= (*track.drift)[each];
-                }
-            }
-        }
-        made = between(track.channel, from, first, (time + kDuration - last.time) / kSpan, kSpan);
-    } else {
-        const Key& from = *(kAfter - 1);
-        const double kSpan = kAfter->time - from.time;
-        made = between(track.channel, from, *kAfter, (time - from.time) / kSpan, kSpan);
-    }
-    return track.channel == Channel::Rotation ? normalized(made) : made;
+    std::size_t place = 0;
+    return sampledAt(clip, track, placed(clip, time), place, {});
 }
 
 std::array<double, 4> sampleTrackAtEnd(const Clip& clip, const Track& track) {

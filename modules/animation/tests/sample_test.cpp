@@ -271,3 +271,35 @@ RAWFRAME_TEST(EventsFireOncePerCrossing) {
     // What is not a number moves nothing.
     RAWFRAME_EXPECT((kCrossed(kLooped, 0.25, std::nan("")) == std::tuple{0.25, Events{}, false}));
 }
+
+RAWFRAME_TEST(AClipSamplesItsTracksAsEachAlone) {
+    // Bones keyed alike, then more and less often: what a clip knows of one track, or once for
+    // all times, never shows in another.
+    const auto kTurning = [](base::Bits128 bone, std::size_t keys, double until) {
+        Track made{.bone = bone, .channel = Channel::Rotation};
+        for (std::size_t key = 0; key < keys; ++key) {
+            const double kShare = static_cast<double>(key + 1) / static_cast<double>(keys);
+            // Some arcs the long way round, some of no length.
+            made.keys.push_back(Key{.time = kShare * until, .value = aboutZ(static_cast<double>(key / 2) * 2.5)});
+        }
+        return made;
+    };
+    const Track kSlides{.bone = kArm,
+                        .channel = Channel::Translation,
+                        .keys = {Key{.time = 0.25, .value = {1, 0, 0}}, Key{.time = 1.5, .value = {3, 0, 0}}}};
+    for (const Loop kLoop : {Loop::Loop, Loop::Clamp}) {
+        const auto kClip =
+            std::make_shared<const Clip>(clipOf(kLoop, {kTurning(kRoot, 7, 1.75), kTurning(kArm, 3, 1.0), kSlides}));
+        const BoundClip kBound = *BoundClip::bind(kClip, rig(), kSkeletonId);
+        Pose pose = bindPose(rig());
+        for (int at = -9; at <= 40; ++at) {
+            const double kTime = at / 16.0;
+            kBound.sample(kTime, pose);
+            const auto kAlone = [&](std::size_t track) {
+                return sampleTrack(*kClip, kClip->tracks[track], kTime);
+            };
+            RAWFRAME_EXPECT(pose.bones[0].rotation == kAlone(0) && pose.bones[1].rotation == kAlone(1) &&
+                            pose.bones[1].translation[0] == kAlone(2)[0]);
+        }
+    }
+}

@@ -188,7 +188,8 @@ public:
 
     [[nodiscard]] AnimationStatistics statistics() const noexcept;
     /// Every pose and event of the last step, digested in entity order:
-    /// equal on two machines exactly when they played the same.
+    /// equal on two machines exactly when they played the same. Worked out as it
+    /// is asked for.
     [[nodiscard]] std::uint64_t digest() const noexcept;
 
     [[nodiscard]] const animation::Pose* pose(world::EntityHandle entity) const noexcept override;

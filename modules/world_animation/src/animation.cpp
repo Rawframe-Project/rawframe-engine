@@ -180,6 +180,8 @@ struct WorldAnimation::State {
         /// for one that just began.
         animation::Pose before;
         std::vector<animation::GraphEvent> events;
+        /// Its root motion as the last step left it, where the entity takes it.
+        std::optional<RootMotion> moved;
     };
     /// How far the frame shown is from the last step to the next; none where
     /// none is shown between them.
@@ -194,7 +196,6 @@ struct WorldAnimation::State {
     animation::Pose local;
     std::vector<std::pair<world::EntityHandle, const Animator*>> rows;
     AnimationStatistics statistics;
-    std::uint64_t digest = 0;
 
     result::Status step(world::World& stepped, world::TickRate rate) {
         // Another World (a checkpoint restored): its entities are not ours.
@@ -223,7 +224,6 @@ struct WorldAnimation::State {
             return !kHas(entity);
         });
         const double kDelta = static_cast<double>(rate.seconds) / static_cast<double>(rate.ticks);
-        base::Sha256 digested;
         left.clear();
         for (const auto& [kEntity, animator] : rows) {
             const std::uint64_t kRequest = animator->request;
@@ -276,14 +276,14 @@ struct WorldAnimation::State {
                                settings.simulationOnly
                                    ? std::span<const std::uint8_t>{settings.animators[played->settings].subset}
                                    : std::span<const std::uint8_t>{});
-            digested.update(std::as_bytes(std::span{&kEntity, 1}));
+            played->moved.reset();
             if (before != nullptr) {
                 animation::removeRootMotion(played->instance.graph(), local);
                 RootMotion moved = *before;
                 commitMotion(played->instance.rootMotion(), moved);
                 kMoved(moved);
                 ++statistics.rootMotions;
-                digested.update(std::as_bytes(std::span{&moved, 1}));
+                played->moved = moved;
             }
             // The graph's stages, on the pose where the entity is; a server
             // runs only the simulation's.
@@ -293,22 +293,6 @@ struct WorldAnimation::State {
                 std::swap(played->before, played->pose);
             }
             animation::toModelSpace(played->instance.graph().parents(), local, played->pose);
-            for (const animation::Transform& bone : played->pose.bones) {
-                digested.update(std::as_bytes(std::span{bone.translation}));
-                digested.update(std::as_bytes(std::span{bone.rotation}));
-                digested.update(std::as_bytes(std::span{bone.scale}));
-            }
-            for (const animation::GraphEvent& event : played->events) {
-                digested.update(std::as_bytes(std::span{&event.event, 1}));
-                if (event.edge != animation::EventEdge::Moment) {
-                    digested.update(std::as_bytes(std::span{&event.edge, 1}));
-                }
-            }
-        }
-        const base::Sha256Digest kDigest = digested.finish();
-        digest = 0;
-        for (std::size_t at = 0; at < 8; ++at) {
-            digest = (digest << 8U) | std::to_integer<std::uint64_t>(kDigest[at]);
         }
         return {};
     }
@@ -583,7 +567,33 @@ AnimationStatistics WorldAnimation::statistics() const noexcept {
 }
 
 std::uint64_t WorldAnimation::digest() const noexcept {
-    return state_->digest;
+    if (state_->statistics.steps == 0) {
+        return 0;
+    }
+    base::Sha256 digested;
+    for (const auto& [kEntity, played] : state_->playing) {
+        digested.update(std::as_bytes(std::span{&kEntity, 1}));
+        if (played.moved.has_value()) {
+            digested.update(std::as_bytes(std::span{&*played.moved, 1}));
+        }
+        for (const animation::Transform& bone : played.pose.bones) {
+            digested.update(std::as_bytes(std::span{bone.translation}));
+            digested.update(std::as_bytes(std::span{bone.rotation}));
+            digested.update(std::as_bytes(std::span{bone.scale}));
+        }
+        for (const animation::GraphEvent& event : played.events) {
+            digested.update(std::as_bytes(std::span{&event.event, 1}));
+            if (event.edge != animation::EventEdge::Moment) {
+                digested.update(std::as_bytes(std::span{&event.edge, 1}));
+            }
+        }
+    }
+    const base::Sha256Digest kDigest = digested.finish();
+    std::uint64_t digest = 0;
+    for (std::size_t at = 0; at < 8; ++at) {
+        digest = (digest << 8U) | std::to_integer<std::uint64_t>(kDigest[at]);
+    }
+    return digest;
 }
 
 const animation::Pose* WorldAnimation::pose(world::EntityHandle entity) const noexcept {
