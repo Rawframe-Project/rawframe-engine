@@ -160,6 +160,14 @@ Each names a source beside the description by the identity components use for it
 | `extension <name> data\|event\|service\|replacement ...` | An extension point. |
 | `prefer <point> <publisher/name>...` | Which mod keeps an exclusive point when several claim it. |
 
+**What a later version of the game changes** in a `save` line, players keep their saves through:
+
+- **A component added** is not in an older save. The entity has the one your game or the engine gave it, as a new player does.
+- **A field added** to a component starts at 0, `false` or none. One removed is dropped, and one whose type grew, from `i32` to `i64` say, keeps its value.
+- **Any other change** of a field's type refuses the save: the World does not start, and a player plays without theirs. It is not written over.
+
+**A field that holds an `Entity`** is saved by the persistent identity of what it names. It comes back as none where that is gone. In a player's save it is also none where it names something without such an identity, another player for example, or something that this server's World does not have.
+
 ## Settings of the game's own
 
 A game made with other settings than the engine's defaults names them, so that whoever plays it or runs a server for it gets the game its makers saw:

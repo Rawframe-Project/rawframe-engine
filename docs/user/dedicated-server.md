@@ -31,7 +31,7 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `kest.fuel_per_system`, `kest.heap_bytes` | Each system's steps a tick, and the program's heap. |
 | `kest.reload_every` | Reload the program and scenes when their sources change. |
 | `kest.log_level`, `kest.log_mute` | The least level of the game's own log records written (`debug`, `info`, `warning` or `error`), and the systems whose records are left out, apart by spaces. |
-| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept, the World's under `save.slot` (`world` by default). See [Several servers](#several-servers). |
+| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept, the World's under `save.slot` (`world` by default). See [Saves](#saves) and [Several servers](#several-servers). |
 | `tooling.endpoint`, `tooling.token_file`, `tooling.grants` | A tooling endpoint for inspecting and debugging the running game. |
 | `host.iteration_rate`, `host.maximum_iterations` | How often the Host iterates, and a bound for test runs. |
 | `host.drain_ms`, `host.shutdown_budget_ms` | How long a stop may wait for players, and for the server to stop. |
@@ -42,6 +42,15 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 A physics step is one tick long, worked out in the `substeps` of the game's [physics line](game-description.md#physics-and-navigation), 4 unless it says otherwise. Fewer ticks a second therefore make each part longer, and stacks and joints hold less well. A server at 30 ticks a second with `substeps 8` works in parts as long as one at 60 with 4, 240 a second. The two still do not play out the same: input, the game's systems and contacts that begin wait for the next tick.
 
 `substeps` is in the game's description and not in the server's configuration, so change the two together.
+
+## Saves
+
+**When they are kept:** a player's as they leave, and the World's and those of everybody playing every `save.every_seconds`, ten seconds after somebody left, and as the server stops. It is 300 without the setting, and 0 keeps a player only as they leave and the World only at the stop.
+
+**After a hard end,** a crash or a power cut, the server goes on from the last keep, so at most that many seconds of play are lost. All that is kept in one turn is of one tick. Two gaps stay, in which what a player took from the World or put into it can be there twice or not at all:
+
+- The server ended between the writes of one turn.
+- A player left after the World's last keep. Theirs is newer than the World's then, which follows within ten seconds.
 
 ## Several servers
 
