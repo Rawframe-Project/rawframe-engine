@@ -44,7 +44,7 @@ jobs:
         timeout-minutes: 30
         run: |
           brew install llvm@20 ninja ccache
-          python3 -m pip install --break-system-packages -r tools/python/aioquic.txt
+          python3 -m pip install --require-hashes --break-system-packages -r tools/python/aioquic.txt
       - name: Clang 20 by the names the presets use
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -127,7 +127,7 @@ jobs:
             libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
             libxcb-randr0-dev libxcb-xkb-dev libxcb-cursor-dev libxcb-xinput-dev \
             libpipewire-0.3-dev libpulse-dev libasound2-dev
-          python3 -m pip install --break-system-packages -r tools/python/aioquic.txt
+          python3 -m pip install --require-hashes --break-system-packages -r tools/python/aioquic.txt
       - name: Configure
         run: cmake --preset clang-development
       - name: Build
@@ -356,7 +356,7 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          python -m pip install -r tools/python/aioquic.txt
+          python -m pip install --require-hashes -r tools/python/aioquic.txt
       - name: python3 by that name, as the test scripts call it
         run: |
           mkdir -p "$RUNNER_TEMP/python3"
