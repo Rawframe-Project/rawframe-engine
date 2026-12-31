@@ -40,9 +40,9 @@ import tarfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Read by no test: the full check, which CI runs after every merge,
-# covers them.
-UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|setup_ci\.sh|affected\.py|package_studio\.sh"
-                    r"|check_repo\.py|remote_build\.sh|update_\w+\.sh|check_wgsl\.mjs|\w+_test\.py)$"
+# covers them. setup_ci.sh is not among them: it installs what the tests need.
+UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|affected\.py|advisories\.py|package_studio\.sh"
+                    r"|check_repo\.py|remote_build\.sh|update_\w+\.sh|check_wgsl\.mjs|known_advisories\.txt|\w+_test\.py)$"
                     r"|tools/hooks/|\.github/|bench/|README\.md|CHANGELOG\.md|.*\.md$)")
 
 

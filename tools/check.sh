@@ -138,6 +138,7 @@ rules() {
     python3 tools/reap_test.py -q || fail "reap.py's tests"
     python3 tools/quarantined_test.py -q || fail "quarantined.py's tests"
     python3 tools/affected_test.py -q || fail "affected.py's tests"
+    python3 tools/advisories_test.py -q || fail "advisories.py's tests"
     python3 tools/build_paths_test.py -q || fail "build_paths.py's tests"
     # The tool's tests change a copy of this tree, whose stamps are to be right.
     if [ -n "$uncooked" ]; then
