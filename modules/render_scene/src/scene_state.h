@@ -115,8 +115,9 @@ struct Scene::State {
     std::uint64_t heldMet = 0;
     std::uint64_t heldSeen = 0;
     physics3d::Pose3D heldFrom;
-    /// The game's placements, how its models cast, and its tracking.
+    /// The game's placements and turnings, how its models cast, and its tracking.
     std::vector<schema::ComponentRuntimeId> placements;
+    std::vector<schema::ComponentRuntimeId> turnings;
     std::vector<schema::ComponentRuntimeId> castings;
     /// What says that a probe's box is closed, and that a lamp crosses.
     std::vector<schema::ComponentRuntimeId> walls;

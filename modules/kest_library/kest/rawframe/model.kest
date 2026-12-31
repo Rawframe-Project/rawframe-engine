@@ -67,6 +67,24 @@ struct Placed {
     z: f64
 }
 
+// A place and a turn on top of where an entity's models are drawn, in their
+// own axes: a wheel that rolls on its axle, a rod, a propeller, a turret. The
+// entity hangs where it belongs (`physics3d.Attach3D`), which never changes
+// and so is sent once; each client turns its models by what it knows, how far
+// a train has run, and nothing of that is sent. A turn of all noughts is none.
+// Written in a frame system it moves with every picture. Presentation only: no
+// hit, no query and nothing that hangs on the entity sees it, nor do its
+// lights and effects.
+struct Turned {
+    x: f32
+    y: f32
+    z: f32
+    qx: f32
+    qy: f32
+    qz: f32
+    qw: f32
+}
+
 // Where an entity's models are drawn each frame a headset shows:
 // where its `hand` is for the frame's display time (LEFT_HAND or
 // RIGHT_HAND; nought for none), moved by `x`, `y`, and `z` in the World,

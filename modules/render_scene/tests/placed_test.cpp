@@ -1,6 +1,7 @@
 // A model drawn where its entity is placed in place of its pose:
 // at the place, turned as the pose turns, its lift still along the pose's
-// up; at the pose again once it is not placed. And where a headset's hand
+// up; at the pose again once it is not placed. Turned on top of its pose, as
+// a wheel on its axle. And where a headset's hand
 // is this frame, moved as it says, before its place, and placed again
 // where the hand is not located; a headset's hand placed in the
 // World by the player's camera as its eyes are. And left out while an
@@ -11,7 +12,9 @@
 #include "rawframe/test/test.h"
 #include "scene_rig.h"
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 
 using namespace rawframe;
 using namespace rawframe::render_scene;
@@ -46,6 +49,39 @@ RAWFRAME_TEST(AModelIsDrawnWhereItsEntityIsPlaced) {
     placed.placed = false;
     RAWFRAME_EXPECT(rig.world.insertErased(kBoxed, *rig.schema->find(kPlacedId), &placed).has_value());
     kDrawnAt(1, 0.5F, -5);
+}
+
+RAWFRAME_TEST(AModelIsDrawnTurnedOnTopOfItsPose) {
+    Rig rig;
+    // Turned a quarter about +Y: its own X lies along -Z, its Z along X.
+    const float kHalf = std::sqrt(0.5F);
+    const world::EntityHandle kWheel = rig.spawn(Model{.mesh = kBox, .color = 0xFF0000FF, .lift = 0.5F},
+                                                 physics3d::Pose3D{.x = 1, .z = -5, .qy = kHalf, .qw = kHalf});
+    // Where it is drawn, the way of its own Y there, and the way of the frame before.
+    const auto kDrawn = [&](Turned turned, std::array<float, 3> at, std::array<float, 3> up, std::array<float, 3> was) {
+        RAWFRAME_EXPECT(rig.world.insertErased(kWheel, *rig.schema->find(kTurnedId), &turned).has_value());
+        const SceneFrame& kFrame = rig.frame({.eye = {0, 0, 0}});
+        RAWFRAME_EXPECT(kFrame.draws.size() == 1);
+        for (std::size_t axis = 0; axis < 3 && kFrame.draws.size() == 1; ++axis) {
+            RAWFRAME_EXPECT(near(kFrame.draws[0].model[12 + axis], at[axis]));
+            RAWFRAME_EXPECT(near(kFrame.draws[0].model[4 + axis], up[axis]));
+            RAWFRAME_EXPECT(near(kFrame.draws[0].previous[4 + axis], was[axis]));
+        }
+    };
+    constexpr std::array<float, 3> kUp = {0, 1, 0};
+    // Moved alone: a turn of all noughts is none.
+    kDrawn({.x = 1}, {1, 0.5F, -6}, kUp, kUp);
+    // A quarter about its own X as well: its Y lies along its pose's Z, and the
+    // lift goes that way. Its motion holds the turn.
+    kDrawn({.x = 1, .qx = 2, .qw = 2}, {1.5F, 0, -6}, {1, 0, 0}, kUp);
+    // What is not finite moves nothing.
+    kDrawn({.x = 1, .qx = NAN, .qw = 1}, {1, 0.5F, -5}, kUp, {1, 0, 0});
+    // On a pose of a place alone, whose turn is all noughts, it turns the same.
+    physics3d::Pose3D place{.x = 1, .z = -5};
+    RAWFRAME_EXPECT(place.qw == 0);
+    RAWFRAME_EXPECT(
+        rig.world.insertErased(kWheel, *rig.schema->find(physics3d::Pose3D::kComponentTypeId), &place).has_value());
+    kDrawn({.qx = 2, .qw = 2}, {1, 0, -4.5F}, {0, 0, 1}, kUp);
 }
 
 RAWFRAME_TEST(AModelFollowsAHeadsetsHandBeforeItsPlace) {

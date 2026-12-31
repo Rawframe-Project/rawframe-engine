@@ -23,6 +23,7 @@ namespace rawframe::render_scene {
 struct GameScene {
     std::vector<schema::ComponentTypeId> models;
     std::vector<schema::ComponentTypeId> placements;
+    std::vector<schema::ComponentTypeId> turnings;
     std::vector<schema::ComponentTypeId> castings;
     std::vector<schema::ComponentTypeId> walls;
     std::vector<schema::ComponentTypeId> crossings;

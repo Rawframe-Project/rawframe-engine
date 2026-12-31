@@ -236,6 +236,7 @@ public:
         }
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
+                                  .turnings = std::move(game->turnings),
                                   .castings = std::move(game->castings),
                                   .walls = std::move(game->walls),
                                   .crossings = std::move(game->crossings),
