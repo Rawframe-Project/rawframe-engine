@@ -34,13 +34,50 @@ std::uint32_t Scene::State::jointsPosed(const ModelInstance& instance) {
                : 0;
 }
 
+namespace {
+
+/// A figure this tall in the picture, in lines, or taller is posed on every tick: one
+/// that runs would need that anyway to be right within half a line.
+constexpr double kTallest = 64;
+/// How long a smaller one goes between two poses at the most, in seconds: past it a walk
+/// bends too sharply for its way to be straight.
+constexpr double kLongest = 1.0 / 15;
+/// How far from a bone what hangs on it is taken to lie, in the mesh's radius.
+constexpr double kReach = 0.25;
+
+} // namespace
+
+world_animation::ShownPose Scene::State::shownPoseOf(const ModelInstance& instance, float radius) const {
+    // By the eye's way to it and not by whether it is seen, so that one casting its
+    // shadow into the view from beside the eye is posed as well as any.
+    double square = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double kAway = instance.position[axis] - frame.eye[axis];
+        square += kAway * kAway;
+    }
+    const double kLargest =
+        std::max({std::abs(instance.model.scaleX), std::abs(instance.model.scaleY), std::abs(instance.model.scaleZ)});
+    const double kTall = 2 * radius * kLargest;
+    // A line of the picture, as large as it is there.
+    const double kLine = 2 * static_cast<double>(frame.halfLine) * (std::sqrt(square) - (kTall / 2));
+    if (!(kLine > 0) || kTall >= kTallest * kLine || !(kLargest > 0)) {
+        return poses->shown(instance.entity);
+    }
+    // Half a line, in the model's own measure.
+    return poses->nearly(instance.entity,
+                         {.error = kLine / 2 / kLargest, .reach = kReach * radius, .seconds = kLongest});
+}
+
 void Scene::State::posePalette(ModelInstance& instance) {
     if (instance.joints == 0 || instance.palette.has_value() || poses == nullptr) {
         return;
     }
     const auto kMesh = meshes.find(instance.model.mesh);
-    const world_animation::ShownPose kShown = poses->shown(instance.entity);
-    if (kMesh == meshes.end() || kMesh->second.shared == nullptr || kShown.last == nullptr) {
+    if (kMesh == meshes.end() || kMesh->second.shared == nullptr) {
+        return;
+    }
+    const world_animation::ShownPose kShown = shownPoseOf(instance, kMesh->second.radius);
+    if (kShown.last == nullptr) {
         return;
     }
     shownPose.bones.resize(kShown.last->bones.size());

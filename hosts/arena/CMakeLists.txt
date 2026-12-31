@@ -426,7 +426,7 @@ if(RAWFRAME_BUILD_TESTS)
                              FIXTURES_REQUIRED plaza_content
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
-                             "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsSkinned\":[1-9][0-9]*,[^\n]*\"modelsLeftOut\":0,")
+                             "\"code\":\"iteration_summary\"[^\n]*\"picturesBeside\":[1-9].*\"code\":\"scene_drawing_summary\"[^\n]*\"modelsSkinned\":[1-9][0-9]*,[^\n]*\"modelsLeftOut\":0,")
         # The plaza where the headset's runtime is absent, played flat and
         # drawn offscreen all the same; the headset itself is the client's
         # integration test. The configuration names a runtime that does not

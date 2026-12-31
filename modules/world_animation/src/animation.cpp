@@ -229,6 +229,8 @@ struct WorldAnimation::State {
     std::set<world::EntityHandle> refused;
     const world::World* world = nullptr;
     Poser poser;
+    /// How long the last step's tick was, in seconds.
+    double tick = 0;
     /// For what holds figures of it to know them by (`FiguresState::of`).
     std::shared_ptr<const std::uint64_t> self = std::make_shared<const std::uint64_t>(0);
     std::vector<std::pair<world::EntityHandle, const Animator*>> rows;
@@ -262,6 +264,7 @@ struct WorldAnimation::State {
             return !kHas(entity);
         });
         const double kDelta = static_cast<double>(rate.seconds) / static_cast<double>(rate.ticks);
+        tick = kDelta;
         left.clear();
         for (const auto& [kEntity, animator] : rows) {
             const std::uint64_t kRequest = animator->request;
@@ -709,11 +712,15 @@ std::span<const base::Bits128> WorldAnimation::bones(world::EntityHandle entity)
 void WorldAnimation::lend(FiguresState& into) const {
     const State& state = *state_;
     into.share = state.share;
+    into.tick = state.tick;
     const bool kSame = into.of == state.self;
     if (kSame && into.step == state.statistics.steps) {
         return;
     }
     const bool kNext = kSame && into.step + 1 == state.statistics.steps;
+    if (!kSame) {
+        into.figures.clear();
+    }
     into.of = state.self;
     into.step = state.statistics.steps;
     into.simulationOnly = state.settings.simulationOnly;
@@ -731,6 +738,11 @@ void WorldAnimation::lend(FiguresState& into) const {
         FiguresState::Figure& figure = found->second;
         // Written over what stood there, so a figure's room is made once.
         figure.between = kPlayed.posedBefore || kPlayed.earlier.has_value();
+        // One not asked for a second is out of sight, or near.
+        if (!figure.between ||
+            (figure.way != nullptr && static_cast<double>(into.step - figure.way->known) * into.tick > 1)) {
+            figure.way = nullptr;
+        }
         if (figure.between && !figure.before.has_value()) {
             figure.before = figure.last;
         }

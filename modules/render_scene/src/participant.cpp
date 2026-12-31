@@ -1391,6 +1391,7 @@ private:
     const world_animation::ShownPoses* posesOf(const world::World& world, world_animation::Figures& figures) const {
         const world_animation::AnimationQueries* const kPoses = poses_ != nullptr ? poses_->posesOf(world) : nullptr;
         if (kPoses == nullptr) {
+            figures.leave();
             return nullptr;
         }
         figures.take(*kPoses);

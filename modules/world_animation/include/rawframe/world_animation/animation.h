@@ -129,6 +129,18 @@ struct ShownPose {
     [[nodiscard]] animation::Transform bone(std::size_t at) const noexcept;
 };
 
+/// How near its pose a small figure is drawn (`ShownPoses::nearly`), in the units of
+/// its model.
+struct Nearly {
+    /// How far off a point of it may be, as its last movement foretells.
+    double error = 0;
+    /// How far from a bone lies what hangs on it.
+    double reach = 0;
+    /// The longest it goes from pose to pose. Under two ticks, it is posed as `shown`
+    /// has it.
+    double seconds = 0;
+};
+
 /// The figures of a World as a frame shows them: what drawing asks.
 class ShownPoses {
 public:
@@ -141,6 +153,11 @@ public:
     /// skeleton's order, as the frame being shown has it, which may lie between two
     /// steps; no pose for an entity not played here.
     [[nodiscard]] virtual ShownPose shown(world::EntityHandle entity) const noexcept = 0;
+    /// The same of a figure so small that it may lie between two poses some ticks
+    /// apart, which spares it those between.
+    [[nodiscard]] virtual ShownPose nearly(world::EntityHandle entity, const Nearly& /*to*/) const noexcept {
+        return shown(entity);
+    }
     /// Each bone of the entity's pose by its target identity, in the same
     /// order, which a skinned mesh's joints name; none for an entity
     /// not played here.
