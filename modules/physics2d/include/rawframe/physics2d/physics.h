@@ -123,6 +123,10 @@ struct Physics2DStatistics {
     /// Rays cast back in time, and those whose moment had to be clamped.
     std::uint64_t raysRewound = 0;
     std::uint64_t rewindsClamped = 0;
+    /// Calls that the library refused as wrong. A body or a joint that it
+    /// cannot make, tried again while it waits, is one; any other is a fault of
+    /// this module.
+    std::uint64_t callsRefused = 0;
 };
 
 inline constexpr std::string_view kStepSystem = "rawframe.physics2d.step";

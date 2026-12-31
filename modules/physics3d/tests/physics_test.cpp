@@ -1031,6 +1031,7 @@ RAWFRAME_TEST(ABodyTellsHowFarItsShapeReachesFromItsOrigin) {
 
 RAWFRAME_TEST(AMeshBodyIsStaticAndNamesAKnownMesh) {
     Scene scene{{.meshes = {{.id = kFloorMesh, .mesh = grid(2, 4)}}}};
+    scene.meansRefusals = true;
     Body3D moving = kMeshBody;
     moving.motion = static_cast<std::uint8_t>(Motion::Dynamic);
     static_cast<void>(meshBody(scene, {}, kFloorMesh, moving));

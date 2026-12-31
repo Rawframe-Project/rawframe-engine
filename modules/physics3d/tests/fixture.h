@@ -55,6 +55,15 @@ struct Scene {
         schedule.emplace(*world::Schedule::compile(declarations, *schema));
     }
 
+    /// Whether the scene means the library to refuse something, as a joint
+    /// of a kind it does not have. In any other a refused call is a fault.
+    bool meansRefusals = false;
+    ~Scene() {
+        RAWFRAME_EXPECT((physics->statistics().callsRefused > 0) == meansRefusals);
+    }
+    Scene(const Scene&) = delete;
+    Scene& operator=(const Scene&) = delete;
+
     world::EntityHandle body(const Body3D& body, const Pose3D& pose, const Velocity3D& velocity = {}) {
         const world::EntityHandle kEntity = *world.create();
         RAWFRAME_EXPECT(world.insert(kEntity, *schema->key<Body3D>(), body).has_value());

@@ -184,6 +184,7 @@ RAWFRAME_TEST(AJointFollowsItsEntityAndItsBodies) {
 
 RAWFRAME_TEST(AJointThatCannotBeMadeWaits) {
     Scene scene{{.jointCapacity = 1}};
+    scene.meansRefusals = true;
     const world::EntityHandle kPost = scene.body(kPostBody, {.y = 5});
     const world::EntityHandle kOtherPost = scene.body(kPostBody, {.y = 5, .z = 3});
     const world::EntityHandle kBarEntity = scene.body(kBar, {.x = 0.5, .y = 5});

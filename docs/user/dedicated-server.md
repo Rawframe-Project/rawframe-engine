@@ -43,6 +43,33 @@ A physics step is one tick long, worked out in the `substeps` of the game's [phy
 
 `substeps` is in the game's description and not in the server's configuration, so change the two together.
 
+What a game adds up once a tick itself goes by the rate too. A character that jumps at the speed of the formula and loses a tick's gravity in each tick after it goes too high, the more so the longer a tick is: 1.26 m in place of 1.20 at 60 ticks a second, 1.38 m at 20. Take half a tick's gravity off the jump, and it is 1.20 m at both.
+
+A program cannot ask for the rate, so it holds it as a constant of its own: change `TICKS` with `world.tick_rate`. At the top of the program:
+
+```kest
+import rawframe.physics3d
+import std.math
+
+const TICKS: f64 = 60.0   // the server's world.tick_rate
+const GRAVITY: f64 = 20.0 // meters a second, a second
+const HEIGHT: f64 = 1.2   // of the jump, in meters
+```
+
+And in the system that moves the characters, for each of them, where `jumps` is whether its player asks for a jump:
+
+```kest
+let grounded = characters[i].ground == physics3d.GROUNDED
+let rise = velocities[i].y - f32(GRAVITY / TICKS)
+if grounded {
+    rise = 0.0
+}
+if grounded && jumps {
+    rise = f32(math.sqrt(2.0 * GRAVITY * HEIGHT) - GRAVITY / TICKS / 2.0)
+}
+velocities[i].y = rise
+```
+
 ## Saves
 
 **When they are kept:** a player's as they leave, and the World's and those of everybody playing every `save.every_seconds`, ten seconds after somebody left, and as the server stops. It is 300 without the setting, and 0 keeps a player only as they leave and the World only at the stop.

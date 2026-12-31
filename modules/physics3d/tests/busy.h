@@ -120,6 +120,9 @@ struct Busy {
     std::unique_ptr<Physics3D> physics;
     std::optional<world::Schedule> schedule;
     world::TickIndex tick;
+    /// Whether the library may refuse a body or a joint here: one that cannot
+    /// be made yet and is tried again each step, or of values at random.
+    bool mayRefuse = false;
 
     explicit Busy(const Physics3DSettings& with = settings()) : physics(*Physics3D::create(with)) {
         std::vector<world::SystemDeclaration> declarations;
@@ -131,6 +134,9 @@ struct Busy {
         for (int index = 0; index < ticks; ++index) {
             must(schedule->runTick(world, tick, *world::TickRate::of(60)).has_value());
         }
+        // Nor does it ask the library for what that refuses, whatever it was
+        // restored from.
+        must(mayRefuse || physics->statistics().callsRefused == 0);
     }
 
     template <typename T> void give(world::EntityHandle entity, const T& value) {
