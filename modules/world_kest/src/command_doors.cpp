@@ -24,7 +24,7 @@ CommandDoors::create(const GameDescription& game, const kest::Program& program, 
         kind.count = "CommandCount." + each.name;
         kind.read = "Command." + each.name;
         kind.from = "CommandFrom." + each.name;
-        made->sizes_.push_back(each.size);
+        made->forms_.push_back(each.form);
     }
     // The type names the doors give point into each kind, which stays where
     // it is.
@@ -115,7 +115,7 @@ void CommandDoors::readDoor(kest::DoorCall& call, void* context) noexcept {
     const Kind& kind = *static_cast<const Kind*>(context);
     if (const world_replication::ReceivedCommand* command = at(call, kind)) {
         if (!call.answerValue(command->value)) {
-            call.fail("the program's command type is not the size the server checked");
+            call.fail("the program's command type is not the form the server checked");
         }
     }
 }

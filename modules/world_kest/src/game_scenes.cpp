@@ -79,6 +79,7 @@ bool writeField(const kest::Field& field, std::string_view text, std::byte* into
                kStore(static_cast<std::int32_t>(std::distance(field.cases.begin(), kCase)));
     }
     case kest::FieldKind::Payload:
+    case kest::FieldKind::Held:
     case kest::FieldKind::Other:
         return false;
     }

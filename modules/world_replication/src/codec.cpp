@@ -3,11 +3,44 @@
 #include "rawframe/world_replication/errors.h"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 static_assert(std::endian::native == std::endian::little, "values are read from memory as little-endian");
 
 namespace rawframe::world_replication {
+
+namespace {
+
+/// Whether the bits of a field, as a whole number, are ones its kind has. The
+/// decoder asks no number to be finite: a World's own may be anything.
+bool named(const WireField& field, std::uint64_t bits) noexcept {
+    return (field.kind != WireKind::Bool || bits <= 1) && (field.cases == 0 || bits < field.cases);
+}
+
+} // namespace
+
+bool wellFormed(std::span<const WireField> fields, std::span<const std::byte> value) noexcept {
+    for (const WireField& field : fields) {
+        const std::size_t kWidth = memoryWidthOf(field.kind);
+        if (field.offset > value.size() || kWidth > value.size() - field.offset) {
+            return false;
+        }
+        if (field.kind == WireKind::Entity) {
+            continue;
+        }
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, value.data() + field.offset, kWidth);
+        if (!named(field, bits)) {
+            return false;
+        }
+        if ((field.kind == WireKind::F32 && !std::isfinite(std::bit_cast<float>(static_cast<std::uint32_t>(bits)))) ||
+            (field.kind == WireKind::F64 && !std::isfinite(std::bit_cast<double>(bits)))) {
+            return false;
+        }
+    }
+    return true;
+}
 
 std::size_t ComponentCodec::wireSize() const noexcept {
     std::size_t total = 0;
@@ -67,11 +100,11 @@ result::Status ComponentCodec::decode(network::Reader& reader, std::byte* into, 
         for (const std::byte kByte : kWire) {
             bits = (bits << 8U) | std::to_integer<std::uint8_t>(kByte);
         }
-        if (field.kind == WireKind::Bool && bits > 1) {
+        if (!named(field, bits)) {
             return result::fail(result::ErrorClass::InvalidArgument,
                                 kReplicationDomain,
                                 code(ReplicationError::Malformed),
-                                "a truth crossed as something other than nought or one");
+                                "a truth crossed as something other than nought or one, or a case its enum has not");
         }
         if (field.kind == WireKind::Entity) {
             const world::EntityHandle kEntity = names != nullptr && bits != 0
@@ -83,6 +116,12 @@ result::Status ComponentCodec::decode(network::Reader& reader, std::byte* into, 
         std::memcpy(into + field.offset, &bits, kWidth);
     }
     return {};
+}
+
+bool ComponentCodec::takes(std::span<const std::byte> wire) const {
+    std::vector<std::byte> value(size);
+    network::Reader reader{wire};
+    return decode(reader, value.data()).has_value() && reader.remaining() == 0 && wellFormed(fields, value);
 }
 
 } // namespace rawframe::world_replication

@@ -2,6 +2,10 @@
 
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/layouts.h"
+#include "rawframe/world_kest/replication.h"
+
+#include <algorithm>
+#include <utility>
 
 namespace rawframe::world_kest {
 
@@ -27,10 +31,25 @@ commandKindsOf(const GameDescription& game, const kest::Program& program, bool e
                     .error()
                     .withContext("command", command.name)};
         }
+        // A door does not carry an enum, though a server could check one.
+        auto form = formOf(*kLayout);
+        if (!form.has_value() || std::ranges::any_of(form->fields, [](const world_replication::WireField& field) {
+                return field.cases != 0;
+            })) {
+            return std::unexpected<result::Error>{
+                result::fail(result::ErrorClass::InvalidArgument,
+                             kWorldKestDomain,
+                             code(WorldKestError::BadGameLine),
+                             "a command's type may hold numbers, truths, optionals of these, structs and fixed arrays; "
+                             "give each flag of a set a truth of its own, and an enum's case a number")
+                    .error()
+                    .withContext("command", command.name)
+                    .withContext("type", command.kestType)};
+        }
         kinds.push_back(CommandKind{.kind = static_cast<std::uint32_t>(index),
                                     .name = command.name,
                                     .kestType = command.kestType,
-                                    .size = kLayout->size});
+                                    .form = std::move(*form)});
     }
     return kinds;
 }

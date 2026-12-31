@@ -10,6 +10,7 @@
 #include "rawframe/world_kest/debug_doors.h"
 #include "rawframe/world_kest/frame_doors.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/replication.h"
 #include "rawframe/world_kest/sound_doors.h"
 #include "rawframe/world_replication/client_worlds.h"
 
@@ -297,6 +298,8 @@ struct Shared {
     world_localization::GameText* text = nullptr;
     input::Navigation navigationActions;
     diagnostics::Emitter emitter;
+    /// The input's form, which a server checks each by.
+    world_replication::ValueForm inputForm;
     /// The game's commands the sample program lays out.
     std::vector<world_kest::CommandKind> commands;
     /// Each effect kind's haptic output and how it is felt, by kind.
@@ -457,6 +460,7 @@ public:
         entry_ = *entry;
         frame_.assign(std::max<std::size_t>(entry_.frameSlots, 1), kest::Value{});
         element_ = shared.element;
+        form_ = shared.inputForm;
         return {};
     }
 
@@ -518,6 +522,13 @@ public:
         frame_[0] = kLent;
         auto outcome = machine_->call(entry_, frame_);
         machine_->endLend(kLent);
+        // A server strikes who sends one, also of a sample that failed after it
+        // wrote it. The sample starts from its last input, so one that is kept
+        // would spoil every tick after it.
+        const bool kFinite = world_replication::wellFormed(form_.fields, input);
+        if (!kFinite) {
+            std::ranges::fill(input, std::byte{0});
+        }
         if (outcome.isError()) {
             return std::unexpected<result::Error>{std::move(outcome).takeError()};
         }
@@ -525,6 +536,11 @@ public:
             return refuse(result::ErrorClass::FailedPrecondition,
                           InputKestError::SampleFailed,
                           "the sample function was stopped");
+        }
+        if (!kFinite) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          InputKestError::SampleFailed,
+                          "the sample function made an input with a number that is not finite");
         }
         return {};
     }
@@ -625,6 +641,7 @@ private:
     kest::Entry entry_;
     std::vector<kest::Value> frame_;
     std::string element_;
+    world_replication::ValueForm form_;
 };
 
 /// The input of a player with nothing to play by: nought, as it was given.
@@ -883,6 +900,7 @@ result::Result<std::unique_ptr<InputSources>> makeInputSources(const SourceSetti
                       "the sample program's input type is not the size of the game's input component");
     }
     shared.entry = kGame.controls->entry;
+    RAWFRAME_TRY_ASSIGN(shared.inputForm, world_kest::formOf(kLayout));
     RAWFRAME_TRY_ASSIGN(shared.commands, world_kest::commandKindsOf(kGame, *shared.program, false));
     return std::unique_ptr<InputSources>{new Sources{std::move(shared)}};
 }

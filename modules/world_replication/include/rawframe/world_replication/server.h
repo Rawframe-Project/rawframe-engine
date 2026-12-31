@@ -236,10 +236,10 @@ struct ServerReplicationSettings {
     /// (nought). What passes either is dropped unread.
     std::size_t inputBytesPerSecond = 65'536;
     std::uint64_t inputWindowsPerSecond = 0;
-    /// Each of the game's commands' exact size, by its place among them; a
-    /// record of another kind or size strikes its connection. None
-    /// for a game without commands.
-    std::vector<std::size_t> commandSizes;
+    /// The form of each of the game's commands, by its place among them; a
+    /// record of another kind or size, or not `wellFormed`, strikes its
+    /// connection. None for a game without commands.
+    std::vector<ValueForm> commandForms;
     /// How each of the game's commands and messages travels, by its place
     /// among them; one past the end is guaranteed. A command arriving the
     /// other way strikes its connection.

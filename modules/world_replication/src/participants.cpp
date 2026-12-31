@@ -207,7 +207,7 @@ public:
                     .presence = presence,
                     .predicted = {plan->predictedComponents().begin(), plan->predictedComponents().end()},
                     .captureDivergences = kCapture,
-                    .commandSizes = {plan->commandSizes().begin(), plan->commandSizes().end()},
+                    .commandForms = {plan->commandForms().begin(), plan->commandForms().end()},
                     .commandDeliveries = {plan->commandDeliveries().begin(), plan->commandDeliveries().end()},
                     .messageDeliveries = {plan->messageDeliveries().begin(), plan->messageDeliveries().end()},
                     .own = {plan->ownComponents().begin(), plan->ownComponents().end()}}));
@@ -497,8 +497,8 @@ std::vector<network::EventLaneDeclaration> lanesOf(const ReplicationPlan& plan) 
     if (plan.messageRecord() != 0) {
         lanes.push_back(gameMessageLane(plan.messageRecord()));
     }
-    if (const std::span<const std::size_t> kSizes = plan.commandSizes(); !kSizes.empty()) {
-        lanes.push_back(gameCommandLane(*std::ranges::max_element(kSizes)));
+    if (const std::span<const ValueForm> kForms = plan.commandForms(); !kForms.empty()) {
+        lanes.push_back(gameCommandLane(std::ranges::max_element(kForms, {}, &ValueForm::size)->size));
     }
     return lanes;
 }

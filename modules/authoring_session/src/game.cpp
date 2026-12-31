@@ -45,6 +45,7 @@ std::optional<authoring::FieldKind> kindOf(rawframe::kest::FieldKind kind) {
         return authoring::FieldKind::Case;
     // A case's data is the game's to set, not a scene's.
     case K::Payload:
+    case K::Held:
     case K::Other:
         return std::nullopt;
     }

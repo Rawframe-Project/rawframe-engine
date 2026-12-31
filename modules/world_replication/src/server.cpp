@@ -98,10 +98,6 @@ void ReplicationServer::State::onFrame(world::World& world, Peer& peer, const ne
         }
         return;
     }
-    if (kType == network::ControlFrame::StateAck || kType == network::ControlFrame::Heartbeat ||
-        kType == network::ControlFrame::GracefulClose) {
-        return;
-    }
     // A client sending what only a server sends is not playing by the
     // protocol.
     static_cast<void>(world);
@@ -328,10 +324,11 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
             continue; // already consumed: redundancy, not an error
         }
         const std::size_t kWire = settings.input->wireSize();
-        const bool kShaped = settings.perception
-                                 ? kCommand.size() > kWire && kCommand.size() <= kWire + kMaximumPerceptionBytes &&
-                                       decodePerception(kCommand.subspan(kWire)).has_value()
-                                 : kCommand.size() == kWire;
+        const bool kSized = settings.perception
+                                ? kCommand.size() > kWire && kCommand.size() <= kWire + kMaximumPerceptionBytes &&
+                                      decodePerception(kCommand.subspan(kWire)).has_value()
+                                : kCommand.size() == kWire;
+        const bool kShaped = kSized && settings.input->takes(kCommand.first(kWire));
         if (kTick >= peer.nextInputTick + settings.inputFutureWindow || !kShaped) {
             ++statistics.inputsRefused;
             misshapen = misshapen || !kShaped;
@@ -427,7 +424,10 @@ void ReplicationServer::State::applyInputs(world::World& world) {
         if (auto* const kValue = static_cast<std::byte*>(world.writeErased(peer.player, *input)); kValue != nullptr) {
             network::Reader reader{command};
             const PeerNames kNames{peer};
-            static_cast<void>(settings.input->decode(reader, kValue, &kNames));
+            // Asked as it arrived; nought, what a neutral one is, is a value of
+            // every kind.
+            RAWFRAME_CHECK(settings.input->decode(reader, kValue, &kNames).has_value(),
+                           "an input was kept that its codec does not take");
         }
     }
 }
@@ -456,10 +456,11 @@ void ReplicationServer::State::onCommand(Peer& peer,
                                          std::uint64_t kind,
                                          std::vector<std::byte> value,
                                          bool unreliable) {
-    const std::vector<std::size_t>& kSizes = settings.commandSizes;
+    const std::vector<ValueForm>& kForms = settings.commandForms;
     const bool kUnreliable =
         kind < settings.commandDeliveries.size() && settings.commandDeliveries[kind] != Delivery::Guaranteed;
-    if (kind >= kSizes.size() || value.size() != kSizes[kind] || kUnreliable != unreliable) {
+    if (kind >= kForms.size() || value.size() != kForms[kind].size || kUnreliable != unreliable ||
+        !wellFormed(kForms[kind].fields, value)) {
         strike(peer);
         return;
     }

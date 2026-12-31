@@ -286,6 +286,77 @@ fn sample(into: [controls.Stick]) {
 
 } // namespace
 
+RAWFRAME_TEST(ASampleSendsNoNumberThatIsNotFinite) {
+    // The server would strike its player for one. The tick fails, also where
+    // the sample failed by itself after it spoiled its input, and an input that
+    // is spoiled begins from nought again: the sample starts from its last.
+    constexpr std::string_view kSpoiled = R"(module spoiled
+
+import controls
+import std.math
+
+extern fn Commands.go(value: Go)
+
+struct Go {
+    at: f32?
+    far: f64
+}
+
+// Counts its ticks in the input, and spoils something in the second.
+fn sample(stick: [controls.Stick]) {
+    let tick = stick[0].jump + 1.0
+    stick[0].jump = tick
+    let far: f64 = 1.0
+    if tick == 2.0 {
+        SPOIL
+    }
+    let nothing: f32? = none
+    Commands.go(Go(nothing, far))
+}
+)";
+    constexpr std::string_view kInput = "stick[0].run = f32(math.sqrt(0.0 - 1.0))";
+    constexpr std::string_view kCommand = "far = math.sqrt(f64(0.0) - f64(1.0))";
+    struct Spoiling {
+        std::string what;
+        float after;
+        std::size_t sent;
+    };
+    for (const Spoiling& kEach : {Spoiling{std::string{kInput}, 0, 1},
+                                  Spoiling{std::string{kCommand}, 2, 0},
+                                  Spoiling{std::string{kInput} + "\n        " + std::string{kCommand}, 0, 0}}) {
+        std::string program{kSpoiled};
+        program.replace(program.find("SPOIL"), 5, kEach.what);
+        auto sources =
+            makeInputSources(SourceSettings{.game = &gameAt("runners/runners.game",
+                                                            "sample sample.kest sample",
+                                                            "command go spoiled.Go\nsample spoiled.kest sample",
+                                                            {{"spoiled.kest", program}}),
+                                            .inputSize = sizeof(Stick)});
+        RAWFRAME_EXPECT(sources.has_value());
+        if (!sources.has_value()) {
+            return;
+        }
+        auto source = (*sources)->botSource(1);
+        RAWFRAME_EXPECT(source.has_value());
+        if (!source.has_value()) {
+            return;
+        }
+        alignas(Stick) std::array<std::byte, sizeof(Stick)> input{};
+        const auto kTick = [&](std::uint64_t tick, bool made, float count, std::size_t sends) {
+            RAWFRAME_EXPECT((*source)->next(tick, input).has_value() == made);
+            Stick stick{};
+            std::memcpy(stick.data(), input.data(), sizeof stick);
+            RAWFRAME_EXPECT(stick[0] == 0 && stick[1] == count);
+            std::vector<world_replication::PostedCommand> sent;
+            (*source)->takeCommands(sent);
+            RAWFRAME_EXPECT(sent.size() == sends);
+        };
+        kTick(1, true, 1, 1);
+        kTick(2, false, kEach.after, kEach.sent);
+        kTick(3, true, kEach.after + 1, 1);
+    }
+}
+
 RAWFRAME_TEST(TheSampleReadsThePlayersView) {
     input::Feed feed;
     view::PlayerViews views;

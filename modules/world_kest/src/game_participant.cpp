@@ -712,8 +712,8 @@ public:
         return commandDeliveries_;
     }
 
-    std::span<const std::size_t> commandSizes() const noexcept override {
-        return commands_ != nullptr ? commands_->sizes() : std::span<const std::size_t>{};
+    std::span<const world_replication::ValueForm> commandForms() const noexcept override {
+        return commands_ != nullptr ? commands_->forms() : std::span<const world_replication::ValueForm>{};
     }
     void deliverCommands(std::span<const world_replication::ReceivedCommand> commands) noexcept override {
         if (commands_ != nullptr) {

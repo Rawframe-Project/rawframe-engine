@@ -383,6 +383,7 @@ std::vector<world_runtime::ComponentFieldSet> componentFieldSets(const GameDescr
                 kind = W::Case;
                 break;
             case K::Payload:
+            case K::Held:
             case K::Other:
                 break;
             }

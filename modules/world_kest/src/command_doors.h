@@ -47,9 +47,9 @@ public:
     /// arrive is dropped.
     void deliver(std::span<const world_replication::ReceivedCommand> commands);
 
-    /// Each command's exact size, by its place among the game's lines.
-    [[nodiscard]] std::span<const std::size_t> sizes() const noexcept {
-        return sizes_;
+    /// Each command's form, by its place among the game's lines.
+    [[nodiscard]] std::span<const world_replication::ValueForm> forms() const noexcept {
+        return forms_;
     }
 
     struct Kind {
@@ -75,7 +75,7 @@ private:
 
     Role role_;
     std::vector<std::unique_ptr<Kind>> kinds_;
-    std::vector<std::size_t> sizes_;
+    std::vector<world_replication::ValueForm> forms_;
     /// Delivered for a tick not yet run.
     std::vector<world_replication::ReceivedCommand> delivered_;
     /// The tick the current ones are for, and they.

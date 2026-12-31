@@ -14,9 +14,14 @@ void sendDoor(kest::DoorCall& call, void* context) noexcept {
         return;
     }
     world_replication::PostedCommand command{.kind = kind.command.kind,
-                                             .value = std::vector<std::byte>(kind.command.size)};
+                                             .value = std::vector<std::byte>(kind.command.form.size)};
     if (!call.value(0, command.value)) {
         call.fail("the program's command type is not the game's");
+        return;
+    }
+    // A server strikes who sends one.
+    if (!world_replication::wellFormed(kind.command.form.fields, command.value)) {
+        call.fail("a command holds a number that is not finite");
         return;
     }
     owner.sent.push_back(std::move(command));

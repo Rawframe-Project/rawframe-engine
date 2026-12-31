@@ -30,6 +30,7 @@ std::optional<world_save::FieldKind> savedKind(kest::FieldKind kind) noexcept {
     // does not carry one across a migration.
     case kest::FieldKind::Tag:
     case kest::FieldKind::Payload:
+    case kest::FieldKind::Held:
     case kest::FieldKind::Other:
         return std::nullopt;
     }
@@ -65,6 +66,7 @@ std::optional<world_snapshot::FieldKind> snapshotKind(kest::FieldKind kind) noex
     case kest::FieldKind::Tag:
         return world_snapshot::FieldKind::I32;
     case kest::FieldKind::Payload:
+    case kest::FieldKind::Held:
     case kest::FieldKind::Other:
         return std::nullopt;
     }
