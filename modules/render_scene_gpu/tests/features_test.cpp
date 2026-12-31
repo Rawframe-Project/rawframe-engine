@@ -398,9 +398,11 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
         return render_scene::engineMesh(id);
     };
     // Clear water a meter under the eye and four meters deep, and across its dark
-    // bed a strip that shines, from eight to ten meters ahead: sixteen rows without the
-    // water. The bend moves it up; were it let go sooner than the picture goes on
-    // toward its lower edge, the strip would be drawn out to twice as many.
+    // bed two strips that shine, a meter wide, from six and from eight meters ahead:
+    // without the water the nearer one is 1.7 times as high in the picture. The bend
+    // moves them up; were it let go sooner than the picture goes on toward its lower
+    // edge, the farther one would be drawn out the higher, and as the eye sails on the
+    // bed would run down the picture fast, then slow, then fast again.
     SceneFrame frame = looking();
     frame.shadows.count = 0;
     frame.lights.sun = frame.lights.sky = frame.lights.ground = {0, 0, 0};
@@ -412,7 +414,7 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
         lying.material = material;
         return lying;
     };
-    frame.draws = {kLying(-5, 0, 80, 0), kLying(-4.99F, 8, 10, 1), kLying(-1, 0, 80, 2)};
+    frame.draws = {kLying(-5, 0, 80, 0), kLying(-4.99F, 6, 7, 1), kLying(-4.99F, 8, 9, 1), kLying(-1, 0, 80, 2)};
     render_scene::MaterialBlob shining = render_scene::noMaterial();
     shining[render_scene::kFlagsAt] = 1;
     frame.materials = {render_scene::noMaterial(), shining, render_scene::noMaterial()};
@@ -430,12 +432,18 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
             .has_value());
     const auto kSeen = drawn(**framer, **made, frame, kMeshes, {}, kFine);
     RAWFRAME_EXPECT(kSeen.has_value());
-    int rows = 0;
-    for (std::size_t row = kFine / 2; row < kFine && kSeen.has_value(); ++row) {
-        rows += std::to_integer<int>((*kSeen)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100 ? 1 : 0;
+    // The rows of each, from the lower edge up.
+    std::array<int, 2> rows{};
+    std::size_t strip = 0;
+    for (std::size_t row = kFine; row-- > kFine / 2 && strip < rows.size() && kSeen.has_value();) {
+        const bool kShines = std::to_integer<int>((*kSeen)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100;
+        strip += !kShines && rows[strip] > 0 ? 1 : 0;
+        if (kShines) {
+            ++rows[strip];
+        }
     }
-    std::printf("the strip under the water: %d rows\n", rows);
-    RAWFRAME_EXPECT(rows >= 8 && rows <= 24);
+    std::printf("the strips under the water: %d and %d rows\n", rows[0], rows[1]);
+    RAWFRAME_EXPECT(rows[1] >= 4 && rows[1] <= 14 && rows[0] * 2 >= rows[1] * 3);
 }
 
 RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {
