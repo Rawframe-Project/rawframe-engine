@@ -76,6 +76,7 @@ int32_t m3CreateBodyInternal(m3World* world, const m3BodyDef* def)
     world->bodies.awake[index] = 1;
     world->bodies.sleepTimes[index] = 0.0f;
     m3RestartStillness(world, index);
+    world->bodies.wasHot[index] = 0;
     world->bodies.minExtents[index] = 1.0e30f;
     world->bodies.maxExtents[index] = 0.0f;
     world->bodies.windAreas[index] = 0.0f;
@@ -155,6 +156,7 @@ void m3DestroyBodyInternal(m3World* world, int32_t index, bool wake)
     world->bodies.awake[index] = 1;
     world->bodies.sleepTimes[index] = 0.0f;
     m3RestartStillness(world, index);
+    world->bodies.wasHot[index] = 0;
     world->bodies.minExtents[index] = 1.0e30f;
     world->bodies.maxExtents[index] = 0.0f;
     world->bodies.windAreas[index] = 0.0f;
@@ -309,6 +311,7 @@ void m3SetTransformInternal(m3World* world, int32_t index, m3Transform pose)
     m3WakeRegionAabb(world, lo, hi); // the vacated neighborhood
     WakeAroundStatic(world, index);
     world->bodies.transforms[index] = (m3Transform){pose.p, m3UnitQuat(pose.q)};
+    m3MovedAtRest(world, index);
     m3VoxelBodyMoved(world, index);
     m3RefreshBodyProxies(world, index);
     BodyRegion(world, index, lo, hi);
@@ -342,6 +345,7 @@ void m3SetTypeInternal(m3World* world, int32_t index, uint8_t type)
     if (type != (uint8_t)m3_dynamicBody)
     {
         m3DropForcesInternal(world, index); // only a dynamic body takes one
+        m3DropIdleLoadsOf(world, index);
     }
     for (int32_t s = world->bodies.bodyShapeHead[index]; s != -1; s = world->shapes.shapeNext[s])
     {
@@ -385,6 +389,7 @@ void m3SetEnabledInternal(m3World* world, int32_t index, int enabled)
     BodyRegion(world, index, lo, hi);
     m3WakeRegionAabb(world, lo, hi);
     WakeAroundStatic(world, index);
+    m3RestartJointsOf(world, index);
     if (want)
     {
         world->bodies.awake[index] = 1;

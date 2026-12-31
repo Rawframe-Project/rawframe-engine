@@ -45,11 +45,15 @@ extern "C"
         float linearDamping;
         float angularDamping;
         M3_ALIGN8 uint64_t userData; // opaque, carried unchanged
-        /// A high speed body that gets the full continuous pass
-        /// against static AND dynamic targets. Every fast
-        /// dynamic body already sweeps against statics; the bullet
-        /// flag buys the dynamic-target sweep. Bullet versus bullet
-        /// is not resolved (a documented limitation).
+        /// Every fast dynamic body is swept against static shapes. A
+        /// bullet is swept against dynamic and kinematic bodies too,
+        /// but not while it sleeps, and while it is slow only when it
+        /// flies free: it has no contact but with what strikes it, and
+        /// no joint but a filter joint. Then a body that is no lighter
+        /// hardly passes it: the guide "Bodies and shapes" has the few
+        /// cases in which one does. Two bullets are not swept against
+        /// each other. On a static or a kinematic body the flag does
+        /// nothing.
         bool enableBullet;
         m3MotionLocks motionLocks;
         bool enableSleep;        // false = this body never sleeps
@@ -369,12 +373,13 @@ extern "C"
     /// several readers at once.
     M3_API float m3Body_GetAngularDamping(const m3World* world, m3BodyId body);
 
-    /// Returns whether the body is a bullet.
+    /// Returns whether the bullet flag is set, on a static or kinematic body
+    /// too, where it does nothing.
     ///
     /// @param world  The world.
     /// @param body   The body.
-    /// @return Whether it is; false for a null world, and for a stale or null
-    ///         id, which counts one misuse.
+    /// @return Whether it is set; false for a null world, and for a stale or
+    ///         null id, which counts one misuse.
     /// @par Thread safety
     /// Safe from any thread; a world is used by one thread at a time, or by
     /// several readers at once.
@@ -425,7 +430,8 @@ extern "C"
     ///
     /// @param world  The world.
     /// @param body   The body.
-    /// @param flag   Whether the body is a bullet.
+    /// @param flag   Whether the body is a bullet. It counts only while the
+    ///               body is dynamic.
     /// @par Thread safety
     /// Safe from any thread; a world is used by one thread at a time.
     M3_API void m3Body_EnableBullet(m3World* world, m3BodyId body, bool flag);
@@ -587,7 +593,10 @@ extern "C"
     /// A disabled body vanishes from simulation AND queries without
     /// being destroyed, and drops a pending force and torque; enabling
     /// wakes its neighborhood, and enabling or disabling a static body
-    /// wakes every sleeping body its shapes overlap. Journaled.
+    /// wakes every sleeping body its shapes overlap. The joints of a
+    /// disabled body rest: they neither push nor break until both their
+    /// bodies are enabled, and then start from no stored impulse. A
+    /// vehicle on it rests as well. Journaled.
     /// A stale or null id, a refused value, or a call from host code the
     /// world is running changes nothing, is not journaled and counts one
     /// misuse.
