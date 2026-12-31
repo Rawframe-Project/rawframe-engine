@@ -34,6 +34,39 @@ An event is a moment of its clip, or lasts from its `time` to its `until`, as a 
 
 One that lasts is told when it begins and when it ends (`AnimationEvent.edge`), and `Animation.during` says at any step whether an entity is in it. It ends too where its clip is blended out, started again, or left for another graph, so every begin has its one end. No end is told where a saved game or a checkpoint is loaded; `Animation.during` is right there too. In a looping clip its `until` may lie before its `time`: it lasts over the wrap.
 
+A `rawframe/state_machine@1` moves by the conditions of its transitions. It may also be sent: its `target` names an `int` parameter, the state to be in by its number, from 1 among the states in name order. 0 is none.
+
+```json
+"params": {
+  "entry": "away",
+  "target": { "parameter": "6a00000000000009" },
+  "transitions": [
+```
+
+The machine goes there by the fewest transitions and stays until the parameter names another state, or none, by 0. On the way the target stands for the transitions' parameter and event conditions, while `phase`, `finished` and `cooldown` still hold: a sword is drawn to its end before it is held. The target is a state and not a call, so it replicates as any field does, and one who joins later starts in it. The cook cannot tell a wrong number, and a state added shifts those after it. Every state a figure can be in needs a way to each target the program names; the cook tells of a state that has no way out.
+
+A program asks and is told by the same numbers, so it names them once:
+
+```kest
+const NONE: u32 = 0
+const AWAY: u32 = 1
+const DRAWN: u32 = 2
+const HELD: u32 = 3
+
+fn watch(count: i32, arms: [Arms], entities: [world.Entity]) {
+    let i = 0
+    while i < count {
+        arms[i].at = animation.state(entities[i], SWORD).state
+        if arms[i].at == HELD {
+            arms[i].ready = arms[i].ready + u32(1)
+        }
+        i = i + 1
+    }
+}
+```
+
+`stance`, a `u32` of `Arms`, is the target: set to `HELD`, the sword is drawn. `SWORD` is the machine's node, a `u64`.
+
 A clip that plays once over what runs, as an attack or a wave does, is a shot of a `rawframe/one_shot@1` node. The node takes a `base`, and any number of shots by name:
 
 ```json
@@ -54,7 +87,7 @@ A clip that plays once over what runs, as an attack or a wave does, is a shot of
 }
 ```
 
-Each time `trigger` goes up, the shot at the place `which` plays from its start: here 0 is the kick and 1 the strike, in name order. So a program attacks by adding one to a field of its replicated component, and everyone sees it, but not who joins later. Where a client had it too early and the server takes it back for a while, the shot plays again once it comes. A `which` that is no shot's, such as -1, stops what plays. `Animation.shot` says what plays and how far it is.
+Each time `trigger` goes up, the shot of number `which` plays from its start, counted from 1 in name order: here 1 is the kick and 2 the strike. So a program attacks by adding one to a field of its replicated component, and everyone sees it, but not who joins later. Where a client had it too early and the server takes it back for a while, the shot plays again once it comes. A `which` of 0 stops what plays. `Animation.shot` says what plays, by the same number, and how far it is.
 
 A state machine beneath a shot goes on as if nothing covered it; the game is told only the events of what is seen. So a run hidden whole by a kick has no footsteps, and with a `mask`, under which its legs are seen, it has them.
 

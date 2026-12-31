@@ -120,8 +120,8 @@ fn during(entity: world.Entity, event: u64) -> Lasting {
 }
 
 // A state machine of the entity's graph as the last step left it, by the
-// machine's node id: the state it is in, by its place among the machine's
-// states, and whether a transition into it is under way and how far it has
+// machine's node id: the state it is in, by its number, from 1 among the
+// machine's states in name order, as a `target` names it, and whether a transition into it is under way and how far it has
 // come (0 to 1). Not `found` for an entity not played here, or a node that
 // is no state machine.
 struct MachineState {
@@ -138,8 +138,8 @@ fn state(entity: world.Entity, node: u64) -> MachineState {
 }
 
 // A one-shot node of the entity's graph as the last step left it, by its node
-// id: whether a shot plays, which by its place among the node's shots, how far
-// through its clip it is (0 to 1), and how much it counts where it shows. Not
+// id: whether a shot plays, which by its number, from 1 among the node's shots in
+// name order, as `which` names it, how far through its clip it is (0 to 1), and how much it counts where it shows. Not
 // `found` for an entity not played here, or a node that is no one-shot.
 struct ShotState {
     found: bool

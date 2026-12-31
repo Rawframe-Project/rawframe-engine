@@ -8,7 +8,7 @@ rawframe_module(NAME cook
 )
 rawframe_importer_digests(TARGET rawframe_cook)
 
-rawframe_module_tests(NAME cook SOURCES tests/blockout_test.cpp tests/cook_test.cpp tests/cover_test.cpp tests/light_volume_test.cpp tests/font_test.cpp tests/hrtf_test.cpp tests/material_test.cpp tests/scatter_test.cpp tests/sequence_test.cpp tests/sound_test.cpp tests/vfx_test.cpp tests/terrain_test.cpp tests/texture_test.cpp tests/tilemap_test.cpp)
+rawframe_module_tests(NAME cook SOURCES tests/animation_test.cpp tests/blockout_test.cpp tests/cook_test.cpp tests/cover_test.cpp tests/light_volume_test.cpp tests/font_test.cpp tests/hrtf_test.cpp tests/material_test.cpp tests/scatter_test.cpp tests/sequence_test.cpp tests/sound_test.cpp tests/vfx_test.cpp tests/terrain_test.cpp tests/texture_test.cpp tests/tilemap_test.cpp)
 if(TARGET rawframe_cook_tests)
     target_compile_definitions(rawframe_cook_tests PRIVATE
         RAWFRAME_COOK_DATA="${RAWFRAME_TEST_FILES}/modules/audio_import/tests/data/"

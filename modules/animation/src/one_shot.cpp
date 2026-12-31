@@ -50,7 +50,7 @@ Value oneShotParams(const OneShotNode& node) {
     }
     made.add("trigger", referenceValue(node.trigger));
     if (const auto* kPlace = std::get_if<std::int64_t>(&node.which)) {
-        if (*kPlace != 0) {
+        if (*kPlace != 1) {
             made.add("which", Value::integer(*kPlace));
         }
     } else {
@@ -92,7 +92,7 @@ result::Result<OneShotNode> oneShotOf(const Value& params, const Value& inputs) 
     const std::optional<double> kIn = kFadeIn != nullptr ? numberOf(kFadeIn) : std::optional{0.0};
     const std::optional<double> kOut = kFadeOut != nullptr ? numberOf(kFadeOut) : std::optional{0.0};
     const std::optional<std::uint64_t> kChosen = referenceOf(kWhich);
-    const std::optional<std::int64_t> kPlace = kWhich != nullptr ? kWhich->integer() : std::optional<std::int64_t>{0};
+    const std::optional<std::int64_t> kPlace = kWhich != nullptr ? kWhich->integer() : std::optional<std::int64_t>{1};
     if (params.names().size() != kGiven + 1 || !kTrigger.has_value() || !kNamed.has_value() || !kIn.has_value() ||
         !kOut.has_value() || (!kChosen.has_value() && !kPlace.has_value())) {
         return graphInvalid("a one-shot node's params are its trigger, a parameter, and optionally which shot, a whole "
@@ -151,10 +151,10 @@ result::Status oneShotInForm(const Graph& graph, const OneShotNode& node, const 
     }
     const auto* const kPlace = std::get_if<std::int64_t>(&node.which);
     const auto* const kChosen = std::get_if<ParameterRef>(&node.which);
-    if (!isInt(graph, node.trigger) || (kChosen != nullptr && !isInt(graph, kChosen->parameter)) ||
-        (kPlace != nullptr && (*kPlace < 0 || static_cast<std::size_t>(*kPlace) >= node.shots.size()))) {
-        return graphInvalid("a one-shot node's trigger is an int parameter, and which shot is another or the place of "
-                            "one of them");
+    if (!isInt(graph, node.trigger) || (kChosen != nullptr && !namesOneOrNone(graph, kChosen->parameter)) ||
+        (kPlace != nullptr && (*kPlace < 1 || static_cast<std::size_t>(*kPlace) > node.shots.size()))) {
+        return graphInvalid("a one-shot node's trigger is an int parameter, and which shot is another that may be 0, "
+                            "for none, or the number of one of them from 1");
     }
     if (node.mask == base::Bits128{} || !std::isfinite(node.fadeIn) || node.fadeIn < 0.0 ||
         !std::isfinite(node.fadeOut) || node.fadeOut < 0.0) {
@@ -199,7 +199,8 @@ void GraphInstance::runShot(std::size_t step, double delta) {
     const bool kFired = state.pulled.has_value() && kPulled > *state.pulled;
     state.pulled = kPulled;
     const double kWhich = shot.whichParameter.has_value() ? values_[shot.whichParameter->value][0] : shot.which;
-    if (kFired && kWhich >= 0.0 && kWhich < static_cast<double>(node.inputs.size() - 1)) {
+    // Its number is its place among the inputs, whose first is the base.
+    if (kFired && kWhich >= 1.0 && kWhich < static_cast<double>(node.inputs.size())) {
         const Overlay kWas = overlayOf(step);
         state.over.reset();
         if (state.playing.has_value() && shot.fadeIn > 0.0) {
@@ -207,7 +208,7 @@ void GraphInstance::runShot(std::size_t step, double delta) {
             state.over = std::pair{kClip, playheads_[kClip]};
         }
         state.overWeight = state.over.has_value() ? kWas.shot + kWas.over : 0.0;
-        state.playing = static_cast<std::size_t>(kWhich) + 1;
+        state.playing = static_cast<std::size_t>(kWhich);
         state.elapsed = 0.0;
         state.stopping.reset();
         const std::size_t kClip = node.inputs[*state.playing];
@@ -243,7 +244,7 @@ std::optional<ShotView> GraphInstance::shot(std::size_t step) const {
     }
     const std::size_t kClip = graph_->steps()[step].inputs[*state.playing];
     return ShotView{.playing = true,
-                    .shot = *state.playing - 1,
+                    .shot = *state.playing,
                     .progress = playheads_[kClip] / graph_->steps()[kClip].clip->clip().duration,
                     .weight = overlayOf(step).shot};
 }

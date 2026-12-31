@@ -110,7 +110,7 @@ struct AnimationStatistics {
 inline constexpr std::string_view kStepSystem = "rawframe.animation.step";
 
 /// A state machine of an entity's graph as the last step left it: its
-/// state, by its place among the machine's states, and how far the
+/// state, by its place from 0 among the machine's states, and how far the
 /// transition into it has come, if one is under way (0 to 1).
 struct MachineView {
     std::size_t state = 0;

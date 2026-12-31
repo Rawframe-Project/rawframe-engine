@@ -162,7 +162,7 @@ void stateDoor(kest::DoorCall& call, void* context) noexcept {
     if (const auto kView = kQueries->machine(entity, static_cast<std::uint64_t>(call.integer(1)))) {
         answer = MachineState{.found = true,
                               .transitioning = kView->progress.has_value(),
-                              .state = static_cast<std::uint32_t>(kView->state),
+                              .state = static_cast<std::uint32_t>(kView->state) + 1,
                               .progress = static_cast<float>(kView->progress.value_or(0.0))};
     }
     if (!call.answerValue(std::as_bytes(std::span{&answer, 1}))) {

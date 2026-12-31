@@ -282,3 +282,80 @@ RAWFRAME_TEST(HostileStateMachinesReadOnlyAsTheyWrite) {
         });
     RAWFRAME_EXPECT(kRun.read > 0 && kRun.differing == 0);
 }
+
+RAWFRAME_TEST(AMachineGoesToItsTarget) {
+    // A sword: away, drawn for half a second, held, and a state no way leads to. Nothing the game
+    // sets lets it be drawn, and holding it is given up at once where nothing keeps it.
+    constexpr std::uint64_t kStance = 0x6a00000000000009ULL;
+    const ParameterCondition kNever{.parameter = kMove, .comparison = Comparison::Greater, .value = 9.0};
+    Graph graph = mover();
+    graph.parameters.push_back(Parameter{.name = "stance", .id = kStance, .type = ParameterType::Int});
+    graph.nodes[3].node = StateMachineNode{
+        .states = {State{.name = "away", .from = {.node = 0x1100000000000000ULL}},
+                   State{.name = "drawn", .from = {.node = 0x1300000000000000ULL}},
+                   State{.name = "held", .from = {.node = 0x1200000000000000ULL}},
+                   State{.name = "lost", .from = {.node = 0x1100000000000000ULL}}},
+        .entry = "away",
+        .target = kStance,
+        .transitions = {Transition{.from = "away", .to = "drawn", .resetPhase = true, .conditions = {kNever}},
+                        Transition{.from = "drawn",
+                                   .to = "held",
+                                   .duration = 0.25,
+                                   .conditions = {EventCondition{kFootstep}, FinishedCondition{}}},
+                        Transition{.from = "held", .to = "away"}}};
+    const auto kText = writeGraph(graph);
+    RAWFRAME_EXPECT(kText.has_value() && readGraph(*kText) == graph &&
+                    kText->contains("\"entry\": \"away\",\n        \"target\": {\n          \"parameter\": "
+                                    "\"6a00000000000009\"\n        },\n        \"transitions\""));
+    // A target is an int that may name none.
+    Graph wrong = graph;
+    std::get<StateMachineNode>(wrong.nodes[3].node).target = kMove;
+    RAWFRAME_EXPECT(!writeGraph(wrong).has_value());
+    wrong = graph;
+    wrong.parameters.back().minimum = 1.0;
+    wrong.parameters.back().initial = {1.0, 0.0};
+    RAWFRAME_EXPECT(!writeGraph(wrong).has_value());
+    // Once the sword can be lost, no target finds it again.
+    RAWFRAME_EXPECT(deadEndsOf(graph).empty());
+    Graph losing = graph;
+    std::vector<Transition>& ways = std::get<StateMachineNode>(losing.nodes[3].node).transitions;
+    ways.insert(ways.begin(), Transition{.from = "away", .to = "lost", .priority = 1, .conditions = {kNever}});
+    RAWFRAME_EXPECT(writeGraph(losing).has_value());
+    RAWFRAME_EXPECT((deadEndsOf(losing) == std::vector<std::pair<std::uint64_t, std::string>>{{kMachine, "lost"}}));
+
+    const auto kCompiled = *CompiledGraph::compile(graph, rig(), kSkeletonId, clips());
+    const std::size_t kStep = *kCompiled->step(kMachine);
+    struct Sword {
+        GraphInstance instance;
+        std::vector<GraphEvent> events;
+        std::size_t step;
+        std::size_t after(double seconds) {
+            RAWFRAME_EXPECT(instance.advance(seconds, events));
+            return instance.state(step);
+        }
+        void go(double target) {
+            RAWFRAME_EXPECT(instance.set(*instance.graph().parameter("stance"), {target, 0.0}).has_value());
+        }
+    };
+    Sword sword{.instance = GraphInstance{kCompiled}, .events = {}, .step = kStep};
+    RAWFRAME_EXPECT(sword.after(0.125) == 0);
+    // Through the drawing, which is seen to its end though the event it also waits for never comes.
+    sword.go(3);
+    RAWFRAME_EXPECT(sword.after(0.125) == 1 && sword.after(0.375) == 1 && sword.after(0.125) == 2);
+    RAWFRAME_EXPECT(sword.instance.transition(kStep).has_value());
+    // Kept there, though its own transition holds; left once nothing is asked.
+    RAWFRAME_EXPECT(sword.after(0.5) == 2 && sword.after(0.5) == 2);
+    sword.go(0);
+    RAWFRAME_EXPECT(sword.after(0.125) == 0);
+    // Where no way leads, it goes on by its conditions: here, none holds.
+    sword.go(4);
+    RAWFRAME_EXPECT(sword.after(0.125) == 0);
+    // Who joins later finds it held, and sees nothing drawn.
+    Sword late{.instance = GraphInstance{kCompiled}, .events = {}, .step = kStep};
+    late.go(3);
+    RAWFRAME_EXPECT(late.after(0.0) == 2 && !late.instance.transition(kStep).has_value());
+    // But not where those before it could not have come to be.
+    Sword astray{.instance = GraphInstance{kCompiled}, .events = {}, .step = kStep};
+    astray.go(4);
+    RAWFRAME_EXPECT(astray.after(0.0) == 0);
+}

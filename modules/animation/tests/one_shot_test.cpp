@@ -115,8 +115,8 @@ RAWFRAME_TEST(AShotPlaysOnceForEachPull) {
     Fight fight;
     RAWFRAME_EXPECT(fight.at() == 0.0 && fight.shot() == ShotView{});
     // Two pulls between two steps are one shot. It begins with the step that sees it.
-    fight.pull(0);
-    fight.pull(0);
+    fight.pull(1);
+    fight.pull(1);
     fight.step(0.125);
     RAWFRAME_EXPECT(fight.at() == 0.0 && fight.shot().playing);
     // Half faded in an eighth on, whole at a half, half out an eighth before its end.
@@ -130,7 +130,7 @@ RAWFRAME_TEST(AShotPlaysOnceForEachPull) {
     RAWFRAME_EXPECT(fight.at() == 0.0 && fight.shot() == ShotView{});
     // It does not come again of itself, nor by a lower trigger.
     fight.attack = -3.0;
-    fight.pull(0);
+    fight.pull(1);
     fight.step(0.125);
     fight.step(0.125);
     RAWFRAME_EXPECT(!fight.shot().playing);
@@ -143,12 +143,12 @@ RAWFRAME_TEST(AShotPlaysOnceForEachPull) {
 
 RAWFRAME_TEST(AShotFadesOverFromTheOneBefore) {
     Fight fight;
-    fight.pull(0);
+    fight.pull(1);
     fight.step(0.0);
     fight.step(0.5);
     RAWFRAME_EXPECT(fight.at() == 4.0);
     // The same again: from where it stood, not at once from its start.
-    fight.pull(0);
+    fight.pull(1);
     fight.step(0.0);
     RAWFRAME_EXPECT(fight.at() == 4.0 && fight.shot().progress == 0.0);
     fight.step(0.125);
@@ -156,11 +156,11 @@ RAWFRAME_TEST(AShotFadesOverFromTheOneBefore) {
     fight.step(0.375);
     RAWFRAME_EXPECT(fight.at() == 4.0);
     // Another, and then stopped, by a `which` that is none's.
-    fight.pull(1);
+    fight.pull(2);
     fight.step(0.0);
     fight.step(0.25);
-    RAWFRAME_EXPECT(fight.at() == 2.0 && fight.shot().shot == 1);
-    fight.pull(-1);
+    RAWFRAME_EXPECT(fight.at() == 2.0 && fight.shot().shot == 2);
+    fight.pull(0);
     fight.step(0.0);
     fight.step(0.125);
     RAWFRAME_EXPECT(fight.at() == 1.0 && fight.shot().playing);
@@ -174,7 +174,7 @@ RAWFRAME_TEST(AShotShowsWhereItsMaskSays) {
     Clip strike = along(0, 8);
     strike.events = {ClipEvent{.event = kHurt, .name = "hurt", .time = 0.25, .until = 0.75}};
     Fight fight{masked, strike};
-    fight.pull(0);
+    fight.pull(1);
     fight.step(0.0);
     fight.step(0.5);
     RAWFRAME_EXPECT(fight.at(0) == 0.0 && fight.at(1) == 4.0);
@@ -182,14 +182,14 @@ RAWFRAME_TEST(AShotShowsWhereItsMaskSays) {
     RAWFRAME_EXPECT(fight.events.size() == 1 && fight.events[0].edge == EventEdge::Begin &&
                     fight.instance.during(kHurt) == 1.0);
     // Struck again, it ends, and begins once the second is as far.
-    fight.pull(0);
+    fight.pull(1);
     fight.step(0.0);
     fight.step(0.125);
     RAWFRAME_EXPECT(fight.events.size() == 1 && fight.events[0].edge == EventEdge::End);
     fight.step(0.25);
     RAWFRAME_EXPECT(fight.events.size() == 1 && fight.events[0].edge == EventEdge::Begin);
     // Struck down in the midst of it: the blade hurts no more.
-    fight.pull(-1);
+    fight.pull(0);
     fight.step(0.0);
     RAWFRAME_EXPECT(!fight.instance.during(kHurt).has_value());
     fight.step(0.125);
@@ -202,7 +202,7 @@ RAWFRAME_TEST(AShotShowsWhereItsMaskSays) {
     Clip recoil = along(3, 3);
     recoil.additive = AdditiveBasis::Bind;
     Fight shaken{added, recoil};
-    shaken.pull(0);
+    shaken.pull(1);
     shaken.step(0.0);
     shaken.step(0.125);
     RAWFRAME_EXPECT(shaken.at(0) == 1.5 && shaken.at(1) == 1.5);
@@ -230,12 +230,12 @@ RAWFRAME_TEST(AShotMovesTheRootByWhatItCounts) {
         return instance.rootMotion().translation[0];
     };
     RAWFRAME_EXPECT(kMoved(0.25) == 0.25);
-    kPull(0);
+    kPull(1);
     RAWFRAME_EXPECT(kMoved(0.0) == 0.0);
     // Half faded in, then whole.
     RAWFRAME_EXPECT(kMoved(0.125) == (0.125 + 0.0625) / 2 && kMoved(0.25) == 0.125);
     // Another over it: what it fades over from stands still, and none of the run shows.
-    kPull(1);
+    kPull(2);
     RAWFRAME_EXPECT(kMoved(0.125) == 0.0);
     RAWFRAME_EXPECT(kMoved(0.125) == 0.03125 / 2 && kMoved(0.25) == 0.0625);
     // And out again, to the run.
@@ -299,19 +299,23 @@ RAWFRAME_TEST(AOneShotNodeHasOneFormAndItsRules) {
     RAWFRAME_EXPECT(kPlain.has_value() && !kPlain->contains("which") && !kPlain->contains("fade") &&
                     readGraph(*kPlain) == plain);
 
-    std::vector<Graph> wrong(8, fighting());
+    std::vector<Graph> wrong(10, fighting());
     const auto kNode = [&wrong](std::size_t at) -> OneShotNode& {
         return std::get<OneShotNode>(wrong[at].nodes[3].node);
     };
     kNode(0).shots.clear();
     kNode(1).trigger = 9;
-    kNode(2).which = std::int64_t{2};
+    kNode(2).which = std::int64_t{3};
     kNode(3).fadeOut = -1.0;
     kNode(4).shots[1].name = "base";
     kNode(5).mask = base::Bits128{};
     // A shot that feeds the base too, and one of two shots.
     kNode(6).base.node = 2;
     kNode(7).shots[1].from.node = 2;
+    // No number names none of them, which a parameter may not be kept from saying.
+    kNode(8).which = std::int64_t{0};
+    wrong[9].parameters[1].minimum = 1.0;
+    wrong[9].parameters[1].initial = {1.0, 0.0};
     for (const Graph& kGraph : wrong) {
         RAWFRAME_EXPECT(refusedWith(writeGraph(kGraph), AnimationError::GraphInvalid));
     }

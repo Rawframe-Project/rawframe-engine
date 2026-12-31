@@ -166,13 +166,17 @@ public:
         /// Each state's clip steps, in step order: what its phase, finish,
         /// and events are read from.
         std::vector<Shared<std::size_t>> clips;
+        std::optional<ParameterIndex> target;
+        /// For each state, by each target: the move that begins the shortest way
+        /// there; none where none leads, and all of it only for a machine with one.
+        std::vector<std::optional<std::size_t>> ways;
     };
 
     /// A one-shot node as it plays: the step's inputs are its base, then its
     /// shots.
     struct OneShot {
         ParameterIndex trigger;
-        /// The shot's place: `whichParameter`'s value when it names one, else
+        /// The shot's number: `whichParameter`'s value when it names one, else
         /// this literal.
         double which = 0.0;
         std::optional<ParameterIndex> whichParameter;
@@ -322,6 +326,7 @@ struct GraphEvent {
 /// far through its clip it is (0 to 1), and how much it counts where it shows.
 struct ShotView {
     bool playing = false;
+    /// Its number, from 1; 0 where none plays.
     std::size_t shot = 0;
     double progress = 0.0;
     double weight = 0.0;
@@ -458,6 +463,8 @@ private:
     /// last weigh shares them.
     void blendRootMotion();
     void runMachine(std::size_t step, double delta, std::span<const std::pair<std::size_t, std::uint64_t>> heard);
+    /// The state the machine's target names, if any.
+    [[nodiscard]] std::optional<std::size_t> targetOf(const CompiledGraph::Machine& machine) const;
     [[nodiscard]] bool holds(const CompiledGraph::Test& test,
                              const CompiledGraph::Machine& machine,
                              std::size_t state,
@@ -488,6 +495,8 @@ private:
     /// Each clip step's speed at the last advance.
     std::vector<double> speeds_;
     std::vector<MachineState> machines_;
+    /// Whether it has advanced: before, each machine with a target is put in it.
+    bool begun_ = false;
     std::vector<ShotState> shots_;
     /// Transition requests for the next advance, oldest first.
     std::vector<std::uint64_t> requests_;
