@@ -16,7 +16,7 @@ namespace {
 /// `{}` stands for the log's file; the rest in `Told`'s order.
 struct Words {
     std::string_view language;
-    std::array<std::string_view, 5> told;
+    std::array<std::string_view, 6> told;
     std::string_view log;
 };
 
@@ -26,14 +26,18 @@ constexpr std::array<Words, 12> kWords = {{
               "The game's own server stopped, so the game had to end.",
               "The game could not be started.",
               "The game is still closing. Start it again in a moment.",
-              "The game is running already. If you do not see it, another user of this computer may be playing it."},
+              "The game is running already. If you do not see it, another user of this computer may be playing it.",
+              "This copy of the game cannot update to its new version. Download the game again to get it. Until then "
+              "you play the version you have."},
      .log = "If it happens again, send this file to the maker of the game: {}"},
     {.language = "tr",
      .told = {"Oyun bir hata yüzünden kapandı.",
               "Oyunun kendi sunucusu durdu, bu yüzden oyun kapandı.",
               "Oyun başlatılamadı.",
               "Oyun hâlâ kapanıyor. Birazdan yeniden başlatın.",
-              "Oyun zaten çalışıyor. Göremiyorsanız bu bilgisayarın başka bir kullanıcısı oynuyor olabilir."},
+              "Oyun zaten çalışıyor. Göremiyorsanız bu bilgisayarın başka bir kullanıcısı oynuyor olabilir.",
+              "Oyunun bu kopyası yeni sürüme güncellenemiyor. Yeni sürümü oynamak için oyunu yeniden indirin. O zamana "
+              "kadar elinizdeki sürümle oynamaya devam edebilirsiniz."},
      .log = "Yeniden olursa şu dosyayı oyunun yapımcısına gönderin: {}"},
     {.language = "de",
      .told = {"Das Spiel wurde wegen eines Fehlers beendet.",
@@ -41,7 +45,9 @@ constexpr std::array<Words, 12> kWords = {{
               "Das Spiel konnte nicht gestartet werden.",
               "Das Spiel wird noch beendet. Starten Sie es gleich noch einmal.",
               "Das Spiel läuft bereits. Falls Sie es nicht sehen, spielt es vielleicht ein anderer Benutzer dieses "
-              "Computers."},
+              "Computers.",
+              "Diese Kopie des Spiels kann nicht auf die neue Version aktualisiert werden. Laden Sie das Spiel dafür "
+              "neu herunter. Bis dahin spielen Sie Ihre bisherige Version."},
      .log = "Falls es wieder vorkommt, senden Sie diese Datei an den Hersteller des Spiels: {}"},
     {.language = "fr",
      .told = {"Le jeu s'est arrêté à cause d'une erreur.",
@@ -49,42 +55,54 @@ constexpr std::array<Words, 12> kWords = {{
               "Le jeu n'a pas pu démarrer.",
               "Le jeu est encore en train de se fermer. Relancez-le dans un instant.",
               "Le jeu est déjà en cours. Si vous ne le voyez pas, un autre utilisateur de cet ordinateur y joue "
-              "peut-être."},
+              "peut-être.",
+              "Cette copie du jeu ne peut pas passer à la nouvelle version. Téléchargez à nouveau le jeu pour "
+              "l'obtenir. D'ici là, vous jouez à la version que vous avez."},
      .log = "Si cela se reproduit, envoyez ce fichier au créateur du jeu : {}"},
     {.language = "es",
      .told = {"El juego se cerró por un error.",
               "El servidor del propio juego se detuvo, así que el juego tuvo que cerrarse.",
               "No se pudo iniciar el juego.",
               "El juego todavía se está cerrando. Vuelva a iniciarlo en un momento.",
-              "El juego ya se está ejecutando. Si no lo ve, puede que otro usuario de este equipo esté jugando."},
+              "El juego ya se está ejecutando. Si no lo ve, puede que otro usuario de este equipo esté jugando.",
+              "Esta copia del juego no puede actualizarse a la nueva versión. Descargue el juego de nuevo para "
+              "obtenerla. Hasta entonces jugará con la versión que tiene."},
      .log = "Si vuelve a ocurrir, envíe este archivo al creador del juego: {}"},
     {.language = "it",
      .told = {"Il gioco si è chiuso a causa di un errore.",
               "Il server del gioco si è fermato, quindi il gioco si è dovuto chiudere.",
               "Non è stato possibile avviare il gioco.",
               "Il gioco si sta ancora chiudendo. Riavvialo tra un momento.",
-              "Il gioco è già in esecuzione. Se non lo vedi, forse lo sta usando un altro utente di questo computer."},
+              "Il gioco è già in esecuzione. Se non lo vedi, forse lo sta usando un altro utente di questo computer.",
+              "Questa copia del gioco non può essere aggiornata alla nuova versione. Scarica di nuovo il gioco per "
+              "averla. Fino ad allora giocherai con la versione che hai."},
      .log = "Se succede di nuovo, invia questo file al creatore del gioco: {}"},
     {.language = "pt",
      .told = {"O jogo foi encerrado por causa de um erro.",
               "O servidor do próprio jogo parou, por isso o jogo teve de ser encerrado.",
               "Não foi possível iniciar o jogo.",
               "O jogo ainda está sendo encerrado. Inicie-o novamente em um instante.",
-              "O jogo já está em execução. Se você não o vê, outro usuário deste computador pode estar jogando."},
+              "O jogo já está em execução. Se você não o vê, outro usuário deste computador pode estar jogando.",
+              "Esta cópia do jogo não pode ser atualizada para a nova versão. Baixe o jogo novamente para obtê-la. Até "
+              "lá, você joga a versão que tem."},
      .log = "Se acontecer de novo, envie este arquivo ao criador do jogo: {}"},
     {.language = "pl",
      .told = {"Gra zakończyła się z powodu błędu.",
               "Własny serwer gry przestał działać, więc gra musiała się zakończyć.",
               "Nie udało się uruchomić gry.",
               "Gra jeszcze się zamyka. Uruchom ją ponownie za chwilę.",
-              "Gra jest już uruchomiona. Jeśli jej nie widzisz, może w nią grać inny użytkownik tego komputera."},
+              "Gra jest już uruchomiona. Jeśli jej nie widzisz, może w nią grać inny użytkownik tego komputera.",
+              "Tej kopii gry nie można zaktualizować do nowej wersji. Aby ją mieć, pobierz grę ponownie. Do tego czasu "
+              "grasz w wersję, którą masz."},
      .log = "Jeśli to się powtórzy, wyślij ten plik twórcy gry: {}"},
     {.language = "ru",
      .told = {"Игра завершилась из-за ошибки.",
               "Собственный сервер игры остановился, поэтому игра была закрыта.",
               "Не удалось запустить игру.",
               "Игра ещё закрывается. Запустите её снова через несколько секунд.",
-              "Игра уже запущена. Если вы её не видите, возможно, в неё играет другой пользователь этого компьютера."},
+              "Игра уже запущена. Если вы её не видите, возможно, в неё играет другой пользователь этого компьютера.",
+              "Эту копию игры нельзя обновить до новой версии. Чтобы получить её, скачайте игру заново. До тех пор вы "
+              "играете в ту версию, которая у вас есть."},
      .log = "Если это повторится, отправьте этот файл создателю игры: {}"},
     {.language = "ja",
      .told =
@@ -93,21 +111,26 @@ constexpr std::array<Words, 12> kWords = {{
           "ゲームを起動できませんでした。",
           "ゲームはまだ終了処理中です。少し待ってからもう一度起動してください。",
           "ゲームはすでに起動しています。表示されていない場合は、このコンピューターの別のユーザーがプレイしている可能性"
-          "があります。"},
+          "があります。",
+          "このゲームは新しいバージョンに更新できません。新しいバージョンを入手するには、ゲームをもう一度ダウンロードし"
+          "てください。それまでは今のバージョンでプレイします。"},
      .log = "また起きた場合は、このファイルをゲームの制作者に送ってください: {}"},
     {.language = "ko",
      .told = {"오류로 인해 게임이 종료되었습니다.",
               "게임의 서버가 멈춰 게임이 종료되었습니다.",
               "게임을 시작할 수 없습니다.",
               "게임이 아직 종료되는 중입니다. 잠시 후 다시 시작해 주세요.",
-              "게임이 이미 실행 중입니다. 보이지 않는다면 이 컴퓨터의 다른 사용자가 플레이하고 있을 수 있습니다."},
+              "게임이 이미 실행 중입니다. 보이지 않는다면 이 컴퓨터의 다른 사용자가 플레이하고 있을 수 있습니다.",
+              "이 게임은 새 버전으로 업데이트할 수 없습니다. 새 버전을 받으려면 게임을 다시 다운로드해 주세요. "
+              "그때까지는 지금 버전으로 플레이합니다."},
      .log = "다시 발생하면 이 파일을 게임 제작자에게 보내 주세요: {}"},
     {.language = "zh",
      .told = {"游戏因错误而结束。",
               "游戏自带的服务器已停止，游戏已结束。",
               "无法启动游戏。",
               "游戏仍在关闭中。请稍后重新启动。",
-              "游戏已在运行。如果您看不到它，可能是这台计算机的其他用户正在玩。"},
+              "游戏已在运行。如果您看不到它，可能是这台计算机的其他用户正在玩。",
+              "此游戏副本无法更新到新版本。如需新版本，请重新下载游戏。在此之前，您将继续使用现有版本。"},
      .log = "如果再次发生，请将此文件发送给游戏制作者：{}"},
 }};
 
@@ -170,7 +193,7 @@ private:
 } // namespace
 
 bool tellPlayer(std::string_view title, Told told, std::string_view log, std::string_view why) {
-    const bool kFault = told != Told::Closing && told != Told::Running;
+    const bool kFault = told != Told::Closing && told != Told::Running && told != Told::NewerEngine;
     Telling telling{{.title = std::string{title},
                      .text = {},
                      .kind = kFault ? window::Message::Kind::Error : window::Message::Kind::Information},

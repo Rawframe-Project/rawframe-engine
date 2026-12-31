@@ -2,7 +2,8 @@
 # What a player is told where the game ends by itself and nobody reads what the
 # launcher writes: a client that ends with a fault, a server that never listens,
 # and a machine with no room for the launcher's own folder, each in the language
-# the player's system has. A stand-in for zenity keeps the words. Needs a
+# the player's system has. And that a new version of the game needs another copy
+# of it, before the one that is there plays, once for one Release. A stand-in for zenity keeps the words. Needs a
 # display, as the box itself does.
 #
 #   told.sh <rawframe-play>
@@ -23,7 +24,8 @@ cat >"$work/wait" <<'WAIT'
 exec sleep 20
 WAIT
 printf '#!/bin/sh\nexit 7\n' >"$work/fail"
-chmod +x "$work/bin/zenity" "$work/wait" "$work/fail"
+printf '#!/bin/sh\necho "sequence: 2"\nexit 3\n' >"$work/newer"
+chmod +x "$work/bin/zenity" "$work/wait" "$work/fail" "$work/newer"
 touch "$work/server.conf" "$work/client.conf"
 
 told() {
@@ -36,6 +38,7 @@ play.client_log = client.log
 play.title = Runners
 play.says = true
 play.grace_ms = 100
+${4:-}
 CONF
     rm -f "$work/told"
     LC_ALL="$1" PATH="$work/bin:$PATH" "$play" --config "$work/play.conf" 2>"$work/said" && return 1
@@ -47,3 +50,11 @@ told de_DE.UTF-8 "$work/fail" "$work/wait"
 # A second start while its box is open: held up by nothing, told the same.
 touch "$work/again"
 TMPDIR="$work/none" told fr_FR.UTF-8 "$work/wait" "$work/wait"
+follow="play.installer = $work/newer
+play.library = library
+play.follow_subject = rawframe/runners
+play.follow_origin = mirror
+play.follow_log = follow.log"
+told es_ES.UTF-8 "$work/wait" "$work/fail" "$follow"
+told es_ES.UTF-8 "$work/wait" "$work/fail" "$follow"
+grep -q Descargue "$work/told" || echo "told of the Release once"

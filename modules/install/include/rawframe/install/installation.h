@@ -98,8 +98,12 @@ public:
     /// nothing fetched or changed; the Release's Composition fetched by its digest and
     /// checked against the artifact's size and digest; then installed as
     /// `update` installs it. The sequence is kept once the update is done,
-    /// so a refused or stopped follow can be retried.
-    [[nodiscard]] result::Result<Followed> follow(std::string_view subject, release::Channel channel, Origin& origin);
+    /// so a refused or stopped follow can be retried. A Release whose game
+    /// another version of the engine than `engine` built is refused
+    /// (`NewerEngine`, `OlderEngine`) before a blob is fetched; one that names no engine is
+    /// taken, and so is any where `engine` is empty.
+    [[nodiscard]] result::Result<Followed>
+    follow(std::string_view subject, release::Channel channel, Origin& origin, std::string_view engine);
 
     /// Makes the newest retained Composition active again and retains the
     /// one that was, fetching nothing; refused (`NothingToRollBack`) when none
@@ -123,8 +127,13 @@ private:
         : root_(std::move(root)), library_(std::move(library)), limits_(limits) {
     }
 
-    /// Adds Builds as `add` adds one, their blobs in one plan.
-    [[nodiscard]] result::Result<UpdateReport> install(std::span<const content::BuildReference> builds, Origin& origin);
+    /// Adds Builds as `add` adds one, their blobs in one plan. The first has
+    /// to be of `engine`, where both name one.
+    [[nodiscard]] result::Result<UpdateReport>
+    install(std::span<const content::BuildReference> builds, Origin& origin, std::string_view engine);
+    /// `update` to a Composition whose game is of `engine`.
+    [[nodiscard]] result::Result<UpdateReport>
+    updateFor(std::string_view record, Origin& origin, std::string_view engine);
     /// Fetches, verifies, and publishes a plan's blobs.
     [[nodiscard]] result::Status fetch(const UpdatePlan& plan, Origin& origin, UpdateReport& report);
     /// Verifies a Build whole, fetching again what does not verify.

@@ -42,6 +42,8 @@ struct BuildManifest {
     ContentDigest descriptor;
     std::string subject;
     std::string version;
+    /// The version of the engine that made it; empty where it names none.
+    std::string engine;
     /// Its resources in the manifest's order, each located by its 32-hex
     /// identity, and each one's chunks at the same index.
     std::vector<ManifestEntry> entries;

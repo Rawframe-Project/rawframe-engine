@@ -15,6 +15,7 @@
 #include "rawframe/document/json.h"
 #include "rawframe/install/errors.h"
 #include "rawframe/install/installation.h"
+#include "rawframe/release/release.h"
 #include "rawframe/signature/errors.h"
 #include "rawframe/signature/signature.h"
 #include "rawframe/test/scratch.h"
@@ -131,13 +132,15 @@ struct Published {
     Published(const Published&) = delete;
     Published& operator=(const Published&) = delete;
 
-    content::BuildReference publish(std::string_view version, const std::map<std::uint64_t, std::string>& resources) {
+    content::BuildReference publish(std::string_view version,
+                                    const std::map<std::uint64_t, std::string>& resources,
+                                    std::string_view engine = "0.1.0") {
         cook(base / "cooked", resources);
         const auto kReport = build::packBuild(build::BuildRequest{.cooked = base / "cooked",
                                                                   .output = base / "packed",
                                                                   .identity = {.subject = "rawframe/runners",
                                                                                .version = std::string{version},
-                                                                               .engine = "0.1.0",
+                                                                               .engine = std::string{engine},
                                                                                .platform = "linux",
                                                                                .architecture = "x86_64",
                                                                                .side = "client",
@@ -160,6 +163,37 @@ struct Published {
     [[nodiscard]] std::string recordOf(const content::BuildReference& game) const {
         return *content::writeComposition(content::CompositionRecord{
             .game = game, .mods = {}, .packages = {}, .profile = "community", .createdAt = 1'790'000'000});
+    }
+
+    /// Signs a record and puts both into the mirror.
+    void sign(const std::string& path, const std::string& text) const {
+        writeText(mirror / path, text);
+        writeText(mirror / (path + std::string{content::kSignatureSuffix}),
+                  signature::writeEnvelope(*build::sign(key, bytesOf(text))));
+    }
+
+    /// Releases a Composition and points stable at it.
+    void release(const std::string& composition, std::int64_t sequence) const {
+        const base::Sha256Digest kId = content::compositionIdOf(composition);
+        writeText(mirror / content::compositionPathOf(kId), composition);
+        const std::string kRelease =
+            *release::writeRelease({.subject = "rawframe/runners",
+                                    .version = "0.0." + std::to_string(sequence),
+                                    .createdAt = 1'790'000'000,
+                                    .artifacts = {{.platform = "any",
+                                                   .mediaType = std::string{release::kCompositionMediaType},
+                                                   .size = composition.size(),
+                                                   .digest = kId}},
+                                    .receipts = {},
+                                    .predecessor = std::nullopt});
+        const base::Sha256Digest kReleased = release::releaseIdOf(kRelease);
+        sign(content::releasePathOf(kReleased), kRelease);
+        sign(content::channelPathOf("rawframe/runners", "stable"),
+             *release::writePointer({.subject = "rawframe/runners",
+                                     .channel = release::Channel::Stable,
+                                     .release = kReleased,
+                                     .sequence = sequence,
+                                     .updatedAt = 1'790'000'000}));
     }
 
     /// A player's library with the publisher's key set pinned.
@@ -480,6 +514,32 @@ RAWFRAME_TEST(ALibraryAloneNamesItsActiveComposition) {
     const auto kChanged = kActive();
     RAWFRAME_EXPECT(!kChanged.has_value() &&
                     kChanged.error().code() == content::code(content::ContentError::DigestMismatch));
+}
+
+// A folder keeps the engine it was exported with: a game that another version
+// built is not installed, the one that is there stays, and the channel is asked
+// again until it has one that fits.
+RAWFRAME_TEST(AChannelsGameOfAnotherEngineIsNotInstalled) {
+    Published published;
+    const auto kOrigin = published.origin();
+    Installation library = published.library("follows");
+    const auto kFollow = [&](std::string_view engine) {
+        return library.follow("rawframe/runners", release::Channel::Stable, *kOrigin, engine);
+    };
+    published.release(published.firstRecord, 1);
+    RAWFRAME_EXPECT(kFollow("0.1.0").has_value());
+    const auto kActive = library.installed().active;
+    const auto kHeld = filesUnder(published.base / "follows");
+
+    published.release(published.recordOf(published.publish("0.3.0", {{1, "newer"}}, "0.10.0")), 2);
+    for (int start = 0; start < 2; ++start) {
+        RAWFRAME_EXPECT(refusedAs(kFollow("0.9.0"), InstallError::NewerEngine) &&
+                        refusedAs(kFollow("0.10.1"), InstallError::OlderEngine));
+    }
+    RAWFRAME_EXPECT(library.installed().active == kActive && filesUnder(published.base / "follows") == kHeld);
+
+    published.release(published.secondRecord, 3);
+    RAWFRAME_EXPECT(kFollow("0.1.0").has_value() && library.installed().active != kActive);
 }
 
 // The golden plans: the golden Build of the corpus

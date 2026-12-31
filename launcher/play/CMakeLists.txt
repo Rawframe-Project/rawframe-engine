@@ -44,7 +44,7 @@ if(RAWFRAME_BUILD_TESTS)
                  COMMAND ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 640x480x24" ${RAWFRAME_SHELL}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/told.sh $<TARGET_FILE:rawframe_host_play_tool>)
         set_tests_properties(play_told PROPERTIES
-                             PASS_REGULAR_EXPRESSION "Runners.*Oyun bir hata yüzünden kapandı.*client.log.*Runners.*Das Spiel konnte nicht gestartet werden.*pas pu démarrer.*temporary.*pas pu démarrer.*temporary")
+                             PASS_REGULAR_EXPRESSION "Runners.*Oyun bir hata yüzünden kapandı.*client.log.*Runners.*Das Spiel konnte nicht gestartet werden.*pas pu démarrer.*temporary.*pas pu démarrer.*temporary.*Descargue el juego de nuevo.*El juego se cerró por un error.*told of the Release once")
     endif()
     # Runners exported to follow its studio's mirror, 0.2.0 then released on
     # stable: the launcher installs it before the game plays it, finds it

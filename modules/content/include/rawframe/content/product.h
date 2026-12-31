@@ -20,4 +20,8 @@ namespace rawframe::content {
 /// bytes.
 [[nodiscard]] bool validVersion(std::string_view text) noexcept;
 
+/// Whether `version` is later than `other` by its three numbers; what follows
+/// them (`-beta`) is not looked at. Both are `validVersion`s.
+[[nodiscard]] bool laterVersion(std::string_view version, std::string_view other) noexcept;
+
 } // namespace rawframe::content

@@ -26,6 +26,11 @@ enum class InstallError : std::uint32_t {
     /// The library's own records (the installed pointer, a kept
     /// Composition) are not what this module writes.
     LibraryInvalid = 6,
+    /// The Release's game was built by a newer version of the engine than the
+    /// one that plays it here.
+    NewerEngine = 7,
+    /// The same, by an older one.
+    OlderEngine = 8,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(InstallError error) noexcept {
