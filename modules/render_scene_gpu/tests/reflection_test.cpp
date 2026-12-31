@@ -16,6 +16,7 @@
 #include "generated/water_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/light_volume/volume.h"
+#include "rawframe/mesh/mesh.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/stand/stand.h"
@@ -142,8 +143,16 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     if (!made.has_value() || !framer.has_value()) {
         return;
     }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
+    // The block as grass has it, all its normals up.
+    constexpr std::uint64_t kGrassy = 0x99;
+    const auto grassy = std::make_shared<mesh::Mesh>(*render_scene::engineMesh(hall(false).draws[1].mesh));
+    const auto kRaised = std::ranges::find_if(grassy->shading, [](const mesh::Shading& shading) {
+        return mesh::normalOf(shading)[1] > 0.9F;
+    });
+    RAWFRAME_EXPECT(kRaised != grassy->shading.end());
+    std::ranges::fill(grassy->shading, mesh::Shading{*kRaised});
+    const render_scene_gpu::MeshSource kMeshes = [&grassy](std::uint64_t id) {
+        return id == kGrassy ? std::shared_ptr<const mesh::Mesh>{grassy} : render_scene::engineMesh(id);
     };
     // Eight jittered frames, each after the first reusing the picture
     // before, as the reflections need.
@@ -189,6 +198,32 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
                 kAside[1],
                 kAside[2]);
     RAWFRAME_EXPECT(!red(kWithout) && red(kWith) && !red(kAside));
+    // One whose normals say nothing of its sides is mirrored as well.
+    SceneFrame standing = hall(true);
+    standing.draws[1].mesh = kGrassy;
+    const auto kGrass = kDrawn(standing);
+    RAWFRAME_EXPECT(kGrass.has_value() && red(at(*kGrass, kSide / 2, foot + 4)));
+    // A thin board hung over the floor is mirrored where it is and not above that. The
+    // way goes past behind it there, and shows the sky as beside it: with the light of
+    // what the board's edge is seen before, the bluish floor, it would be bluer still.
+    SceneFrame hung = hall(true);
+    hung.draws[0].color = {0.5F, 1, 1, 1};
+    render_scene::SceneDraw& board = hung.draws[1];
+    board.model[0] = 2;
+    board.model[5] = 0.3F;
+    board.model[10] = 0.02F;
+    board.model[13] = -1.3F;
+    board.model[14] = -3.25F;
+    board.previous = board.model;
+    const auto kHung = kDrawn(hung);
+    RAWFRAME_EXPECT(kHung.has_value());
+    if (kHung.has_value()) {
+        const int kPast = at(*kHung, kSide / 2, 27)[0];
+        const int kBeside = at(*kHung, 2, 27)[0];
+        std::printf("past behind a board: %d, beside it %d\n", kPast, kBeside);
+        RAWFRAME_EXPECT(red(at(*kHung, kSide / 2, 21)) && red(at(*kHung, kSide / 2, 31)) &&
+                        std::abs(kPast - kBeside) < 10);
+    }
     // From a hand's breadth over the floor, ten meters off, where a normal a
     // thousandth out of true shows: the block's side goes straight on down
     // the middle of what the floor mirrors.
