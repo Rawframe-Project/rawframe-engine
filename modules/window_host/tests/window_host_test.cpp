@@ -34,6 +34,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #if RAWFRAME_THREADS
 #include <thread>
 #endif
@@ -910,9 +914,15 @@ RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
         RAWFRAME_EXPECT(window::testing::run(behind, window::RunSettings{}).has_value());
         headset = false;
         // Once its window has lost the focus, nothing, but where a setting has it
-        // play on or a headset shows the game.
-        const std::vector<float> kExpected =
-            kWithout == Without::Nothing ? std::vector<float>{0.5F, 0, 0, 1} : std::vector<float>{0.5F, 0.5F, 1, 1};
+        // play on, a headset shows the game, or the system tells of no focus.
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        constexpr bool kTellsFocus = false;
+#else
+        constexpr bool kTellsFocus = true;
+#endif
+        const std::vector<float> kExpected = kTellsFocus && kWithout == Without::Nothing
+                                                 ? std::vector<float>{0.5F, 0, 0, 1}
+                                                 : std::vector<float>{0.5F, 0.5F, 1, 1};
         RAWFRAME_EXPECT(std::ranges::equal(behind.read, kExpected, [](float one, float other) {
             return std::abs(one - other) < 0.001F;
         }));
