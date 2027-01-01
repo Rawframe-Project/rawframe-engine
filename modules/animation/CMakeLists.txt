@@ -2,7 +2,7 @@
 # text documents, and their deterministic evaluation into poses and events. No
 # renderer in it, so a server evaluates what gameplay declares relevant.
 rawframe_module(NAME animation
-    SOURCES src/blend_space.cpp src/clip.cpp src/mask.cpp src/graph.cpp src/instance.cpp src/modifiers.cpp src/one_shot.cpp src/phase_sync.cpp src/resources.cpp src/root_motion.cpp src/rotation.cpp src/sample.cpp src/skeleton.cpp src/stages.cpp
+    SOURCES src/blend_space.cpp src/clip.cpp src/gaits.cpp src/mask.cpp src/graph.cpp src/instance.cpp src/modifiers.cpp src/one_shot.cpp src/phase_sync.cpp src/resources.cpp src/root_motion.cpp src/rotation.cpp src/sample.cpp src/skeleton.cpp src/stages.cpp
             src/state_machine.cpp src/text.cpp src/variant.cpp
     DEPS graph document result base
 )

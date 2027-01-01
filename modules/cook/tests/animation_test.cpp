@@ -12,10 +12,13 @@
 #include "rawframe/cook/animation.h"
 #include "rawframe/cook/audio.h"
 #include "rawframe/cook/cook.h"
+#include "rawframe/cook/game.h"
+#include "rawframe/cook/kest.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -94,6 +97,50 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
         RAWFRAME_EXPECT(kDeadEnds.size() == 1 && kDeadEnds.begin()->first == "rig/moves.rfanim" &&
                         kDeadEnds.begin()->second == std::vector<std::string>{"0000000000000002 falls"});
     }
+    // A game whose program sends it by an enum: told of the state the enum has no case for,
+    // refused for the case that is no state's.
+    const fs::path kGame = kProject.sources / "game";
+    static const std::array<Importer, 4> kGames = {
+        animationImporter(), audioImporter(), kestImporter(), gameImporter()};
+    const auto kPlay = [&kProject, &kGame](std::string_view cases) {
+        writeText(kGame / "g.kest",
+                  "module g\n\nenum Stance {\n" + std::string{cases} +
+                      "}\n\nstruct Arms {\n    stance: Stance\n}\n\nfn idle(count: i32, arms: [Arms]) {\n}\n");
+        auto report = cookSources(CookRequest{
+            .sources = kProject.sources, .output = kProject.output, .cache = kProject.cache, .importers = kGames});
+        RAWFRAME_EXPECT(report.has_value());
+        return report.has_value() ? std::move(*report) : CookReport{};
+    };
+    fs::create_directories(kGame);
+    writeText(kGame / "moves.rfanim", *animation::writeGraph(falls));
+    writeText(kGame / "moves.rfanim.rfmeta", sidecar("000000000000000000000000000000b7", "", "rawframe.animation"));
+    writeText(kGame / "kest.project", "project g\nsource .\n");
+    writeText(kGame / "kest.project.rfmeta", sidecar("000000000000000000000000000000b8", "", "rawframe.kest"));
+    writeText(kGame / "g.game",
+              "program g.kest\n"
+              "component 1c0ffee0-0000-4000-8000-00000000a009 g.arms Arms\n"
+              "system g.idle simulation idle write g.arms\n"
+              "animator 5a0000000000a009 moves.rfanim parameters g.arms\n");
+    writeText(kGame / "g.game.rfmeta", sidecar("000000000000000000000000000000b9", "", "rawframe.game"));
+    const CookReport kTold = kPlay("    nowhere\n    falls\n");
+    RAWFRAME_EXPECT(kTold.failures.empty() && kTold.unsaidStates.size() == 1 &&
+                    kTold.unsaidStates.begin()->first == "game/g.game" &&
+                    kTold.unsaidStates.begin()->second ==
+                        std::vector<std::string>{"moves.rfanim 0000000000000002 stands"});
+    for (const result::Error& failure : kTold.failures) {
+        std::printf("%s\n", std::string{failure.description()}.c_str());
+    }
+    const CookReport kRefused = kPlay("    nowhere\n    falls\n    sits\n");
+    RAWFRAME_EXPECT(kRefused.failures.size() == 1);
+    for (const result::Error& failure : kRefused.failures) {
+        std::string said;
+        for (const auto& [kKey, kValue] : failure.context()) {
+            said += std::string{kKey} + "=" + std::string{kValue} + " ";
+        }
+        std::printf("%s\n", said.c_str());
+        RAWFRAME_EXPECT(said.contains("case=sits node=0000000000000002 names=falls, stands field=stance "));
+    }
+    fs::remove_all(kGame);
     writeText(kRig / "moves.rfanim", *animation::writeGraph(kGraph));
     // A variant: a graph like any other, cooked again as its own changes.
     const auto kVary = [&kRig](std::string_view graph) {

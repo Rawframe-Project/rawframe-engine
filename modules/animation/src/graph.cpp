@@ -728,6 +728,68 @@ std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id) {
     return kFound == graph.nodes.end() ? std::nullopt : std::optional{kFound->id};
 }
 
+namespace {
+
+/// The states or shots of `node` that `parameter` names one of; null for a node it
+/// sends nothing.
+const std::vector<State>* sentBy(const GraphNode& node, std::uint64_t parameter) {
+    if (const auto* kMachine = std::get_if<StateMachineNode>(&node.node)) {
+        return kMachine->target == parameter ? &kMachine->states : nullptr;
+    }
+    const auto* kOneShot = std::get_if<OneShotNode>(&node.node);
+    const auto* kWhich = kOneShot != nullptr ? std::get_if<ParameterRef>(&kOneShot->which) : nullptr;
+    return kWhich != nullptr && kWhich->parameter == parameter ? &kOneShot->shots : nullptr;
+}
+
+} // namespace
+
+result::Result<CaseNumbers>
+caseNumbers(const Graph& graph, std::uint64_t parameter, std::span<const std::string> cases) {
+    CaseNumbers made;
+    bool sends = false;
+    for (const GraphNode& node : graph.nodes) {
+        const std::vector<State>* const kStates = sentBy(node, parameter);
+        if (kStates == nullptr) {
+            continue;
+        }
+        const auto kRefuse = [&](std::string_view why, std::string_view name) {
+            return atNode(graphInvalid(why).error().withContext("case", name), node.id);
+        };
+        std::vector<std::uint32_t> numbers;
+        for (const std::string& name : cases) {
+            const auto kFound = std::ranges::find(*kStates, name, &State::name);
+            const bool kNone = kFound == kStates->end();
+            if (kNone && !numbers.empty()) {
+                std::string names;
+                for (const State& state : *kStates) {
+                    names += (names.empty() ? "" : ", ") + state.name;
+                }
+                return std::unexpected<result::Error>{
+                    kRefuse("each case of an enum that sends a node, but the first, is the name of one of its states "
+                            "or shots",
+                            name)
+                        .error()
+                        .withContext("names", names)};
+            }
+            numbers.push_back(kNone ? 0 : static_cast<std::uint32_t>(kFound - kStates->begin()) + 1);
+            if (sends && made.numbers[numbers.size() - 1] != numbers.back()) {
+                return kRefuse("two nodes sent by one enum number its case differently", name);
+            }
+        }
+        for (const State& state : *kStates) {
+            if (!std::ranges::contains(cases, state.name)) {
+                made.unsaid.emplace_back(node.id, state.name);
+            }
+        }
+        made.numbers = std::move(numbers);
+        sends = true;
+    }
+    if (!sends) {
+        return graphInvalid("an enum says an int that is a machine's target or a one-shot's which");
+    }
+    return made;
+}
+
 result::Result<base::Sha256Digest> semanticHash(const Graph& graph) {
     RAWFRAME_TRY(validate(graph));
     if (std::ranges::any_of(graph.nodes, [](const GraphNode& node) {

@@ -49,6 +49,9 @@ struct ParameterField {
     std::uint8_t lane = 0;
     std::size_t offset = 0;
     schema::FieldType type = schema::FieldType::F32;
+    /// For a u32 field that holds an enum's case, the number each case stands for;
+    /// empty for a field that holds the parameter's own value.
+    std::vector<std::uint32_t> cases = {};
 };
 
 /// One of the game's animators: a compiled graph, and where its parameters

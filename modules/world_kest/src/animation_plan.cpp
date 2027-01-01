@@ -7,9 +7,12 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/world_kest/errors.h"
+#include "rawframe/world_kest/layouts.h"
+#include "rawframe/world_kest/program_check.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -28,8 +31,8 @@ std::unexpected<result::Error> refuse(std::string_view why, std::string_view gra
 }
 
 /// The field's type as the World reads it, when it may carry a parameter of
-/// `type`: a number of either width for a `float` or a `vec2` lane, a u32
-/// for an `int`, and a bool for a `bool`.
+/// `type`: a number of either width for a `float` or a `vec2` lane, a u32 or
+/// an enum's case for an `int`, and a bool for a `bool`.
 std::optional<schema::FieldType> carried(kest::FieldKind kind, animation::ParameterType type) {
     switch (type) {
     case animation::ParameterType::Float:
@@ -42,7 +45,8 @@ std::optional<schema::FieldType> carried(kest::FieldKind kind, animation::Parame
         }
         return std::nullopt;
     case animation::ParameterType::Int:
-        return kind == kest::FieldKind::U32 ? std::optional{schema::FieldType::U32} : std::nullopt;
+        return kind == kest::FieldKind::U32 || kind == kest::FieldKind::Tag ? std::optional{schema::FieldType::U32}
+                                                                            : std::nullopt;
     case animation::ParameterType::Bool:
         return kind == kest::FieldKind::Bool ? std::optional{schema::FieldType::Bool} : std::nullopt;
     }
@@ -100,6 +104,7 @@ public:
         std::shared_ptr<const animation::CompiledGraph> graph;
         std::shared_ptr<const animation::Skeleton> skeleton;
         std::optional<base::Bits128> skeletonId;
+        animation::Graph document;
     };
     [[nodiscard]] Compiled& compiled(const std::string& path) {
         return compiled_[path];
@@ -203,8 +208,10 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
     if (!compiled.has_value()) {
         return within(std::move(compiled).error(), path);
     }
-    return Documents::Compiled{
-        .graph = std::move(*compiled), .skeleton = std::move(skeleton), .skeletonId = skeletonId};
+    return Documents::Compiled{.graph = std::move(*compiled),
+                               .skeleton = std::move(skeleton),
+                               .skeletonId = skeletonId,
+                               .document = *std::move(graph)};
 }
 
 result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFiles& files,
@@ -260,11 +267,22 @@ result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFil
         return settings;
     }
     const auto kComponent = std::ranges::find(game.components, animator.parameters, &GameComponent::name);
-    const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
     settings.parameters = kComponent->id;
-    for (std::uint32_t index = 0; index < settings.graph->parameterCount(); ++index) {
-        const animation::ParameterIndex kParameter{index};
-        const animation::Parameter& declared = settings.graph->declaration(kParameter);
+    RAWFRAME_TRY_ASSIGN(ParameterFields read,
+                        parameterFields(layouts[static_cast<std::size_t>(kComponent - game.components.begin())],
+                                        known.document,
+                                        animator.path));
+    settings.fields = std::move(read.fields);
+    return settings;
+}
+
+} // namespace
+
+result::Result<ParameterFields>
+parameterFields(const kest::TypeLayout& layout, const animation::Graph& graph, std::string_view path) {
+    ParameterFields made;
+    for (std::uint32_t index = 0; index < graph.parameters.size(); ++index) {
+        const animation::Parameter& declared = graph.parameters[index];
         const bool kPair = declared.type == animation::ParameterType::Vec2;
         for (std::uint8_t lane = 0; lane < (kPair ? 2U : 1U); ++lane) {
             const std::string kName = kPair ? declared.name + (lane == 0 ? ".x" : ".y") : declared.name;
@@ -273,19 +291,38 @@ result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFil
                 kField != layout.fields.end() ? carried(kField->kind, declared.type) : std::nullopt;
             if (!kType.has_value()) {
                 return std::unexpected<result::Error>{
-                    refuse("an animator's parameters component has a field of each parameter's type, by its name",
-                           animator.path)
+                    refuse("an animator's parameters component has a field of each parameter's type, by its name", path)
                         .error()
                         .withContext("field", kName)};
             }
-            settings.fields.push_back(world_animation::ParameterField{
-                .parameter = kParameter, .lane = lane, .offset = kField->offset, .type = *kType});
+            world_animation::ParameterField field{
+                .parameter = {index}, .lane = lane, .offset = kField->offset, .type = *kType};
+            if (kField->kind == kest::FieldKind::Tag) {
+                auto cases = animation::caseNumbers(graph, declared.id, kField->cases);
+                if (!cases.has_value()) {
+                    return within(std::move(cases).error().withContext("field", kName), path);
+                }
+                field.cases = std::move(cases->numbers);
+                std::ranges::move(cases->unsaid, std::back_inserter(made.unsaid));
+            }
+            made.fields.push_back(std::move(field));
         }
     }
-    return settings;
+    return made;
 }
 
-} // namespace
+result::Result<std::vector<std::pair<std::uint64_t, std::string>>> checkAnimator(const GameDescription& game,
+                                                                                 const kest::Program& program,
+                                                                                 const GameAnimator& animator,
+                                                                                 const animation::Graph& graph) {
+    if (animator.parameters.empty()) {
+        return std::vector<std::pair<std::uint64_t, std::string>>{};
+    }
+    const auto kComponent = std::ranges::find(game.components, animator.parameters, &GameComponent::name);
+    RAWFRAME_TRY_ASSIGN(const kest::TypeLayout kLayout, componentLayout(game, program, *kComponent));
+    RAWFRAME_TRY_ASSIGN(ParameterFields read, parameterFields(kLayout, graph, animator.path));
+    return std::move(read.unsaid);
+}
 
 result::Result<std::optional<world_animation::AnimationSettings>>
 animationSettings(const GameFiles& files, std::span<const kest::TypeLayout> layouts) {

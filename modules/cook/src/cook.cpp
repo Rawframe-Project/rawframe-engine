@@ -973,6 +973,9 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             if (kName.starts_with(kDeadEnd)) {
                 report.deadEnds[planned.source].push_back(kName.substr(kDeadEnd.size()));
             }
+            if (kName.starts_with(kUnsaidState)) {
+                report.unsaidStates[planned.source].push_back(kName.substr(kUnsaidState.size()));
+            }
             for (const auto& [kSide, kInto] : {std::pair{kUncompressedWidth, &CookReport::Uncompressed::width},
                                                std::pair{kUncompressedHeight, &CookReport::Uncompressed::height}}) {
                 if (kName.starts_with(kSide)) {

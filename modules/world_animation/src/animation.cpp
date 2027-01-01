@@ -103,6 +103,9 @@ double read(const std::byte* data, const ParameterField& field) noexcept {
     case schema::FieldType::U32: {
         std::uint32_t value = 0;
         std::memcpy(&value, at, sizeof value);
+        if (!field.cases.empty()) {
+            return value < field.cases.size() ? field.cases[value] : 0;
+        }
         return static_cast<double>(std::bit_cast<std::int32_t>(value));
     }
     case schema::FieldType::U64: {
@@ -563,9 +566,12 @@ result::Result<std::unique_ptr<WorldAnimation>> WorldAnimation::create(Animation
                     (animator.graph->declaration(each.parameter).type == animation::ParameterType::Vec2 ? 2U : 1U);
             const bool kOnce = field == 0 || animator.fields[field - 1].parameter != each.parameter ||
                                animator.fields[field - 1].lane != each.lane;
-            if (!kLane || !kOnce || !animator.parameters.has_value()) {
+            const bool kCases = each.cases.empty() ||
+                                (each.type == schema::FieldType::U32 && kLane &&
+                                 animator.graph->declaration(each.parameter).type == animation::ParameterType::Int);
+            if (!kLane || !kOnce || !kCases || !animator.parameters.has_value()) {
                 return invalid("animation settings: a parameter's lanes each bound once, from the animator's "
-                               "parameter component");
+                               "parameter component, an int alone from an enum's case");
             }
         }
     }

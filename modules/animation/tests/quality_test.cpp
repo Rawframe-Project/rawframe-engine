@@ -168,9 +168,9 @@ RAWFRAME_TEST(AStrollerGoesAsFastAsItIsAsked) {
         }
         RAWFRAME_EXPECT(std::abs(speeds[0] - speeds[1]) < 0.01);
     }
-    // Both are #1665's: a perfect walk has nought and nought.
-    RAWFRAME_EXPECT(farthestOff < 0.36);
-    RAWFRAME_EXPECT(mostSlid < 0.13);
+    RAWFRAME_EXPECT(farthestOff < 0.001);
+    // A straight leg's foot does not go back evenly, or it would be nought.
+    RAWFRAME_EXPECT(mostSlid < 0.06);
 }
 
 RAWFRAME_TEST(ALoopGoesRoundWithoutAStep) {
