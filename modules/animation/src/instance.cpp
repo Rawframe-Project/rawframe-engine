@@ -894,13 +894,17 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
                 const auto kMarks = static_cast<double>(step.gait.marks.size());
                 const double kCycle = kMarks / static_cast<double>(step.gait.cycles);
                 const double kShift =
-                    std::round((placeOf(step.gait, clip.duration, playheads_[at]) - kPlace) / kCycle) * kCycle;
+                    step.gait.once
+                        ? 0.0
+                        : std::round((placeOf(step.gait, clip.duration, playheads_[at]) - kPlace) / kCycle) * kCycle;
                 const double kBegan = timeAt(step.gait, clip.duration, kPlace + kShift);
                 const double kEnds =
                     timeAt(step.gait,
                            clip.duration,
                            placeOf(leading.gait, kLength, before_[kLeader] + (delta * kPace)) + kShift);
-                playheads_[at] = std::max(0.0, kBegan - (std::floor(kBegan / clip.duration) * clip.duration));
+                playheads_[at] = step.gait.once
+                                     ? kBegan
+                                     : std::max(0.0, kBegan - (std::floor(kBegan / clip.duration) * clip.duration));
                 by = kEnds - kBegan;
             }
         } else if (step.syncedBy.has_value()) {

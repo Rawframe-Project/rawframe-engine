@@ -112,7 +112,8 @@ RAWFRAME_TEST(FollowersPlayAtTheLeadersPhase) {
     std::vector<GraphEvent> events;
     RAWFRAME_EXPECT(free.advance(0.25, events));
     RAWFRAME_EXPECT(near(walkAt(free), 0.25) && near(runAt(free), 0.75));
-    // a half, so a quarter second is a third of the way through both.
+    // Weighed alike, they go round by the sum of their speeds over that of their lengths,
+    // four to three, so a quarter second is a third of the way through both.
     GraphInstance weighed = playing(locomotion(PhaseSync{}));
     RAWFRAME_EXPECT(weighed.set(ParameterIndex{0}, {1.0, 0.0}).has_value());
     RAWFRAME_EXPECT(weighed.advance(0.25, events));
@@ -195,6 +196,28 @@ RAWFRAME_TEST(FeetFallTogetherByTheirMarkers) {
     RAWFRAME_EXPECT(
         !kPlays(kWalk, kMarked(1.0, {{.name = "left", .time = 0.2}, {.name = "right", .time = 0.2}}), 1.0).has_value());
     RAWFRAME_EXPECT(!kPlays(kWalk, kMarked(1.0, {{.name = "up", .time = 0.2}}), 1.0).has_value());
+    // A walk and a run that come to a stop play once: from their beginnings to their ends,
+    // where both stay, and what is told at the run's beginning is told once.
+    const auto kOnce = [](const std::shared_ptr<const Clip>& from, double event) {
+        Clip clip = *from;
+        clip.loop = Loop::Clamp;
+        clip.events[0].time = event;
+        return std::make_shared<const Clip>(std::move(clip));
+    };
+    const auto kStops = kOnce(kWalk, 0.5);
+    const auto kRunStops = kOnce(kMarked(2.0, {{.name = "left", .time = 0.1}, {.name = "right", .time = 0.8}}), 0.05);
+    auto stops = kPlays(kStops, kRunStops, 0.25);
+    RAWFRAME_EXPECT(stops.has_value());
+    events.clear();
+    for (int tick = 0; tick < 200; ++tick) {
+        RAWFRAME_EXPECT(stops->advance(0.0137, events));
+        const double kAt = walkAt(*stops);
+        const double kWanted = kAt < 0.2 ? kAt / 2 : kAt < 0.6 ? 0.1 + ((kAt - 0.2) * 1.75) : 0.8 + ((kAt - 0.6) * 3);
+        RAWFRAME_EXPECT(std::abs(runAt(*stops) - kWanted) < 1e-9);
+    }
+    RAWFRAME_EXPECT(runAt(*stops) == 2.0 && walkAt(*stops) == 1.0 && events.size() == 2);
+    // Beside one that goes round it has no end to share.
+    RAWFRAME_EXPECT(!kPlays(kWalk, kRunStops, 0.25).has_value());
 }
 
 RAWFRAME_TEST(AFollowersStepIsHeardOnceEachTimeRound) {

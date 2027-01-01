@@ -67,6 +67,14 @@ std::unexpected<result::Error> outOfStep(const Step& step, std::string_view why)
 } // namespace
 
 double placeOf(const Gait& gait, double duration, double time) noexcept {
+    if (gait.once) {
+        const double kIn = std::clamp(time, 0.0, duration);
+        const auto kPassed = std::ranges::upper_bound(gait.marks, kIn) - gait.marks.begin();
+        const auto kFrom = static_cast<std::size_t>(
+            std::clamp<std::ptrdiff_t>(kPassed - 1, 0, static_cast<std::ptrdiff_t>(gait.marks.size()) - 2));
+        const double kLong = stretch(gait, duration, kFrom);
+        return static_cast<double>(kFrom) + (kLong > 0.0 ? (kIn - gait.marks[kFrom]) / kLong : 1.0);
+    }
     const double kSince = time - gait.marks.front();
     const double kRounds = std::floor(kSince / duration);
     const double kWithin = kSince - (kRounds * duration) + gait.marks.front();
@@ -77,6 +85,11 @@ double placeOf(const Gait& gait, double duration, double time) noexcept {
 }
 
 double timeAt(const Gait& gait, double duration, double place) noexcept {
+    if (gait.once) {
+        const double kIn = std::clamp(place, 0.0, static_cast<double>(gait.marks.size() - 1));
+        const auto kFrom = std::min(static_cast<std::size_t>(kIn), gait.marks.size() - 2);
+        return gait.marks[kFrom] + ((kIn - static_cast<double>(kFrom)) * stretch(gait, duration, kFrom));
+    }
     const auto kMarks = static_cast<double>(gait.marks.size());
     const double kRounds = std::floor(place / kMarks);
     const double kWithin = std::clamp(place - (kRounds * kMarks), 0.0, kMarks);
@@ -116,7 +129,12 @@ result::Status fallIn(std::vector<Step>& steps,
             return outOfStep(steps[group], "clips blended in phase that have sync markers share one");
         }
         std::vector<std::string_view> cycle;
+        const bool kOnce = steps[marked.front()].loop == Loop::Clamp;
         for (const std::size_t kMember : marked) {
+            if ((steps[kMember].loop == Loop::Clamp) != kOnce) {
+                return outOfStep(steps[kMember],
+                                 "clips blended in phase by sync markers all go round or all play once");
+            }
             const Clip& clip = steps[kMember].clip->clip();
             std::vector<std::string_view> names;
             Gait gait;
@@ -127,11 +145,12 @@ result::Status fallIn(std::vector<Step>& steps,
                 }
             }
             if (cycle.empty()) {
-                cycle.assign(names.begin(), names.begin() + static_cast<std::ptrdiff_t>(cycleOf(names)));
+                cycle.assign(names.begin(),
+                             names.begin() + static_cast<std::ptrdiff_t>(kOnce ? names.size() : cycleOf(names)));
             }
-            // Turned until it begins where the cycle does.
-            bool fits = false;
-            for (std::size_t turn = 0; turn < cycle.size() && !fits; ++turn) {
+            // Turned until it begins where the cycle does, but for one that does not go round.
+            bool fits = kOnce && names == cycle;
+            for (std::size_t turn = 0; turn < cycle.size() && !fits && !kOnce; ++turn) {
                 fits = names.size() % cycle.size() == 0;
                 for (std::size_t at = 0; at < names.size() && fits; ++at) {
                     fits = names[at] == cycle[at % cycle.size()];
@@ -145,12 +164,17 @@ result::Status fallIn(std::vector<Step>& steps,
             if (!fits) {
                 return outOfStep(steps[kMember], "clips blended in phase have their shared sync markers in one order");
             }
-            for (std::size_t at = 0; at < gait.marks.size(); ++at) {
+            for (std::size_t at = 0; at + (kOnce ? 1 : 0) < gait.marks.size(); ++at) {
                 if (!(stretch(gait, clip.duration, at) > 0)) {
                     return outOfStep(steps[kMember], "a clip's shared sync markers lie apart");
                 }
             }
             gait.cycles = names.size() / cycle.size();
+            gait.once = kOnce;
+            if (kOnce) {
+                gait.marks.insert(gait.marks.begin(), 0.0);
+                gait.marks.push_back(clip.duration);
+            }
             steps[kMember].gait = std::move(gait);
         }
         for (const std::size_t kMember : members) {

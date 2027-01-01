@@ -107,7 +107,8 @@
 // leader does, and where none has markers by the share of its length; it fires
 // the events it crosses, and a clip following two nodes follows the first in
 // evaluation order. A clip without a marker beside ones that have them, such as
-// one that stands, is no gait and plays by itself. Under `weight_leader` they go
+// one that stands, is no gait and plays by itself. Clips that play once are in phase
+// too, from their beginning to their end, but not with one that goes round. Under `weight_leader` they go
 // round as fast as they would alone, by their weights: the root goes exactly the
 // weighed sum of their speeds where each of them goes somewhere, and where one
 // does not, by their speeds over their lengths. Under `declared_leader` they go as

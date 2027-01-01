@@ -200,6 +200,9 @@ public:
         /// same one; past its end where that one is not its first. Empty where none has
         /// markers: they go by the share of their length.
         std::vector<double> marks;
+        /// Whether it plays once, as its fellows do: its beginning and its end are marks of
+        /// it too, the first and the last, and no time lies beyond them.
+        bool once = false;
         /// How many of its fellows' cycles it holds.
         std::size_t cycles = 1;
         /// How far its root goes in a cycle; nought where it stands.
