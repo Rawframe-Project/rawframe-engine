@@ -846,6 +846,76 @@ RAWFRAME_TEST(ASkyBetweenTwoPicturesIsTheirMix) {
     }
 }
 
+RAWFRAME_TEST(AClearSkyIsDrawnAsItsDomesHaveIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    // The sun to the west of north, and lower the second time, which draws the sky anew.
+    render_scene::SkyKeeper keeper;
+    constexpr float kUnit = 1.03614F * 20000 / (1.2F * 32768);
+    for (const float kHigh : {0.35F, 0.05F}) {
+        render_scene::SceneSky sky =
+            keeper.about(0.1F, {-0.6F * std::cos(kHigh), std::sin(kHigh), -0.8F * std::cos(kHigh)});
+        const std::array<float, 3> kMean = meanOf(sky);
+        sky.by = {0.3F / kMean[0], 0.3F / kMean[1], 0.3F / kMean[2]};
+        sky.night = {0, 0, 0.1F};
+        sky.ground = {0.1F, 0.2F, 0.3F};
+        const auto kLook = [&](float yaw, float pitch) {
+            SceneFrame frame = facing(yaw, pitch);
+            frame.tonemapper = render_scene::Tonemapper::Linear;
+            frame.dither = false;
+            frame.lights.environment = 0;
+            frame.lights.clear = sky;
+            auto pixels = drawn(**framer, **made, frame, {}, {});
+            for (int tries = 0; tries < 1000 && !(*made)->settled(); ++tries) {
+                pixels = drawn(**framer, **made, frame, {}, {});
+            }
+            RAWFRAME_EXPECT(pixels.has_value());
+            return pixels.has_value() ? lightAt(*pixels, 32, 32) : std::array<float, 3>{};
+        };
+        // Toward the sun and away from it, overhead, aside, and the ground.
+        for (const auto& [kYaw, kPitch] : {std::pair{0.6435F, 0.9F},
+                                           std::pair{0.6435F, 0.3F},
+                                           std::pair{3.7851F, 0.2F},
+                                           std::pair{2.2F, 1.4F},
+                                           std::pair{-0.9F, 0.5F},
+                                           std::pair{0.5F, -0.6F}}) {
+            // The pixel read lies half a one to the right of the view's middle and under it,
+            // most of a degree, which shows next to the sun.
+            constexpr float kHalf = 1.0F / 64;
+            const float kAhead = std::cos(kPitch) + (kHalf * std::sin(kPitch));
+            const float kLong = std::sqrt(1 + (2 * kHalf * kHalf));
+            const std::array<float, 3> kGiven =
+                seenIn(sky,
+                       {((-std::sin(kYaw) * kAhead) + (kHalf * std::cos(kYaw))) / kLong,
+                        (std::sin(kPitch) - (kHalf * std::cos(kPitch))) / kLong,
+                        ((-std::cos(kYaw) * kAhead) - (kHalf * std::sin(kYaw))) / kLong});
+            const std::array<float, 3> kShown = kLook(kYaw, kPitch);
+            std::printf("sun %.2f up, yaw %.2f pitch %.2f: %.3f %.3f %.3f of %.3f %.3f %.3f\n",
+                        kHigh,
+                        kYaw,
+                        kPitch,
+                        kShown[0],
+                        kShown[1],
+                        kShown[2],
+                        kGiven[0] * kUnit,
+                        kGiven[1] * kUnit,
+                        kGiven[2] * kUnit);
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                const float kLight = std::min(kGiven[channel] * kUnit, 1.0F);
+                RAWFRAME_EXPECT(std::abs(kShown[channel] - kLight) < 0.01F + (0.03F * kLight));
+            }
+        }
+    }
+}
+
 RAWFRAME_TEST(AChangedPictureOfASkyBetweenTwoIsMixedAgainOnceItIsHeld) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {

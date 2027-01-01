@@ -233,9 +233,10 @@ enum class Effect : std::uint8_t {
     Land,
     LampShades,
     MirrorSight,
-    KeptShadows
+    KeptShadows,
+    ClearSky
 };
-inline constexpr std::size_t kEffects = 22;
+inline constexpr std::size_t kEffects = 23;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -266,6 +267,7 @@ struct Pipelines {
     mrhiShaderId placesShader{};
     mrhiShaderId sightShader{};
     mrhiShaderId skiesShader{};
+    mrhiShaderId clearShader{};
     mrhiShaderId landShader{};
     mrhiShaderId keptShader{};
     mrhiShaderId resolveShader{};
@@ -332,6 +334,7 @@ struct Pipelines {
     Asked probeFill;
     /// The sky between two pictures drawn into a cube.
     Asked skyBlend;
+    Asked skyClear;
     /// The land's heights laid into one map, the first look toward the sun,
     /// and each doubling of the way.
     Asked landSeed;

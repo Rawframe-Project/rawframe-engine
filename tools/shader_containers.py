@@ -31,6 +31,7 @@ CONTAINERS = (
     ("render_scene_gpu", "probe"),
     ("render_scene_gpu", "places"),
     ("render_scene_gpu", "skies"),
+    ("render_scene_gpu", "clear"),
     ("render_scene_gpu", "land"),
     ("render_scene_gpu", "sight"),
     ("render_scene_gpu", "kept"),

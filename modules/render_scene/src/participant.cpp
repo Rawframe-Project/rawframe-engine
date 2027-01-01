@@ -246,6 +246,7 @@ public:
                                   .sky = game->sky,
                                   .skyLight = game->skyLight,
                                   .skyChange = game->skyChange,
+                                  .clearSky = game->clearSky,
                                   .sunDisc = game->sunDisc,
                                   .sunShadows = game->sunShadows,
                                   .stars = game->stars,

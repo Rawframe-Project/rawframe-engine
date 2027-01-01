@@ -51,13 +51,13 @@ SceneStars starsOf(const std::optional<Stars>& asked) noexcept {
                       .twinkle = std::isfinite(asked->twinkle) ? std::clamp(asked->twinkle, 0.0F, 1.0F) : 0.0F};
 }
 
-std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSun) noexcept {
+std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSun, float haze) noexcept {
     // What a meter of the air at the sea takes of red, green and blue light, a 2.7th
-    // as much every 8,000 meters up; what a haze 0.1 deep takes, thinning over 1,200;
+    // as much every 8,000 meters up; what a haze so deep takes, thinning over 1,200;
     // and the ozone's most, 25,000 meters up and none 15,000 from there (Bruneton and
     // Neyret 2008, Hillaire 2020).
     constexpr std::array<double, 3> kAir = {5.802e-6, 13.558e-6, 33.1e-6};
-    constexpr double kHaze = 0.1 / 1200;
+    const double kHaze = (std::isfinite(haze) ? std::clamp(haze, 0.0F, 2.0F) : 0.0F) / 1200.0;
     constexpr std::array<double, 3> kOzone = {0.650e-6, 1.881e-6, 0.085e-6};
     constexpr double kEarth = 6'360'000;
     constexpr double kTop = kEarth + 60'000;
@@ -198,7 +198,7 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
     const float kUp = std::isfinite(lights.toSun[1]) ? std::clamp(lights.toSun[1], -1.0F, 1.0F) : 0.0F;
     const auto kSunAt = [&](double height) {
         const bool kKnown = lights.sunAbove != std::array<float, 3>{};
-        std::array<float, 3> light = kKnown ? sunArriving(height, lights.toSun) : lights.sun;
+        std::array<float, 3> light = kKnown ? sunArriving(height, lights.toSun, lights.haze) : lights.sun;
         const float kSeen = kKnown ? 1.0F : seenFrom(height, kUp, lights.sunWidth);
         for (std::size_t channel = 0; channel < light.size(); ++channel) {
             light[channel] *= kTimes * kSeen * (kKnown ? lights.sunAbove[channel] : 1.0F);

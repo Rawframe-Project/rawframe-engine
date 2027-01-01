@@ -522,6 +522,22 @@ struct SkyChange {
     share: f32
 }
 
+// A clear sky worked out from where the Sun stands, on any entity, in place of a
+// picture: blue at noon, gold and red round a low sun, and the last light of a
+// dusk, all from the Sun's light `above` the air and its `color`. It is seen,
+// lights the surfaces, is reflected by them and colors the air, as a picture
+// does. `haze` is how deep the haze over the ground is straight up: 0.1 on a
+// clear day, 0.3 on a hazy one, whiter round the sun, and at most 2; the Sun's
+// light on the ground goes by it too. The `Sky`'s `luminance` in its `color` is
+// then what the sky has of its own, as by night, and is added all over it, and
+// its `ground` the albedo under the horizon; a Sky that names an `environment`
+// has that picture, and a Sun with no light `above` the air gives this none. The
+// sun's place is the World's, and each client works its own sky out from it, so
+// a rule of the game never goes by the sky's light. A game declares at most one.
+struct ClearSky {
+    haze: f32
+}
+
 // How far the sun's shadows reach, on any entity: `distance` meters ahead of
 // the eye, past which nothing is shaded, and `first`, the meters the first
 // and sharpest of their maps covers; the others share the way from there,

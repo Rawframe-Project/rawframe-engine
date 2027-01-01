@@ -37,6 +37,74 @@ std::array<float, 3> seenAlong(const texture::Level& level, double x, double y, 
     return texture::lightOf(level, kFace, kTexel(s), kTexel(t));
 }
 
+/// The color of the air before what `seen` shows along each way of unit length.
+template <typename Seen> Horizon airBefore(const Seen& seen, const std::array<float, 3>& toSun, float glow) {
+    constexpr std::size_t kRound = 64;
+    constexpr std::array<double, 4> kUp = {0.5, 1.5, 2.5, 3.5};
+    constexpr double kDegree = std::numbers::pi / 180;
+    // Each way round, what its four heights show, and the phase there.
+    std::array<std::array<double, 3>, kRound> shown{};
+    std::array<double, kRound> phase{};
+    const double kG = glow;
+    for (std::size_t at = 0; at < kRound; ++at) {
+        const double kAzimuth = 2 * std::numbers::pi * (static_cast<double>(at) + 0.5) / kRound;
+        const double kX = std::cos(kAzimuth);
+        const double kZ = std::sin(kAzimuth);
+        for (const double kHeight : kUp) {
+            const double kLevelled = std::cos(kHeight * kDegree);
+            const std::array<float, 3> kLight = seen({kX * kLevelled, std::sin(kHeight * kDegree), kZ * kLevelled});
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                shown[at][channel] += kLight[channel] / static_cast<double>(kUp.size());
+            }
+        }
+        const double kBent = 1 + (kG * kG) - (2 * kG * ((kX * toSun[0]) + (kZ * toSun[2])));
+        phase[at] = (1 - (kG * kG)) / (std::max(kBent, 1e-4) * std::sqrt(std::max(kBent, 1e-4)));
+    }
+    // The least squares of the relative error, a channel at a time.
+    Horizon made;
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        double mean = 0;
+        for (const std::array<double, 3>& kLight : shown) {
+            mean += kLight[channel] / kRound;
+        }
+        if (mean <= 0) {
+            continue;
+        }
+        double weights = 0;
+        double phases = 0;
+        double squares = 0;
+        double lights = 0;
+        double both = 0;
+        for (std::size_t at = 0; at < kRound; ++at) {
+            // A black place weighs no more than a dark one.
+            const double kWeight = 1 / std::pow(std::max(shown[at][channel], mean * 0.01), 2);
+            weights += kWeight;
+            phases += kWeight * phase[at];
+            squares += kWeight * phase[at] * phase[at];
+            lights += kWeight * shown[at][channel];
+            both += kWeight * phase[at] * shown[at][channel];
+        }
+        const double kApart = (weights * squares) - (phases * phases);
+        double around = lights / weights;
+        double sun = 0;
+        if (kApart > 1e-3 * weights * squares) {
+            sun = ((weights * both) - (phases * lights)) / kApart;
+            around = (lights - (sun * phases)) / weights;
+            // No way is darker than black: not the one to the sun, whose
+            // phase is the most, nor the one away from it.
+            const double kMost = (1 + kG) / ((1 - kG) * (1 - kG));
+            if (around < 0) {
+                around = 0;
+                sun = both / squares;
+            }
+            sun = std::max(sun, -around / kMost);
+        }
+        made.around[channel] = static_cast<float>(around);
+        made.sun[channel] = static_cast<float>(sun);
+    }
+    return made;
+}
+
 } // namespace
 
 std::shared_ptr<const texture::Texture> darkCube() {
@@ -58,72 +126,40 @@ Horizon horizonOf(const texture::Texture& cube, const std::array<float, 3>& toSu
                                                                                  cube.levels.front().width * 8) {
         return {};
     }
-    const texture::Level& kLevel = cube.levels.front();
-    constexpr std::size_t kRound = 64;
-    constexpr std::array<double, 4> kUp = {0.5, 1.5, 2.5, 3.5};
-    constexpr double kDegree = std::numbers::pi / 180;
-    // Each way round, what its four heights show, and the phase there.
-    std::array<std::array<double, 3>, kRound> seen{};
-    std::array<double, kRound> phase{};
-    const double kG = glow;
-    for (std::size_t at = 0; at < kRound; ++at) {
-        const double kAzimuth = 2 * std::numbers::pi * (static_cast<double>(at) + 0.5) / kRound;
-        const double kX = std::cos(kAzimuth);
-        const double kZ = std::sin(kAzimuth);
-        for (const double kHeight : kUp) {
-            const double kLevelled = std::cos(kHeight * kDegree);
-            const std::array<float, 3> kLight =
-                seenAlong(kLevel, kX * kLevelled, std::sin(kHeight * kDegree), kZ * kLevelled);
-            for (std::size_t channel = 0; channel < 3; ++channel) {
-                seen[at][channel] += kLight[channel] / static_cast<double>(kUp.size());
-            }
-        }
-        const double kBent = 1 + (kG * kG) - (2 * kG * ((kX * toSun[0]) + (kZ * toSun[2])));
-        phase[at] = (1 - (kG * kG)) / (std::max(kBent, 1e-4) * std::sqrt(std::max(kBent, 1e-4)));
-    }
-    // The least squares of the relative error, a channel at a time.
-    Horizon made;
-    for (std::size_t channel = 0; channel < 3; ++channel) {
-        double mean = 0;
-        for (const std::array<double, 3>& kLight : seen) {
-            mean += kLight[channel] / kRound;
-        }
-        if (mean <= 0) {
-            continue;
-        }
-        double weights = 0;
-        double phases = 0;
-        double squares = 0;
-        double lights = 0;
-        double both = 0;
+    return airBefore(
+        [&](const std::array<double, 3>& way) {
+            return seenAlong(cube.levels.front(), way[0], way[1], way[2]);
+        },
+        toSun,
+        glow);
+}
+
+Horizon horizonOf(const render_scene::SceneSky& sky, float glow) noexcept {
+    return airBefore(
+        [&](const std::array<double, 3>& way) {
+            return seenIn(sky, {static_cast<float>(way[0]), static_cast<float>(way[1]), static_cast<float>(way[2])});
+        },
+        sky.toSun,
+        glow);
+}
+
+texture::Irradiance irradianceOf(const render_scene::SceneSky& sky) noexcept {
+    // Evenly over the ball: as many heights, and as many ways round each.
+    constexpr std::size_t kHeights = 32;
+    constexpr std::size_t kRound = 32;
+    texture::IrradianceSum sum;
+    for (std::size_t row = 0; row < kHeights; ++row) {
+        const double kUp = 1 - ((2 * static_cast<double>(row) + 1) / kHeights);
+        const double kLevel = std::sqrt(1 - (kUp * kUp));
         for (std::size_t at = 0; at < kRound; ++at) {
-            // A black place weighs no more than a dark one.
-            const double kWeight = 1 / std::pow(std::max(seen[at][channel], mean * 0.01), 2);
-            weights += kWeight;
-            phases += kWeight * phase[at];
-            squares += kWeight * phase[at] * phase[at];
-            lights += kWeight * seen[at][channel];
-            both += kWeight * phase[at] * seen[at][channel];
+            const double kTurn = 2 * std::numbers::pi * (static_cast<double>(at) + 0.5) / kRound;
+            const std::array<double, 3> kWay = {std::cos(kTurn) * kLevel, kUp, std::sin(kTurn) * kLevel};
+            const std::array<float, 3> kSeen =
+                seenIn(sky, {static_cast<float>(kWay[0]), static_cast<float>(kWay[1]), static_cast<float>(kWay[2])});
+            sum.add(kWay, {kSeen[0], kSeen[1], kSeen[2], 1}, 1);
         }
-        const double kApart = (weights * squares) - (phases * phases);
-        double around = lights / weights;
-        double sun = 0;
-        if (kApart > 1e-3 * weights * squares) {
-            sun = ((weights * both) - (phases * lights)) / kApart;
-            around = (lights - (sun * phases)) / weights;
-            // No way is darker than black: not the one to the sun, whose
-            // phase is the most, nor the one away from it.
-            const double kMost = (1 + kG) / ((1 - kG) * (1 - kG));
-            if (around < 0) {
-                around = 0;
-                sun = both / squares;
-            }
-            sun = std::max(sun, -around / kMost);
-        }
-        made.around[channel] = static_cast<float>(around);
-        made.sun[channel] = static_cast<float>(sun);
     }
-    return made;
+    return sum.made();
 }
 
 Matrix4 inverseOf(const Matrix4& matrix) noexcept {

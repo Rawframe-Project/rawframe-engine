@@ -111,6 +111,7 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 | `SunShadows` | `distance`, `first` | How far the sun's shadows reach, and how far the first and sharpest of their maps does: a few meters for a room, ten or twenty for open land. |
 | `Sky` | `luminance`, `color`, `ground`, `environment` | The light from all around in cd/m², about 5,000 on a clear day; and a picture of the sky, which is seen, lights and is reflected. |
 | `SkyLight` | `share`, `luminance`, `above`, `below` | How much of the sky's light the surfaces take, apart from how the sky looks, and a light from above and below that no picture holds. |
+| `ClearSky` | `haze` | A clear sky worked out from where the `Sun` stands and its `above`, in a picture's place: blue by day, gold and red round a low sun, and the last light of a dusk. It is seen, lights, is reflected and colors the air as a picture does. `haze` is how deep the haze is straight up. 0.03 is the air after rain or in the mountains, with a deep blue sky and a dusk that is red down to the horizon; 0.1 a usual clear day over land; 0.3 a hazy summer's, pale all over, with a wide white glow round the sun and a dull band over the horizon at dusk; 2 is the most. The `Sky`'s `luminance` in its `color` is then the light the sky has of its own, as by night, over all of it, and `ground` what lies under the horizon. A `Sky` with an `environment` keeps its picture. |
 | `SkyChange` | `environment`, `share` | The picture the sky changes to and how far it has gone, for an evening without a step. |
 | `Fog` | `visibility`, `depth`, `mist`, `mistDepth`, `height`, `start`, `color`, `glow` | The air: a haze and a mist, each by how many meters one sees through it and by how it thins upward. `glow`, up to 0.95, makes it brighter toward the sun. |
 | `Wind` | `velocityX`, `velocityZ`, `gust`, `gustSize` | What bends plants and carries smoke. |
@@ -118,8 +119,18 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 
 A sun that moves, with its `above` named, colors its own light by its height and takes it away as it sets. Two things do not follow by themselves:
 
-- **The sky.** Its color, its picture and its `luminance` stay as the game gives them, whatever the sun does. Set them for the hour too, and go from picture to picture by a `SkyChange`.
+- **The sky,** unless the game has a `ClearSky`, which follows the sun from noon to night with nothing else to set. Without one its color, its picture and its `luminance` stay as the game gives them, whatever the sun does: set them for the hour too, and go from picture to picture by a `SkyChange`.
 - **The eye.** Five degrees up the sun gives what faces it a seventh of its light at 60 degrees, and level ground a seventieth. An `exposure` set for noon makes that hour dark: set it by the hour, or let an `AutoExposure` find it.
+
+A day from one line for the sun, where `height` is the sun's in radians:
+
+```kest
+suns[i] = model.Sun(-math.cos(height), -math.sin(height), 0.0, 0.0, 0xFFFFFFFF, 0.0093, 128000.0)
+skies[i] = model.Sky(0.002, 0x8FA8FFFF, 0x7C7C7CFF, u64(0))
+clears[i] = model.ClearSky(0.1)
+```
+
+The sky is a picture's thing and never the World's: the sun's place is, and each client works out its own sky from it. So a rule of the game goes by the sun's height and not by how light the sky is. A `ClearSky` is the sky as it is seen from the ground, not from space or from a high mountain, and a `haze` that changes is taken over within about a second. A sun that jumps to another hour costs one late frame, some 15 ms of a desktop's processor, so let it jump where the picture cuts; one that moves on costs about a tenth of a millisecond a frame. The first sky is worked out while the game loads.
 
 Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. A baked picture holds the room alone: through its windows and doors, what is smooth mirrors the sky of the hour, over the edge of what stands outside (land, stands and models). Lamps are `PointLight` and `SpotLight`, in lumens. A lamp's `radius` is how large what burns is, in meters: 0.1 for a table lamp's shade, and half its `range` at the most. The farther a thing stands from the surface it shades, the softer its shadow's edge, and what is smooth mirrors the lamp as large as it is seen from there. With 0 it is a point: hard shadows, and a dot for a mirror image. Soft shadows need `scene.anti_aliasing` at `taa`; glass, water and a headset's view keep the hard ones. Where a model shows what burns, such as a lit shade, mirrors and probes have that model in their pictures already: `drawn` says how much of the lamp it shows, and as much is left out of the lamp's own mirror image. With 1 only the model is mirrored.
 

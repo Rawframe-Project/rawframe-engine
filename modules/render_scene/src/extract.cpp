@@ -390,6 +390,7 @@ void Scene::extract(world::World& world, const world_animation::ShownPoses* pose
     kFirstOf(state.sky, state.skyNow);
     kFirstOf(state.skyLight, state.skyLightNow);
     kFirstOf(state.skyChange, state.skyChangeNow);
+    kFirstOf(state.clearSky, state.clearSkyNow);
     kFirstOf(state.sunDisc, state.sunDiscNow);
     kFirstOf(state.sunShadows, state.sunShadowsNow);
     kFirstOf(state.stars, state.starsNow);
