@@ -348,10 +348,12 @@ CubeLevel halve(const CubeLevel& level) {
             for (std::uint32_t x = 0; x < half.side; ++x) {
                 Light& out = half.texels[((std::size_t{face} * half.side + y) * half.side) + x];
                 for (std::size_t channel = 0; channel < 4; ++channel) {
-                    out[channel] =
-                        0.25F * (level.at(face, 2 * x, 2 * y)[channel] + level.at(face, (2 * x) + 1, 2 * y)[channel] +
-                                 level.at(face, 2 * x, (2 * y) + 1)[channel] +
-                                 level.at(face, (2 * x) + 1, (2 * y) + 1)[channel]);
+                    // A quarter of each, then the sum: four of the brightest a
+                    // picture can hold have no end together.
+                    out[channel] = (0.25F * level.at(face, 2 * x, 2 * y)[channel]) +
+                                   (0.25F * level.at(face, (2 * x) + 1, 2 * y)[channel]) +
+                                   (0.25F * level.at(face, 2 * x, (2 * y) + 1)[channel]) +
+                                   (0.25F * level.at(face, (2 * x) + 1, (2 * y) + 1)[channel]);
                 }
             }
         }
