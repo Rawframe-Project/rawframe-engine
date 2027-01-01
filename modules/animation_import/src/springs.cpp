@@ -31,6 +31,11 @@ std::unexpected<result::Error> badSource(std::string_view why) {
                         why);
 }
 
+/// By the square root alone, which every machine rounds alike.
+double lengthOf(const Vector& way) noexcept {
+    return std::sqrt((way[0] * way[0]) + (way[1] * way[1]) + (way[2] * way[2]));
+}
+
 /// A member's number, `otherwise` where there is none, and nothing for one that is no
 /// number.
 std::optional<double> numberOr(const Value& of, std::string_view name, double otherwise) {
@@ -97,7 +102,7 @@ struct Held {
         return made;
     }
     [[nodiscard]] double length(double from) const noexcept {
-        return from * std::hypot(way[0], way[1], way[2]);
+        return from * lengthOf({way[0], way[1], way[2]});
     }
 };
 
@@ -147,7 +152,7 @@ std::optional<SpringCollider> colliderOf(const Value& value, const Held& on, bas
     if (kSaid == kPlane) {
         made.shape = SpringCollider::Shape::Plane;
         made.tail = on.direction(*kTail);
-        const double kLength = std::hypot(made.tail[0], made.tail[1], made.tail[2]);
+        const double kLength = lengthOf(made.tail);
         if (!(kLength > 0)) {
             return std::nullopt;
         }
