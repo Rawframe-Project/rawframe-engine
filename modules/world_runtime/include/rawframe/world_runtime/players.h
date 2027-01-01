@@ -40,6 +40,11 @@ public:
     PlayerPresence& operator=(const PlayerPresence&) = delete;
     virtual ~PlayerPresence() = default;
 
+    /// Whether a player may play as `identity` now: not while what is kept of
+    /// them is there and cannot be read, or they would begin anew and nothing
+    /// they do would be kept. Asked between ticks, just before the player is
+    /// made; one who is told no asks again.
+    [[nodiscard]] virtual bool admits(PlayerIdentity identity) noexcept = 0;
     /// `player` was just made, with its starting components, for a player
     /// playing as `identity`.
     virtual void joined(world::World& world, world::EntityHandle player, PlayerIdentity identity) noexcept = 0;

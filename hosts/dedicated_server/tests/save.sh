@@ -76,7 +76,8 @@ first=$(age)
 grep -q '"code":"save_loaded".*"updated":1,"created":0' "$work/second.log"
 second=$(age)
 echo "hall aged $first ticks, then $second"
-[ "$first" -gt 0 ] && [ "$second" -gt "$first" ]
+[ "$first" -gt 0 ]
+[ "$second" -gt "$first" ]
 python3 - "$server" "$work" <<'PY'
 import socket, subprocess, sys
 server, work = sys.argv[1:]

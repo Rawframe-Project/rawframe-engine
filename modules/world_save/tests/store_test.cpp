@@ -24,12 +24,15 @@ bool refusedWith(const auto& outcome, SaveError error) {
 RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     const std::filesystem::path kDirectory = test::scratchDirectory("saves") / "slots";
     DirectorySaveStore store{kDirectory};
-    RAWFRAME_EXPECT(store.open().has_value());
+    // Where saves should be there already, none is an error and nothing is made.
+    RAWFRAME_EXPECT(refusedWith(store.open(true), SaveError::StorageFailed) && !std::filesystem::exists(kDirectory));
+    RAWFRAME_EXPECT(store.open() == false && refusedWith(store.open(true), SaveError::Absent));
     RAWFRAME_EXPECT(refusedWith(store.load("world", 1024), SaveError::Absent));
     const std::vector<std::byte> kFirst(100, std::byte{1});
     const std::vector<std::byte> kSecond(40, std::byte{2});
     RAWFRAME_EXPECT(store.keep("world", kFirst).has_value());
     RAWFRAME_EXPECT(store.load("world", 1024) == kFirst);
+    RAWFRAME_EXPECT(store.open(true) == true);
     // Kept again: the new save whole, and nothing left beside it.
     RAWFRAME_EXPECT(store.keep("world", kSecond).has_value());
     RAWFRAME_EXPECT(store.load("world", 1024) == kSecond);

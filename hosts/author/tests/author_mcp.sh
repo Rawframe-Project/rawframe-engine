@@ -94,7 +94,7 @@ done
 reply 17 | grep -q '"isError":true'
 grep -q '"name": "lamp"' "$work/plaza/gate.scene"
 grep -q '"name": "post"' "$work/plaza/yard.scene"
-! grep -q '"name": "stone"' "$work/plaza/yard.scene"
+if grep '"name": "stone"' "$work/plaza/yard.scene"; then exit 1; fi
 reply 7 | grep -q 'has no input colour'
 reply 8 | grep -q '\\"undoable\\":4'
 reply 9 | grep -q '\\"undoable\\":3,\\"redoable\\":1'
@@ -104,7 +104,7 @@ reply 11 | grep -q '"code":-32601'
 # taken back.
 grep -A3 '"name": "crate"' "$work/plaza/gate.scene" | tr -d ' \n' |
     grep -q '"components":{"rawframe.physics3d.body":{"width":2.5'
-! grep -q '"name": "box"' "$work/plaza/gate.scene"
+if grep '"name": "box"' "$work/plaza/gate.scene"; then exit 1; fi
 steps=$(grep -c '"method":"notifications/progress","params":{"progressToken":"cooking"' "$work/replies")
 [[ $steps -gt 0 ]]
 reply 12 | grep -q 'authoring.cooked\\",\\"cooked\\":'"$steps"

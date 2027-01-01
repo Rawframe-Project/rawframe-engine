@@ -89,5 +89,24 @@ second=$(shots)
 echo "shots $first, then $second"
 read -r a0 a1 <<<"$first"
 read -r b0 b1 <<<"$second"
-[ "$b0" -ge "$a0" ] && [ "$b1" -ge "$a1" ]
+[ "$b0" -ge "$a0" ]
+[ "$b1" -ge "$a1" ]
+
+# One's save there and not to be opened, as a link to itself: they are turned
+# away, ask again each second, and come in with it as soon as it can be read.
+one=$(ls "$work"/saves/p-*.rfsave | head -1)
+mv "$one" "$work/aside"
+ln -s "$(basename "$one")" "$one"
+sed 's/^host.maximum_iterations = .*/host.maximum_iterations = 600/' "$work/arena.conf" >"$work/longer.conf"
+"$arena" --config "$work/longer.conf" >"$work/third.log" &
+arena_runs=$!
+for _ in $(seq 200); do
+    grep -q '"code":"player_save_unread"' "$work/third.log" && break
+    sleep 0.02
+done
+mv -f "$work/aside" "$one"
+wait "$arena_runs"
+[ "$(grep -c '"code":"player_save_unread"' "$work/third.log")" -eq 1 ]
+[ "$(grep -c '"code":"player_save_loaded"' "$work/third.log")" -eq 2 ]
+if grep '"code":"player_save_refused"' "$work/third.log"; then exit 1; fi
 echo "players kept across runs"
