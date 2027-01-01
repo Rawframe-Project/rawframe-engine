@@ -612,6 +612,30 @@ RAWFRAME_TEST(TheSunsDiscIsAsWideAsItsAngle) {
         frame.lights.toSun = {0, 0, 1};
         RAWFRAME_EXPECT(kLook({20000, 0, 0}, {0, 0, 0}) == kBare);
     }
+    // Ten times past what a target holds it keeps its color, a low sun's orange: each
+    // channel cut by itself it would be yellow, and its glare over all of a picture.
+    frame = facing(0, 0);
+    frame.lights.environment = 0;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.sunWidth = 2 * std::tan(0.175F);
+    frame.lights.toSun = {0, 0, -1};
+    constexpr float kMost = 65504 * 1.2F * 32768;
+    frame.lights.disc = {10 * kMost, 6.1F * kMost, 2.5F * kMost};
+    (*made)->capture();
+    RAWFRAME_EXPECT(drawn(**framer, **made, frame, {}, kTextures).has_value());
+    const auto kHeld = (*made)->captured().value_or(std::nullopt);
+    RAWFRAME_EXPECT(kHeld.has_value());
+    if (kHeld.has_value()) {
+        const std::size_t kCenter = ((std::size_t{kSide} / 2 * kSide) + (kSide / 2)) * 3;
+        const float kRed = kHeld->light[kCenter];
+        std::printf("a sun past what is held: %.4f of it, 1 : %.3f : %.3f\n",
+                    kRed / kMost,
+                    kHeld->light[kCenter + 1] / kRed,
+                    kHeld->light[kCenter + 2] / kRed);
+        RAWFRAME_EXPECT(std::abs((kRed / kMost) - 1) < 0.01F &&
+                        std::abs((kHeld->light[kCenter + 1] / kRed) - 0.61F) < 0.005F &&
+                        std::abs((kHeld->light[kCenter + 2] / kRed) - 0.25F) < 0.005F);
+    }
     // Air that lets a millionth by dims what the disc is, not what a target
     // holds of it: a sun far past that still dazzles through it.
     frame = facing(0, 0.5F);

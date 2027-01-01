@@ -12,13 +12,17 @@ module light;
 // divides it by itself, is not a number, which is drawn black.
 public static const float kMostLight = 65504.0;
 
-// `light` past what the target holds is the most it does, and what is not a
-// number is none. Both are asked by name: where the math is free, neither a
-// comparison nor `min` promises an answer for them. Who reads light that a pass
-// before drew asks what was loaded, which nothing says has a number; of what a
-// shader has just worked out itself it is the next one's reading that is sure.
+// `light` past what the target holds is taken down as a whole, by what its most
+// channel is too much: each cut by itself, a low sun's orange disc would be as
+// yellow as it is bright, and its glare with it, over all of the picture. What
+// has no end is the most the target holds, and what is not a number is none.
+// Both are asked by name: where the math is free, neither a comparison nor `min`
+// promises an answer for them. Who reads light that a pass before drew asks what
+// was loaded, which nothing says has a number; of what a shader has just worked
+// out itself it is the next one's reading that is sure.
 public float3 bounded(float3 light)
 {
-    const float3 held = select(isinf(light), float3(kMostLight), min(light, float3(kMostLight)));
-    return any(isnan(light)) ? float3(0.0) : held;
+    const float3 ended = select(isinf(light), float3(kMostLight), light);
+    const float most = max(ended.r, max(ended.g, max(ended.b, kMostLight)));
+    return any(isnan(light)) ? float3(0.0) : ended * (kMostLight / most);
 }
