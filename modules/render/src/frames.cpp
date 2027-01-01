@@ -680,7 +680,8 @@ public:
             kDevice->pump();
         }
         const bool kLacked = kDevice != nullptr && kDevice->compiling();
-        target_.refused = refuseEvery_ != 0 && ++wanted_ % refuseEvery_ == 0;
+        // The first of them, which has the most to upload.
+        target_.refused = refuseEvery_ != 0 && wanted_++ % refuseEvery_ == 0;
         // What the device idles while this one is made is not counted as the
         // frame's: whether the one before still runs is seen at the last.
         const auto kMade = framer_->make(

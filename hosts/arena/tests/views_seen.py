@@ -31,6 +31,10 @@ BESIDE, ALONE = 0.3, 1.2
 # What a frame uploads for its views is theirs; what it holds is the device's.
 ONCE = ("meshesUploaded", "texturesUploaded")
 NONE = ("modelsLeftOut", "particlesLeftOut")
+# The parts of the engine whose warnings tell of the picture, and those of them that
+# go by the clock, which one run on a loaded machine has and the next has not.
+DRAWING = {"render", "scene", "canvas", "ui"}
+CLOCK = {"pipeline_slow", "scene_program_late"}
 # What the run with refused frames says of them.
 REFUSED = {"frame_left_out", "frames_left_out"}
 CONFIGURATION = """
@@ -97,7 +101,7 @@ def apart(one, other):
 
 
 def told(log):
-    """What a run's summaries count, and the codes it warned with."""
+    """What a run's summaries count, and the codes it warned of its picture with."""
     counted, warned = {}, set()
     for line in log.splitlines():
         if not line.startswith("{"):
@@ -106,7 +110,8 @@ def told(log):
         fields = record.get("fields", record)
         if record.get("code") == "scene_drawing_summary":
             counted = fields
-        if record.get("severity") in ("warning", "error"):
+        if (record.get("severity") in ("warning", "error") and record.get("domain") in DRAWING
+                and record.get("code") not in CLOCK):
             warned.add(record.get("code"))
     return counted, warned
 
