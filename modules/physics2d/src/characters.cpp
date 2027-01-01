@@ -352,17 +352,95 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
 /// each other, as the sides of two boxes of a floor it is sunk in, meet far away,
 /// maybe under that floor: a way out many times as long as the deepest of them lies
 /// in it is none. It goes where it means to then, and no further down.
-[[nodiscard]] m2MoverMove solve(const Planes& planes, std::int32_t count, m2Vec2 left) noexcept {
+///
+/// Not where a body that moves is that deep in it: so far Maul2D's way out of
+/// one goes nowhere near, but a wall pushes what is before it by it.
+[[nodiscard]] m2MoverMove solve(const m2World* world, const Planes& planes, std::int32_t count, m2Vec2 left) noexcept {
     m2MoverMove solved = m2SolveMover(left, planes.data(), count);
     float deepest = 0;
+    bool moves = false;
     for (std::int32_t index = 0; index < count; ++index) {
-        deepest = std::max(deepest, -planes[static_cast<std::size_t>(index)].separation);
+        const m2MoverPlane& plane = planes[static_cast<std::size_t>(index)];
+        deepest = std::max(deepest, -plane.separation);
+        const m2Vec2 kGoes = m2Body_GetLinearVelocity(world, m2Shape_GetBody(world, plane.shapeId));
+        moves = moves || (plane.separation < -kSkin && (kGoes.x != 0 || kGoes.y != 0));
     }
     const m2Vec2 kOut{solved.translation.x - left.x, solved.translation.y - left.y};
-    if (lengthOf(kOut) > lengthOf(left) + (kFurthest * deepest) + kTouching) {
+    if (!moves && lengthOf(kOut) > lengthOf(left) + (kFurthest * deepest) + kTouching) {
         solved.translation = m2Vec2{left.x, std::max(left.y, 0.0F)};
     }
     return solved;
+}
+
+/// One stretch of a walk.
+struct Stride {
+    m2Vec2 translation{};
+    /// How much of it is clear, and how much of the wish it is: up to an edge.
+    float part = 0;
+    float toEdge = 1;
+    /// How far up the ground leads it, beside what was wished.
+    float risen = 0;
+    bool stopped = false;
+};
+
+/// The stretch by `left` on the ground among `planes`, out of what it is in.
+[[nodiscard]] Stride strideOf(const m2World* world,
+                              const CharacterShape& shape,
+                              float groundNormal,
+                              m2Transform at,
+                              const Planes& planes,
+                              std::int32_t count,
+                              m2Vec2 left) noexcept {
+    Stride stride;
+    const Tops kTops = topsOf(world, shape, at, planes, count, groundNormal, left);
+    stride.toEdge = partToEdge(planes, kTops, count, groundNormal, left);
+    left = m2Vec2{left.x * stride.toEdge, left.y * stride.toEdge};
+    const float kRise = riseOf(planes, kTops, count, groundNormal, left.x);
+    stride.risen = std::max(0.0F, kRise - left.y);
+    left.y = std::max(left.y, kRise);
+    const m2MoverMove kSolved = solve(world, planes, count, left);
+    stride.stopped = kSolved.pressed != 0;
+    stride.translation = kSolved.translation;
+    // No higher than the ground is where it gets to: a wall on a slope stops the
+    // walk, and does not turn it into a climb.
+    stride.translation.y =
+        std::min(stride.translation.y, riseOf(planes, kTops, count, groundNormal, stride.translation.x));
+    stride.translation = keptOut(world, planes, count, shape, stride.translation);
+    stride.part = clearPart(world, shape, at, stride.translation);
+    return stride;
+}
+
+/// The same where there may be no room to come out of the ground or the ceiling it
+/// is in, as on a lift under a ceiling: then it goes along as deep as it is.
+[[nodiscard]] Stride walkOn(const m2World* world,
+                            const CharacterShape& shape,
+                            float groundNormal,
+                            m2Transform at,
+                            const Planes& planes,
+                            std::int32_t count,
+                            m2Vec2 left) noexcept {
+    const Stride kOut = strideOf(world, shape, groundNormal, at, planes, count, left);
+    if (kOut.part == 1 && !kOut.stopped) {
+        return kOut;
+    }
+    Planes level = planes;
+    float up = 0;
+    float down = 0;
+    for (std::int32_t index = 0; index < count; ++index) {
+        m2MoverPlane& plane = level[static_cast<std::size_t>(index)];
+        if (std::abs(plane.normal.y) >= std::max(groundNormal, kUpright) && plane.separation < 0) {
+            float& way = plane.normal.y > 0 ? up : down;
+            way = std::max(way, plane.separation / -std::abs(plane.normal.y));
+            plane.separation = 0;
+        }
+    }
+    const bool kHeld = (up > kSkin && clearPart(world, shape, at, m2Vec2{0, up}) < 1) ||
+                       (down > kSkin && clearPart(world, shape, at, m2Vec2{0, -down}) < 1);
+    if (!kHeld) {
+        return kOut;
+    }
+    const Stride kAlong = strideOf(world, shape, groundNormal, at, level, count, left);
+    return std::abs(kAlong.translation.x) * kAlong.part > std::abs(kOut.translation.x) * kOut.part ? kAlong : kOut;
 }
 
 /// Trace and slide from `at` along `wish`: moves `at`, and says how far. A
@@ -396,30 +474,27 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
         if (left.y < 0 && pinched(planes, kCount, shape.radius)) {
             left.y = 0;
         }
-        Tops tops{};
-        float toEdge = 1;
         if (walks) {
-            tops = topsOf(world, shape, at, planes, kCount, groundNormal, left);
-            toEdge = partToEdge(planes, tops, kCount, groundNormal, left);
-            left = m2Vec2{left.x * toEdge, left.y * toEdge};
-            const float kRise = riseOf(planes, tops, kCount, groundNormal, left.x);
-            risen += std::max(0.0F, kRise - left.y);
-            left.y = std::max(left.y, kRise);
+            const Stride kStride = walkOn(world, shape, groundNormal, at, planes, kCount, left);
+            const m2Vec2 kStep = m2Vec2{kStride.translation.x * kStride.part, kStride.translation.y * kStride.part};
+            risen += kStride.risen;
+            shift(at, kStep);
+            moved.x += kStep.x;
+            moved.y += kStep.y;
+            if ((kStride.part == 1 && kStride.toEdge == 1 && !kStride.stopped) || lengthOf(kStep) < kStill) {
+                break;
+            }
+            continue;
         }
-        m2MoverMove solved = solve(planes, kCount, left);
-        if (walks) {
-            // No higher than the ground is where it gets to: a wall on a slope
-            // stops the walk, and does not turn it into a climb.
-            solved.translation.y =
-                std::min(solved.translation.y, riseOf(planes, tops, kCount, groundNormal, solved.translation.x));
-        } else if (wish.y <= 0 && solved.translation.y > 0) {
+        m2MoverMove solved = solve(world, planes, kCount, left);
+        if (wish.y <= 0 && solved.translation.y > 0) {
             const bool kSteep = std::any_of(planes.begin(), planes.begin() + kCount, [&](const m2MoverPlane& plane) {
                 const auto kIndex = static_cast<std::uint32_t>(&plane - planes.data());
                 return (solved.pressed & (std::uint32_t{1} << kIndex)) != 0 && plane.normal.y < groundNormal;
             });
             if (kSteep) {
                 left = alongWalls(planes, kCount, solved.pressed, groundNormal, left);
-                solved = solve(planes, kCount, left);
+                solved = solve(world, planes, kCount, left);
                 solved.translation.y = std::min(solved.translation.y, 0.0F);
             }
         }
@@ -429,7 +504,7 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
         shift(at, kStep);
         moved.x += kStep.x;
         moved.y += kStep.y;
-        if ((kPart == 1 && toEdge == 1 && solved.pressed == 0) || lengthOf(kStep) < kStill) {
+        if ((kPart == 1 && solved.pressed == 0) || lengthOf(kStep) < kStill) {
             break;
         }
     }
@@ -602,6 +677,7 @@ void push(const m2World* world,
           m2Transform at,
           m2Vec2 wish,
           m2Vec2 shortBy,
+          m2Vec2 goes,
           float seconds,
           const Planes& planes,
           std::int32_t count,
@@ -670,6 +746,7 @@ CharacterMove moveCharacter(const m2World* world,
                             m2Vec2 wish,
                             const Character2D& character,
                             bool wasGrounded,
+                            m2Vec2 goes,
                             float seconds) noexcept {
     m2Transform at = from;
     const float kAcross = std::abs(wish.x);
@@ -678,7 +755,6 @@ CharacterMove moveCharacter(const m2World* world,
 
     // Grounded, not rising, and stopped short across: a step it may climb.
     bool climbed = false;
-          m2Vec2 goes,
     m2CastHit tread{};
     const bool kMayClimb = kWalks && character.stepHeight > 0;
     if (kMayClimb) {
@@ -746,7 +822,6 @@ CharacterMove moveCharacter(const m2World* world,
     const bool kStuck = kStopped && wish.y < 0 && lengthOf(moved) < kStill;
     if (kStuck ||
         ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 && held(world, shape, character, at))) {
-                            m2Vec2 goes,
         on.ground = physics::Ground::Grounded;
         on.normal = kStopped ? m2Vec2{0, 1} : on.normal;
     }

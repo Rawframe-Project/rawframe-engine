@@ -51,10 +51,9 @@ struct CharacterShape {
 /// solids allow, sliding along what it meets, and says what it stands on
 /// after. `wasGrounded` and the character's `snap` step it down to ground it
 /// walked off, and its `stepHeight` up onto a step it walked into;
-/// `goes` is how
-/// fast what carries it goes, which a push adds to its own speed, and `seconds`
-/// the tick's length, which that push's impulse is over. Reads the
-/// world only.
+/// `goes` is how fast what carries it goes, which a push adds to its own speed,
+/// and `seconds` the tick's length, which that push's impulse is over. Reads
+/// the world only.
 [[nodiscard]] CharacterMove moveCharacter(const m3World* world,
                                           const CharacterShape& shape,
                                           m3Pos3 from,

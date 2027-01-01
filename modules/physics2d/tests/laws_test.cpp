@@ -220,21 +220,35 @@ RAWFRAME_TEST(ACharacterStaysOnALiftOfAnySpeed) {
 
 RAWFRAME_TEST(ACharacterPushesACrateNoFasterThanItGoes) {
     for (const std::uint32_t rate : {20U, 30U, 60U, 120U}) {
-        Place place{rate, kSizes[1]};
-        place.box(Motion::Static, 0, -0.5, 100, 0.5F);
-        Body2D crate = Place::boxOf(Motion::Dynamic, 0.5F, 0.5F);
-        crate.density = 40;
-        const world::EntityHandle kCrateOf = place.body(crate, Place::turned(0, 0.5, 0));
-        place.enter(-1.5, 0);
-        float fastest = 0;
-        double highest = 0;
-        for (int left = place.ticksOf(2); left > 0; --left) {
-            place.go(2);
-            fastest = std::max(fastest, place.velocity(kCrateOf).x);
-            highest = std::max(highest, place.pose(kCrateOf).y);
+        // On ground that stands, and in a coach, to its front and to its back.
+        for (const float coach : {0.0F, 10.0F, -10.0F}) {
+            Place place{rate, kSizes[1]};
+            const world::EntityHandle kCoach = place.box(Motion::Kinematic, 0, -0.5, 100, 0.5F);
+            place.velocity(kCoach).x = coach;
+            Body2D crate = Place::boxOf(Motion::Dynamic, 0.5F, 0.5F);
+            crate.density = 40;
+            const world::EntityHandle kCrateOf = place.body(crate, Place::turned(0, 0.5, 0));
+            place.velocity(kCrateOf).x = coach;
+            place.enter(-2, 0);
+            place.wait(0.3);
+            const auto kAt = [&](world::EntityHandle which) {
+                return place.pose(which).x - place.pose(kCoach).x;
+            };
+            const double kFrom = kAt(place.who);
+            float fastest = 0;
+            double highest = 0;
+            for (int left = place.ticksOf(2); left > 0; --left) {
+                place.go(2);
+                fastest = std::max(fastest, place.velocity(kCrateOf).x - coach);
+                highest = std::max(highest, place.pose(kCrateOf).y);
+            }
+            // It slides before the character, and neither runs ahead nor tips.
+            hold(kAt(place.who) - kFrom > 3.2 && kAt(kCrateOf) - kAt(place.who) < 1 && fastest < 2.2F && highest < 0.51,
+                 "crate",
+                 place.size,
+                 rate,
+                 fastest);
         }
-        // It slides before the character, and neither runs ahead nor tips.
-        hold(place.pose(kCrateOf).x > 2.6 && fastest < 2.2F && highest < 0.51, "crate", place.size, rate, fastest);
     }
 }
 
@@ -244,7 +258,8 @@ RAWFRAME_TEST(ACrushedCharacterNeverComesOutOnTheOtherSide) {
             for (const float speed : {0.5F, 1.0F, 4.5F}) {
                 for (const float thick : {0.2F, 5.0F}) {
                     // A lift that goes on for a second after it has no room left,
-                    // under a ceiling, and one who runs back and forth on it.
+                    // under a ceiling, and one who runs back and forth on it: the
+                    // way along is free.
                     Place place{rate, size};
                     const world::EntityHandle kLift = place.box(Motion::Kinematic, 0, 0, 3, 0.1F);
                     place.box(Motion::Static, 0, static_cast<double>(1 + size.tall() + (thick / 2)), 30, thick / 2);
@@ -252,12 +267,19 @@ RAWFRAME_TEST(ACrushedCharacterNeverComesOutOnTheOtherSide) {
                     place.wait(0.3);
                     place.velocity(kLift).y = speed;
                     double deepest = 0;
+                    double gone = 0;
                     const int kTicks = place.ticksOf(1 + (0.9 / static_cast<double>(speed)));
                     for (int tick = 0; tick < kTicks; ++tick) {
+                        const double kFrom = place.pose(place.who).x;
                         place.go((tick / 10) % 2 == 0 ? 3.0F : -3.0F);
+                        gone += std::abs(place.pose(place.who).x - kFrom) * rate;
                         deepest = std::max(deepest, place.feet() - 1);
                     }
-                    hold(deepest < static_cast<double>(size.radius), "crushed", size, rate, speed);
+                    hold(deepest < static_cast<double>(size.radius) && gone > 2.9 * kTicks,
+                         "crushed",
+                         size,
+                         rate,
+                         speed);
                 }
             }
         }

@@ -410,6 +410,81 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
     return solved;
 }
 
+/// One stretch of a walk.
+struct Stride {
+    m3Vec3 translation{};
+    /// How much of it is clear, and how much of the wish it is: up to an edge.
+    float part = 0;
+    float toEdge = 1;
+    /// How far up the ground leads it, beside what was wished.
+    float risen = 0;
+    bool stopped = false;
+};
+
+/// The stretch by `left` on the ground among `planes`, out of what it is in.
+[[nodiscard]] Stride strideOf(const m3World* world,
+                              const CharacterShape& shape,
+                              float groundNormal,
+                              m3Pos3 at,
+                              const Planes& planes,
+                              std::int32_t count,
+                              m3Vec3 left) noexcept {
+    Stride stride;
+    const Tops kTops = topsOf(world, shape, at, planes, count, groundNormal, left);
+    stride.toEdge = partToEdge(planes, kTops, count, groundNormal, left);
+    left = scaled(left, stride.toEdge);
+    const float kRise = riseOf(planes, kTops, count, groundNormal, left.x, left.z);
+    stride.risen = std::max(0.0F, kRise - left.y);
+    left.y = std::max(left.y, kRise);
+    const m3MoverMove kSolved = solve(planes, count, left);
+    stride.stopped = kSolved.pressed != 0;
+    stride.translation = kSolved.translation;
+    // No higher than the ground is where it gets to: a wall on a slope stops the
+    // walk, and does not turn it into a climb.
+    stride.translation.y = std::min(
+        stride.translation.y, riseOf(planes, kTops, count, groundNormal, stride.translation.x, stride.translation.z));
+    stride.translation = keptOut(world, planes, count, shape, at, stride.translation);
+    stride.part = clearPart(world, shape, at, stride.translation);
+    return stride;
+}
+
+/// The same where there may be no room to come out of the ground or the ceiling it
+/// is in, as on a lift under a ceiling: then it goes along as deep as it is.
+[[nodiscard]] Stride walkOn(const m3World* world,
+                            const CharacterShape& shape,
+                            float groundNormal,
+                            m3Pos3 at,
+                            const Planes& planes,
+                            std::int32_t count,
+                            m3Vec3 left) noexcept {
+    const Stride kOut = strideOf(world, shape, groundNormal, at, planes, count, left);
+    if (kOut.part == 1 && !kOut.stopped) {
+        return kOut;
+    }
+    Planes level = planes;
+    float up = 0;
+    float down = 0;
+    for (std::int32_t index = 0; index < count; ++index) {
+        m3MoverPlane& plane = level[static_cast<std::size_t>(index)];
+        if (std::abs(plane.normal.y) >= std::max(groundNormal, kUpright) && plane.separation < 0) {
+            float& way = plane.normal.y > 0 ? up : down;
+            way = std::max(way, plane.separation / -std::abs(plane.normal.y));
+            plane.separation = 0;
+        }
+    }
+    const bool kHeld = (up > kSkin && clearPart(world, shape, at, m3Vec3{0, up, 0}) < 1) ||
+                       (down > kSkin && clearPart(world, shape, at, m3Vec3{0, -down, 0}) < 1);
+    if (!kHeld) {
+        return kOut;
+    }
+    const Stride kAlong = strideOf(world, shape, groundNormal, at, level, count, left);
+    const auto kFar = [](const Stride& stride) {
+        const m3Vec3& by = stride.translation;
+        return std::sqrt((by.x * by.x) + (by.z * by.z)) * stride.part;
+    };
+    return kFar(kAlong) > kFar(kOut) ? kAlong : kOut;
+}
+
 /// Trace and slide from `at` along `wish`: moves `at`, and says how far. A
 /// surface too steep to stand on is a wall: sliding along it never turns a
 /// wish that does not rise into one that does, or a character would walk
@@ -440,24 +515,21 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
         if (left.y < 0 && pinched(planes, kCount, shape.radius)) {
             left.y = 0;
         }
-        Tops tops{};
-        float toEdge = 1;
         if (walks) {
-            tops = topsOf(world, shape, at, planes, kCount, groundNormal, left);
-            toEdge = partToEdge(planes, tops, kCount, groundNormal, left);
-            left = scaled(left, toEdge);
-            const float kRise = riseOf(planes, tops, kCount, groundNormal, left.x, left.z);
-            risen += std::max(0.0F, kRise - left.y);
-            left.y = std::max(left.y, kRise);
+            const Stride kStride = walkOn(world, shape, groundNormal, at, planes, kCount, left);
+            const m3Vec3 kStep = scaled(kStride.translation, kStride.part);
+            risen += kStride.risen;
+            shift(at, kStep);
+            moved.x += kStep.x;
+            moved.y += kStep.y;
+            moved.z += kStep.z;
+            if ((kStride.part == 1 && kStride.toEdge == 1 && !kStride.stopped) || lengthOf(kStep) < kStill) {
+                break;
+            }
+            continue;
         }
         m3MoverMove solved = solve(planes, kCount, left);
-        if (walks) {
-            // No higher than the ground is where it gets to: a wall on a slope
-            // stops the walk, and does not turn it into a climb.
-            solved.translation.y =
-                std::min(solved.translation.y,
-                         riseOf(planes, tops, kCount, groundNormal, solved.translation.x, solved.translation.z));
-        } else if (wish.y <= 0 && solved.translation.y > 0) {
+        if (wish.y <= 0 && solved.translation.y > 0) {
             const bool kSteep = std::any_of(planes.begin(), planes.begin() + kCount, [&](const m3MoverPlane& plane) {
                 const auto kIndex = static_cast<std::uint32_t>(&plane - planes.data());
                 return (solved.pressed & (std::uint32_t{1} << kIndex)) != 0 && plane.normal.y < groundNormal;
@@ -475,7 +547,7 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
         moved.x += kStep.x;
         moved.y += kStep.y;
         moved.z += kStep.z;
-        if ((kPart == 1 && toEdge == 1 && solved.pressed == 0) || lengthOf(kStep) < kStill) {
+        if ((kPart == 1 && solved.pressed == 0) || lengthOf(kStep) < kStill) {
             break;
         }
     }
@@ -665,6 +737,7 @@ void push(const m3World* world,
           m3Pos3 at,
           m3Vec3 wish,
           m3Vec3 shortBy,
+          m3Vec3 goes,
           float seconds,
           const Planes& planes,
           std::int32_t count,
@@ -737,7 +810,7 @@ CharacterMove moveCharacter(const m3World* world,
                             m3Vec3 wish,
                             const Character3D& character,
                             bool wasGrounded,
-          m3Vec3 goes,
+                            m3Vec3 goes,
                             float seconds) noexcept {
     m3Pos3 at = from;
     const float kAcross = std::sqrt((wish.x * wish.x) + (wish.z * wish.z));
@@ -809,7 +882,6 @@ CharacterMove moveCharacter(const m3World* world,
         }
     }
     // Come to ground near enough to count as on it: the rest of the way too.
-                            m3Vec3 goes,
     if (on.ground == physics::Ground::Grounded && !tread.hit && wish.y <= 0 && apart > kSkin + kStill) {
         const CastResult kHit = cast(world, shape, at, m3Vec3{0, -kSettle, 0});
         if (kHit.hit && kHit.normal.y > 0) {
@@ -842,6 +914,7 @@ CharacterMove moveCharacter(const m3World* world,
              at,
              wish,
              m3Vec3{wish.x - moved.x, wish.y - moved.y, wish.z - moved.z},
+             goes,
              seconds,
              planes,
              count,
@@ -913,7 +986,6 @@ driftCharacter(const m3World* world, const CharacterShape& shape, m3Pos3 from, m
             const m3CastHit& kHit = hits[static_cast<std::size_t>(index)];
             const m3Vec3 kIts = m3Body_GetWorldPointVelocity(world, m3Shape_GetBody(world, kHit.shapeId), kHit.point);
             const float kToward = -dot(speed, kHit.normal);
-             goes,
             const float kCloses = kToward + dot(kIts, kHit.normal);
             if (!(kToward > 0) || !(kCloses > 0)) {
                 continue;
