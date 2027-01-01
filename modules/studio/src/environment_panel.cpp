@@ -10,10 +10,11 @@ namespace {
 /// a sky with what it gives, the sun's disc and its shadows' reach, the clouds
 /// and the stars, a fog, a wind, mirrors, reflection probes, and the
 /// post-process passes of rawframe/model.kest.
-constexpr std::array<std::string_view, 22> kEnvironment = {"Sun",
+constexpr std::array<std::string_view, 23> kEnvironment = {"Sun",
                                                            "Sky",
                                                            "SkyLight",
                                                            "SkyChange",
+                                                           "ClearSky",
                                                            "SunDisc",
                                                            "SunShadows",
                                                            "Stars",

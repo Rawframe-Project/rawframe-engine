@@ -45,6 +45,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> sky;
     std::optional<schema::ComponentTypeId> skyLight;
     std::optional<schema::ComponentTypeId> skyChange;
+    std::optional<schema::ComponentTypeId> clearSky;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> sunShadows;
     std::optional<schema::ComponentTypeId> stars;

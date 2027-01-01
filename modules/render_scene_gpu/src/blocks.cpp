@@ -237,12 +237,17 @@ SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, c
     };
     const bool kShows = kLit(kLights.disc) || kLit(kLights.halo);
     const float kShown = kLights.skyShown;
+    std::array<float, 3> ground{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        // A clear sky's picture holds the ground beside the light that clouds leave of it,
+        // where the sky itself is drawn as light as without them, behind them.
+        const float kUnder =
+            kLights.clear.has_value() ? kLights.skyThrough + (kLights.clouds[channel] / kLights.sky[channel]) : 1.0F;
+        ground[channel] = block.environment[3] > 0.5F ? kUnder : kLights.ground[channel] * kShown;
+    }
     return SkyBlock{.light = {kLights.sky[0] * kShown, kLights.sky[1] * kShown, kLights.sky[2] * kShown, 0},
                     .environment = block.environment,
-                    .ground = {kLights.ground[0] * kShown,
-                               kLights.ground[1] * kShown,
-                               kLights.ground[2] * kShown,
-                               kLights.graded ? 1.0F : 0.0F},
+                    .ground = {ground[0], ground[1], ground[2], kLights.graded ? 1.0F : 0.0F},
                     .toDirection = toDirection,
                     .unjittered = block.unjittered,
                     .previous = block.previous,

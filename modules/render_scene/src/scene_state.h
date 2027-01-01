@@ -48,6 +48,7 @@ struct Scene::State {
     std::optional<world::ColumnQuery> sky;
     std::optional<world::ColumnQuery> skyLight;
     std::optional<world::ColumnQuery> skyChange;
+    std::optional<world::ColumnQuery> clearSky;
     std::optional<world::ColumnQuery> sunDisc;
     std::optional<world::ColumnQuery> sunShadows;
     std::optional<world::ColumnQuery> stars;
@@ -175,6 +176,9 @@ struct Scene::State {
     std::optional<Sky> skyNow;
     std::optional<SkyLight> skyLightNow;
     std::optional<SkyChange> skyChangeNow;
+    std::optional<ClearSky> clearSkyNow;
+    /// The same for the views in its mirrors.
+    std::shared_ptr<SkyKeeper> skies = std::make_shared<SkyKeeper>();
     std::optional<SunDisc> sunDiscNow;
     std::optional<SunShadows> sunShadowsNow;
     std::optional<Stars> starsNow;
@@ -311,6 +315,7 @@ struct Scene::State {
     void postProcessesOf(const SceneCamera& camera);
 
     void lights();
+    void takeClearSky();
 
     /// The sun's cascades for this view: the view from the near
     /// plane to the shadows' distance split between them, the logarithmic

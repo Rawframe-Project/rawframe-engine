@@ -58,21 +58,6 @@ float sizeAt(float away, float radius, float near) noexcept {
     return std::isfinite(kSize) ? kSize : 0;
 }
 
-/// A clear sky's color, sRGB: the sky's default.
-constexpr std::uint32_t kClearSky = 0x8FB8EBFF;
-/// The default ground's albedo, sRGB: a fifth, near the Earth's land's.
-constexpr std::uint32_t kGround = 0x7C7C7CFF;
-/// The angle the Sun's disc spans seen from the Earth, in radians, the
-/// default sun's; and the most a sun's may, twenty degrees.
-constexpr float kSunAngle = 0.0093F;
-constexpr float kMostSunAngle = 0.35F;
-/// How bright the sun's disc is on the average beside its middle, dimming to
-/// its edge as 0.4 + 0.6 cos (sky.slang); and the most its middle is times as
-/// bright, in candela per square meter, as its light is in lux: a disc of a
-/// thousandth the sun's width.
-constexpr float kLimb = 0.8F;
-constexpr float kMostDisc = 1.9e10F;
-
 /// Where the identities a ground's chunks take begin: far from those the
 /// engine's meshes have, and stepped past any a game gives.
 constexpr std::uint64_t kFirstChunk = 0xC400'0000'0000'0000;
@@ -116,80 +101,6 @@ void Scene::State::postProcessesOf(const SceneCamera& camera) {
                                                        .blob = kMaterial->blob,
                                                        .texture = kMaterial->texture,
                                                        .weight = std::min(kAsked.weight, 1.0F)});
-    }
-}
-
-void Scene::State::lights() {
-    const Sun kSun = sunNow.value_or(Sun{.directionX = -0.3F,
-                                         .directionY = -1.0F,
-                                         .directionZ = -0.4F,
-                                         .illuminance = 100000,
-                                         .color = 0xFFFFFFFF,
-                                         .angle = kSunAngle});
-    // A clear day's sky: its light, and its blue.
-    const Sky kSky = skyNow.value_or(Sky{.luminance = 5000, .color = kClearSky, .ground = kGround});
-    const Vector kToSun = normalized({-kSun.directionX, -kSun.directionY, -kSun.directionZ});
-    const Vector kSunColor = colorOf(kSun.color);
-    const Vector kSkyColor = colorOf(kSky.color);
-    // Named above the air, it comes to the ground as the air and the ground let it.
-    const float kAboveAir = std::isfinite(kSun.above) ? std::clamp(kSun.above, 0.0F, 1e6F) : 0.0F;
-    const Vector kArrives = kAboveAir > 0 ? sunArriving(0, kToSun) : Vector{1, 1, 1};
-    const float kNamed = kAboveAir > 0 ? kAboveAir : kSun.illuminance;
-    const float kIlluminance = std::isfinite(kNamed) ? std::max(kNamed, 0.0F) : 0.0F;
-    const float kLuminance = std::isfinite(kSky.luminance) ? std::max(kSky.luminance, 0.0F) : 0.0F;
-    frame.lights = SceneLights{
-        .toSun = kToSun,
-        .sun = {kSunColor[0] * kIlluminance * kArrives[0],
-                kSunColor[1] * kIlluminance * kArrives[1],
-                kSunColor[2] * kIlluminance * kArrives[2]},
-        .sky = {kSkyColor[0] * kLuminance, kSkyColor[1] * kLuminance, kSkyColor[2] * kLuminance},
-        .sunWidth = 2 * std::tan(std::clamp(std::isfinite(kSun.angle) ? kSun.angle : 0.0F, 0.0F, kMostSunAngle) / 2),
-        .sunAbove = {kSunColor[0] * kAboveAir, kSunColor[1] * kAboveAir, kSunColor[2] * kAboveAir},
-        .environment = kSky.environment,
-        .graded = gradedSky};
-    // The ground, level and unshadowed: what reaches it, the sun's at
-    // its height and the whole upper sky's (π times its luminance),
-    // given back evenly by its albedo.
-    const Vector kAlbedo = colorOf(kSky.ground);
-    const float kSunOnGround = std::max(kToSun[1], 0.0F) / std::numbers::pi_v<float>;
-    for (std::size_t channel = 0; channel < 3; ++channel) {
-        frame.lights.ground[channel] =
-            kAlbedo[channel] * ((frame.lights.sun[channel] * kSunOnGround) + frame.lights.sky[channel]);
-    }
-    // A light is finite and not below nought, or none.
-    const auto kSound = [](float value) {
-        return std::isfinite(value) ? std::max(value, 0.0F) : 0.0F;
-    };
-    if (skyLightNow.has_value()) {
-        frame.lights.skyShare = kSound(skyLightNow->share);
-        const float kGiven = kSound(skyLightNow->luminance);
-        const Vector kAbove = colorOf(skyLightNow->above);
-        const Vector kBelow = colorOf(skyLightNow->below);
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            frame.lights.above[channel] = kAbove[channel] * kGiven;
-            frame.lights.below[channel] = kBelow[channel] * kGiven;
-        }
-    }
-    if (skyChangeNow.has_value() && skyChangeNow->environment != 0) {
-        frame.lights.nextEnvironment = skyChangeNow->environment;
-        frame.lights.nextShare = std::min(kSound(skyChangeNow->share), 1.0F);
-    }
-    if (sunDiscNow.has_value()) {
-        const float kSpread = kSound(sunDiscNow->spread);
-        // The disc's middle, whose light over all the disc is the sun's: that
-        // over the disc's solid angle, and over the four fifths of the middle
-        // that a disc dimming to its edge has on the average. One as wide as
-        // nothing is not seen.
-        const float kHalf = frame.lights.sunWidth / 2;
-        const float kDisc = std::numbers::pi_v<float> * kHalf * kHalf * kLimb;
-        const float kShare = kDisc > 0 ? std::min(kSound(sunDiscNow->share) / kDisc, kMostDisc) : 0;
-        for (std::size_t channel = 0; channel < 3; ++channel) {
-            frame.lights.disc[channel] = frame.lights.sun[channel] * kShare;
-            // A glow no wider than nought is none. It comes through the air as the sun does.
-            frame.lights.halo[channel] =
-                kSpread > 0 ? kSunColor[channel] * kArrives[channel] * kSound(sunDiscNow->halo) : 0;
-        }
-        frame.lights.haloSpread = kSpread;
     }
 }
 
@@ -1233,6 +1144,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.skyLight.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->skyLight, kQueryOf(*settings.skyLight, sizeof(SkyLight)));
+    }
+    if (settings.clearSky.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->clearSky, kQueryOf(*settings.clearSky, sizeof(ClearSky)));
     }
     if (settings.skyChange.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->skyChange, kQueryOf(*settings.skyChange, sizeof(SkyChange)));

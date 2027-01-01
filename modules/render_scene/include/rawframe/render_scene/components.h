@@ -254,6 +254,11 @@ struct SkyChange {
     float share = 0;
 };
 
+/// `rawframe.model.ClearSky` as C++ reads it.
+struct ClearSky {
+    float haze = 0;
+};
+
 /// `rawframe.model.SunShadows` as C++ reads it.
 struct SunShadows {
     float distance = 0;

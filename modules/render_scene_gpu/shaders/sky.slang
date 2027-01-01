@@ -21,8 +21,8 @@ struct Sky
     // frame before's.
     float4 environment;
     // The ground's light below the horizon, for the sky drawn
-    // without a picture; w is 1 where it is drawn graded, an
-    // editor's view.
+    // without a picture, and with one by what its own ground is darkened
+    // under clouds; w is 1 where it is drawn graded, an editor's view.
     float4 ground;
     float4x4 toDirection;
     float4x4 unjittered;
@@ -120,7 +120,9 @@ Written fs(Corner corner)
     else
     {
         const float3 picture = environmentTexture.SampleLevel(environmentSampler, toward, 0.0).rgb;
-        written.color = float4(picture * sky.light.rgb * exposure[0].value.y, 1.0);
+        // The ground comes in over two degrees, as a clear sky's picture has it.
+        const float3 land = lerp(float3(1.0), sky.ground.rgb, saturate(-toward.y / 0.035));
+        written.color = float4(picture * sky.light.rgb * land * exposure[0].value.y, 1.0);
     }
     if (sky.stars.x > 0.0)
     {

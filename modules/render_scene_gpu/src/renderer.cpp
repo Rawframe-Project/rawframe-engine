@@ -5,6 +5,7 @@
 #include "bloom.h"
 #include "capture.h"
 #include "casting.h"
+#include "clear.h"
 #include "clumps.h"
 #include "contact.h"
 #include "decals.h"
@@ -187,6 +188,7 @@ struct SceneRenderer::State {
     std::optional<Ahead> ahead;
     /// The sky between two pictures.
     std::optional<SkyMix> skyMix;
+    std::optional<ClearSkyCube> clearSky;
     /// The samples a pixel the device renders every target of the models'
     /// passes with, as Maul RHI's mask.
     std::uint8_t sampleCounts = 0;
@@ -405,9 +407,19 @@ struct SceneRenderer::State {
         if (kMixing) {
             now.environment = skyMix->cube();
         }
-        const bool kPictured = kSky != nullptr;
+        // A clear sky in a picture's place. Its dome is written with the frame's uploads.
+        std::vector<mrhiAccess> writes;
+        RAWFRAME_TRY_ASSIGN(const bool kClear, made(frame->lights.clear.has_value(), Effect::ClearSky));
+        RAWFRAME_TRY(clearSky->declare(kClear ? &*frame->lights.clear : nullptr, writes));
+        if (kClear) {
+            now.environment = clearSky->cube();
+            now.block.environment = {0, 0, 0, static_cast<float>(ClearSkyCube::kLevels)};
+            now.block.irradiance = clearSky->irradiance();
+        }
         Horizon horizon;
-        if (kPictured && frame->air.enabled) {
+        if (kClear && frame->air.enabled) {
+            horizon = horizonOf(clearSky->shown(), frame->air.glow);
+        } else if (kSky != nullptr && frame->air.enabled) {
             horizon = horizonOf(*kSky->texture, frame->lights.toSun, frame->air.glow);
             if (kMixing) {
                 const Horizon kBeyond = horizonOf(*kNext->texture, frame->lights.toSun, frame->air.glow);
@@ -425,7 +437,6 @@ struct SceneRenderer::State {
         now.block.air = airBlockOf(*frame, now.block, horizon);
         now.sky = skyOf(*frame, now.block, inverseOf(now.block.viewProjection));
         // The upload pass writes what the drawing reads.
-        std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(now.declare(native, writes));
         // Posed models' vertices, skinned before anything draws them.
         RAWFRAME_TRY_ASSIGN(const bool kSkinning, made(!frame->palette.empty(), Effect::Skinning));
@@ -629,6 +640,7 @@ struct SceneRenderer::State {
         // New probes' pictures into the atlas, and the sky's two into one.
         RAWFRAME_TRY(probeAtlas->addPasses());
         RAWFRAME_TRY(skyMix->addPasses());
+        RAWFRAME_TRY(clearSky->addPasses());
         RAWFRAME_TRY(land->addPasses());
         // The rooms' places, lit by both.
         RAWFRAME_TRY(places->addPass(now.environment,
@@ -656,6 +668,7 @@ struct SceneRenderer::State {
         shared.push_back(wholeOf(probeAtlas->blocks(), mrhi_accessStorageRead));
         sample(shared, probeAtlas->atlas(), probeAtlas->atlas().index1 != 0);
         sample(shared, skyMix->cube(), skyMix->cube().index1 != 0);
+        sample(shared, clearSky->cube(), clearSky->cube().index1 != 0);
         shared.push_back(wholeOf(metering->exposure(), mrhi_accessStorageRead));
         shadows->readBy(shared);
         std::vector<mrhiAccess> reads = ownReads;
@@ -841,6 +854,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(focus->write(now.upload));
         RAWFRAME_TRY(post->write(now.upload));
         RAWFRAME_TRY(shadows->write(now.upload));
+        RAWFRAME_TRY(clearSky->write(now.upload));
         RAWFRAME_TRY(held->write(now.upload));
         RAWFRAME_TRY(skinning->write(now.upload));
         RAWFRAME_TRY(textures->write(render::requestKey(now.upload.index1, now.upload.generation)));
@@ -850,6 +864,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(decalAtlas->record(*pipelines));
         RAWFRAME_TRY(probeAtlas->record(*pipelines));
         RAWFRAME_TRY(skyMix->record(*pipelines));
+        RAWFRAME_TRY(clearSky->record(*pipelines));
         RAWFRAME_TRY(places->record(*pipelines, probeAtlas->blockBytes()));
         RAWFRAME_TRY(land->record(*pipelines));
         RAWFRAME_TRY(skinning->record(*pipelines, *held));
@@ -1030,6 +1045,7 @@ struct SceneRenderer::State {
         picture->ended(submitted);
         places->ended(submitted);
         skyMix->ended(submitted);
+        clearSky->ended(submitted);
         land->ended(submitted);
         statistics.landShadowsMade = land->times();
         if (submitted && metering->metered()) {
@@ -1126,6 +1142,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->decalAtlas.emplace(device.native());
     RAWFRAME_TRY(state->decalAtlas->make());
     state->skyMix.emplace(device.native());
+    kTimed(state->clearSky);
     state->probeAtlas.emplace(device.native());
     state->places.emplace(device.native());
     RAWFRAME_TRY(state->probeAtlas->make());

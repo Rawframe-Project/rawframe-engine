@@ -24,6 +24,19 @@ texelOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y
 [[nodiscard]] std::array<float, 3>
 lightOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept;
 
+/// The irradiance of light told way by way, over all of them.
+class IrradianceSum {
+public:
+    /// The light seen along a way of unit length, and the solid angle it stands for,
+    /// beside the others'.
+    void add(const std::array<double, 3>& way, const std::array<float, 4>& light, double angle) noexcept;
+    [[nodiscard]] Irradiance made() const noexcept;
+
+private:
+    std::array<std::array<double, 4>, 9> sums_{};
+    double angles_ = 0;
+};
+
 /// The irradiance of an environment, taken from level nought, each texel
 /// weighed by the solid angle it covers; nought for any other texture.
 [[nodiscard]] Irradiance irradianceOf(const Texture& cube) noexcept;

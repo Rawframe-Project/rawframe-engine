@@ -456,6 +456,8 @@ void Scene::State::reflect(const SceneCamera& camera) {
     shown.skyNow = skyNow;
     shown.skyLightNow = skyLightNow;
     shown.skyChangeNow = skyChangeNow;
+    shown.clearSkyNow = clearSkyNow;
+    shown.skies = skies;
     shown.sunDiscNow = sunDiscNow;
     shown.fogNow = fogNow;
     shown.starsNow = starsNow;

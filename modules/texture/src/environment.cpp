@@ -51,9 +51,43 @@ std::array<float, 3> lightOf(const Level& level, std::uint32_t face, std::uint32
     return {kTexel[0], kTexel[1], kTexel[2]};
 }
 
+void IrradianceSum::add(const std::array<double, 3>& way, const std::array<float, 4>& light, double angle) noexcept {
+    const auto [kX, kY, kZ] = way;
+    const std::array<double, 9> kBasis = {0.282095,
+                                          0.488603 * kY,
+                                          0.488603 * kZ,
+                                          0.488603 * kX,
+                                          1.092548 * kX * kY,
+                                          1.092548 * kY * kZ,
+                                          0.315392 * ((3 * kZ * kZ) - 1),
+                                          1.092548 * kX * kZ,
+                                          0.546274 * ((kX * kX) - (kY * kY))};
+    for (std::size_t channel = 0; channel < 4; ++channel) {
+        for (std::size_t term = 0; term < 9; ++term) {
+            sums_[term][channel] += light[channel] * kBasis[term] * angle;
+        }
+    }
+    angles_ += angle;
+}
+
+Irradiance IrradianceSum::made() const noexcept {
+    Irradiance made{};
+    if (!(angles_ > 0)) {
+        return made;
+    }
+    // The ways' angles, which approximate, made to cover the sphere; the
+    // cosine lobe's bands, π, 2π/3, and π/4, over π.
+    const double kCover = 4 * std::numbers::pi / angles_;
+    for (std::size_t term = 0; term < 9; ++term) {
+        const double kBand = term == 0 ? 1.0 : (term < 4 ? 2.0 / 3.0 : 0.25);
+        for (std::size_t channel = 0; channel < 4; ++channel) {
+            made[term][channel] = static_cast<float>(sums_[term][channel] * kCover * kBand);
+        }
+    }
+    return made;
+}
+
 Irradiance irradianceOf(const Texture& cube) noexcept {
-    std::array<std::array<double, 4>, 9> sums{};
-    double angles = 0;
     if (!isEnvironment(cube)) {
         return {};
     }
@@ -62,6 +96,7 @@ Irradiance irradianceOf(const Texture& cube) noexcept {
     if (kLevel.bytes.size() != std::size_t{6} * kSide * kSide * 8) {
         return {};
     }
+    IrradianceSum sum;
     for (std::uint32_t face = 0; face < 6; ++face) {
         for (std::uint32_t y = 0; y < kSide; ++y) {
             for (std::uint32_t x = 0; x < kSide; ++x) {
@@ -70,42 +105,16 @@ Irradiance irradianceOf(const Texture& cube) noexcept {
                 const std::array<double, 3> kToward = directionOf(face, kS, kT);
                 // One of the three is one: the face's own axis.
                 const double kLength = std::sqrt(1 + (kS * kS) + (kT * kT));
-                const double kX = kToward[0] / kLength;
-                const double kY = kToward[1] / kLength;
-                const double kZ = kToward[2] / kLength;
                 // A texel's solid angle: its area on the face over the cube
                 // of its distance.
                 const double kAngle = 4.0 / (static_cast<double>(kSide) * kSide * kLength * kLength * kLength);
-                const std::array<double, 9> kBasis = {0.282095,
-                                                      0.488603 * kY,
-                                                      0.488603 * kZ,
-                                                      0.488603 * kX,
-                                                      1.092548 * kX * kY,
-                                                      1.092548 * kY * kZ,
-                                                      0.315392 * ((3 * kZ * kZ) - 1),
-                                                      1.092548 * kX * kZ,
-                                                      0.546274 * ((kX * kX) - (kY * kY))};
-                const std::array<float, 4> kLight = texelOf(kLevel, face, x, y);
-                for (std::size_t channel = 0; channel < 4; ++channel) {
-                    for (std::size_t term = 0; term < 9; ++term) {
-                        sums[term][channel] += kLight[channel] * kBasis[term] * kAngle;
-                    }
-                }
-                angles += kAngle;
+                sum.add({kToward[0] / kLength, kToward[1] / kLength, kToward[2] / kLength},
+                        texelOf(kLevel, face, x, y),
+                        kAngle);
             }
         }
     }
-    // The texels' angles, which approximate, made to cover the sphere; the
-    // cosine lobe's bands, π, 2π/3, and π/4, over π.
-    const double kCover = 4 * std::numbers::pi / angles;
-    Irradiance made{};
-    for (std::size_t term = 0; term < 9; ++term) {
-        const double kBand = term == 0 ? 1.0 : (term < 4 ? 2.0 / 3.0 : 0.25);
-        for (std::size_t channel = 0; channel < 4; ++channel) {
-            made[term][channel] = static_cast<float>(sums[term][channel] * kCover * kBand);
-        }
-    }
-    return made;
+    return sum.made();
 }
 
 } // namespace rawframe::texture

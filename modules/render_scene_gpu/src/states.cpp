@@ -10,12 +10,30 @@ namespace rawframe::render_scene_gpu {
 namespace {
 
 /// Each effect's name, in `Effect`'s order.
-constexpr std::array<std::string_view, kEffects> kNames{
-    "surfaces", "occlusion",       "reflections",  "motion_blur", "depth_of_field",      "bloom",
-    "fxaa",     "contact_shadows", "decals",       "probes",      "multisampled",        "post_process",
-    "skinning", "overlay",         "skies",        "places",      "multisampled_mirror", "local_exposure",
-    "land",     "lamp_shades",     "mirror_sight", "kept_shadows"};
-static_assert(static_cast<std::size_t>(Effect::KeptShadows) + 1 == kEffects);
+constexpr std::array<std::string_view, kEffects> kNames{"surfaces",
+                                                        "occlusion",
+                                                        "reflections",
+                                                        "motion_blur",
+                                                        "depth_of_field",
+                                                        "bloom",
+                                                        "fxaa",
+                                                        "contact_shadows",
+                                                        "decals",
+                                                        "probes",
+                                                        "multisampled",
+                                                        "post_process",
+                                                        "skinning",
+                                                        "overlay",
+                                                        "skies",
+                                                        "places",
+                                                        "multisampled_mirror",
+                                                        "local_exposure",
+                                                        "land",
+                                                        "lamp_shades",
+                                                        "mirror_sight",
+                                                        "kept_shadows",
+                                                        "clear_sky"};
+static_assert(static_cast<std::size_t>(Effect::ClearSky) + 1 == kEffects);
 
 constexpr std::uint32_t kMultisampled = 1U << static_cast<std::uint32_t>(Effect::Multisampled);
 
