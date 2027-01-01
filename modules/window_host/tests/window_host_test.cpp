@@ -50,6 +50,14 @@ namespace {
 /// below do goes by both.
 constexpr std::string_view kOneAFrame = "host.step_rate = 60\n";
 
+/// Whether the system tells a program that its window gains or loses the focus. iOS
+/// tells of none: it suspends the program that its player leaves.
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+constexpr bool kTellsFocus = false;
+#else
+constexpr bool kTellsFocus = true;
+#endif
+
 /// The WindowHost's frames, counted; the second comes `late`, as a
 /// platform's frame held up comes.
 struct Counted final : window::Program {
@@ -915,11 +923,6 @@ RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
         headset = false;
         // Once its window has lost the focus, nothing, but where a setting has it
         // play on, a headset shows the game, or the system tells of no focus.
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-        constexpr bool kTellsFocus = false;
-#else
-        constexpr bool kTellsFocus = true;
-#endif
         const std::vector<float> kExpected = kTellsFocus && kWithout == Without::Nothing
                                                  ? std::vector<float>{0.5F, 0, 0, 1}
                                                  : std::vector<float>{0.5F, 0.5F, 1, 1};
@@ -946,12 +949,14 @@ RAWFRAME_TEST(a_window_left_is_behind_under_another_too_until_it_is_minimized) {
         RAWFRAME_EXPECT(window::testing::run(leaving, window::RunSettings{}).has_value());
         headset = false;
         // The platform's word of the focus comes after the first frame. A player in a
-        // headset is at the game however its window stands.
+        // headset is at the game however its window stands, and so is one on iOS, whose
+        // system tells that the program is left by suspending it.
         stood.erase(stood.begin(), std::ranges::find(stood, Shown::InFront));
-        RAWFRAME_EXPECT((
-            stood == (kHeadset ? std::vector<Shown>{Shown::InFront}
-                               : std::vector<Shown>{
-                                     Shown::InFront, Shown::Behind, Shown::Minimized, Shown::Behind, Shown::InFront})));
+        const std::vector<Shown> kExpected =
+            kTellsFocus && !kHeadset
+                ? std::vector<Shown>{Shown::InFront, Shown::Behind, Shown::Minimized, Shown::Behind, Shown::InFront}
+                : std::vector<Shown>{Shown::InFront};
+        RAWFRAME_EXPECT(stood == kExpected);
     }
 }
 
