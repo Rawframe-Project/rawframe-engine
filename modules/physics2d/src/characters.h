@@ -34,6 +34,9 @@ struct CharacterMove {
     float lift = 0;
     std::array<CharacterPush, M2_MAX_MOVER_PLANES> pushes{};
     std::int32_t pushCount = 0;
+    /// What is deepest in it after its move, and how deep.
+    m2ShapeId presses{};
+    float pressed = 0;
 };
 
 /// An upright capsule of `radius` and `halfHeight` posed somewhere, and the
@@ -48,14 +51,16 @@ struct CharacterShape {
 /// solids allow, sliding along what it meets, and says what it stands on
 /// after. `wasGrounded` and the character's `snap` step it down to ground it
 /// walked off, and its `stepHeight` up onto a step it walked into;
-/// `seconds` is the tick's length, which a push's impulse is over. Reads the
-/// world only.
+/// `goes` is how fast what carries it goes, which a push adds to its own speed,
+/// and `seconds` the tick's length, which that push's impulse is over. Reads
+/// the world only.
 [[nodiscard]] CharacterMove moveCharacter(const m2World* world,
                                           const CharacterShape& shape,
                                           m2Transform from,
                                           m2Vec2 wish,
                                           const Character2D& character,
                                           bool wasGrounded,
+                                          m2Vec2 goes,
                                           float seconds) noexcept;
 
 /// Whether the capsule has room at `at`: nothing it would overlap there,
@@ -66,5 +71,12 @@ struct CharacterShape {
 /// meets, past what it starts inside and past the body it is `carried` by.
 [[nodiscard]] m2Vec2 sweepCharacter(
     const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2 translation, m2BodyId carried) noexcept;
+
+/// How far the capsule at `from` gets in `seconds` at `speed`, as the bodies
+/// about it go on at theirs: one that goes along, as the coach it jumped in,
+/// is not in its way. What it runs into takes its part of `speed`, down to the
+/// speed that itself goes at.
+[[nodiscard]] m2Vec2 driftCharacter(
+    const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2& speed, float seconds) noexcept;
 
 } // namespace rawframe::physics2d

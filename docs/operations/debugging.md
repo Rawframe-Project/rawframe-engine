@@ -68,7 +68,7 @@ Neither exists in a shipping build.
 
 `render.adapter` runs the same client on another graphics card of the machine, and `render.device = software` on the processor.
 
-The modules' tests read no configuration. `RAWFRAME_TEST_ADAPTER=radeon` runs those of `render`, `render_scene_gpu`, `render_canvas_gpu`, `cover_gpu` and `studio` on the card with that in its name, and each case prints `card:` and the name of the one it got. A name no card has fails the run, so that a slip does not run them on the card someone else is timing on.
+The modules' tests read no configuration. `RAWFRAME_TEST_ADAPTER=radeon` runs those of `render`, `render_scene_gpu`, `render_canvas_gpu`, `cover_gpu` and `studio` on the card with that in its name, and each case prints `card:` and the name of the one it got. A name no card has fails the run, so that a slip does not run them on the card someone else is timing on. A character's test in closed rooms (`physics2d`, `physics3d`) names a room that fails by its number, and `RAWFRAME_FIRST_ROOM=<number> RAWFRAME_ROOMS=1` plays that one again; each night it plays hundreds that no run had before.
 
 The drawn tests of the arena and of the bake follow it too, but for one that asks for the software rasterizer.
 

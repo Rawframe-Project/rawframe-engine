@@ -1,7 +1,6 @@
 #include "rawframe/physics2d/physics.h"
 
 #include "bodies.h"
-#include "characters.h"
 #include "drives.h"
 #include "joints.h"
 #include "kept.h"
@@ -16,6 +15,7 @@
 #include "rawframe/physics2d/errors.h"
 #include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
+#include "walks.h"
 
 #include <algorithm>
 #include <array>
@@ -74,6 +74,7 @@ struct Physics2D::State {
     std::optional<schema::ComponentRuntimeId> target;
     std::optional<schema::ComponentRuntimeId> contact;
     std::optional<schema::ComponentRuntimeId> character;
+    std::optional<schema::ComponentRuntimeId> pressed;
     std::optional<schema::ComponentRuntimeId> jumps;
     std::optional<schema::ComponentRuntimeId> tilesShape;
     /// Each settings tilemap's solid runs, by its identity.
@@ -511,112 +512,12 @@ struct Physics2D::State {
                                  filters.filter(*filters.classIndex(body.collisionClass)).solidMask & physics::kSolids};
     }
 
-    /// A character's move this tick, as the velocity its kinematic body
-    /// steps with, after its stance changes as far as it may; one that is
-    /// not a made kinematic capsule stays Airborne and moves as its body
-    /// would.
-    void moveCharacter(const Row& row, Mapped& entry, float seconds) {
-        Character2D& controlled = *row.character;
-        const bool kWasGrounded = controlled.ground == static_cast<std::uint8_t>(physics::Ground::Grounded);
-        controlled.ground = static_cast<std::uint8_t>(physics::Ground::Airborne);
-        controlled.groundNormalX = 0;
-        controlled.groundNormalY = 0;
-        entry.riding = {};
-        const Body2D& body = entry.made;
-        if (entry.refused || body.motion != static_cast<std::uint8_t>(physics::Motion::Kinematic) ||
-            body.shape != static_cast<std::uint8_t>(Shape::Capsule) || body.sensor ||
-            !finite(controlled.groundNormal) || !finite(controlled.snap) || !finite(controlled.stepHeight) ||
-            !finite(controlled.mass) || !finite(controlled.pushRatio) || !finite(controlled.stance) || !(seconds > 0)) {
-            return;
-        }
-        CharacterShape shape{.radius = body.width, .halfHeight = entry.halfHeight, .filter = characterFilter(body)};
-        m2Transform from = m2Body_GetTransform(physics, entry.body);
-
-        // The stance it wants, its feet where they are: smaller at once,
-        // taller once there is room.
-        const float kWanted =
-            controlled.stance > 0 && controlled.stance < body.height ? controlled.stance : body.height;
-        if (kWanted != entry.halfHeight) {
-            CharacterShape resized = shape;
-            resized.halfHeight = kWanted;
-            m2Transform there = from;
-            there.p.y += static_cast<double>(kWanted) - static_cast<double>(entry.halfHeight);
-            if (kWanted < entry.halfHeight || characterFits(physics, resized, there)) {
-                const m2Capsule kCapsule{.point1 = {0, -kWanted}, .point2 = {0, kWanted}, .radius = body.width};
-                m2Shape_SetCapsule(physics, entry.shape, &kCapsule);
-                if (entry.trigger.index1 != 0) {
-                    m2Shape_SetCapsule(physics, entry.trigger, &kCapsule);
-                }
-                m2Body_SetTransform(physics, entry.body, there.p, there.q);
-                entry.halfHeight = kWanted;
-                shape = resized;
-                from = there;
-            } else {
-                ++statistics.stancesWaiting;
-            }
-        }
-        controlled.stanceHeight = entry.halfHeight;
-
-        const m2Vec2 kWish = m2Body_GetLinearVelocity(physics, entry.body);
-        const CharacterMove kMove = physics2d::moveCharacter(
-            physics, shape, from, m2Vec2{kWish.x * seconds, kWish.y * seconds}, controlled, kWasGrounded, seconds);
-        // A step's climb is made at once, so no rise is left in the velocity
-        // gameplay reads back.
-        if (kMove.lift != 0) {
-            m2Body_SetTransform(
-                physics, entry.body, m2Pos2{from.p.x, from.p.y + static_cast<double>(kMove.lift)}, from.q);
-        }
-        m2Body_SetLinearVelocity(
-            physics, entry.body, m2Vec2{kMove.translation.x / seconds, (kMove.translation.y - kMove.lift) / seconds});
-        m2Body_SetAngularVelocity(physics, entry.body, 0);
-        for (std::int32_t index = 0; index < kMove.pushCount; ++index) {
-            const CharacterPush& push = kMove.pushes[static_cast<std::size_t>(index)];
-            m2Body_ApplyLinearImpulseAtPoint(physics, push.body, push.impulse, push.point);
-            ++statistics.characterPushes;
-        }
-        statistics.stepsClimbed += kMove.climbed ? 1 : 0;
-        controlled.ground = static_cast<std::uint8_t>(kMove.ground);
-        controlled.groundNormalX = kMove.normal.x;
-        controlled.groundNormalY = kMove.normal.y;
-        if (kMove.ground == physics::Ground::Grounded) {
-            const m2BodyId kUnder = m2Shape_GetBody(physics, kMove.groundShape);
-            if (m2Body_GetType(physics, kUnder) != m2_staticBody) {
-                entry.riding = kUnder;
-                entry.ridden = m2Pos2{from.p.x + static_cast<double>(kMove.translation.x),
-                                      from.p.y + static_cast<double>(kMove.translation.y)};
-                entry.ridingAt = m2Body_GetLocalPoint(physics, kUnder, entry.ridden);
-            }
-        }
-        ++statistics.characterMoves;
-    }
-
-    /// 4b. Characters carried with what they stood on as the step moved
-    /// it, in entity order, each swept as its own move is.
-    void carryCharacters() {
-        for (const Row& row : rows) {
-            if (row.character == nullptr) {
-                continue;
-            }
-            Mapped& entry = mapped.find(row.entity)->second;
-            if (entry.refused || entry.riding.index1 == 0 || !m2Body_IsValid(physics, entry.riding)) {
-                continue;
-            }
-            const m2Pos2 kNow = m2Body_GetWorldPoint(physics, entry.riding, entry.ridingAt);
-            const m2Vec2 kBy{static_cast<float>(kNow.x - entry.ridden.x), static_cast<float>(kNow.y - entry.ridden.y)};
-            if (kBy.x == 0 && kBy.y == 0) {
-                continue;
-            }
-            const CharacterShape kShape{
-                .radius = entry.made.width, .halfHeight = entry.halfHeight, .filter = characterFilter(entry.made)};
-            const m2Transform kAt = m2Body_GetTransform(physics, entry.body);
-            const m2Vec2 kSwept = sweepCharacter(physics, kShape, kAt, kBy, entry.riding);
-            m2Body_SetTransform(
-                physics,
-                entry.body,
-                m2Pos2{kAt.p.x + static_cast<double>(kSwept.x), kAt.p.y + static_cast<double>(kSwept.y)},
-                kAt.q);
-            ++statistics.charactersCarried;
-        }
+    /// A character's part of the step, for the step's `seconds`.
+    [[nodiscard]] Walks walksOf(const Mapped& entry, float seconds) {
+        return {.physics = physics,
+                .filter = entry.refused ? m2QueryFilter{} : characterFilter(entry.made),
+                .seconds = seconds,
+                .statistics = &statistics};
     }
 
     void remove(Mapped& entry) {
@@ -855,7 +756,12 @@ struct Physics2D::State {
         // length.
         for (const Row& row : rows) {
             if (row.character != nullptr) {
-                moveCharacter(row, mapped.find(row.entity)->second, kSeconds);
+                Mapped& entry = mapped.find(row.entity)->second;
+                float depth = 0;
+                const m2ShapeId kBy = walk(walksOf(entry, kSeconds), *row.character, entry, depth);
+                if (auto* const kPressed = static_cast<Pressed2D*>(world.writeErased(row.entity, *pressed))) {
+                    *kPressed = Pressed2D{.by = ownerOf(kBy), .depth = depth};
+                }
             }
         }
         // The tick's length and the substeps were checked, and no host code
@@ -866,7 +772,14 @@ struct Physics2D::State {
         const m2Result kStepped = m2World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps));
         RAWFRAME_CHECK(kStepped == m2_success, "Maul2D refused a step whose length and substeps were checked");
         ++statistics.steps;
-        carryCharacters();
+        // 4b. Characters carried with what they stood on as the step moved it, or
+        // by what they keep of its speed, in entity order.
+        for (const Row& row : rows) {
+            if (row.character != nullptr) {
+                Mapped& entry = mapped.find(row.entity)->second;
+                carry(walksOf(entry, kSeconds), entry);
+            }
+        }
 
         report(world);
         breakJoints();
@@ -1002,6 +915,7 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.target, registry.find(Target2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.contact, registry.find(Contact2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.character, registry.find(Character2D::kComponentTypeId));
+    RAWFRAME_TRY_ASSIGN(state.pressed, registry.find(Pressed2D::kComponentTypeId));
     // Only a game that says its jumps has the component.
     if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId); kJumps.has_value()) {
         state.jumps = *kJumps;
@@ -1024,6 +938,7 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     state.writes.push_back(*state.target);
     state.writes.push_back(*state.contact);
     state.writes.push_back(*state.character);
+    state.writes.push_back(*state.pressed);
     const std::vector<schema::ComponentRuntimeId> kJointWrites = state.jointQuery->writes();
     state.writes.insert(state.writes.end(), kJointWrites.begin(), kJointWrites.end());
     state.system = std::make_unique<Step>(state);

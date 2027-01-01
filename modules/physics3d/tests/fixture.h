@@ -30,6 +30,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<Target3D>()
         .add<Contact3D>()
         .add<Character3D>()
+        .add<Pressed3D>()
         .add<Mesh3D>()
         .add<Joint3D>()
         .add<Attach3D>()

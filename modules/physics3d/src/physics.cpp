@@ -2,7 +2,6 @@
 
 #include "bodies.h"
 #include "casts.h"
-#include "characters.h"
 #include "contacts.h"
 #include "drives.h"
 #include "geometry.h"
@@ -20,6 +19,7 @@
 #include "rawframe/physics3d/errors.h"
 #include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
+#include "walks.h"
 
 #include <algorithm>
 #include <array>
@@ -95,6 +95,7 @@ struct Physics3D::State {
     std::optional<schema::ComponentRuntimeId> target;
     std::optional<schema::ComponentRuntimeId> contact;
     std::optional<schema::ComponentRuntimeId> character;
+    std::optional<schema::ComponentRuntimeId> pressed;
     std::optional<schema::ComponentRuntimeId> jumps;
     std::optional<schema::ComponentRuntimeId> meshShape;
     PreparedMeshes meshes;
@@ -387,131 +388,12 @@ struct Physics3D::State {
                                  filters.filter(*filters.classIndex(body.collisionClass)).solidMask & physics::kSolids};
     }
 
-    /// A character's move this tick, as the velocity its kinematic body
-    /// steps with, after its stance changes as far as it may; one that is
-    /// not a made kinematic capsule stays Airborne and moves as its body
-    /// would.
-    void moveCharacter(const Row& row, Mapped& entry, float seconds) {
-        Character3D& controlled = *row.character;
-        const bool kWasGrounded = controlled.ground == static_cast<std::uint8_t>(physics::Ground::Grounded);
-        controlled.ground = static_cast<std::uint8_t>(physics::Ground::Airborne);
-        controlled.groundNormalX = 0;
-        controlled.groundNormalY = 0;
-        controlled.groundNormalZ = 0;
-        entry.riding = {};
-        const Body3D& body = entry.made;
-        if (entry.refused || body.motion != static_cast<std::uint8_t>(physics::Motion::Kinematic) ||
-            body.shape != static_cast<std::uint8_t>(Shape::Capsule) || body.sensor ||
-            !finite(controlled.groundNormal) || !finite(controlled.snap) || !finite(controlled.stepHeight) ||
-            !finite(controlled.mass) || !finite(controlled.pushRatio) || !finite(controlled.stance) || !(seconds > 0)) {
-            return;
-        }
-        CharacterShape shape{.radius = body.width, .halfHeight = entry.halfHeight, .filter = characterFilter(body)};
-        m3Pos3 from = m3Body_GetPosition(physics, entry.body);
-
-        // The stance it wants, its feet where they are: smaller at once,
-        // taller once there is room.
-        const float kWanted =
-            controlled.stance > 0 && controlled.stance < body.height ? controlled.stance : body.height;
-        if (kWanted != entry.halfHeight) {
-            CharacterShape resized = shape;
-            resized.halfHeight = kWanted;
-            const m3Pos3 kThere{
-                from.x, from.y + static_cast<double>(kWanted) - static_cast<double>(entry.halfHeight), from.z};
-            if (kWanted < entry.halfHeight || characterFits(physics, resized, kThere)) {
-                const m3Capsule kCapsule{.point1 = {0, -kWanted, 0}, .point2 = {0, kWanted, 0}, .radius = body.width};
-                // A capsule of the body's own radius and a height under
-                // its own, which Maul3D took when the body was made.
-                static_cast<void>(m3Shape_SetCapsule(physics, entry.shape, &kCapsule));
-                if (entry.trigger.index1 != 0) {
-                    static_cast<void>(m3Shape_SetCapsule(physics, entry.trigger, &kCapsule));
-                }
-                m3Body_SetTransform(physics, entry.body, kThere, m3Body_GetRotation(physics, entry.body));
-                entry.halfHeight = kWanted;
-                shape = resized;
-                from = kThere;
-            } else {
-                ++statistics.stancesWaiting;
-            }
-        }
-        controlled.stanceHeight = entry.halfHeight;
-
-        const m3Vec3 kWish = m3Body_GetLinearVelocity(physics, entry.body);
-        const CharacterMove kMove =
-            physics3d::moveCharacter(physics,
-                                     shape,
-                                     from,
-                                     m3Vec3{kWish.x * seconds, kWish.y * seconds, kWish.z * seconds},
-                                     controlled,
-                                     kWasGrounded,
-                                     seconds);
-        // A step's climb is made at once, so no rise is left in the velocity
-        // gameplay reads back.
-        if (kMove.lift != 0) {
-            m3Body_SetTransform(physics,
-                                entry.body,
-                                m3Pos3{from.x, from.y + static_cast<double>(kMove.lift), from.z},
-                                m3Body_GetRotation(physics, entry.body));
-        }
-        m3Body_SetLinearVelocity(physics,
-                                 entry.body,
-                                 m3Vec3{kMove.translation.x / seconds,
-                                        (kMove.translation.y - kMove.lift) / seconds,
-                                        kMove.translation.z / seconds});
-        m3Body_SetAngularVelocity(physics, entry.body, m3Vec3{0, 0, 0});
-        for (std::int32_t index = 0; index < kMove.pushCount; ++index) {
-            const CharacterPush& push = kMove.pushes[static_cast<std::size_t>(index)];
-            m3Body_ApplyLinearImpulseAtPoint(physics, push.body, push.impulse, push.point);
-            ++statistics.characterPushes;
-        }
-        statistics.stepsClimbed += kMove.climbed ? 1 : 0;
-        controlled.ground = static_cast<std::uint8_t>(kMove.ground);
-        controlled.groundNormalX = kMove.normal.x;
-        controlled.groundNormalY = kMove.normal.y;
-        controlled.groundNormalZ = kMove.normal.z;
-        if (kMove.ground == physics::Ground::Grounded) {
-            const m3BodyId kUnder = m3Shape_GetBody(physics, kMove.groundShape);
-            if (m3Body_GetType(physics, kUnder) != m3_staticBody) {
-                entry.riding = kUnder;
-                entry.ridden = m3Pos3{from.x + static_cast<double>(kMove.translation.x),
-                                      from.y + static_cast<double>(kMove.translation.y),
-                                      from.z + static_cast<double>(kMove.translation.z)};
-                entry.ridingAt = m3Body_GetLocalPoint(physics, kUnder, entry.ridden);
-            }
-        }
-        ++statistics.characterMoves;
-    }
-
-    /// 4b. Characters carried with what they stood on as the step moved
-    /// it, in entity order, each swept as its own move is.
-    void carryCharacters() {
-        for (const Row& row : rows) {
-            if (row.character == nullptr) {
-                continue;
-            }
-            Mapped& entry = mapped.find(row.entity)->second;
-            if (entry.refused || entry.riding.index1 == 0 || !m3Body_IsValid(physics, entry.riding)) {
-                continue;
-            }
-            const m3Pos3 kNow = m3Body_GetWorldPoint(physics, entry.riding, entry.ridingAt);
-            const m3Vec3 kBy{static_cast<float>(kNow.x - entry.ridden.x),
-                             static_cast<float>(kNow.y - entry.ridden.y),
-                             static_cast<float>(kNow.z - entry.ridden.z)};
-            if (kBy.x == 0 && kBy.y == 0 && kBy.z == 0) {
-                continue;
-            }
-            const CharacterShape kShape{
-                .radius = entry.made.width, .halfHeight = entry.halfHeight, .filter = characterFilter(entry.made)};
-            const m3Pos3 kAt = m3Body_GetPosition(physics, entry.body);
-            const m3Vec3 kSwept = sweepCharacter(physics, kShape, kAt, kBy, entry.riding);
-            m3Body_SetTransform(physics,
-                                entry.body,
-                                m3Pos3{kAt.x + static_cast<double>(kSwept.x),
-                                       kAt.y + static_cast<double>(kSwept.y),
-                                       kAt.z + static_cast<double>(kSwept.z)},
-                                m3Body_GetRotation(physics, entry.body));
-            ++statistics.charactersCarried;
-        }
+    /// A character's part of the step, for the step's `seconds`.
+    [[nodiscard]] Walks walksOf(const Mapped& entry, float seconds) {
+        return {.physics = physics,
+                .filter = entry.refused ? m3QueryFilter{} : characterFilter(entry.made),
+                .seconds = seconds,
+                .statistics = &statistics};
     }
 
     void remove(world::EntityHandle entity, Mapped& entry) {
@@ -786,7 +668,12 @@ struct Physics3D::State {
         const float kSeconds = secondsOf(rate);
         for (const Row& row : rows) {
             if (row.character != nullptr) {
-                moveCharacter(row, mapped.find(row.entity)->second, kSeconds);
+                Mapped& entry = mapped.find(row.entity)->second;
+                float depth = 0;
+                const m3ShapeId kBy = walk(walksOf(entry, kSeconds), *row.character, entry, depth);
+                if (auto* const kPressed = static_cast<Pressed3D*>(world.writeErased(row.entity, *pressed))) {
+                    *kPressed = Pressed3D{.by = ownerOf(kBy), .depth = depth};
+                }
             }
         }
         // The tick's length and the substeps were checked.
@@ -795,7 +682,14 @@ struct Physics3D::State {
         }
         static_cast<void>(m3World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps)));
         ++statistics.steps;
-        carryCharacters();
+        // 4b. Characters carried with what they stood on as the step moved it, or
+        // by what they keep of its speed, in entity order.
+        for (const Row& row : rows) {
+            if (row.character != nullptr) {
+                Mapped& entry = mapped.find(row.entity)->second;
+                carry(walksOf(entry, kSeconds), entry);
+            }
+        }
 
         report(world);
         breakJoints();
@@ -1123,6 +1017,7 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.target, registry.find(Target3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.contact, registry.find(Contact3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.character, registry.find(Character3D::kComponentTypeId));
+    RAWFRAME_TRY_ASSIGN(state.pressed, registry.find(Pressed3D::kComponentTypeId));
     // Only a game that says its jumps has the component.
     if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId); kJumps.has_value()) {
         state.jumps = *kJumps;
@@ -1145,6 +1040,7 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     state.writes.push_back(*state.target);
     state.writes.push_back(*state.contact);
     state.writes.push_back(*state.character);
+    state.writes.push_back(*state.pressed);
     const std::vector<schema::ComponentRuntimeId> kJointWrites = state.jointQuery->writes();
     state.writes.insert(state.writes.end(), kJointWrites.begin(), kJointWrites.end());
     state.system = std::make_unique<Step>(state);
