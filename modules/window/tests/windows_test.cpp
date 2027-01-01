@@ -223,6 +223,14 @@ RAWFRAME_TEST(RawInputArrivesWholeAndFocusLossResetsIt) {
             Event delta = report(EventKind::RawPointerDelta, self.window);
             delta.motion = {.x = 3, .y = -4};
             RAWFRAME_EXPECT(testing::post(windows, delta).has_value());
+            Event pen = report(EventKind::PenButtonDown, self.window);
+            pen.pen = {.position = {.x = 7, .y = 8},
+                       .pressure = 0.5F,
+                       .tiltX = 10,
+                       .tiltY = -20,
+                       .touching = true,
+                       .barrel = true};
+            RAWFRAME_EXPECT(testing::post(windows, pen).has_value());
             // Text that is not UTF-8 never enters the stream.
             Event bad = report(EventKind::TextInput, self.window);
             bad.text = "\xff";
@@ -246,6 +254,13 @@ RAWFRAME_TEST(RawInputArrivesWholeAndFocusLossResetsIt) {
                     script.events[button].pointer.clicks == 2 && script.events[button].pointer.position.y == 20);
     const std::size_t delta = script.find(EventKind::RawPointerDelta);
     RAWFRAME_EXPECT(delta < script.events.size() && script.events[delta].motion.y == -4);
+    const std::size_t pen = script.find(EventKind::PenButtonDown);
+    RAWFRAME_EXPECT(pen < script.events.size());
+    if (pen < script.events.size()) {
+        const Pen& held = script.events[pen].pen;
+        RAWFRAME_EXPECT(held.position.x == 7 && held.position.y == 8 && held.pressure == 0.5F);
+        RAWFRAME_EXPECT(held.tiltX == 10 && held.tiltY == -20 && held.touching && held.barrel && !held.eraser);
+    }
     const std::size_t lost = script.find(EventKind::FocusLost);
     RAWFRAME_EXPECT(lost < script.events.size() &&
                     script.find(EventKind::InputStateReset, lost) < script.events.size());

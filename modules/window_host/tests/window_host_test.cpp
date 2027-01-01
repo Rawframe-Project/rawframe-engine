@@ -21,6 +21,7 @@
 #include "rawframe/view/typing.h"
 #include "rawframe/view/view.h"
 #include "rawframe/window/testing.h"
+#include "rawframe/window_host/pen.h"
 #include "rawframe/window_host/window_host.h"
 #include "rawframe/world_tooling/forwarding.h"
 
@@ -655,9 +656,12 @@ struct Leaving final : window::Program {
 struct Pressing final : window::Program {
     window_host::WindowHost& host;
     window::EventKind end;
+    /// Whether a pen does it, and not the mouse.
+    bool pen;
     int frames = 0;
 
-    Pressing(window_host::WindowHost& player, window::EventKind ending) : host(player), end(ending) {
+    Pressing(window_host::WindowHost& player, window::EventKind ending, bool withPen)
+        : host(player), end(ending), pen(withPen) {
     }
 
     result::Status start(window::Windows& windows) override {
@@ -682,6 +686,11 @@ struct Pressing final : window::Program {
         } else if (frames == 10) {
             event.kind = window::EventKind::ButtonDown;
             event.pointer = {.position = {.x = 200, .y = 200}, .buttons = 1, .button = window::MouseButton::Left};
+        }
+        if (pen && (event.kind == window::EventKind::ButtonDown || event.kind == window::EventKind::CursorMoved)) {
+            event.kind =
+                event.kind == window::EventKind::ButtonDown ? window::EventKind::PenDown : window::EventKind::PenMoved;
+            event.pen = {.position = event.pointer.position, .touching = event.pointer.buttons != 0};
         }
         if (event.kind != window::EventKind::None && host.window().valid()) {
             RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
@@ -854,18 +863,31 @@ RAWFRAME_TEST(a_press_is_called_off_when_the_window_loses_focus_or_forgets_it) {
     }
     // A suspending application is told of what its window forgot alone, as
     // Windows does when a menu takes a held button.
-    for (const window::EventKind kEnd : {window::EventKind::FocusLost, window::EventKind::Suspending}) {
+    for (const auto& [kEnd, kPen] : {std::pair{window::EventKind::FocusLost, false},
+                                     std::pair{window::EventKind::Suspending, false},
+                                     std::pair{window::EventKind::FocusLost, true}}) {
+#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+        // A finger there, which no viewport is handed.
+        if (kPen) {
+            continue;
+        }
+#endif
         handed.clear();
         letGoOver.clear();
         window_host::WindowHost player{host::HostRequest{
             .role = composition::TargetRole::Client, .registrars = kShowing, .configuration = &*configuration}};
-        Pressing pressing{player, kEnd};
+        Pressing pressing{player, kEnd, kPen};
         RAWFRAME_EXPECT(window::testing::run(pressing, window::RunSettings{}).has_value());
         // The press is handed over. Its end tells the viewport the pointer left,
         // so it calls off what the press held, and the pointer moved outside it
         // after is no longer its, as no press is held.
         using Kind = world_tooling::WindowInput::Kind;
-        RAWFRAME_EXPECT((handed == std::vector<Kind>{Kind::Press, Kind::Move, Kind::Leave}));
+        // A pen set down comes there first.
+        std::vector<Kind> expected{Kind::Press, Kind::Move, Kind::Leave};
+        if (kPen) {
+            expected.insert(expected.begin(), Kind::Move);
+        }
+        RAWFRAME_EXPECT(handed == expected);
         // The UI hears its press let go of over nothing, so that it drops
         // nothing.
         RAWFRAME_EXPECT(!letGoOver.empty() && !std::ranges::contains(letGoOver, true));
@@ -976,4 +998,96 @@ RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its
     RAWFRAME_EXPECT(window::testing::run(previewing, window::RunSettings{}).has_value());
     RAWFRAME_EXPECT(camera.clicks() == 1);
     RAWFRAME_EXPECT((previewing.calledOff == std::vector<std::uint64_t>{0, 0, 1}));
+}
+
+namespace {
+
+/// What `pen` makes of a record of its own at `x`, `milliseconds` in.
+std::vector<window::Event>
+penAt(window_host::Pen& pen, window::EventKind kind, float x, std::uint64_t milliseconds, bool captured = false) {
+    return pen.played({.kind = kind, .timeNs = milliseconds * 1'000'000, .pen = {.position = {.x = x, .y = 5}}},
+                      captured);
+}
+
+std::vector<window::EventKind> kindsOf(const std::vector<window::Event>& made) {
+    std::vector<window::EventKind> kinds;
+    for (const window::Event& kEach : made) {
+        kinds.push_back(kEach.kind);
+    }
+    return kinds;
+}
+
+} // namespace
+
+RAWFRAME_TEST(a_pen_is_the_mouse_on_a_desktop) {
+    using enum window::EventKind;
+    using Kinds = std::vector<window::EventKind>;
+    window_host::Pen pen{window_host::Pen::As::Mouse};
+    RAWFRAME_EXPECT(pen.played({.kind = KeyDown, .key = {.modifiers = 1}}, false).empty());
+    // It comes in, and hovers.
+    RAWFRAME_EXPECT((kindsOf(penAt(pen, PenMoved, 10, 0)) == Kinds{CursorEntered, CursorMoved}));
+    const auto kDown = penAt(pen, PenDown, 10, 10);
+    RAWFRAME_EXPECT(kindsOf(kDown) == Kinds{ButtonDown});
+    RAWFRAME_EXPECT(kDown.back().pointer.button == window::MouseButton::Left && kDown.back().pointer.buttons == 1 &&
+                    kDown.back().pointer.modifiers == 1);
+    // Held still for long, it is still there.
+    const auto kBarrel = penAt(pen, PenButtonDown, 12, 900);
+    RAWFRAME_EXPECT((kindsOf(kBarrel) == Kinds{CursorMoved, ButtonDown}));
+    RAWFRAME_EXPECT(kBarrel.back().pointer.button == window::MouseButton::Right && kBarrel.back().pointer.buttons == 3);
+    RAWFRAME_EXPECT(kindsOf(penAt(pen, PenUp, 12, 910)) == Kinds{ButtonUp});
+    RAWFRAME_EXPECT(kindsOf(penAt(pen, PenButtonUp, 12, 920)) == Kinds{ButtonUp});
+    // The window forgot a press: its end is nobody's.
+    RAWFRAME_EXPECT(!penAt(pen, PenDown, 12, 930).empty());
+    RAWFRAME_EXPECT(pen.played({.kind = FocusLost}, false).empty());
+    RAWFRAME_EXPECT((kindsOf(penAt(pen, PenUp, 12, 940)) == Kinds{CursorEntered, CursorMoved}));
+}
+
+RAWFRAME_TEST(a_pen_held_in_one_window_is_let_go_there_whatever_another_forgets) {
+    using enum window::EventKind;
+    constexpr window::WindowId kFirst{.index = 1, .generation = 1};
+    constexpr window::WindowId kSecond{.index = 2, .generation = 1};
+    for (const auto& [kAs, kEnd] :
+         {std::pair{window_host::Pen::As::Mouse, ButtonUp}, std::pair{window_host::Pen::As::Finger, TouchUp}}) {
+        window_host::Pen pen{kAs};
+        const auto kPen = [&pen](window::EventKind kind, window::WindowId window) {
+            return pen.played({.kind = kind, .window = window, .pen = {.position = {.x = 3, .y = 4}}}, false);
+        };
+        RAWFRAME_EXPECT(!kPen(PenDown, kSecond).empty());
+        for (const window::EventKind kForgets : {FocusLost, InputStateReset, WindowDestroyed}) {
+            RAWFRAME_EXPECT(kPen(kForgets, kFirst).empty());
+        }
+        const auto kUp = kPen(PenUp, kSecond);
+        RAWFRAME_EXPECT(kindsOf(kUp) == std::vector<window::EventKind>{kEnd} && kUp.back().window == kSecond);
+        // Its own it does forget.
+        RAWFRAME_EXPECT(!kPen(PenDown, kSecond).empty());
+        RAWFRAME_EXPECT(kPen(FocusLost, kSecond).empty());
+        RAWFRAME_EXPECT(!std::ranges::contains(kindsOf(kPen(PenUp, kSecond)), kEnd));
+    }
+}
+
+RAWFRAME_TEST(a_pen_turns_a_view_that_holds_the_pointer) {
+    using enum window::EventKind;
+    using Kinds = std::vector<window::EventKind>;
+    window_host::Pen pen{window_host::Pen::As::Mouse};
+    RAWFRAME_EXPECT(kindsOf(penAt(pen, PenMoved, 10, 0, true)) == Kinds{CursorEntered});
+    const auto kMoved = penAt(pen, PenMoved, 14, 10, true);
+    RAWFRAME_EXPECT(kindsOf(kMoved) == Kinds{RawPointerDelta});
+    RAWFRAME_EXPECT(kMoved.back().motion.x == 4 && kMoved.back().motion.y == 0);
+    // Lifted away and set down elsewhere, it turns nothing by the way between.
+    RAWFRAME_EXPECT((kindsOf(penAt(pen, PenDown, 500, 400, true)) == Kinds{CursorEntered, ButtonDown}));
+}
+
+RAWFRAME_TEST(a_pen_is_a_finger_on_glass) {
+    using enum window::EventKind;
+    using Kinds = std::vector<window::EventKind>;
+    window_host::Pen pen{window_host::Pen::As::Finger};
+    RAWFRAME_EXPECT(penAt(pen, PenMoved, 10, 0).empty());
+    const auto kDown = penAt(pen, PenDown, 10, 10);
+    RAWFRAME_EXPECT(kindsOf(kDown) == Kinds{TouchDown});
+    RAWFRAME_EXPECT(penAt(pen, PenButtonDown, 10, 15).empty());
+    const auto kMoved = penAt(pen, PenMoved, 20, 20);
+    RAWFRAME_EXPECT(kindsOf(kMoved) == Kinds{TouchMoved});
+    RAWFRAME_EXPECT(kMoved.back().touch.id == kDown.back().touch.id && kMoved.back().touch.position.x == 20);
+    RAWFRAME_EXPECT(kindsOf(penAt(pen, PenUp, 20, 30)) == Kinds{TouchUp});
+    RAWFRAME_EXPECT(penAt(pen, PenMoved, 20, 40).empty());
 }

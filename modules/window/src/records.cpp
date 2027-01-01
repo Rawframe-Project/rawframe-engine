@@ -47,6 +47,11 @@ constexpr auto kKinds = std::to_array<std::pair<EventKind, mwinEventKind>>({
     {EventKind::TouchMoved, mwin_eventTouchMoved},
     {EventKind::TouchUp, mwin_eventTouchUp},
     {EventKind::TouchCancelled, mwin_eventTouchCancelled},
+    {EventKind::PenMoved, mwin_eventPenMoved},
+    {EventKind::PenDown, mwin_eventPenDown},
+    {EventKind::PenUp, mwin_eventPenUp},
+    {EventKind::PenButtonDown, mwin_eventPenButtonDown},
+    {EventKind::PenButtonUp, mwin_eventPenButtonUp},
     {EventKind::ImePreedit, mwin_eventImePreedit},
     {EventKind::FilesDropped, mwin_eventDropped},
     {EventKind::Suspending, mwin_eventSuspending},
@@ -335,6 +340,19 @@ std::optional<Event> fromMaul(const mwinContext& context, const mwinEvent& recor
         event.touch = {
             .id = data.touch.id, .position = positionOf(data.touch.position), .pressure = data.touch.pressure};
         break;
+    case EventKind::PenMoved:
+    case EventKind::PenDown:
+    case EventKind::PenUp:
+    case EventKind::PenButtonDown:
+    case EventKind::PenButtonUp:
+        event.pen = {.position = positionOf(data.pen.position),
+                     .pressure = data.pen.pressure,
+                     .tiltX = data.pen.tiltX,
+                     .tiltY = data.pen.tiltY,
+                     .touching = (data.pen.flags & mwin_penContact) != 0,
+                     .barrel = (data.pen.flags & mwin_penBarrel) != 0,
+                     .eraser = (data.pen.flags & mwin_penEraser) != 0};
+        break;
     case EventKind::ImePreedit:
         // A composition's places are within its text, which an input
         // method keeps short; one past what a record holds is outside the
@@ -439,6 +457,22 @@ result::Result<mwinEvent> toMaul(const Event& event) {
     case EventKind::TouchUp:
     case EventKind::TouchCancelled:
         data.touch = {.id = event.touch.id, .position = toMaul(event.touch.position), .pressure = event.touch.pressure};
+        break;
+    case EventKind::PenMoved:
+    case EventKind::PenDown:
+    case EventKind::PenUp:
+    case EventKind::PenButtonDown:
+    case EventKind::PenButtonUp:
+        data.pen = {.position = toMaul(event.pen.position),
+                    .pressure = event.pen.pressure,
+                    .tiltX = event.pen.tiltX,
+                    .tiltY = event.pen.tiltY,
+                    .flags = static_cast<mwinPenFlags>((event.pen.touching ? mwin_penContact : 0) |
+                                                       (event.pen.barrel ? mwin_penBarrel : 0) |
+                                                       (event.pen.eraser ? mwin_penEraser : 0)),
+                    .button = event.kind == EventKind::PenButtonDown || event.kind == EventKind::PenButtonUp
+                                  ? mwin_penButtonBarrel
+                                  : mwin_penButtonNone};
         break;
     case EventKind::ImePreedit:
         data.preedit = {.text = event.text.data(),

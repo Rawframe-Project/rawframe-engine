@@ -15,6 +15,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #if defined(__ANDROID__)
 #include <android/native_activity.h>
@@ -43,6 +44,14 @@ constexpr ui::AccessPlatform kAppleAccess = ui::AccessPlatform::AppKit;
 constexpr bool kAlwaysInFront = true;
 #else
 constexpr bool kAlwaysInFront = false;
+#endif
+
+/// Whoever draws with a tablet beside the keyboard holds the pen as a mouse; on glass
+/// one touches with it.
+#if (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(__ANDROID__)
+constexpr Pen::As kPenAs = Pen::As::Finger;
+#else
+constexpr Pen::As kPenAs = Pen::As::Mouse;
 #endif
 
 /// How the window stands, `played` one with the focus. That another lies over the whole
@@ -515,7 +524,7 @@ bool WindowHost::coveredFrom(const window::Event& event) {
 }
 
 WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings settings)
-    : request_(request), settings_(std::move(settings)) {
+    : request_(request), settings_(std::move(settings)), pen_(kPenAs) {
     lent_.push_back(composition::LentCapability{input_kest::kFeed.name, composition::provideAs(feed_)});
     lent_.push_back(composition::LentCapability{window::kSurfaces.name, composition::provideAs(surfaces_)});
     lent_.push_back(composition::LentCapability{view::kPlayerViews.name, composition::provideAs(views_)});
@@ -779,6 +788,12 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         if (event->window == window_ &&
             (event->kind == window::EventKind::FocusGained || event->kind == window::EventKind::FocusLost)) {
             inFront_ = kAlwaysInFront || event->kind == window::EventKind::FocusGained;
+        }
+        const bool kHeldByGame =
+            event->window == window_ && cursorMode_ == window::CursorMode::Captured && !cursorRefused_;
+        if (std::vector<window::Event> made = pen_.played(*event, kHeldByGame); !made.empty()) {
+            injected_.insert(injected_.begin(), std::move_iterator{made.begin()}, std::move_iterator{made.end()});
+            continue;
         }
         if (aside(windows, *event)) {
             continue;
