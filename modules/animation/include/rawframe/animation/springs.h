@@ -38,7 +38,9 @@
 // end, each bone somewhere below the one before; the last is only where the one before
 // it points. `stiffness` pulls each back to where the clips put it, `drag` is the share
 // of its speed the air takes, from nought to one, and `gravity` pulls in the World's
-// axes. `radius` is how thick it is to the colliders it names by their places.
+// axes. `dragGrowth`, which VRM has not, is how much more of it the air takes for each
+// meter a second it goes by, so that a tail hangs in a breeze, streams in a gallop and
+// swings freely at rest; left out, it is nought. `radius` is how thick it is to the colliders it names by their places.
 //
 // A chain may say besides: `tip`, where its last bone ends, in that bone's space, for a
 // skeleton with no bone there: then the last swings too, and a chain may be one bone, as
@@ -109,6 +111,8 @@ struct SpringLimit {
 struct SpringJoint {
     double stiffness = 1;
     double drag = 0.4;
+    /// For each meter a second the air goes by it.
+    double dragGrowth = 0;
     std::array<double, 3> gravity{};
     double radius = 0;
     std::optional<SpringLimit> limit;

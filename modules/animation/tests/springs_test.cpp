@@ -65,6 +65,7 @@ Springs hair() {
                         .joints = {{1,
                                     SpringJoint{.stiffness = 0.5,
                                                 .drag = 1,
+                                                .dragGrowth = 0.05,
                                                 .limit = SpringLimit{.shape = SpringLimit::Shape::Spherical,
                                                                      .angle = 30,
                                                                      .yaw = 10,
@@ -116,6 +117,9 @@ RAWFRAME_TEST(SpringsOutOfTheirRulesAreRefused) {
                                                                 },
                                                                 [](Springs& each) {
                                                                     each.chains[0].joint.drag = 1.1;
+                                                                },
+                                                                [](Springs& each) {
+                                                                    each.chains[0].joint.dragGrowth = -0.1;
                                                                 },
                                                                 [](Springs& each) {
                                                                     each.chains[0].joint.stiffness = -1;

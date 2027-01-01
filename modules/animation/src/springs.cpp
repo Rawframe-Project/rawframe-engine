@@ -64,8 +64,8 @@ bool inForm(const SpringCollider& collider) noexcept {
 }
 
 bool inForm(const SpringJoint& joint) noexcept {
-    if (!within(joint.stiffness, kMost) || !within(joint.drag, 1) || !near(joint.gravity) ||
-        !within(joint.radius, kMost)) {
+    if (!within(joint.stiffness, kMost) || !within(joint.drag, 1) || !within(joint.dragGrowth, kMost) ||
+        !near(joint.gravity) || !within(joint.radius, kMost)) {
         return false;
     }
     return !joint.limit.has_value() ||
@@ -97,6 +97,9 @@ Value valueOf(const SpringCollider& collider) {
 void addJoint(const SpringJoint& joint, Value& to) {
     to.add("stiffness", Value::real(joint.stiffness));
     to.add("drag", Value::real(joint.drag));
+    if (joint.dragGrowth != 0) {
+        to.add("dragGrowth", Value::real(joint.dragGrowth));
+    }
     to.add("gravity", three(joint.gravity));
     to.add("radius", Value::real(joint.radius));
     if (!joint.limit.has_value()) {
@@ -227,6 +230,8 @@ std::optional<SpringLimit> limitOf(const Value& value) {
 std::optional<SpringJoint> jointOf(const Value& value) {
     const auto kStiffness = numberOf(value.find("stiffness"));
     const auto kDrag = numberOf(value.find("drag"));
+    const Value* growth = value.find("dragGrowth");
+    const auto kGrowth = growth != nullptr ? numberOf(growth) : std::optional{0.0};
     const auto kGravity = threeOf(value.find("gravity"));
     const auto kRadius = numberOf(value.find("radius"));
     const Value* limit = value.find("limit");
@@ -234,12 +239,13 @@ std::optional<SpringJoint> jointOf(const Value& value) {
     if (limit != nullptr) {
         made.limit = limitOf(*limit);
     }
-    if (!kStiffness.has_value() || !kDrag.has_value() || !kGravity.has_value() || !kRadius.has_value() ||
-        (limit != nullptr && !made.limit.has_value())) {
+    if (!kStiffness.has_value() || !kDrag.has_value() || !kGrowth.has_value() || !kGravity.has_value() ||
+        !kRadius.has_value() || (limit != nullptr && !made.limit.has_value())) {
         return std::nullopt;
     }
     made.stiffness = *kStiffness;
     made.drag = *kDrag;
+    made.dragGrowth = *kGrowth;
     made.gravity = *kGravity;
     made.radius = *kRadius;
     return made;
