@@ -239,14 +239,25 @@ class LibmCalls(unittest.TestCase):
 
 
 class TestFiles(unittest.TestCase):
-    def test_a_file_by_the_builders_path_is_found(self):
-        self.assertEqual(builder_files_in('if(TARGET x)\n    target_compile_definitions(rawframe_x_tests PRIVATE A="1"\n'
-                                          '        B="${PROJECT_SOURCE_DIR}/games/plaza/")\n'), [3])
+    GIVEN = 'if(TARGET x)\n    # Its files (read whole).\n    target_compile_definitions(rawframe_x_tests PRIVATE A="1"\n        B="%s")\n'
 
-    def test_the_devices_path_a_tool_and_a_fuzz_target_pass(self):
-        self.assertEqual(builder_files_in('target_compile_definitions(rawframe_x_tests PRIVATE '
-                                          'A="${RAWFRAME_TEST_FILES}/games/" B="${PROJECT_SOURCE_DIR}/tools/gen.py")\n'
-                                          'target_compile_definitions(rawframe_x_fuzz_y PRIVATE '
+    def test_a_file_by_any_of_the_builders_paths_is_found(self):
+        for path in ("${PROJECT_SOURCE_DIR}/games/plaza/", "${PROJECT_SOURCE_DIR}/games", "${PROJECT_SOURCE_DIR}",
+                     "${CMAKE_SOURCE_DIR}/third_party/kest/lib/", "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/",
+                     "${CMAKE_CURRENT_LIST_DIR}/tests/data/", "${rawframe_SOURCE_DIR}/games/"):
+            self.assertEqual(builder_files_in(self.GIVEN % path), [4], path)
+
+    def test_a_comment_with_brackets_hides_nothing(self):
+        self.assertEqual(builder_files_in('target_compile_definitions(rawframe_x_tests PRIVATE # the games (all)\n'
+                                          '    A="${PROJECT_SOURCE_DIR}/games/")\n'), [2])
+
+    def test_the_devices_path_and_the_builders_scripts_pass(self):
+        for path in ("${RAWFRAME_TEST_FILES}/games/", "${PROJECT_SOURCE_DIR}/tools/gen_shaders.py",
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/webtransport_client.py"):
+            self.assertEqual(builder_files_in(self.GIVEN % path), [], path)
+
+    def test_a_fuzz_target_runs_on_no_device(self):
+        self.assertEqual(builder_files_in('target_compile_definitions(rawframe_x_fuzz_y PRIVATE '
                                           'C="${PROJECT_SOURCE_DIR}/games/")\n'), [])
 
 

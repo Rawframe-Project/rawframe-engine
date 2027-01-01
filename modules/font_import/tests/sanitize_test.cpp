@@ -46,7 +46,7 @@ bool hasTable(std::span<const std::byte> font, const char* tag) noexcept {
 } // namespace
 
 RAWFRAME_TEST(AFontIsRebuiltTheSameAndTakenAgain) {
-    const std::string kAhem = test::readFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
+    const std::string kAhem = test::neededFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
     const auto kRebuilt = sanitize(bytesOf(kAhem));
     RAWFRAME_EXPECT(kRebuilt.has_value());
     if (!kRebuilt.has_value()) {
@@ -64,7 +64,7 @@ RAWFRAME_TEST(AFontIsRebuiltTheSameAndTakenAgain) {
 RAWFRAME_TEST(AColorFontKeepsItsColors) {
     // COLR and CPAL, versions 0 and 1, are tables OTS checks and keeps, so a
     // cooked color font draws its color glyphs.
-    const std::string kColor = test::readFile(RAWFRAME_FONT_IMPORT_FONTS "RawframeColor.ttf");
+    const std::string kColor = test::neededFile(RAWFRAME_FONT_IMPORT_FONTS "RawframeColor.ttf");
     const auto kRebuilt = sanitize(bytesOf(kColor));
     RAWFRAME_EXPECT(kRebuilt.has_value());
     if (kRebuilt.has_value()) {
@@ -73,7 +73,7 @@ RAWFRAME_TEST(AColorFontKeepsItsColors) {
 }
 
 RAWFRAME_TEST(ATableOtsDoesNotKnowIsDropped) {
-    std::string ahem = test::readFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
+    std::string ahem = test::neededFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
     // Renamed in the directory, the gasp table is one OTS has never heard of.
     bool renamed = false;
     const std::uint32_t kTables = (static_cast<std::uint8_t>(ahem[4]) << 8U) | static_cast<std::uint8_t>(ahem[5]);
@@ -92,7 +92,7 @@ RAWFRAME_TEST(ATableOtsDoesNotKnowIsDropped) {
 }
 
 RAWFRAME_TEST(WebFontsAndWhatIsNotAFontAreRefused) {
-    const std::string kAhem = test::readFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
+    const std::string kAhem = test::neededFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
     for (const char* kTag : {"wOFF", "wOF2"}) {
         std::string web = kAhem;
         web.replace(0, 4, kTag);
@@ -120,7 +120,7 @@ RAWFRAME_TEST(WebFontsAndWhatIsNotAFontAreRefused) {
 }
 
 RAWFRAME_TEST(AFontPastTheLimitIsRefused) {
-    const std::string kAhem = test::readFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
+    const std::string kAhem = test::neededFile(RAWFRAME_FONT_IMPORT_FONTS "Ahem.ttf");
     const auto kRefused = sanitize(bytesOf(kAhem), {.maximumBytes = kAhem.size() - 1});
     RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().code() == code(FontImportError::OverLimit));
 }

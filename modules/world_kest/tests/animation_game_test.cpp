@@ -14,6 +14,7 @@
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation/variant.h"
 #include "rawframe/test/executors.h"
+#include "rawframe/test/files.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/column_query.h"
@@ -333,7 +334,7 @@ RAWFRAME_TEST(AGamesRefusedClipIsNamedByItsPath) {
     const std::filesystem::path kGame = writeGame("astray", "speed: f32");
     const std::filesystem::path kClip = kGame / "rig" / "swing.rfanim";
     // One that animates a bone its skeleton lacks, then one that does not read.
-    animation::Clip astray = *animation::readClip(readText(kClip));
+    animation::Clip astray = test::needed(animation::readClip(readText(kClip)), "the swing's clip");
     astray.tracks[0].bone = base::Bits128{9, 9};
     writeText(kClip, *animation::writeClip(astray));
     std::string said;
@@ -377,7 +378,8 @@ RAWFRAME_TEST(AnAnimatorMayPlayAVariantOfAGraph) {
     // The swing that rests, of a variant whose clip stands a quarter out: no other says so.
     const std::filesystem::path kGame = writeGame("varied", "speed: f32");
     const base::Bits128 kStillId{0, 0xa5};
-    animation::Clip still = *animation::readClip(readText(kGame / "rig" / "swing.rfanim"));
+    animation::Clip still =
+        test::needed(animation::readClip(readText(kGame / "rig" / "swing.rfanim")), "the swing's clip");
     still.tracks[0].keys = {animation::Key{.value = {0.25, 0, 0}}};
     writeText(kGame / "rig" / "still.rfanim", *animation::writeClip(still));
     writeText(kGame / "rig" / "still.rfanim.rfmeta", sidecar(kStillId));
@@ -440,7 +442,8 @@ RAWFRAME_TEST(AGamesRootMotionMovesItsEntityNotItsPose) {
     // the others have, but its bone is where its entity is, while theirs
     // reach eight ninths of a meter.
     const std::filesystem::path kGame = writeGame("rooted", "speed: f32");
-    animation::Skeleton rig = *animation::readSkeleton(readText(kGame / "rig" / "pendulum.rfanim"));
+    animation::Skeleton rig =
+        test::needed(animation::readSkeleton(readText(kGame / "rig" / "pendulum.rfanim")), "the swing's skeleton");
     rig.rootMotion = animation::RootMotionSource{.translation = {true, false, false}};
     writeText(kGame / "rig" / "pendulum.rfanim", *animation::writeSkeleton(rig));
     writeText(kGame / "swing.game",
@@ -462,7 +465,8 @@ RAWFRAME_TEST(AGamesClipsAnimateItsComponentsFields) {
     // rest has not reached it.
     const std::filesystem::path kGame = writeGame("tallied", "speed: f32");
     const auto kWithField = [&kGame](std::string_view field, animation::Channel channel) {
-        animation::Clip swing = *animation::readClip(readText(kGame / "rig" / "swing.rfanim"));
+        animation::Clip swing =
+            test::needed(animation::readClip(readText(kGame / "rig" / "swing.rfanim")), "the swing's clip");
         swing.tracks.push_back(animation::Track{
             .channel = channel,
             .keys = {animation::Key{.value = {}, .interpolation = animation::Interpolation::Step},

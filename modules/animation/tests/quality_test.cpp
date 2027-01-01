@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
@@ -36,26 +35,17 @@ constexpr base::Bits128 kRun{1, 2};
 constexpr std::array<std::size_t, 2> kLegs = {3, 4};
 constexpr double kLeg = 1.0;
 
-/// What `read` makes of one of the plaza's documents, which every case stands on.
-template <typename Read> auto plaza(const std::string& name, Read read) {
-    auto made = read(test::readFile(RAWFRAME_PLAZA + name));
-    if (!made.has_value()) {
-        std::fprintf(stderr, "cannot read %s%s\n", RAWFRAME_PLAZA, name.c_str());
-        std::abort();
-    }
-    return *std::move(made);
+std::string plaza(const std::string& name) {
+    return test::neededFile(RAWFRAME_PLAZA + name);
 }
 
 std::shared_ptr<const Clip> gait(const std::string& name) {
-    return std::make_shared<const Clip>(plaza("stroll/" + name + ".rfanim", [](const std::string& text) {
-        return readClip(text);
-    }));
+    return std::make_shared<const Clip>(
+        test::needed(readClip(plaza("stroll/" + name + ".rfanim")), "the clip " + name));
 }
 
 Skeleton rig() {
-    return plaza("stroll/rig.rfanim", [](const std::string& text) {
-        return readSkeleton(text);
-    });
+    return test::needed(readSkeleton(plaza("stroll/rig.rfanim")), "the strollers' rig");
 }
 
 double apart(const Point& one, const Point& other) {
@@ -125,9 +115,7 @@ private:
 
 /// The strollers' own graph.
 std::shared_ptr<const CompiledGraph> stroll() {
-    const Graph kGraph = plaza("stroll.rfanim", [](const std::string& text) {
-        return readGraph(text);
-    });
+    const Graph kGraph = test::needed(readGraph(plaza("stroll.rfanim")), "the strollers' graph");
     std::vector<NamedClip> clips;
     std::size_t next = 0;
     for (const char* const kName : {"idle", "walk", "run"}) {
