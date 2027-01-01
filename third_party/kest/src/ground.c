@@ -139,16 +139,12 @@ typedef struct Plot {
     // does not fit in the width of a width.
     size_t stride;
     uint32_t places;
-    uint32_t taken;
-    // How many of the places have ever been handed out. Below this a free
-    // place is found in the bitmap, and at it a place is had for the first
-    // time -- which is what keeps a fresh plot from reading a bitmap of
-    // nothing to find the first place in it.
-    uint32_t reached;
-    // Where a search for a free place starts, so a plot that is filling up
-    // does not read the same full words at the front of the bitmap every
-    // time.
-    uint32_t hint;
+    // The word of the bitmap that places are taken out of now, and which of its
+    // places are left. Taking one is taking the lowest of these, and the bitmap
+    // is read when they run out, a word at a time from the one after. What is
+    // given back in front of it is found when the search starts over.
+    uint32_t word;
+    uint64_t left;
     // How many bytes the places are, altogether. The shape is not among them:
     // it is asked for separately, so the places fill what was asked for
     // exactly and a value of a hundred and thirty kilobytes does not take a
@@ -162,7 +158,8 @@ typedef struct Plot {
     unsigned char *data;
     uint64_t used[BITMAP_WORDS];
     uint64_t marks[BITMAP_WORDS];
-    // What each place holds, two bits of it a place. A byte a place would be
+    // What each place holds, two bits of it a place, and nought where nothing
+    // is, so that taking one only sets them. A byte a place would be
     // four kilobytes of every sixty-four, which is the difference between a
     // shape that costs three per cent of what it holds and one that costs
     // nine.
@@ -192,18 +189,20 @@ static void plot_free(Plot *plot) {
     free(plot);
 }
 
-static void say_kind(Plot *plot, uint32_t place, KestGroundKind kind) {
-    uint64_t bit = (uint64_t)1 << (place % 64);
-    if (((unsigned)kind & 1u) != 0) {
-        plot->kind_low[place / 64] |= bit;
-    } else {
-        plot->kind_low[place / 64] &= ~bit;
+// How many bits of a word are set.
+static uint32_t count_set(uint64_t word) {
+    word -= (word >> 1) & 0x5555555555555555u;
+    word = (word & 0x3333333333333333u) + ((word >> 2) & 0x3333333333333333u);
+    word = (word + (word >> 4)) & 0x0f0f0f0f0f0f0f0fu;
+    return (uint32_t)((word * 0x0101010101010101u) >> 56);
+}
+
+static uint32_t taken_of(const Plot *plot) {
+    uint32_t taken = 0;
+    for (uint32_t word = 0; word * 64 < plot->places; word++) {
+        taken += count_set(plot->used[word]);
     }
-    if (((unsigned)kind & 2u) != 0) {
-        plot->kind_high[place / 64] |= bit;
-    } else {
-        plot->kind_high[place / 64] &= ~bit;
-    }
+    return taken;
 }
 
 static KestGroundKind kind_of(const Plot *plot, uint32_t place) {
@@ -223,13 +222,17 @@ static void holds_together(const KestGround *ground, const char *after);
 // de Bruijn sequence, drawn for this and searched for nothing but that),
 // leaves which it was in the top six. Stepping a bit at a time was most of
 // what giving back and finding a place cost in a plot with a few places free.
-static uint32_t lowest_set(uint64_t word) {
+static inline uint32_t lowest_set(uint64_t word) {
+#if KEST_GNU_C
+    return (uint32_t)__builtin_ctzll(word);
+#else
     static const uint8_t AT[64] = {
         0,  1,  2,  17, 53, 3,  18, 27, 61, 54, 48, 4,  57, 19, 34, 28,
         62, 51, 46, 55, 49, 39, 41, 5,  14, 58, 43, 20, 23, 35, 29, 7,
         63, 16, 52, 26, 60, 47, 56, 33, 50, 45, 38, 40, 13, 42, 22, 6,
         15, 25, 59, 32, 44, 37, 12, 21, 24, 31, 36, 11, 30, 10, 9,  8};
     return AT[((word & ((uint64_t)0 - word)) * 0x02fd86e3cead2899u) >> 58];
+#endif
 }
 
 static uint32_t place_of(const Plot *plot, const void *at) {
@@ -238,9 +241,10 @@ static uint32_t place_of(const Plot *plot, const void *at) {
 }
 
 typedef struct Counts {
-    uint64_t allocations;
     uint64_t asked;
-    uint64_t given;
+    // What the plots that hold one wide thing were worth. The other places are
+    // as many times their width as there are of them in `by`.
+    uint64_t given_wide;
     uint64_t grown;
     uint64_t sweeps;
     uint64_t reclaimed;
@@ -254,11 +258,12 @@ typedef struct Counts {
     // have the same total and nothing else in common. Counted here rather than
     // worked out from the plots, because a plot says what is in it now and
     // this is what was ever handed out.
-    uint64_t by_kind[4];
-    uint64_t by_width[WIDTH_COUNT + 1];
+    uint64_t by[WIDTH_COUNT + 1][4];
 } Counts;
 
 typedef struct KestGround {
+    // First, where the machine reads it at every allocation.
+    KestGroundSums sums;
     Plot *plots;
     Plot *free_plots[WIDTH_COUNT];
     // Every plot this holds, by the boundary its addresses mask to: a wide
@@ -267,10 +272,11 @@ typedef struct KestGround {
     Plot **index;
     size_t index_capacity;
     size_t index_count;
-    size_t used;
-    size_t since;
-    size_t taken;
+    // No ceiling is as many bytes as there are.
     size_t ceiling;
+    // How many bytes may be handed out before one more has to be looked at:
+    // what the ceiling leaves, and none while a block is open.
+    size_t unasked;
     size_t refused;
     bool refused_by_ceiling;
     // The blocks of working memory that are open, innermost last, and what
@@ -294,6 +300,11 @@ typedef struct KestGround {
     Counts counted;
 } KestGround;
 
+static uint64_t of_width(const KestGround *ground, size_t width) {
+    const uint64_t *by = ground->counted.by[width];
+    return by[0] + by[1] + by[2] + by[3];
+}
+
 uint32_t kest_ground_widths(const KestGround *ground, uint32_t *widths,
                             uint64_t *taken, uint32_t many, uint64_t *kinds) {
     if (ground == NULL) {
@@ -301,7 +312,10 @@ uint32_t kest_ground_widths(const KestGround *ground, uint32_t *widths,
     }
     if (kinds != NULL) {
         for (uint32_t i = 0; i < 4; i++) {
-            kinds[i] = ground->counted.by_kind[i];
+            kinds[i] = 0;
+            for (uint32_t width = 0; width <= WIDTH_COUNT; width++) {
+                kinds[i] += ground->counted.by[width][i];
+            }
         }
     }
     uint32_t said = 0;
@@ -312,7 +326,7 @@ uint32_t kest_ground_widths(const KestGround *ground, uint32_t *widths,
             widths[said] = i < WIDTH_COUNT ? WIDTHS[i] : 0;
         }
         if (taken != NULL) {
-            taken[said] = ground->counted.by_width[i];
+            taken[said] = of_width(ground, i);
         }
         said++;
     }
@@ -331,8 +345,9 @@ void kest_ground_plots(const KestGround *ground, KestGroundPlots *into) {
         into->plots++;
         into->bytes += plot->bytes;
         into->places += plot->places;
-        into->taken += plot->taken;
-        uint32_t free_places = plot->places - plot->taken;
+        uint32_t taken = taken_of(plot);
+        into->taken += taken;
+        uint32_t free_places = plot->places - taken;
         into->free_places += free_places;
         into->free_bytes += (uint64_t)free_places * (uint64_t)plot->stride;
     }
@@ -341,7 +356,8 @@ void kest_ground_plots(const KestGround *ground, KestGroundPlots *into) {
 KestGround *kest_ground_new(void) {
     KestGround *ground = calloc(1, sizeof(KestGround));
     if (ground != NULL) {
-        ground->taken_by = 0;
+        ground->ceiling = SIZE_MAX;
+        ground->unasked = SIZE_MAX;
     }
     return ground;
 }
@@ -430,7 +446,11 @@ static bool index_put(KestGround *ground, uintptr_t unit, Plot *plot) {
     return true;
 }
 
-static Plot *index_get(const KestGround *ground, uintptr_t unit) {
+// This and what asks it are inline, since marking asks them of every address.
+#if KEST_GNU_C
+__attribute__((always_inline))
+#endif
+static inline Plot *index_get(const KestGround *ground, uintptr_t unit) {
     if (ground->index_capacity == 0) {
         return NULL;
     }
@@ -486,7 +506,10 @@ static void forget_plot(KestGround *ground, const Plot *plot) {
     }
 }
 
-static Plot *plot_holding(const KestGround *ground, const void *at) {
+#if KEST_GNU_C
+__attribute__((always_inline))
+#endif
+static inline Plot *plot_holding(const KestGround *ground, const void *at) {
     if (at == NULL) {
         return NULL;
     }
@@ -511,8 +534,8 @@ static Plot *plot_holding(const KestGround *ground, const void *at) {
 // handed out of them, and a machine given sixty-four kilobytes could hold
 // sixty-four kilobytes. It still can.
 static bool room_for(KestGround *ground, size_t width) {
-    if (ground->ceiling != 0 && (ground->used > ground->ceiling ||
-                                 width > ground->ceiling - ground->used)) {
+    size_t used = kest_ground_used(&ground->sums);
+    if (used > ground->ceiling || width > ground->ceiling - used) {
         ground->refused = width;
         ground->refused_by_ceiling = true;
         return false;
@@ -520,9 +543,34 @@ static bool room_for(KestGround *ground, size_t width) {
     return true;
 }
 
+// What may be handed out without a look at it.
+static size_t may_be_taken(const KestGround *ground) {
+    size_t used = kest_ground_used(&ground->sums);
+    return ground->block_count != 0 || used > ground->ceiling
+               ? 0
+               : ground->ceiling - used;
+}
+
+// After the ceiling moved, something was given back, or a block opened or
+// closed.
+static void look_again(KestGround *ground) {
+    ground->unasked = may_be_taken(ground);
+}
+
 static Plot *new_plot(KestGround *ground, size_t width_index, size_t bytes) {
     Plot *plot = calloc(1, sizeof(Plot));
-    unsigned char *data = plot == NULL ? NULL : GROUND_ALLOC(PLOT, bytes);
+    size_t room = bytes;
+#if KEST_CHECKED
+    // Every n-th one as part of something big, which an allocator takes from
+    // elsewhere. So the heap lies otherwise than without the switch, and
+    // nothing a program can tell may follow that.
+    const char *scatter = getenv("KEST_SCATTER");
+    unsigned long each = scatter == NULL ? 0 : strtoul(scatter, NULL, 10);
+    if (each != 0 && ground->counted.plots_made % each == 0) {
+        room += (size_t)4 << 20;
+    }
+#endif
+    unsigned char *data = plot == NULL ? NULL : GROUND_ALLOC(PLOT, room);
     ground->counted.plots_made += data == NULL ? 0 : 1;
     if (data == NULL) {
         free(plot);
@@ -541,6 +589,8 @@ static Plot *new_plot(KestGround *ground, size_t width_index, size_t bytes) {
         if (plot->places > MOST_PLACES) {
             plot->places = MOST_PLACES;
         }
+        // The search begins after the word it is in: at the first.
+        plot->word = (plot->places + 63) / 64 - 1;
     } else {
         plot->stride = bytes;
         plot->places = 1;
@@ -558,6 +608,9 @@ static Plot *new_plot(KestGround *ground, size_t width_index, size_t bytes) {
             return NULL;
         }
     }
+    KestGroundSums *sums = &ground->sums;
+    sums->low = sums->high == 0 || base < sums->low ? base : sums->low;
+    sums->high = base + bytes > sums->high ? base + bytes : sums->high;
     plot->next = ground->plots;
     ground->plots = plot;
     return plot;
@@ -572,24 +625,24 @@ static void joined_free(KestGround *ground, Plot *plot) {
     ground->free_plots[plot->width_index] = plot;
 }
 
-// The first place at or after `from` that nothing is in. A word with every bit
-// set is stepped over whole, which is what makes finding a place in a plot
-// that is nearly full cost about what finding one in an empty plot costs.
-static uint32_t free_place(const Plot *plot, uint32_t from) {
-    uint32_t word = from / 64;
-    // The places before `from` in its word are counted as taken, so a search
-    // from the middle of a word does not find one behind where it began.
-    uint64_t behind = from % 64 == 0 ? 0 : ~(uint64_t)0 >> (64 - from % 64);
-    while (word * 64 < plot->places) {
-        uint64_t free = ~(plot->used[word] | behind);
-        if (free != 0) {
-            uint32_t place = word * 64 + lowest_set(free);
-            return place < plot->places ? place : plot->places;
+// Finds the next word of the bitmap with a place nothing is in, from the one
+// after that it is in and around, and says whether there was one. A word with
+// every bit set is stepped over whole.
+static bool found_more(Plot *plot) {
+    uint32_t words = (plot->places + 63) / 64;
+    for (uint32_t step = 1; step <= words; step++) {
+        uint32_t word = (plot->word + step) % words;
+        uint64_t there = plot->places - word * 64 >= 64
+                             ? ~(uint64_t)0
+                             : ~(uint64_t)0 >> (64 - plot->places % 64);
+        uint64_t left = there & ~plot->used[word];
+        if (left != 0) {
+            plot->word = word;
+            plot->left = left;
+            return true;
         }
-        behind = 0;
-        word++;
     }
-    return plot->places;
+    return false;
 }
 
 static bool remember(KestGround *ground, Plot *plot, uint32_t place, void *at) {
@@ -628,22 +681,24 @@ static bool remember(KestGround *ground, Plot *plot, uint32_t place, void *at) {
 
 static void give_back(KestGround *ground, Plot *plot, uint32_t place) {
     uint64_t bit = (uint64_t)1 << (place % 64);
-    if ((plot->used[place / 64] & bit) == 0) {
+    uint32_t word = place / 64;
+    if ((plot->used[word] & bit) == 0) {
         return;
     }
-    plot->used[place / 64] &= ~bit;
+    plot->used[word] &= ~bit;
+    plot->kind_low[word] &= ~bit;
+    plot->kind_high[word] &= ~bit;
+    plot->short_of[word] &= ~bit;
     POISON(plot->data + (size_t)place * plot->stride, plot->stride);
-    plot->taken--;
-    ground->used -= plot->stride;
-    if (place < plot->hint) {
-        plot->hint = place;
+    ground->sums.back += plot->stride;
+    // What was given back last is taken first: a block that opens and closes
+    // over and over stays in the few places it is in.
+    if (word <= plot->word) {
+        plot->left = word == plot->word ? plot->left | bit : bit;
+        plot->word = word;
     }
     joined_free(ground, plot);
 }
-
-static void *room_in_a_plot(KestGround *ground, size_t bytes,
-                            KestGroundKind kind, Plot **held,
-                            uint32_t *held_at);
 
 // Writes down how much of a plain place was asked for, in the place: its last
 // byte is how many bytes short of the width that is, up to 255, and past that
@@ -705,27 +760,6 @@ size_t kest_ground_width(size_t bytes) {
     return WIDTHS[width_index(bytes)];
 }
 
-void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind) {
-    Plot *plot = NULL;
-    uint32_t place = 0;
-    void *at = room_in_a_plot(ground, bytes, kind, &plot, &place);
-    if (at != NULL) {
-        if (kind == KEST_GROUND_PLAIN) {
-            say_asked(plot, place, bytes);
-        } else {
-            plot->short_of[place / 64] &= ~((uint64_t)1 << (place % 64));
-        }
-        ground->counted.allocations++;
-        ground->counted.asked += bytes;
-        ground->counted.given += plot->stride;
-        ground->counted.by_kind[(unsigned)kind & 3u]++;
-        ground->counted
-            .by_width[plot->width_index >= WIDTH_COUNT ? WIDTH_COUNT
-                                                       : plot->width_index]++;
-    }
-    return at;
-}
-
 // Nought written over a place. Most are the head of an array or a few elements,
 // and for those the call to the C library's own took longer than the writing:
 // from both ends towards the middle, sixteen bytes at a time and meeting or
@@ -737,6 +771,9 @@ static inline void cleared_at_both(unsigned char *first, unsigned char *last) {
     memcpy(last, NOUGHT, sizeof NOUGHT);
 }
 
+#if KEST_GNU_C
+__attribute__((always_inline))
+#endif
 static inline void cleared(unsigned char *at, size_t bytes) {
     if (bytes < 16 || bytes > 128) {
         memset(at, 0, bytes);
@@ -753,48 +790,82 @@ static inline void cleared(unsigned char *at, size_t bytes) {
     }
 }
 
-// A place of at least `bytes`, marked as holding `kind`, and the plot it is
-// in: the one asking has no need to look up what this has just chosen.
-static void *room_in_a_plot(KestGround *ground, size_t bytes,
-                            KestGroundKind kind, Plot **held,
-                            uint32_t *held_at) {
-    if (ground == NULL || bytes == 0) {
+// Takes the lowest of the places that are left in the word a plot is in, and
+// says what it holds and how much of it was asked for.
+#if KEST_GNU_C
+__attribute__((always_inline))
+#endif
+static inline void *taken_from(KestGround *ground, Plot *plot, size_t which,
+                               size_t bytes, KestGroundKind kind) {
+    uint32_t word = plot->word;
+    uint64_t left = plot->left;
+    uint64_t bit = left & ((uint64_t)0 - left);
+    uint32_t place = word * 64 + lowest_set(left);
+    plot->left = left ^ bit;
+    plot->used[word] |= bit;
+    plot->kind_low[word] |= bit & ((uint64_t)0 - ((unsigned)kind & 1u));
+    plot->kind_high[word] |= bit & ((uint64_t)0 - ((unsigned)kind >> 1));
+    ground->refused = 0;
+    ground->sums.taken += plot->stride;
+    ground->counted.asked += bytes;
+    ground->counted.by[which][kind]++;
+    unsigned char *at = plot->data + (size_t)place * plot->stride;
+    OPEN(at, bytes);
+    cleared(at, bytes);
+    if (kind == KEST_GROUND_PLAIN) {
+        say_asked(plot, place, bytes);
+    }
+    return at;
+}
+
+// One thing wider than any of the widths, in a plot of its own.
+static void *taken_wide(KestGround *ground, size_t bytes, KestGroundKind kind) {
+    // More than any block is: see `kest_room`.
+    if (bytes > SIZE_MAX / 2) {
+        ground->refused = bytes;
+        ground->refused_by_ceiling = false;
+        return NULL;
+    }
+    size_t want = (bytes + PLOT - 1) & ~(size_t)(PLOT - 1);
+    if (!room_for(ground, want)) {
+        return NULL;
+    }
+    Plot *plot = new_plot(ground, WIDTH_COUNT, want);
+    if (plot == NULL) {
+        return NULL;
+    }
+    ground->refused = 0;
+    plot->used[0] = 1;
+    plot->kind_low[0] = (unsigned)kind & 1u;
+    plot->kind_high[0] = (unsigned)kind >> 1;
+    ground->sums.taken += want;
+    OPEN(plot->data, bytes);
+    memset(plot->data, 0, bytes);
+    if (ground->block_count != 0 && !remember(ground, plot, 0, plot->data)) {
+        give_back(ground, plot, 0);
+        return NULL;
+    }
+    if (kind == KEST_GROUND_PLAIN) {
+        say_asked(plot, 0, bytes);
+    }
+    ground->counted.asked += bytes;
+    ground->counted.given_wide += want;
+    ground->counted.by[WIDTH_COUNT][kind]++;
+    look_again(ground);
+    return plot->data;
+}
+
+// Where the word a plot is in has no place left, or a block is open. Out of the
+// way of the one that is most of them, which then saves no register.
+#if KEST_GNU_C
+__attribute__((noinline))
+#endif
+static void *taken_anew(KestGround *ground, size_t bytes, KestGroundKind kind) {
+    if (bytes == 0) {
         return NULL;
     }
     if (bytes > WIDEST) {
-        // More than any block is: see `kest_room`.
-        if (bytes > SIZE_MAX / 2) {
-            ground->refused = bytes;
-            ground->refused_by_ceiling = false;
-            return NULL;
-        }
-        size_t want = (bytes + PLOT - 1) & ~(size_t)(PLOT - 1);
-        if (!room_for(ground, want)) {
-            return NULL;
-        }
-        Plot *plot = new_plot(ground, WIDTH_COUNT, want);
-        if (plot == NULL) {
-            return NULL;
-        }
-        ground->refused = 0;
-        ground->refused_by_ceiling = false;
-        plot->used[0] = 1;
-        say_kind(plot, 0, kind);
-        plot->taken = 1;
-        plot->reached = 1;
-        ground->used += plot->stride;
-        ground->since += plot->stride;
-        ground->taken += plot->stride;
-        OPEN(plot->data, bytes);
-        memset(plot->data, 0, bytes);
-        if (ground->block_count != 0 &&
-            !remember(ground, plot, 0, plot->data)) {
-            give_back(ground, plot, 0);
-            return NULL;
-        }
-        *held = plot;
-        *held_at = 0;
-        return plot->data;
+        return taken_wide(ground, bytes, kind);
     }
     size_t which = width_index(bytes);
     // Asked before a place is looked for rather than only where a plot is
@@ -804,7 +875,7 @@ static void *room_in_a_plot(KestGround *ground, size_t bytes,
         return NULL;
     }
     Plot *plot = ground->free_plots[which];
-    while (plot != NULL && plot->taken == plot->places) {
+    while (plot != NULL && plot->left == 0 && !found_more(plot)) {
         plot->listed_free = false;
         ground->free_plots[which] = plot->next_free;
         plot = plot->next_free;
@@ -826,44 +897,31 @@ static void *room_in_a_plot(KestGround *ground, size_t bytes,
             return NULL;
         }
         joined_free(ground, plot);
+        (void)found_more(plot);
     }
-    uint32_t place;
-    if (plot->reached < plot->places) {
-        place = plot->reached++;
-    } else {
-        place = free_place(plot, plot->hint);
-        if (place >= plot->places) {
-            // The hint is where a search last stopped, not a promise: a place
-            // given back behind it is one only a search from the front finds.
-            place = free_place(plot, 0);
-        }
-        if (place >= plot->places) {
+    unsigned char *at = taken_from(ground, plot, which, bytes, kind);
+    if (ground->block_count != 0) {
+        uint32_t place = place_of(plot, at);
+        if (!remember(ground, plot, place, at)) {
+            give_back(ground, plot, place);
             return NULL;
         }
-        plot->hint = place + 1;
     }
-    ground->refused = 0;
-    ground->refused_by_ceiling = false;
-    plot->used[place / 64] |= (uint64_t)1 << (place % 64);
-    say_kind(plot, place, kind);
-    plot->taken++;
-    if (plot->taken == plot->places && plot->listed_free) {
-        plot->listed_free = false;
-        ground->free_plots[which] = plot->next_free;
-    }
-    ground->used += plot->stride;
-    ground->since += plot->stride;
-    ground->taken += plot->stride;
-    unsigned char *at = plot->data + (size_t)place * plot->stride;
-    OPEN(at, bytes);
-    cleared(at, bytes);
-    if (ground->block_count != 0 && !remember(ground, plot, place, at)) {
-        give_back(ground, plot, place);
-        return NULL;
-    }
-    *held = plot;
-    *held_at = place;
+    look_again(ground);
     return at;
+}
+
+void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind) {
+    if (bytes - 1 < SMALL_WIDEST) {
+        size_t which = SMALL_WIDTH[(bytes + 15) / 16];
+        Plot *plot = ground->free_plots[which];
+        if (plot != NULL && plot->left != 0 &&
+            plot->stride <= ground->unasked) {
+            ground->unasked -= plot->stride;
+            return taken_from(ground, plot, which, bytes, kind);
+        }
+    }
+    return taken_anew(ground, bytes, kind);
 }
 
 void *kest_ground_grow(KestGround *ground, void *was, size_t had, size_t want) {
@@ -988,27 +1046,15 @@ static void holds_together(const KestGround *ground, const char *after) {
     size_t given = 0;
     size_t places = 0;
     for (const Plot *plot = ground->plots; plot != NULL; plot = plot->next) {
-        uint32_t in_use = 0;
-        for (uint32_t which = 0; which < plot->places; which++) {
-            if ((plot->used[which / 64] & ((uint64_t)1 << (which % 64))) != 0) {
-                in_use++;
-            }
-        }
-        if (in_use != plot->taken) {
-            fprintf(stderr,
-                    "kest: after %s a plot says %u of its places are in use "
-                    "and %u of them are\n",
-                    after, plot->taken, in_use);
-            abort();
-        }
+        uint32_t in_use = taken_of(plot);
         given += (size_t)in_use * plot->stride;
         places += in_use;
     }
-    if (given != ground->used) {
+    if (given != kest_ground_used(&ground->sums)) {
         fprintf(stderr,
                 "kest: after %s this ground says it is holding %zu of the %zu "
                 "its plots gave away, over %zu place(s)\n",
-                after, ground->used, given, places);
+                after, kest_ground_used(&ground->sums), given, places);
         abort();
     }
 }
@@ -1018,25 +1064,48 @@ void kest_ground_sweep(KestGround *ground) {
     if (ground == NULL) {
         return;
     }
-    size_t held = ground->used;
+#if KEST_CHECKED
+    if (ground->unasked != may_be_taken(ground)) {
+        fprintf(stderr,
+                "kest: this ground says %zu bytes may be taken unasked, and "
+                "its ceiling leaves %zu\n",
+                ground->unasked, may_be_taken(ground));
+        abort();
+    }
+#endif
+    size_t back = ground->sums.back;
     ground->counted.sweeps++;
     Plot **link = &ground->plots;
     Plot *plot = ground->plots;
     while (plot != NULL) {
         Plot *next = plot->next;
+        uint64_t any = 0;
+        uint32_t gone = 0;
         for (uint32_t word = 0; word * 64 < plot->places; word++) {
-            uint64_t dead = plot->used[word] & ~plot->marks[word];
-            while (dead != 0) {
-                uint32_t bit = lowest_set(dead);
-                dead &= dead - 1;
-                give_back(ground, plot, word * 64 + bit);
-            }
+            uint64_t live = plot->used[word] & plot->marks[word];
+            uint64_t dead = plot->used[word] & ~live;
             plot->marks[word] = 0;
+            any |= live;
+            if (dead == 0) {
+                continue;
+            }
+            gone += count_set(dead);
+            plot->used[word] = live;
+            plot->kind_low[word] &= live;
+            plot->kind_high[word] &= live;
+            plot->short_of[word] &= live;
+#if KEST_CHECKED
+            for (; dead != 0; dead &= dead - 1) {
+                size_t place = word * 64 + lowest_set(dead);
+                POISON(plot->data + place * plot->stride, plot->stride);
+            }
+#endif
         }
+        ground->sums.back += gone * plot->stride;
         // A plot nothing is in goes back to the host rather than being kept
         // for a program that may never ask again: a world that grew once and
         // shrank is a world whose memory the host should have back.
-        if (plot->taken == 0) {
+        if (any == 0) {
             *link = next;
             if (plot->listed_free) {
                 Plot **free_link = &ground->free_plots[plot->width_index];
@@ -1051,14 +1120,14 @@ void kest_ground_sweep(KestGround *ground) {
             plot_free(plot);
             ground->counted.plots_freed++;
         } else {
-            plot->hint = 0;
             joined_free(ground, plot);
             link = &plot->next;
         }
         plot = next;
     }
-    ground->counted.reclaimed += held - ground->used;
-    ground->since = 0;
+    ground->counted.reclaimed += ground->sums.back - back;
+    ground->sums.walked = ground->sums.taken;
+    look_again(ground);
 #if KEST_CHECKED
     holds_together(ground, "a sweep");
 #endif
@@ -1079,9 +1148,7 @@ void kest_ground_empty(KestGround *ground) {
     for (size_t which = 0; which < WIDTH_COUNT; which++) {
         ground->free_plots[which] = NULL;
     }
-    ground->used = 0;
-    ground->since = 0;
-    ground->taken = 0;
+    ground->sums = (KestGroundSums){0};
     // A ground with nothing on it has refused nobody. A host raises a ceiling
     // by what the last allocation asked for, and one raised by a number about
     // a heap that has gone is raised for nothing.
@@ -1091,6 +1158,7 @@ void kest_ground_empty(KestGround *ground) {
         ground->blocks[open].count = 0;
     }
     ground->block_count = 0;
+    look_again(ground);
 }
 
 void kest_ground_unmark(KestGround *ground) {
@@ -1125,6 +1193,7 @@ bool kest_ground_open(KestGround *ground) {
     ground->blocks[ground->block_count].count = 0;
     ground->block_count++;
     ground->counted.blocks++;
+    look_again(ground);
     return true;
 }
 
@@ -1139,7 +1208,7 @@ void kest_ground_close(KestGround *ground) {
             uint32_t place = place_of(plot, block->took[i]);
             plot->by[place] = 0;
             give_back(ground, plot, place);
-            if (plot->taken == 0 && plot->width_index >= WIDTH_COUNT) {
+            if (plot->width_index >= WIDTH_COUNT && plot->used[0] == 0) {
                 // A wide plot holds one thing, so one gone is the whole of it.
                 Plot **link = &ground->plots;
                 while (*link != NULL && *link != plot) {
@@ -1154,6 +1223,7 @@ void kest_ground_close(KestGround *ground) {
         }
     }
     block->count = 0;
+    look_again(ground);
 #if KEST_CHECKED
     holds_together(ground, "a block of working memory closing");
 #endif
@@ -1181,25 +1251,14 @@ uint32_t kest_ground_block_of(const KestGround *ground, const void *at) {
     return plot == NULL || plot->by == NULL ? 0 : plot->by[place_of(plot, at)];
 }
 
-size_t kest_ground_used(const KestGround *ground) {
-    return ground == NULL ? 0 : ground->used;
-}
-
-const size_t *kest_ground_used_at(const KestGround *ground) {
-    return &ground->used;
-}
-
-size_t kest_ground_taken(const KestGround *ground) {
-    return ground == NULL ? 0 : ground->taken;
-}
-
-size_t kest_ground_since(const KestGround *ground) {
-    return ground == NULL ? 0 : ground->since;
+const KestGroundSums *kest_ground_sums(const KestGround *ground) {
+    return &ground->sums;
 }
 
 void kest_ground_cap(KestGround *ground, size_t bytes) {
     if (ground != NULL) {
-        ground->ceiling = bytes;
+        ground->ceiling = bytes == 0 ? SIZE_MAX : bytes;
+        look_again(ground);
     }
 }
 
@@ -1208,7 +1267,7 @@ size_t kest_ground_refused(const KestGround *ground) {
 }
 
 bool kest_ground_refused_by_ceiling(const KestGround *ground) {
-    return ground != NULL && ground->refused_by_ceiling;
+    return ground != NULL && ground->refused != 0 && ground->refused_by_ceiling;
 }
 
 void kest_ground_counted(const KestGround *ground, KestGroundCounts *into) {
@@ -1219,9 +1278,13 @@ void kest_ground_counted(const KestGround *ground, KestGroundCounts *into) {
         memset(into, 0, sizeof *into);
         return;
     }
-    into->allocations = ground->counted.allocations;
+    into->allocations = of_width(ground, WIDTH_COUNT);
     into->asked = ground->counted.asked;
-    into->given = ground->counted.given;
+    into->given = ground->counted.given_wide;
+    for (uint32_t i = 0; i < WIDTH_COUNT; i++) {
+        into->allocations += of_width(ground, i);
+        into->given += of_width(ground, i) * WIDTHS[i];
+    }
     into->grown = ground->counted.grown;
     into->sweeps = ground->counted.sweeps;
     into->reclaimed = ground->counted.reclaimed;

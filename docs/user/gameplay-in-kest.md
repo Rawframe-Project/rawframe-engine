@@ -134,7 +134,7 @@ A `queue` line declares values one system hands others in the same World, in the
 
 ## Limits
 
-Each system has a fuel budget per tick (`kest.fuel_per_system`) and the program a heap (`kest.heap_bytes`). A system that exhausts its fuel is stopped for the tick and changes nothing; the server logs it and goes on.
+Each system has a fuel budget per tick (`kest.fuel_per_system`) and the program a heap (`kest.heap_bytes`). A system that exhausts its fuel is stopped for the tick, between any two lines, and changes nothing of the World, commands it gave before included; only the random streams it drew from have moved on. The server logs it and goes on.
 
 ## On clients
 

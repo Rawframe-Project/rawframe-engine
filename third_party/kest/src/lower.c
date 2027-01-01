@@ -54,6 +54,27 @@ struct KestLower {
     uint8_t earlier;
     uint32_t pointed_at;
 
+    // What the heaviest way here owes a budget, as far as the code is counted,
+    // and what it owed where the last instruction went elsewhere. And for each
+    // operation, what the heaviest jump to it brings. See `KEST_STEP_WEIGHS`.
+    uint32_t counted_to;
+    uint32_t owes;
+    uint32_t passing;
+    uint32_t *arrives;
+    bool *reached;
+    // For each operation, how many calls stand before it, and whether it is the
+    // head of a loop with a call in it.
+    uint32_t *calls_before;
+    bool *settles;
+    // Whether anything comes to what is written next by the instruction before
+    // it, and whether anything came to the last jump.
+    bool falls;
+    bool passes;
+    // The most slots the door that is called next takes or gives.
+    uint32_t handed;
+    // Whether what is written is a body carried here, which was counted whole.
+    bool carrying;
+
     // The write into an element whose run and index were left in the locals
     // that hold them, and the slots those are, or no operation. How far below
     // the reckoning the stack stays while its value is worked out is `left`.
@@ -109,7 +130,43 @@ static void fault(Lower *lower, KestSpan span, const char *what) {
     kest_diags_disagree(lower->program->diags, span, "%s", what);
 }
 
-static void emit(Lower *lower, uint8_t byte, KestSpan origin) {
+// Counts what the instructions written since the last time weigh. What a
+// carried body weighs is counted once it is written. It has to be what the
+// verifier counts and not more: a turn of a loop is held to what its head owes.
+static void count_owed(Lower *lower) {
+    if (lower->carrying || lower->out_of_memory) {
+        return;
+    }
+    const KestChunk *chunk = lower->chunk;
+    while (lower->counted_to < chunk->code_count) {
+        uint32_t at = lower->counted_to;
+        uint8_t op = chunk->code[at];
+        lower->counted_to = at + kest_op_wide(op);
+        lower->passes = lower->falls;
+        if (lower->falls) {
+            lower->owes += kest_op_weight(lower->module, chunk, at);
+            lower->passing = lower->owes;
+            lower->owes = kest_op_still_owed(chunk, at, lower->owes);
+        }
+        if (op == KEST_OP_JUMP || op == KEST_OP_LOOP || op == KEST_OP_RETURN ||
+            op == KEST_OP_STOP || op == KEST_OP_BROKEN) {
+            lower->falls = false;
+            lower->owes = 0;
+        }
+    }
+}
+
+// What a jump to an operation that is not written yet brings there.
+static void brings(Lower *lower, uint32_t target, uint32_t owes) {
+    if (target < lower->body->op_count) {
+        lower->reached[target] = true;
+        if (lower->arrives[target] < owes) {
+            lower->arrives[target] = owes;
+        }
+    }
+}
+
+static void put(Lower *lower, uint8_t byte, KestSpan origin) {
     if (lower->earlier == 4) {
         for (int i = 1; i < 4; i++) {
             lower->earlier_op[i - 1] = lower->earlier_op[i];
@@ -127,6 +184,63 @@ static void emit(Lower *lower, uint8_t byte, KestSpan origin) {
     }
 }
 
+static void emit_u16(Lower *lower, uint16_t value, KestSpan origin);
+
+// What is owed after a `weigh` that was counted says so many steps more.
+static void paid_more(Lower *lower, uint32_t steps) {
+    uint32_t paid = steps * KEST_STEP_WEIGHS;
+    lower->owes = lower->owes > paid ? lower->owes - paid : 0;
+}
+
+// Writes a `weigh` for so many steps, or adds them to the one just written for
+// a wide value, which has to stay in front of what moves it.
+static void pay(Lower *lower, uint32_t steps, KestSpan origin) {
+    uint32_t slots = steps * KEST_WEIGHS_A_STEP;
+    if (lower->last_op == KEST_OP_WEIGH &&
+        lower->last_at >= lower->pointed_at &&
+        lower->last_at + 3 == lower->chunk->code_count) {
+        uint8_t *said = lower->chunk->code + lower->last_at + 1;
+        uint32_t more = (uint32_t)(said[0] | (said[1] << 8)) + slots;
+        if (more <= UINT16_MAX) {
+            count_owed(lower);
+            said[0] = (uint8_t)more;
+            said[1] = (uint8_t)(more >> 8);
+            paid_more(lower, steps);
+            return;
+        }
+    }
+    put(lower, KEST_OP_WEIGH, origin);
+    emit_u16(lower, (uint16_t)slots, origin);
+    count_owed(lower);
+}
+
+// Pays so that no more than `most` is owed after something that weighs `more`,
+// and after the payment itself.
+static void pay_down_to(Lower *lower, uint32_t most, uint32_t more,
+                        KestSpan origin) {
+    count_owed(lower);
+    if (lower->owes + more > most) {
+        pay(lower,
+            (lower->owes + more - most + KEST_STEP_WEIGHS) / KEST_STEP_WEIGHS,
+            origin);
+    }
+}
+
+static void emit(Lower *lower, uint8_t byte, KestSpan origin) {
+    if (!lower->carrying && kest_op_most_owed(byte) < KEST_MOST_OWED) {
+        // What a `return` gives back and a door is handed is not written yet:
+        // as `kest_op_weight` has it.
+        uint32_t gives = byte == KEST_OP_RETURN ? lower->chunk->result_slots
+                         : byte == KEST_OP_CALL_HOST ? lower->handed
+                                                     : 0;
+        pay_down_to(lower, kest_op_most_owed(byte),
+                    (kest_instructions[byte].weight & ~KEST_WEIGHS_WIDE) +
+                        (gives > kest_moved_freely() ? 0 : gives / 2),
+                    origin);
+    }
+    put(lower, byte, origin);
+}
+
 static void emit_u16(Lower *lower, uint16_t value, KestSpan origin) {
     if (!kest_chunk_emit_u16(lower->module, lower->chunk, value,
                              origin.offset)) {
@@ -135,6 +249,12 @@ static void emit_u16(Lower *lower, uint16_t value, KestSpan origin) {
 }
 
 static void take_back(Lower *lower) {
+    if (lower->counted_to > lower->last_at) {
+        uint32_t weight =
+            kest_op_weight(lower->module, lower->chunk, lower->last_at);
+        lower->owes = lower->owes > weight ? lower->owes - weight : 0;
+        lower->counted_to = lower->last_at;
+    }
     kest_chunk_take_back(lower->chunk, lower->last_at);
     if (lower->earlier > 0) {
         lower->earlier--;
@@ -212,10 +332,14 @@ static void emit_weight(Lower *lower, uint32_t moved, KestSpan origin) {
         lower->last_at + 3 == lower->chunk->code_count) {
         // One that nothing was written after, for what turned out to need no
         // instruction, may say less than this one moves.
-        uint8_t *said = lower->chunk->code + lower->last_at + 1;
-        if ((uint32_t)(said[0] | (said[1] << 8)) < slots) {
-            said[0] = (uint8_t)slots;
-            said[1] = (uint8_t)(slots >> 8);
+        uint8_t *at = lower->chunk->code + lower->last_at + 1;
+        uint32_t said = (uint32_t)(at[0] | (at[1] << 8));
+        if (said < slots) {
+            count_owed(lower);
+            at[0] = (uint8_t)slots;
+            at[1] = (uint8_t)(slots >> 8);
+            paid_more(lower,
+                      slots / KEST_WEIGHS_A_STEP - said / KEST_WEIGHS_A_STEP);
         }
         return;
     }
@@ -879,6 +1003,10 @@ static void waits_for(Lower *lower, uint32_t target, KestSpan origin) {
         lower->leads_to = leads_to;
         lower->wait_room = room;
     }
+    count_owed(lower);
+    if (!lower->carrying && lower->passes) {
+        brings(lower, target, lower->passing);
+    }
     lower->waiting[lower->wait_count] = lower->chunk->code_count - 2;
     lower->leads_to[lower->wait_count] = target;
     lower->wait_count++;
@@ -1430,9 +1558,16 @@ static bool may_carry(const Lower *lower, uint16_t index) {
             UINT16_MAX) {
         return false;
     }
+    uint32_t weighs = 0;
     for (uint32_t at = 0; at < callee->code_count;) {
         const Operand *operands = carried_operands(lower, callee->code[at]);
         if (operands == NULL) {
+            return false;
+        }
+        // Nor one that weighs more than a part of what may be owed, since it
+        // is written in one piece.
+        weighs += kest_op_weight(lower->module, callee, at);
+        if (weighs > KEST_MOST_OWED / 3) {
             return false;
         }
         // And the row held to the instruction's own width, so that a row
@@ -1694,6 +1829,55 @@ static uint32_t arguments_as_pushed(const Lower *lower, const KestChunk *callee,
     return at;
 }
 
+// Counts a body that was carried here, from where it begins: its jumps go
+// forward, to a place in it or to its end, but for those that wait for an
+// operation after it, the first of which is `waited`.
+static void count_carried(Lower *lower, uint32_t began, uint32_t waited) {
+    const KestChunk *chunk = lower->chunk;
+    // A constant a `return` gives back grows by two bytes of its three.
+    uint32_t owed[2 * MOST_CARRIED + 1] = {0};
+    bool reached[2 * MOST_CARRIED + 1] = {false};
+    uint32_t end = chunk->code_count;
+    if (lower->out_of_memory) {
+        return;
+    }
+    owed[0] = lower->owes;
+    reached[0] = lower->falls;
+    for (uint32_t at = began; at < end;) {
+        uint8_t op = chunk->code[at];
+        uint32_t next = at + kest_op_wide(op);
+        uint32_t owes = kest_op_still_owed(
+            chunk, at,
+            owed[at - began] + kest_op_weight(lower->module, chunk, at));
+        bool comes = reached[at - began];
+        if (waited < lower->wait_count && lower->waiting[waited] < next) {
+            if (comes) {
+                brings(lower, lower->leads_to[waited], owes);
+            }
+            waited++;
+            at = next;
+            continue;
+        }
+        for (uint32_t k = 0; comes && k < (next - at - 1) / 2; k++) {
+            if (kest_instructions[op].is[k] == KEST_OPERAND_FORWARD) {
+                uint32_t lands =
+                    next + kest_chunk_u16(chunk, at + 1 + 2 * k) - began;
+                reached[lands] = true;
+                owed[lands] = owed[lands] > owes ? owed[lands] : owes;
+            }
+        }
+        if (comes && op != KEST_OP_JUMP && op != KEST_OP_RETURN) {
+            reached[next - began] = true;
+            owed[next - began] =
+                owed[next - began] > owes ? owed[next - began] : owes;
+        }
+        at = next;
+    }
+    lower->owes = owed[end - began];
+    lower->falls = reached[end - began];
+    lower->counted_to = end;
+}
+
 // The function at `index`, written where it is called. The arguments are on
 // the stack where the call would have handed them over, so they are stored
 // into the slots the body calls its parameters, and the body runs above the
@@ -1747,6 +1931,11 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     if (stored > 0 && begins == 0) {
         emit_store(lower, base, stored, span);
     }
+    // What is written from here on is the body, whose jumps are followed once
+    // it is there.
+    count_owed(lower);
+    uint32_t waited = lower->wait_count;
+    lower->carrying = true;
     uint32_t first = 0;
     if (callee->constant_count > 0 &&
         !constant_run(lower, callee->constants, callee->constant_classes,
@@ -1880,6 +2069,8 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     // end is where every one of its returns lands. So where it ends is
     // where it ends, and a stop from anywhere in it is a stop in it.
     lower->pointed_at = lower->chunk->code_count;
+    lower->carrying = false;
+    count_carried(lower, began, waited);
     if (stopping) {
         keep_stopping(lower, began, index, span);
     }
@@ -2926,6 +3117,7 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         return;
     }
     case KEST_IR_CALL_HOST:
+        lower->handed = op->imm[1] > op->imm[2] ? op->imm[1] : op->imm[2];
         emit(lower, KEST_OP_CALL_HOST, span);
         emit_u16(lower, op->imm[0], span);
         emit_u16(lower, op->imm[1], span);
@@ -3088,6 +3280,25 @@ static bool remember_takes(Lower *lower, const KestType *signature) {
     return true;
 }
 
+// The most an instruction weighs that jumps back: a walk over a store.
+#define HEAVIEST_BACK 20u
+
+// Whether an operation jumps back, which pays a step.
+static bool goes_back(const KestIrOp *op, uint32_t at) {
+    return op->kind == KEST_IR_NEXT || op->kind == KEST_IR_SEEK_NEXT ||
+           (op->kind == KEST_IR_GO && op->target <= at);
+}
+
+// Whether a payment may stand in front of an operation. Not between a local and
+// the branch on what it equals, which the verifier reads as one: what it knows
+// of an enum's tag from there on comes of that.
+static bool may_pay(const KestIrBody *body, uint32_t at) {
+    KestIrKind comes = (KestIrKind)body->ops[at].kind;
+    return comes != KEST_IR_EQ && comes != KEST_IR_NE && comes != KEST_IR_ASK &&
+           (comes != KEST_IR_CONST || at == 0 ||
+            body->ops[at - 1].kind != KEST_IR_LOAD);
+}
+
 static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     lower->body = body;
     lower->chunk = chunk;
@@ -3099,6 +3310,12 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     lower->last_op = 0;
     lower->last_at = 0;
     lower->pointed_at = 0;
+    lower->counted_to = 0;
+    lower->owes = 0;
+    lower->passing = 0;
+    lower->falls = true;
+    lower->passes = true;
+    lower->carrying = false;
     lower->writes_at = UINT32_MAX;
     lower->left = 0;
     lower->sums_at = UINT32_MAX;
@@ -3112,7 +3329,13 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     uint32_t count = body->op_count == 0 ? 1 : body->op_count;
     lower->at = KEST_ARENA_ARRAY(arena, uint32_t, count);
     lower->landed_on = KEST_ARENA_ARRAY(arena, bool, count);
-    if (lower->at == NULL || lower->landed_on == NULL) {
+    lower->arrives = KEST_ARENA_ARRAY(arena, uint32_t, count);
+    lower->reached = KEST_ARENA_ARRAY(arena, bool, count);
+    lower->calls_before = KEST_ARENA_ARRAY(arena, uint32_t, count);
+    lower->settles = KEST_ARENA_ARRAY(arena, bool, count);
+    if (lower->at == NULL || lower->landed_on == NULL ||
+        lower->arrives == NULL || lower->reached == NULL ||
+        lower->calls_before == NULL || lower->settles == NULL) {
         lower->out_of_memory = true;
         return false;
     }
@@ -3123,8 +3346,16 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
 
     // Where anything branches to, read before anything is written: two
     // instructions are only made into one where nothing lands between them.
+    uint32_t calls = 0;
     for (uint32_t i = 0; i < body->op_count; i++) {
         const KestIrOp *op = &body->ops[i];
+        lower->calls_before[i] = calls;
+        calls += op->kind == KEST_IR_CALL_VALUE ||
+                 op->kind == KEST_IR_CALL_HOST ||
+                 (op->kind == KEST_IR_CALL && !may_carry(lower, op->imm[0]));
+        if (goes_back(op, i) && calls > lower->calls_before[op->target]) {
+            lower->settles[op->target] = true;
+        }
         if ((op->kind == KEST_IR_GO || op->kind == KEST_IR_ASK ||
              op->kind == KEST_IR_NEXT || op->kind == KEST_IR_SEEK_FROM ||
              op->kind == KEST_IR_SEEK_NEXT) &&
@@ -3147,9 +3378,30 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     }
 
     for (uint32_t i = 0; i < body->op_count; i++) {
+        count_owed(lower);
+        // What is owed before a loop with calls in it is paid before it: a call
+        // may owe no more than a step, and would be paid for it at every turn.
+        if (lower->settles[i] && lower->owes > KEST_STEP_WEIGHS / 4 &&
+            may_pay(body, i)) {
+            pay_down_to(lower, KEST_STEP_WEIGHS / 4, 0, body->ops[i].span);
+        }
         lower->at[i] = chunk->code_count;
         if (lower->landed_on[i]) {
             lower->pointed_at = chunk->code_count;
+            if (lower->arrives[i] > lower->owes) {
+                lower->owes = lower->arrives[i];
+            }
+            lower->arrives[i] = lower->owes;
+            lower->falls = lower->falls || lower->reached[i];
+        }
+        const KestIrOp *comes = &body->ops[i];
+        if (goes_back(comes, i)) {
+            pay_down_to(lower, lower->arrives[comes->target] + KEST_STEP_WEIGHS,
+                        HEAVIEST_BACK, comes->span);
+        } else if (lower->owes > KEST_MOST_OWED / 2 && may_pay(body, i)) {
+            // Half is left for what one operation is written as, which is
+            // counted after it is.
+            pay(lower, lower->owes / KEST_STEP_WEIGHS, comes->span);
         }
         weigh(lower, &body->ops[i]);
         if (place_left_in_locals(lower, i)) {

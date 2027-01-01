@@ -1235,6 +1235,9 @@ static inline KEST_NARROW_INLINE bool kest_arith_fits(uint16_t scalar,
 
 int64_t kest_real_to_int(uint16_t scalar, double value);
 
+// How many bytes two texts of at least `most` begin with that are the same.
+int64_t kest_text_alike(const char *left, const char *right, int64_t most);
+
 // Where one piece of text stands to another: below nought, nought, or above,
 // the way the bytes stand, which is an order that is the same everywhere
 // rather than one that depends on where the program is run. How far it

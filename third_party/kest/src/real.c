@@ -623,20 +623,32 @@ size_t kest_real_write(char *into, size_t room, char conversion, int digits,
     return kest_put(into, room, 0, "%s", made);
 }
 
+// How many bits a number has after its first one: all there are room for, or
+// fewer where it is so small that the last of them is the least there is.
+static int32_t bits_after_the_first(uint64_t bits, bool narrow) {
+    int32_t raised = (int32_t)(bits >> 52);
+    if (narrow) {
+        return raised > 1023 - 126   ? 23
+               : raised > 1023 - 149 ? raised - (1023 - 149)
+                                     : 0;
+    }
+    return raised != 0 ? 52 : bits_in(bits) - 1;
+}
+
 // Whether a decimal of `count` digits is read as the number with these bits,
 // which is `whole` to eighteen.
 static bool reads_back(Decimal decimal, int count, Decimal whole, uint64_t bits,
                        bool narrow) {
-    // What is read as a normal number is no farther from it than a half of its
-    // last bit, which is under a part in two to the 53 of it, or to the 24.
-    // Twice that is asked here, which leaves what is cut off room, and most
-    // decimals that are too short are told by it without being read.
-    if (bits >> 52 > (narrow ? 1023 - 126 : 0) &&
-        decimal.power == whole.power) {
+    // What is read as a number is no farther from it than a half of its last
+    // bit, which is under a part in two to the 53 of it, or to the 24, and to
+    // fewer where the number is so small that it has fewer. Twice that is asked
+    // here, which leaves what is cut off room, and most decimals that are too
+    // short are told by it without being read.
+    if (decimal.power == whole.power) {
         uint64_t near = decimal.digits * TEN_TO[DECIMAL_DIGITS - count];
         uint64_t off =
             near > whole.digits ? near - whole.digits : whole.digits - near;
-        if (off > (whole.digits >> (narrow ? 23 : 52)) + 1) {
+        if (off > (whole.digits >> bits_after_the_first(bits, narrow)) + 1) {
             return false;
         }
     }

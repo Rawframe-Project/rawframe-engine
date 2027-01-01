@@ -203,12 +203,29 @@ KestChunk *kest_module_add(KestModule *module, const char *name) {
     return chunk;
 }
 
+static uint32_t name_found(const KestByName *names, uint32_t count,
+                           const char *name, uint32_t *first);
+
+// The function that is compiled under exactly this name, or -1. Once the
+// program is whole it is looked for among the sorted names and not in the
+// table: how long the table takes follows what the functions are called.
+static int32_t function_called(const KestModule *module, const char *name) {
+    if (module->indexed) {
+        uint32_t first = 0;
+        return name_found(module->functions_named, module->count, name,
+                          &first) == 0
+                   ? -1
+                   : (int32_t)module->functions_named[first].which;
+    }
+    return module->place_capacity == 0
+               ? -1
+               : (int32_t)module->places[place_of(module, name)] - 1;
+}
+
 int32_t kest_module_find(const KestModule *module, const char *name) {
-    if (module->place_capacity > 0) {
-        uint32_t at = module->places[place_of(module, name)];
-        if (at != 0) {
-            return (int32_t)(at - 1);
-        }
+    int32_t exact = function_called(module, name);
+    if (exact >= 0) {
+        return exact;
     }
 
     // A host calls by name and should not have to know that a function is
@@ -352,10 +369,148 @@ uint32_t kest_module_copied(const KestModule *module, uint32_t *bodies,
     return made;
 }
 
+// Whether `one` comes after `name`, before it or is it, as a number above
+// nought, below it or nought.
+static int name_order(const KestByName *one, const char *name,
+                      uint32_t length) {
+    uint32_t both = one->length < length ? one->length : length;
+    int order = memcmp(one->name, name, both);
+    if (order != 0) {
+        return order;
+    }
+    return one->length < length ? -1 : one->length > length;
+}
+
+// Sorted by halves, each name of one length with the next: what is equal stays
+// in the order it came in. Not `qsort`, whose order of equals and whose worst
+// case are the platform's.
+static bool names_sorted(KestByName *names, KestByName *beside, uint32_t count,
+                         KestDiags *diags) {
+    for (uint32_t half = 1; half < count; half *= 2) {
+        if (!kest_diags_looked(diags, count)) {
+            return false;
+        }
+        for (uint32_t from = 0; from < count; from += 2 * half) {
+            uint32_t middle = count - from < half ? count : from + half;
+            uint32_t end = count - from < 2 * half ? count : from + 2 * half;
+            uint32_t left = from;
+            uint32_t right = middle;
+            for (uint32_t at = from; at < end; at++) {
+                bool first =
+                    right == end || (left < middle &&
+                                     name_order(&names[left], names[right].name,
+                                                names[right].length) <= 0);
+                beside[at] = names[first ? left++ : right++];
+            }
+        }
+        memcpy(names, beside, sizeof *names * count);
+    }
+    return true;
+}
+
+// The first of these after `name`, or with `or_it` the first that is not
+// before it.
+static uint32_t name_bound(const KestByName *names, uint32_t count,
+                           const char *name, uint32_t length, bool or_it) {
+    uint32_t low = 0;
+    while (low < count) {
+        uint32_t middle = low + (count - low) / 2;
+        int order = name_order(&names[middle], name, length);
+        if (order < 0 || (order == 0 && !or_it)) {
+            low = middle + 1;
+        } else {
+            count = middle;
+        }
+    }
+    return low;
+}
+
+// How many of these there are of a name, and where the first is.
+static uint32_t name_found(const KestByName *names, uint32_t count,
+                           const char *name, uint32_t *first) {
+    size_t length = strlen(name);
+    if (length > UINT32_MAX) {
+        *first = 0;
+        return 0;
+    }
+    *first = name_bound(names, count, name, (uint32_t)length, true);
+    return name_bound(names, count, name, (uint32_t)length, false) - *first;
+}
+
+bool kest_module_index(KestModule *module, KestArena *arena, KestDiags *diags) {
+    uint32_t copies = 0;
+    for (uint32_t i = 0; i < module->count; i++) {
+        copies += !module->functions[i]->of_known &&
+                  strchr(module->functions[i]->name, '#') != NULL;
+    }
+    uint32_t types = module->layout_count * 2;
+    uint32_t most = types > module->count ? types : module->count;
+    KestArena *scratch = kest_arena_new_under(arena);
+    if (scratch == NULL) {
+        return false;
+    }
+    KestByName *beside = KEST_ARENA_ARRAY(scratch, KestByName, most + 1);
+    module->types_named =
+        KEST_ARENA_ARRAY(module->arena, KestByName, types + 1);
+    module->functions_named =
+        KEST_ARENA_ARRAY(module->arena, KestByName, module->count + 1);
+    module->copies_named =
+        KEST_ARENA_ARRAY(module->arena, KestByName, copies + 1);
+    bool made = beside != NULL && module->types_named != NULL &&
+                module->functions_named != NULL && module->copies_named != NULL;
+    uint32_t at = 0;
+    for (uint32_t i = 0; made && i < module->layout_count; i++) {
+        const KestType *type = module->layout_types[i];
+        const char *written = kest_type_written(type);
+        if (written == NULL) {
+            continue;
+        }
+        module->types_named[at++] =
+            (KestByName){written, (uint32_t)strlen(written), i};
+        if (written != type->name) {
+            module->types_named[at++] =
+                (KestByName){type->name, (uint32_t)strlen(type->name), i};
+        }
+    }
+    module->types_named_count = at;
+    at = 0;
+    for (uint32_t i = 0; made && i < module->count; i++) {
+        const KestChunk *chunk = module->functions[i];
+        module->functions_named[i] =
+            (KestByName){chunk->name, (uint32_t)strlen(chunk->name), i};
+        const char *past = chunk->of_known ? NULL : strchr(chunk->name, '#');
+        if (past != NULL) {
+            module->copies_named[at++] =
+                (KestByName){chunk->name, (uint32_t)(past - chunk->name), i};
+        }
+    }
+    module->copies_named_count = at;
+    made =
+        made &&
+        names_sorted(module->types_named, beside, module->types_named_count,
+                     diags) &&
+        names_sorted(module->functions_named, beside, module->count, diags) &&
+        names_sorted(module->copies_named, beside, module->copies_named_count,
+                     diags);
+    module->indexed = made;
+    kest_arena_free(scratch);
+    return made;
+}
+
 uint32_t kest_module_copies(const KestModule *module, const char *name,
                             int32_t *found, uint32_t room) {
     size_t length = strlen(name);
     uint32_t count = 0;
+    // A name with a `#` in it may be followed by another.
+    if (module->indexed && strchr(name, '#') == NULL) {
+        uint32_t first = 0;
+        count = name_found(module->copies_named, module->copies_named_count,
+                           name, &first);
+        for (uint32_t i = 0; i < count && i < room; i++) {
+            found[i] = (int32_t)module->copies_named[first + i].which;
+        }
+        return count;
+    }
     for (uint32_t i = 0; i < module->count; i++) {
         const char *candidate = module->functions[i]->name;
         if (module->functions[i]->of_known ||
@@ -368,6 +523,37 @@ uint32_t kest_module_copies(const KestModule *module, const char *name,
         count++;
     }
     return count;
+}
+
+int32_t kest_module_nth(const KestModule *module, const char *name,
+                        uint32_t at) {
+    int32_t exact = function_called(module, name);
+    if (exact >= 0) {
+        return at == 0 ? exact : -1;
+    }
+    if (module->indexed && strchr(name, '#') == NULL) {
+        uint32_t first = 0;
+        uint32_t count = name_found(module->copies_named,
+                                    module->copies_named_count, name, &first);
+        return at < count ? (int32_t)module->copies_named[first + at].which
+                          : -1;
+    }
+    // Counted rather than gathered: nothing has to be held to find the one at
+    // a place.
+    size_t length = strlen(name);
+    uint32_t seen = 0;
+    for (uint32_t i = 0; i < module->count; i++) {
+        const char *candidate = module->functions[i]->name;
+        if (module->functions[i]->of_known ||
+            strncmp(candidate, name, length) != 0 || candidate[length] != '#') {
+            continue;
+        }
+        if (seen == at) {
+            return (int32_t)i;
+        }
+        seen++;
+    }
+    return -1;
 }
 
 // Whether anything in here is a thing whose value the pieces cannot weigh: a
@@ -544,16 +730,6 @@ static uint16_t describe(KestArena *arena, KestPiece *pieces, uint16_t at,
     return at + 1;
 }
 
-// The name a program writes for a type is the last piece of the one it is
-// registered under, and a host may write either.
-static bool named_as(const KestType *type, const char *wanted) {
-    const char *written = kest_type_written(type);
-    if (written == NULL) {
-        return false;
-    }
-    return strcmp(type->name, wanted) == 0 || strcmp(written, wanted) == 0;
-}
-
 const char *kest_module_nearest(const KestModule *module, const char *name) {
     size_t length = strlen(name);
     // The same rule the rest of the language suggests by: at one or two
@@ -601,18 +777,13 @@ const char *kest_module_askable(const KestModule *module, const char *name) {
 
 uint32_t kest_module_layout_of(const KestModule *module, const char *name,
                                const KestLaid **found, uint32_t room) {
-    const KestType *last = NULL;
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < module->layout_count; i++) {
-        const KestType *type = module->layout_types[i];
-        if (!named_as(type, name) || type == last) {
-            continue;
-        }
-        last = type;
-        if (count < room) {
-            found[count] = &module->layouts[i];
-        }
-        count++;
+    // The name a program writes for a type is the last piece of the one it is
+    // registered under, and a host may write either.
+    uint32_t first = 0;
+    uint32_t count = name_found(module->types_named, module->types_named_count,
+                                name, &first);
+    for (uint32_t i = 0; i < count && i < room; i++) {
+        found[i] = &module->layouts[module->types_named[first + i].which];
     }
     return count;
 }
@@ -1208,6 +1379,8 @@ int32_t kest_module_layout(KestModule *module, const KestType *type) {
     layout->type = type;
     layout->tagged = holds_a_tag(type);
     layout->by_the_type = by_the_type(type);
+    const KestType *own = NULL;
+    layout->holds_own = kest_type_holds_own(type, &own);
     layout->any_value = !layout->by_the_type && layout->count > 0;
     for (uint16_t p = 0; p < layout->count; p++) {
         uint8_t kind = pieces[p].kind;
@@ -1965,247 +2138,280 @@ typedef enum {
 
 typedef KestInstruction Instruction;
 
+#define WIDE KEST_WEIGHS_WIDE
+
 static const Instruction INSTRUCTIONS[] = {
-    {"const", U16, {IS_CONSTANT}},
-    {"const.run", U16_U16, {IS_CONSTANT, IS_CONSTANT_RUN}},
-    {"const.at", U16_U16_U16, {IS_CONSTANT, IS_NUMBER, IS_NUMBER}},
-    {"load", U16, {IS_SLOT}},
-    {"store", U16, {IS_SLOT}},
-    {"load.n", U16_U16, {IS_SLOT, IS_SLOT_RUN}},
-    {"store.n", U16_U16, {IS_SLOT, IS_SLOT_RUN}},
-    {"load2", U16_U16, {IS_SLOT, IS_SLOT}},
-    {"load.k", U16_U16, {IS_SLOT, IS_CONSTANT}},
-    {"field", U16_U16_U16, {IS_NUMBER, IS_NUMBER, IS_NUMBER}},
-    {"array", U16_U16, {IS_NUMBER, IS_LAYOUT}},
-    {"make.array", U16, {IS_LAYOUT}},
-    {"push", U16, {IS_LAYOUT}},
-    {"fit", U16, {IS_LAYOUT}},
-    {"push.text", U16, {IS_LAYOUT}},
-    {"fit.text", U16, {IS_LAYOUT}},
-    {"room", U16, {IS_LAYOUT}},
-    {"index", U16, {IS_LAYOUT}},
-    {"index.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
-    {"index.ll.w", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
-    {"index.ll.t", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
-    {"index.l", U16_U16, {IS_SLOT, IS_LAYOUT}},
-    {"index.lll", U16_X5, {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT}},
-    {"index.lll.s", U16_X5, {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT}},
-    {"pop.last", U16, {IS_LAYOUT}},
-    {"take", U16, {IS_LAYOUT}},
-    {"clear", NONE, {}},
-    {"elem.addr", U16, {IS_NUMBER}},
-    {"elem.at", U16_U16, {IS_NUMBER, IS_LAYOUT}},
-    {"load.slots", U16_X4, {IS_SLOT, IS_NUMBER, IS_NUMBER, IS_NUMBER}},
-    {"store.slots", U16_X4, {IS_SLOT, IS_NUMBER, IS_NUMBER, IS_NUMBER}},
-    {"in.run", U16, {IS_NUMBER}},
-    {"offset.addr", U16_U16, {IS_NUMBER, IS_NUMBER}},
-    {"load.at", U16_U16, {IS_NUMBER, IS_LAYOUT}},
-    {"len", NONE, {}},
-    {"text.len", NONE, {}},
-    {"text.at", NONE, {}},
-    {"text.in", U16_U16, {IS_SLOT, IS_SLOT}},
-    {"text.slice", NONE, {}},
-    {"text.rest", NONE, {}},
-    {"text.matches", NONE, {}},
-    {"text.find", NONE, {}},
-    {"text.i", NONE, {}},
-    {"text.u", NONE, {}},
-    {"text.f", NONE, {}},
-    {"text.f32", NONE, {}},
-    {"text.b", NONE, {}},
-    {"text.flags", U16, {IS_LAYOUT}},
-    {"text.value", U16, {IS_LAYOUT}},
-    {"concat", U16, {IS_NUMBER}},
-    {"concat.i", U16_U16, {IS_NUMBER, IS_NUMBER}},
-    {"hash.i", NONE, {}},
-    {"hash.f", NONE, {}},
-    {"hash.t", NONE, {}},
-    {"hash.value", U16, {IS_LAYOUT}},
-    {"eq.value", U16, {IS_LAYOUT}},
-    {"ne.value", U16, {IS_LAYOUT}},
-    {"text.from", NONE, {}},
-    {"new.store", U16_U16, {IS_NUMBER, IS_LAYOUT}},
-    {"load.elem", U16_U16, {IS_NUMBER, IS_LAYOUT}},
-    {"store.elem", U16_U16, {IS_NUMBER, IS_LAYOUT}},
-    {"store.elem.ll", U16_X4, {IS_NUMBER, IS_LAYOUT, IS_SLOT, IS_SLOT}},
-    {"load.elem.run", U16_X4, {IS_NUMBER, IS_LAYOUT, IS_NUMBER, IS_NUMBER}},
-    {"store.elem.run", U16_X4, {IS_NUMBER, IS_LAYOUT, IS_NUMBER, IS_NUMBER}},
-    {"index.to", U16_U16, {IS_LAYOUT, IS_SLOT}},
-    {"elem.from", U16_U16_U16, {IS_NUMBER, IS_LAYOUT, IS_SLOT}},
-    {"add.i.narrow.to", U16_U16, {IS_NUMBER, IS_SLOT}},
-    {"sub.i.narrow.to", U16_U16, {IS_NUMBER, IS_SLOT}},
-    {"add.f.to", U16, {IS_SLOT}},
-    {"sub.f.to", U16, {IS_SLOT}},
-    {"add.f.self", U16, {IS_SLOT}},
-    {"sub.f.self", U16, {IS_SLOT}},
-    {"add.mul.f.self", U16, {IS_SLOT}},
-    {"sub.mul.f.self", U16, {IS_SLOT}},
-    {"add.f32.self", U16, {IS_SLOT}},
-    {"sub.f32.self", U16, {IS_SLOT}},
-    {"add.mul.f32.self", U16, {IS_SLOT}},
-    {"sub.mul.f32.self", U16, {IS_SLOT}},
-    {"add", U16, {IS_NUMBER}},
-    {"get", U16, {IS_NUMBER}},
-    {"set", U16, {IS_NUMBER}},
-    {"remove", NONE, {}},
-    {"count", NONE, {}},
-    {"seek.from", FIND, {IS_SLOT, IS_SLOT, IS_FORWARD}},
-    {"seek.next", FIND_BACK, {IS_SLOT, IS_SLOT, IS_BACKWARD}},
-    {"store.ref", NONE, {}},
-    {"true", NONE, {}},
-    {"false", NONE, {}},
-    {"pop", NONE, {}},
-    {"pop.n", U16, {IS_NUMBER}},
-    {"rotate", U16, {IS_NUMBER}},
-    {"add.i", NONE, {}},
-    {"sub.i", NONE, {}},
-    {"mul.i", NONE, {}},
-    {"div.i", NONE, {}},
-    {"mod.i", NONE, {}},
-    {"div.u", NONE, {}},
-    {"mod.u", NONE, {}},
-    {"neg.i", NONE, {}},
-    {"and.i", NONE, {}},
-    {"or.i", NONE, {}},
-    {"xor.i", NONE, {}},
-    {"not.i", NONE, {}},
-    {"shl", U16, {}},
-    {"shr.i", U16, {}},
-    {"shr.u", U16, {}},
-    {"narrow", U16, {IS_NUMBER}},
-    {"wrap", U16, {IS_NUMBER}},
-    {"add.i.narrow", U16, {IS_NUMBER}},
-    {"sub.i.narrow", U16, {IS_NUMBER}},
-    {"mul.i.narrow", U16, {IS_NUMBER}},
-    {"neg.i.narrow", U16, {IS_NUMBER}},
-    {"i2f", NONE, {}},
-    {"u2f", NONE, {}},
-    {"f2i", U16, {IS_NUMBER}},
-    {"to.f32", NONE, {}},
-    {"i2f32", U16, {IS_NUMBER}},
-    {"add.f", NONE, {}},
-    {"sub.f", NONE, {}},
-    {"mul.f", NONE, {}},
-    {"div.f", NONE, {}},
-    {"mod.f", NONE, {}},
-    {"neg.f", NONE, {}},
-    {"add.f32", NONE, {}},
-    {"sub.f32", NONE, {}},
-    {"mul.f32", NONE, {}},
-    {"div.f32", NONE, {}},
-    {"mod.f32", NONE, {}},
-    {"neg.f32", NONE, {}},
-    {"sin.f", NONE, {}},
-    {"cos.f", NONE, {}},
-    {"exact.f", U16, {IS_NUMBER}},
-    {"lt.i", NONE, {}},
-    {"le.i", NONE, {}},
-    {"gt.i", NONE, {}},
-    {"ge.i", NONE, {}},
-    {"lt.u", NONE, {}},
-    {"le.u", NONE, {}},
-    {"gt.u", NONE, {}},
-    {"ge.u", NONE, {}},
-    {"lt.f", NONE, {}},
-    {"le.f", NONE, {}},
-    {"gt.f", NONE, {}},
-    {"ge.f", NONE, {}},
-    {"eq.i", NONE, {}},
-    {"ne.i", NONE, {}},
-    {"eq.f", NONE, {}},
-    {"ne.f", NONE, {}},
-    {"eq.t", NONE, {}},
-    {"ne.t", NONE, {}},
-    {"lt.t", NONE, {}},
-    {"le.t", NONE, {}},
-    {"gt.t", NONE, {}},
-    {"ge.t", NONE, {}},
-    {"not", NONE, {}},
-    {"jump", JUMP, {IS_FORWARD}},
-    {"jump.false", JUMP, {IS_FORWARD}},
-    {"jump.true", JUMP, {IS_FORWARD}},
-    {"jump.false.lt.i", JUMP, {IS_FORWARD}},
-    {"jump.false.le.i", JUMP, {IS_FORWARD}},
-    {"jump.false.gt.i", JUMP, {IS_FORWARD}},
-    {"jump.false.ge.i", JUMP, {IS_FORWARD}},
-    {"jump.false.eq.i", JUMP, {IS_FORWARD}},
-    {"jump.false.ne.i", JUMP, {IS_FORWARD}},
-    {"jump.false.lt.f", JUMP, {IS_FORWARD}},
-    {"jump.false.le.f", JUMP, {IS_FORWARD}},
-    {"jump.false.gt.f", JUMP, {IS_FORWARD}},
-    {"jump.false.ge.f", JUMP, {IS_FORWARD}},
-    {"jump.false.eq.f", JUMP, {IS_FORWARD}},
-    {"jump.false.ne.f", JUMP, {IS_FORWARD}},
-    {"jump.true.gt.f", JUMP, {IS_FORWARD}},
-    {"store.k", U16_U16, {IS_SLOT, IS_CONSTANT}},
-    {"add.k.self", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
-    {"sub.k.self", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
-    {"jump.false.lt.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.le.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.gt.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ge.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.eq.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ne.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.lt.ll", FIND, {IS_SLOT, IS_SLOT, IS_FORWARD}},
-    {"jump.false.le.ll", FIND, {IS_SLOT, IS_SLOT, IS_FORWARD}},
-    {"jump.false.lt.c", WEIGH, {IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.le.c", WEIGH, {IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.gt.c", WEIGH, {IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ge.c", WEIGH, {IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.eq.c", WEIGH, {IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ne.c", WEIGH, {IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.lt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.le.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.gt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ge.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.eq.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ne.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.true.lt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"add.f.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_SLOT}},
-    {"sub.f.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_SLOT}},
-    {"mul.f.ll", U16_U16, {IS_SLOT, IS_SLOT}},
-    {"move", U16_U16, {IS_SLOT, IS_SLOT}},
-    {"index.to.ll.w", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
-    {"elem.from.ll.w", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
-    {"store.elem.ll.w", U16_U16_U16, {IS_LAYOUT, IS_SLOT, IS_SLOT}},
-    {"index.to.ll", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
-    {"elem.from.ll", U16_X5, {IS_NUMBER, IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
-    {"mod.i.c", U16, {IS_CONSTANT}},
-    {"mod.i.k", U16_U16, {IS_SLOT, IS_CONSTANT}},
-    {"div.i.c", U16, {IS_CONSTANT}},
-    {"div.i.k", U16_U16, {IS_SLOT, IS_CONSTANT}},
-    {"add.i.narrow.c", U16_U16, {IS_NUMBER, IS_CONSTANT}},
-    {"add.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
-    {"sub.i.narrow.c", U16_U16, {IS_NUMBER, IS_CONSTANT}},
-    {"sub.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
-    {"mul.i.narrow.c", U16_U16, {IS_NUMBER, IS_CONSTANT}},
-    {"mul.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
-    {"float.bits", U16, {IS_NUMBER}},
-    {"bits.f32", NONE, {}},
+    {"const", U16, {IS_CONSTANT}, 1},
+    {"const.run", U16_U16, {IS_CONSTANT, IS_CONSTANT_RUN}, WIDE + 1},
+    {"const.at", U16_U16_U16, {IS_CONSTANT, IS_NUMBER, IS_NUMBER}, 1},
+    {"load", U16, {IS_SLOT}, 1},
+    {"store", U16, {IS_SLOT}, 1},
+    {"load.n", U16_U16, {IS_SLOT, IS_SLOT_RUN}, WIDE + 1},
+    {"store.n", U16_U16, {IS_SLOT, IS_SLOT_RUN}, WIDE + 1},
+    {"load2", U16_U16, {IS_SLOT, IS_SLOT}, 1},
+    {"load.k", U16_U16, {IS_SLOT, IS_CONSTANT}, 1},
+    {"field", U16_U16_U16, {IS_NUMBER, IS_NUMBER, IS_NUMBER}, WIDE + 1},
+    {"array", U16_U16, {IS_NUMBER, IS_LAYOUT}, WIDE + 70},
+    {"make.array", U16, {IS_LAYOUT}, WIDE + 95},
+    {"push", U16, {IS_LAYOUT}, WIDE + 16},
+    {"fit", U16, {IS_LAYOUT}, WIDE + 6},
+    {"push.text", U16, {IS_LAYOUT}, WIDE + 20},
+    {"fit.text", U16, {IS_LAYOUT}, WIDE + 6},
+    {"room", U16, {IS_LAYOUT}, WIDE + 68},
+    {"index", U16, {IS_LAYOUT}, WIDE + 4},
+    {"index.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}, WIDE + 4},
+    {"index.ll.w", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}, WIDE + 4},
+    {"index.ll.t", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}, WIDE + 4},
+    {"index.l", U16_U16, {IS_SLOT, IS_LAYOUT}, WIDE + 4},
+    {"index.lll",
+     U16_X5,
+     {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT},
+     WIDE + 4},
+    {"index.lll.s",
+     U16_X5,
+     {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT},
+     WIDE + 4},
+    {"pop.last", U16, {IS_LAYOUT}, WIDE + 8},
+    {"take", U16, {IS_LAYOUT}, WIDE + 22},
+    {"clear", NONE, {}, 5},
+    {"elem.addr", U16, {IS_NUMBER}, WIDE + 1},
+    {"elem.at", U16_U16, {IS_NUMBER, IS_LAYOUT}, WIDE + 1},
+    {"load.slots",
+     U16_X4,
+     {IS_SLOT, IS_NUMBER, IS_NUMBER, IS_NUMBER},
+     WIDE + 5},
+    {"store.slots",
+     U16_X4,
+     {IS_SLOT, IS_NUMBER, IS_NUMBER, IS_NUMBER},
+     WIDE + 5},
+    {"in.run", U16, {IS_NUMBER}, WIDE + 1},
+    {"offset.addr", U16_U16, {IS_NUMBER, IS_NUMBER}, 1},
+    {"load.at", U16_U16, {IS_NUMBER, IS_LAYOUT}, WIDE + 4},
+    {"len", NONE, {}, 1},
+    {"text.len", NONE, {}, 1},
+    {"text.at", NONE, {}, 5},
+    {"text.in", U16_U16, {IS_SLOT, IS_SLOT}, 8},
+    {"text.slice", NONE, {}, 8},
+    {"text.rest", NONE, {}, 8},
+    {"text.matches", NONE, {}, 15},
+    {"text.find", NONE, {}, 25},
+    {"text.i", NONE, {}, 30},
+    {"text.u", NONE, {}, 30},
+    {"text.f", NONE, {}, 12},
+    {"text.f32", NONE, {}, 12},
+    {"text.b", NONE, {}, 38},
+    {"text.flags", U16, {IS_LAYOUT}, WIDE + 38},
+    {"text.value", U16, {IS_LAYOUT}, WIDE + 30},
+    {"concat", U16, {IS_NUMBER}, WIDE + 30},
+    {"concat.i", U16_U16, {IS_NUMBER, IS_NUMBER}, WIDE + 45},
+    {"hash.i", NONE, {}, 10},
+    {"hash.f", NONE, {}, 10},
+    {"hash.t", NONE, {}, 37},
+    {"hash.value", U16, {IS_LAYOUT}, WIDE + 66},
+    {"eq.value", U16, {IS_LAYOUT}, WIDE + 30},
+    {"ne.value", U16, {IS_LAYOUT}, WIDE + 30},
+    {"text.from", NONE, {}, 54},
+    {"new.store", U16_U16, {IS_NUMBER, IS_LAYOUT}, WIDE + 68},
+    {"load.elem", U16_U16, {IS_NUMBER, IS_LAYOUT}, WIDE + 4},
+    {"store.elem", U16_U16, {IS_NUMBER, IS_LAYOUT}, WIDE + 4},
+    {"store.elem.ll",
+     U16_X4,
+     {IS_NUMBER, IS_LAYOUT, IS_SLOT, IS_SLOT},
+     WIDE + 4},
+    {"load.elem.run",
+     U16_X4,
+     {IS_NUMBER, IS_LAYOUT, IS_NUMBER, IS_NUMBER},
+     WIDE + 4},
+    {"store.elem.run",
+     U16_X4,
+     {IS_NUMBER, IS_LAYOUT, IS_NUMBER, IS_NUMBER},
+     WIDE + 4},
+    {"index.to", U16_U16, {IS_LAYOUT, IS_SLOT}, WIDE + 4},
+    {"elem.from", U16_U16_U16, {IS_NUMBER, IS_LAYOUT, IS_SLOT}, WIDE + 4},
+    {"add.i.narrow.to", U16_U16, {IS_NUMBER, IS_SLOT}, 1},
+    {"sub.i.narrow.to", U16_U16, {IS_NUMBER, IS_SLOT}, 1},
+    {"add.f.to", U16, {IS_SLOT}, 1},
+    {"sub.f.to", U16, {IS_SLOT}, 1},
+    {"add.f.self", U16, {IS_SLOT}, 1},
+    {"sub.f.self", U16, {IS_SLOT}, 1},
+    {"add.mul.f.self", U16, {IS_SLOT}, 1},
+    {"sub.mul.f.self", U16, {IS_SLOT}, 1},
+    {"add.f32.self", U16, {IS_SLOT}, 1},
+    {"sub.f32.self", U16, {IS_SLOT}, 1},
+    {"add.mul.f32.self", U16, {IS_SLOT}, 1},
+    {"sub.mul.f32.self", U16, {IS_SLOT}, 1},
+    {"add", U16, {IS_NUMBER}, WIDE + 15},
+    {"get", U16, {IS_NUMBER}, WIDE + 12},
+    {"set", U16, {IS_NUMBER}, WIDE + 10},
+    {"remove", NONE, {}, 10},
+    {"count", NONE, {}, 5},
+    {"seek.from", FIND, {IS_SLOT, IS_SLOT, IS_FORWARD}, 20},
+    {"seek.next", FIND_BACK, {IS_SLOT, IS_SLOT, IS_BACKWARD}, 20},
+    {"store.ref", NONE, {}, 8},
+    {"true", NONE, {}, 1},
+    {"false", NONE, {}, 1},
+    {"pop", NONE, {}, 1},
+    {"pop.n", U16, {IS_NUMBER}, WIDE + 1},
+    {"rotate", U16, {IS_NUMBER}, WIDE + 1},
+    {"add.i", NONE, {}, 1},
+    {"sub.i", NONE, {}, 1},
+    {"mul.i", NONE, {}, 1},
+    {"div.i", NONE, {}, 4},
+    {"mod.i", NONE, {}, 4},
+    {"div.u", NONE, {}, 4},
+    {"mod.u", NONE, {}, 4},
+    {"neg.i", NONE, {}, 1},
+    {"and.i", NONE, {}, 1},
+    {"or.i", NONE, {}, 1},
+    {"xor.i", NONE, {}, 1},
+    {"not.i", NONE, {}, 1},
+    {"shl", U16, {}, 1},
+    {"shr.i", U16, {}, 1},
+    {"shr.u", U16, {}, 1},
+    {"narrow", U16, {IS_NUMBER}, 1},
+    {"wrap", U16, {IS_NUMBER}, 1},
+    {"add.i.narrow", U16, {IS_NUMBER}, 1},
+    {"sub.i.narrow", U16, {IS_NUMBER}, 1},
+    {"mul.i.narrow", U16, {IS_NUMBER}, 1},
+    {"neg.i.narrow", U16, {IS_NUMBER}, 1},
+    {"i2f", NONE, {}, 1},
+    {"u2f", NONE, {}, 1},
+    {"f2i", U16, {IS_NUMBER}, 2},
+    {"to.f32", NONE, {}, 1},
+    {"i2f32", U16, {IS_NUMBER}, 1},
+    {"add.f", NONE, {}, 1},
+    {"sub.f", NONE, {}, 1},
+    {"mul.f", NONE, {}, 1},
+    {"div.f", NONE, {}, 1},
+    {"mod.f", NONE, {}, 25},
+    {"neg.f", NONE, {}, 1},
+    {"add.f32", NONE, {}, 1},
+    {"sub.f32", NONE, {}, 1},
+    {"mul.f32", NONE, {}, 1},
+    {"div.f32", NONE, {}, 1},
+    {"mod.f32", NONE, {}, 25},
+    {"neg.f32", NONE, {}, 1},
+    {"sin.f", NONE, {}, 10},
+    {"cos.f", NONE, {}, 10},
+    {"exact.f", U16, {IS_NUMBER}, 10},
+    {"lt.i", NONE, {}, 1},
+    {"le.i", NONE, {}, 1},
+    {"gt.i", NONE, {}, 1},
+    {"ge.i", NONE, {}, 1},
+    {"lt.u", NONE, {}, 1},
+    {"le.u", NONE, {}, 1},
+    {"gt.u", NONE, {}, 1},
+    {"ge.u", NONE, {}, 1},
+    {"lt.f", NONE, {}, 1},
+    {"le.f", NONE, {}, 1},
+    {"gt.f", NONE, {}, 1},
+    {"ge.f", NONE, {}, 1},
+    {"eq.i", NONE, {}, 1},
+    {"ne.i", NONE, {}, 1},
+    {"eq.f", NONE, {}, 1},
+    {"ne.f", NONE, {}, 1},
+    {"eq.t", NONE, {}, 16},
+    {"ne.t", NONE, {}, 16},
+    {"lt.t", NONE, {}, 16},
+    {"le.t", NONE, {}, 16},
+    {"gt.t", NONE, {}, 16},
+    {"ge.t", NONE, {}, 16},
+    {"not", NONE, {}, 1},
+    {"jump", JUMP, {IS_FORWARD}, 1},
+    {"jump.false", JUMP, {IS_FORWARD}, 1},
+    {"jump.true", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.lt.i", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.le.i", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.gt.i", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.ge.i", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.eq.i", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.ne.i", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.lt.f", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.le.f", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.gt.f", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.ge.f", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.eq.f", JUMP, {IS_FORWARD}, 1},
+    {"jump.false.ne.f", JUMP, {IS_FORWARD}, 1},
+    {"jump.true.gt.f", JUMP, {IS_FORWARD}, 1},
+    {"store.k", U16_U16, {IS_SLOT, IS_CONSTANT}, 1},
+    {"add.k.self", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}, 1},
+    {"sub.k.self", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}, 1},
+    {"jump.false.lt.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.le.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.gt.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.ge.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.eq.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.ne.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.lt.ll", FIND, {IS_SLOT, IS_SLOT, IS_FORWARD}, 1},
+    {"jump.false.le.ll", FIND, {IS_SLOT, IS_SLOT, IS_FORWARD}, 1},
+    {"jump.false.lt.c", WEIGH, {IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.le.c", WEIGH, {IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.gt.c", WEIGH, {IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.ge.c", WEIGH, {IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.eq.c", WEIGH, {IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.ne.c", WEIGH, {IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.lt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.le.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.gt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.ge.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.eq.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.false.ne.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"jump.true.lt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}, 1},
+    {"add.f.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_SLOT}, 1},
+    {"sub.f.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_SLOT}, 1},
+    {"mul.f.ll", U16_U16, {IS_SLOT, IS_SLOT}, 1},
+    {"move", U16_U16, {IS_SLOT, IS_SLOT}, 1},
+    {"index.to.ll.w", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}, WIDE + 4},
+    {"elem.from.ll.w",
+     U16_X4,
+     {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT},
+     WIDE + 4},
+    {"store.elem.ll.w", U16_U16_U16, {IS_LAYOUT, IS_SLOT, IS_SLOT}, WIDE + 4},
+    {"index.to.ll", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}, WIDE + 4},
+    {"elem.from.ll",
+     U16_X5,
+     {IS_NUMBER, IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT},
+     WIDE + 4},
+    {"mod.i.c", U16, {IS_CONSTANT}, 4},
+    {"mod.i.k", U16_U16, {IS_SLOT, IS_CONSTANT}, 4},
+    {"div.i.c", U16, {IS_CONSTANT}, 4},
+    {"div.i.k", U16_U16, {IS_SLOT, IS_CONSTANT}, 4},
+    {"add.i.narrow.c", U16_U16, {IS_NUMBER, IS_CONSTANT}, 1},
+    {"add.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}, 1},
+    {"sub.i.narrow.c", U16_U16, {IS_NUMBER, IS_CONSTANT}, 1},
+    {"sub.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}, 1},
+    {"mul.i.narrow.c", U16_U16, {IS_NUMBER, IS_CONSTANT}, 1},
+    {"mul.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}, 1},
+    {"float.bits", U16, {IS_NUMBER}, 1},
+    {"bits.f32", NONE, {}, 2},
     {"jump.false.le.e",
      WEIGH_ELEMENT,
-     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
+     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD},
+     WIDE + 1},
     {"jump.false.gt.e",
      WEIGH_ELEMENT,
-     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
+     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD},
+     WIDE + 1},
     {"jump.false.eq.e",
      WEIGH_ELEMENT,
-     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
+     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD},
+     WIDE + 1},
     {"jump.false.ne.e",
      WEIGH_ELEMENT,
-     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
-    {"loop", BACK, {IS_BACKWARD}},
-    {"next.less.i", WALK, {IS_SLOT, IS_SLOT, IS_BACKWARD}},
-    {"next.less.u", WALK, {IS_SLOT, IS_SLOT, IS_BACKWARD}},
-    {"weigh", U16, {IS_NUMBER}},
-    {"scratch", U16, {IS_SLOT}},
-    {"unscratch", U16, {IS_SLOT}},
-    {"call", U16_U16, {IS_FUNCTION, IS_NUMBER}},
-    {"call.value", U16_U16_U16, {IS_NUMBER, IS_NUMBER, IS_LAYOUT}},
-    {"call.host", U16_U16_U16, {IS_EXTERN, IS_NUMBER, IS_NUMBER}},
-    {"return", U16, {IS_NUMBER}},
-    {"broken", U16, {IS_NUMBER}},
-    {"stop", NONE, {}},
+     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD},
+     WIDE + 1},
+    {"loop", BACK, {IS_BACKWARD}, 1},
+    {"next.less.i", WALK, {IS_SLOT, IS_SLOT, IS_BACKWARD}, 1},
+    {"next.less.u", WALK, {IS_SLOT, IS_SLOT, IS_BACKWARD}, 1},
+    {"weigh", U16, {IS_NUMBER}, 1},
+    {"scratch", U16, {IS_SLOT}, 16},
+    {"unscratch", U16, {IS_SLOT}, 16},
+    {"call", U16_U16, {IS_FUNCTION, IS_NUMBER}, 2},
+    {"call.value", U16_U16_U16, {IS_NUMBER, IS_NUMBER, IS_LAYOUT}, WIDE + 3},
+    {"call.host", U16_U16_U16, {IS_EXTERN, IS_NUMBER, IS_NUMBER}, WIDE + 10},
+    {"return", U16, {IS_NUMBER}, WIDE + 2},
+    {"broken", U16, {IS_NUMBER}, 1},
+    {"stop", NONE, {}, 1},
 };
 
 // One name an opcode, and the compiler counts them, the same way the token
@@ -3700,6 +3906,46 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     *takes = t;
     *gives = g;
     return NULL;
+}
+
+uint32_t kest_op_moves(const KestModule *module, const KestChunk *chunk,
+                       uint32_t at) {
+    uint32_t moved = 0;
+    uint32_t gives = 0;
+    switch ((KestOp)chunk->code[at]) {
+    // What these take and give stays where it is, or is only let go.
+    case KEST_OP_POPN:
+    case KEST_OP_CALL:
+    case KEST_OP_CALL_VALUE:
+    // And these pay for the slots with the texts in them.
+    case KEST_OP_EQ_T:
+    case KEST_OP_NE_T:
+    case KEST_OP_EQ_VALUE:
+    case KEST_OP_NE_VALUE:
+    case KEST_OP_HASH_VALUE:
+    case KEST_OP_TEXT_VALUE:
+        return 0;
+    // An element that goes into the body's own slots and past the stack.
+    case KEST_OP_INDEX_TO:
+    case KEST_OP_INDEX_TO_LL:
+    case KEST_OP_INDEX_TO_LL_W:
+    case KEST_OP_ELEM_FROM_LL_W:
+        return module->layouts[kest_chunk_u16(chunk, at + 1)].slots;
+    case KEST_OP_ELEM_FROM:
+    case KEST_OP_ELEM_FROM_LL:
+        return module->layouts[kest_chunk_u16(chunk, at + 3)].slots;
+    // What these take says where the element is, and stays under it.
+    case KEST_OP_LOAD_ELEM:
+    case KEST_OP_LOAD_ELEM_RUN:
+        return kest_op_stack(module, chunk, at, &gives, &moved) != NULL
+                   ? 0
+                   : moved - gives;
+    default:
+        if (kest_op_stack(module, chunk, at, &moved, &gives) != NULL) {
+            return 0;
+        }
+        return moved > gives ? moved : gives;
+    }
 }
 
 bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,

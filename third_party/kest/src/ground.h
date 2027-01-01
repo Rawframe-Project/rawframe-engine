@@ -216,21 +216,30 @@ void kest_ground_taken_by(KestGround *ground, uint32_t blocks);
 // one, or nought for none.
 uint32_t kest_ground_block_of(const KestGround *ground, const void *at);
 
+// The sums that a machine reads at every allocation, so without a call.
+typedef struct {
+    // Every byte it has ever handed out, which a sweep does not take back: what
+    // a call cost is a difference of two readings of this.
+    size_t taken;
+    // And every one that was given back.
+    size_t back;
+    // What `taken` was at the last sweep: how much has been taken since says
+    // when the next one is worth doing.
+    size_t walked;
+    // Every plot there was since the ground was empty lies from the one to
+    // below the other.
+    uintptr_t low;
+    uintptr_t high;
+} KestGroundSums;
+
 // What is in places that are handed out, which is what a ceiling is held
 // against and what a host is told a program is holding. It goes down when a
 // sweep gives places back, which is the whole of why this is here.
-size_t kest_ground_used(const KestGround *ground);
-// Where that number is kept, for whoever asks at every crossing to the host.
-const size_t *kest_ground_used_at(const KestGround *ground);
+static inline size_t kest_ground_used(const KestGroundSums *sums) {
+    return sums->taken - sums->back;
+}
 
-// And every byte it has ever handed out, which a sweep does not take back:
-// what a call cost is a difference of two readings of this, where the number
-// above answers what is being held right now.
-size_t kest_ground_taken(const KestGround *ground);
-
-// How much has been taken since the last sweep, which is what says when the
-// next one is worth doing.
-size_t kest_ground_since(const KestGround *ground);
+const KestGroundSums *kest_ground_sums(const KestGround *ground);
 
 // The most this may ask the host for, over the places it holds. Nought is no
 // ceiling, which is what it has until somebody says otherwise. Past it a take

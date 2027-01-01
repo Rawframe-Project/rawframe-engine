@@ -450,6 +450,32 @@ RAWFRAME_TEST(EveryMachineHasFiniteLimits) {
     RAWFRAME_EXPECT(refusedWith(Machine::start(nullptr, {}, Trust::Trusted, kLimits), KestError::MissingLimit));
 }
 
+RAWFRAME_TEST(AFailureWithTheLastStepIsNotTakenForASpentBudget) {
+    constexpr std::string_view kDivides = R"(module divides
+
+fn divided(by: i32) -> i32 {
+    let sum = 0
+    for i in 0..50 {
+        sum = sum + i
+    }
+    return sum / by
+}
+)";
+    auto machine = start(kDivides);
+    auto divided = machine->entry("divided");
+    std::array<Value, 1> frame{};
+    RAWFRAME_EXPECT(divided.has_value() && failedWith(machine->call(*divided, frame), KestError::ScriptFailed));
+    const std::uint64_t kSpent = machine->fuelSpent();
+    RAWFRAME_EXPECT(kSpent > 1 && kSpent < 1000);
+    // With just as many steps it fails of the same, and with one less of them.
+    frame = {};
+    RAWFRAME_EXPECT(failedWith(machine->call(*divided, frame, kest::Fuel::Refill, kSpent), KestError::ScriptFailed));
+    RAWFRAME_EXPECT(machine->fuelLeft() == 0);
+    frame = {};
+    RAWFRAME_EXPECT(
+        failedWith(machine->call(*divided, frame, kest::Fuel::Refill, kSpent - 1), KestError::FuelExhausted));
+}
+
 RAWFRAME_TEST(FuelRunsOutAndIsRefilledForTheNextCall) {
     auto machine = start(kAdd);
     auto spin = machine->entry("spin");
