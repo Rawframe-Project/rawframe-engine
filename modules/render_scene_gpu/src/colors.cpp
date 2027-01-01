@@ -4,6 +4,7 @@
 
 #include <array>
 #include <maul-rhi/encoder.h>
+#include <utility>
 
 namespace rawframe::render_scene_gpu {
 
@@ -14,12 +15,6 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
         .resource = resource,
         .kind = kind,
         .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
-}
-
-/// Whether a volume that holds `held` is what `asked` shows too. A table may be
-/// another under the same name, so what it has a part in is never held.
-bool shows(const PictureBlock& held, const PictureBlock& asked) noexcept {
-    return held.tonemapper == asked.tonemapper && held.display[1] == 0 && asked.display[1] == 0;
 }
 
 } // namespace
@@ -34,7 +29,10 @@ Colors::~Colors() {
     }
 }
 
-result::Status Colors::declare(const PictureBlock& block, mrhiResourceId blockResource, mrhiResourceId table) {
+result::Status Colors::declare(const PictureBlock& block,
+                               mrhiResourceId blockResource,
+                               mrhiResourceId table,
+                               std::shared_ptr<const texture::Texture> looked) {
     block_ = blockResource;
     table_ = table;
     pass_.reset();
@@ -53,9 +51,10 @@ result::Status Colors::declare(const PictureBlock& block, mrhiResourceId blockRe
     if (const mrhiResult kImported = mrhiImportTexture(native_, texture_, &volume_); kImported != mrhi_success) {
         return failed("the volume of colors could not join the frame", kImported);
     }
-    fills_ = !held_.has_value() || !shows(*held_, block);
+    Of asked{.tonemapper = block.tonemapper, .table = std::move(looked)};
+    fills_ = held_ != asked;
     if (fills_) {
-        held_ = block;
+        held_ = std::move(asked);
     }
     return {};
 }

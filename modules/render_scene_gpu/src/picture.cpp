@@ -52,7 +52,7 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
                                     std::uint32_t height,
                                     bool blooms,
                                     mrhiResourceId table,
-                                    bool tabled,
+                                    std::shared_ptr<const texture::Texture> looked,
                                     bool gradedFirst,
                                     bool local,
                                     std::vector<mrhiAccess>& writes) {
@@ -61,7 +61,10 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
     width_ = width;
     height_ = height;
     gradedFirst_ = gradedFirst;
-    block_.display[1] = tabled && frame.grading.enabled ? 1.0F : 0.0F;
+    if (!frame.grading.enabled) {
+        looked = nullptr;
+    }
+    block_.display[1] = looked != nullptr ? 1.0F : 0.0F;
     if (blooms) {
         block_.bloom = {
             frame.bloom.intensity, 1.0F / static_cast<float>(kBloomLevels), frame.bloom.threshold > 0 ? 1.0F : 0.0F, 0};
@@ -77,6 +80,7 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
         block_.bloom = {};
         block_.local = {};
         block_.display[1] = 0;
+        looked = nullptr;
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = kSceneFormat;
         def.width = width;
@@ -103,7 +107,7 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
         writes.push_back(wholeOf(*kMade, mrhi_accessCopyDestination));
     }
     smoothed_ = frame.fxaa && made;
-    return kept_ ? colors_.declare(block_, blockResource_, table_) : result::Status{};
+    return kept_ ? colors_.declare(block_, blockResource_, table_, std::move(looked)) : result::Status{};
 }
 
 bool PicturePass::smoothed() const noexcept {

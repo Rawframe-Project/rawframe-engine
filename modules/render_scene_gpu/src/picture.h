@@ -38,8 +38,8 @@ public:
     explicit PicturePass(mrhiDevice* native) noexcept;
 
     /// Joins the open frame, at `width` by `height`, with the bloom where
-    /// it `blooms`, and with the grading `table` its colors
-    /// are looked up in where `tabled` (the plain one otherwise),
+    /// it `blooms`, and with the grading `table`, in which its colors
+    /// are `looked` up (none, and the plain one, otherwise),
     /// graded first where `gradedFirst`, and lifted by the local exposure
     /// where `local`: its grade declared, and what the
     /// upload pass writes added to `writes`.
@@ -49,11 +49,15 @@ public:
                            std::uint32_t height,
                            bool blooms,
                            mrhiResourceId table,
-                           bool tabled,
+                           std::shared_ptr<const texture::Texture> looked,
                            bool gradedFirst,
                            bool local,
                            std::vector<mrhiAccess>& writes);
 
+    /// Whether the open frame works the volume of colors out again.
+    [[nodiscard]] bool fillsColors() const noexcept {
+        return kept_ && colors_.fills();
+    }
     /// Whether the open frame is antialiased by FXAA.
     [[nodiscard]] bool smoothed() const noexcept;
 
