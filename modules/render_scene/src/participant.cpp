@@ -1057,7 +1057,7 @@ private:
     /// input reads its player's view, and `present` may run beside it.
     void layOut() {
         camera_.aspect = static_cast<float>(width_) / static_cast<float>(height_);
-        camera_.lines = static_cast<float>(height_);
+        camera_.lines = renderScale_.linesOf(height_);
         if (splits_ > 0) {
             layOutSplits();
         } else if (regions_.empty() && preview_ != nullptr && preview_->placed().has_value()) {
@@ -1070,7 +1070,7 @@ private:
             }
             regionFrames_[0] = within(view::Region{});
             camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
-            camera_.lines = static_cast<float>(regionFrames_[0].height);
+            camera_.lines = renderScale_.linesOf(regionFrames_[0].height);
         } else {
             // A split ended: its regions show nothing, as a game's own
             // regions are placed again.
@@ -1099,11 +1099,11 @@ private:
             regionFrames_[at] = within(view::previewRegion(kCount, at));
         }
         camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
-        camera_.lines = static_cast<float>(regionFrames_[0].height);
+        camera_.lines = renderScale_.linesOf(regionFrames_[0].height);
         for (std::size_t at = 0; at < splits_; ++at) {
             const RegionFrame& kRegion = regionFrames_[at + 1];
             splitCameras_[at].aspect = static_cast<float>(kRegion.width) / static_cast<float>(kRegion.height);
-            splitCameras_[at].lines = static_cast<float>(kRegion.height);
+            splitCameras_[at].lines = renderScale_.linesOf(kRegion.height);
         }
     }
 
@@ -1134,14 +1134,14 @@ private:
         }
         if (regionFrames_[0].width != 0 && regionFrames_[0].height != 0) {
             camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
-            camera_.lines = static_cast<float>(regionFrames_[0].height);
+            camera_.lines = renderScale_.linesOf(regionFrames_[0].height);
         }
         for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
             const RegionFrame& kRegion = regionFrames_[at + 1];
             if (shown(at)) {
                 localPlayers_[at].camera.aspect =
                     static_cast<float>(kRegion.width) / static_cast<float>(kRegion.height);
-                localPlayers_[at].camera.lines = static_cast<float>(kRegion.height);
+                localPlayers_[at].camera.lines = renderScale_.linesOf(kRegion.height);
             }
         }
     }

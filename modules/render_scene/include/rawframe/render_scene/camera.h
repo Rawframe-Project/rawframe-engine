@@ -32,8 +32,8 @@ struct SceneCamera {
     /// EV100.
     float exposure = 15;
     float aspect = 16.0F / 9.0F;
-    /// How many lines of pixels its picture has: by them each mesh's
-    /// level is chosen, off by no more than half a line.
+    /// How many lines of pixels its picture is drawn in, before it is scaled to fit:
+    /// by them each mesh's level is chosen, off by no more than half a line.
     float lines = 1080;
     /// The exposure metered from what the view sees, starting from
     /// `exposure`, if the camera asks; and the seconds since the

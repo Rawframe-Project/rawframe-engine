@@ -8,6 +8,7 @@
 
 #include "rawframe/execution/time.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -26,6 +27,10 @@ inline constexpr std::uint32_t kFirstPatience = 16;
 inline constexpr std::uint32_t kMostPatience = 512;
 /// The hundredths a scale grows by, and shrinks by at least.
 inline constexpr std::uint32_t kScaleStep = 5;
+/// The windows a scale has stayed before what is far off is chosen for it, and how
+/// many hundredths it is from the one chosen for when that is at once.
+inline constexpr std::uint32_t kSettledWindows = 8;
+inline constexpr std::uint32_t kUnsettled = 20;
 
 class RenderScale {
 public:
@@ -39,6 +44,17 @@ public:
     }
     [[nodiscard]] float scale() const noexcept {
         return static_cast<float>(percent_) / 100.0F;
+    }
+    /// The scale that levels of detail are chosen for: this one, but that a step which
+    /// may be taken back soon moves none of them. Each move of it is seen, where many
+    /// plants and models take another level in one frame.
+    [[nodiscard]] float settled() const noexcept {
+        return static_cast<float>(settled_) / 100.0F;
+    }
+    /// The lines drawn of a view `height` pixels high in the window, by which its levels
+    /// of detail are chosen; at least one.
+    [[nodiscard]] float linesOf(std::uint32_t height) const noexcept {
+        return std::max(static_cast<float>(height) * settled(), 1.0F);
     }
     /// Whether the scale follows the frames at all.
     [[nodiscard]] bool follows() const noexcept {
@@ -56,9 +72,14 @@ public:
                execution::MonotonicDuration budget) noexcept;
 
 private:
+    void settle(std::uint32_t was) noexcept;
+
     std::uint32_t most_;
     std::uint32_t least_;
     std::uint32_t percent_;
+    std::uint32_t settled_;
+    /// The windows in a row it has been another than the one settled for.
+    std::uint32_t stayed_ = 0;
     std::array<std::int64_t, kScaleWindow> atLeast_{};
     std::uint32_t frames_ = 0;
     std::uint32_t over_ = 0;

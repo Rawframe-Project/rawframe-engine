@@ -142,14 +142,15 @@ RAWFRAME_TEST(PlantsAreDrawnAsTheModelsTheyStandFor) {
     }
     auto framer = render::Framer::create(*kDevice);
     auto renderer = render_scene_gpu::SceneRenderer::create(*kDevice);
-    // One before the change, green, and one past it, blue: at ten meters for a
-    // view 60 degrees high, so nearer than six in this wider one.
+    // One before the change, green, and one past it, blue: at forty meters for a
+    // view 60 degrees high and of 1,080 lines, so at a fourth of that in this one of
+    // so few, and nearer than six as it is wider too.
     const auto kRead = stand::parseStand("stand 1\nkind stone 1 1\n"
-                                         "level 10 0 3ff8cd61f01cf46b 00000000000000a1\n"
+                                         "level 40 0 3ff8cd61f01cf46b 00000000000000a1\n"
                                          "level 50 0 3ff8cd61f01cf46b 00000000000000a2\n"
                                          "plant stone 0 0 -3 0 0.4 0.4\nplant stone 3 0 -8 0 1 1\n");
     const auto kChanging = stand::parseStand("stand 1\nkind stone 1 1\n"
-                                             "level 10.4 10.4 3ff8cd61f01cf46b 00000000000000a1\n"
+                                             "level 41.6 41.6 3ff8cd61f01cf46b 00000000000000a1\n"
                                              "level 50 0 3ff8cd61f01cf46b 00000000000000a2\n"
                                              "plant stone 0 0 -3 0 0.4 0.4\n");
     RAWFRAME_EXPECT(framer.has_value() && renderer.has_value() && kRead.has_value() && kChanging.has_value());
@@ -164,6 +165,7 @@ RAWFRAME_TEST(PlantsAreDrawnAsTheModelsTheyStandFor) {
     render_scene::MaterialBlob blue = render_scene::noMaterial();
     blue[0] = blue[1] = 0;
     render_scene::SceneFrame models = looking();
+    models.halfLine = 1 / static_cast<float>(kSide);
     models.materials = {render_scene::noMaterial(), green, blue};
     models.textures.resize(3);
     render_scene::SceneFrame plants = models;

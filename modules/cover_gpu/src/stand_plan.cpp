@@ -56,6 +56,17 @@ float largerOf(const StandView& view) noexcept {
     return view.larger > 0 && std::isfinite(view.larger) ? view.larger : 1;
 }
 
+/// How many times further the lines of `view` take a level of `kind` but the last:
+/// never so far that the last one has no room left to go in.
+float finerOf(const stand::PackedKind& kind, const StandView& view) noexcept {
+    const std::size_t kCount = kind.levels.size();
+    if (kCount < 2 || !(view.finer > 0) || !std::isfinite(view.finer)) {
+        return 1;
+    }
+    const stand::PackedLevel& last = kind.levels[kCount - 1];
+    return std::min(view.finer, std::max((last.to - last.margin) / kind.levels[kCount - 2].to, 1.0F));
+}
+
 /// Whether any of a chunk may be in `view`.
 bool sees(const View& view, const Near& near) noexcept {
     return std::ranges::all_of(std::span{view.planes}.first(view.planeCount), [&](const std::array<float, 4>& plane) {
@@ -96,7 +107,7 @@ struct Planner {
 
     /// The kinds of every stand as `view` draws them, among the words: each
     /// its height, its reach and its levels, then where each kind is.
-    void writeKinds(std::uint32_t view, const StandView& given, float larger) {
+    void writeKinds(std::uint32_t view, const StandView& given) {
         drawn.assign(stands.size(), {});
         kinds.assign(stands.size(), 0);
         reach = 0;
@@ -127,8 +138,8 @@ struct Planner {
                         outline = kCast->outline && std::hypot(given.toLight[0], given.toLight[2]) > 1e-4F;
                     }
                 } else {
-                    for (const stand::PackedLevel& level : kind.levels) {
-                        kAdd(level, level.to * larger, level.margin * larger);
+                    for (const stand::PackedLevel& level : kindIn(kind, given).levels) {
+                        kAdd(level, level.to, level.margin);
                         rangeFor(view, level, true);
                     }
                 }
@@ -173,7 +184,7 @@ struct Planner {
     }
 
     void view(std::uint32_t at, const StandView& given, std::uint32_t mostInstances) {
-        writeKinds(at, given, largerOf(given));
+        writeKinds(at, given);
         // Where an outline's flat side looks: about the vertical, from +Z to +X.
         const float kTurn = std::atan2(given.toLight[0], given.toLight[2]);
         measureFrom(given.view.eye);
@@ -258,6 +269,18 @@ struct Planner {
 };
 
 } // namespace
+
+stand::PackedKind kindIn(const stand::PackedKind& kind, const StandView& view) {
+    stand::PackedKind seen = kind;
+    const float kLarger = largerOf(view);
+    const float kFiner = finerOf(kind, view);
+    for (std::size_t each = 0; each < seen.levels.size(); ++each) {
+        const float kTimes = each + 1 < seen.levels.size() ? kLarger * kFiner : kLarger;
+        seen.levels[each].to *= kTimes;
+        seen.levels[each].margin *= kTimes;
+    }
+    return seen;
+}
 
 StandPlan standsPlanned(std::span<const StandAt> stands,
                         std::span<const StandView> views,

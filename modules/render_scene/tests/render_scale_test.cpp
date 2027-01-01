@@ -120,6 +120,26 @@ RAWFRAME_TEST(RoomyWindowsGrowTheScaleAStepAtATime) {
     RAWFRAME_EXPECT(scale.percent() == 90);
 }
 
+RAWFRAME_TEST(LevelsAreChosenForAScaleThatStays) {
+    RenderScale scale{100, 25};
+    // Far down: at once.
+    RAWFRAME_EXPECT(pace(scale, 8, 40, 45) == 1);
+    RAWFRAME_EXPECT(scale.percent() == 60 && scale.settled() == scale.scale());
+    // A step up is not followed before it has stayed for eight windows.
+    RAWFRAME_EXPECT(pace(scale, 24, 0, 5) == 1);
+    RAWFRAME_EXPECT(scale.percent() == 65 && scale.settled() == 0.6F);
+    RAWFRAME_EXPECT(pace(scale, 7 * 8 - 1, 0, 15) == 0 && scale.settled() == 0.6F);
+    RAWFRAME_EXPECT(pace(scale, 1, 0, 15) == 0 && scale.settled() == 0.65F);
+    // Nor is one that is tried and taken back.
+    for (int tried = 0; tried < 3; ++tried) {
+        while (scale.percent() == 65) {
+            pace(scale, 8, 0, 15);
+        }
+        RAWFRAME_EXPECT(scale.percent() == 70 && pace(scale, 8, 22, 25) == 1);
+        RAWFRAME_EXPECT(scale.percent() == 65 && scale.settled() == 0.65F);
+    }
+}
+
 RAWFRAME_TEST(ADeviceTooSlowForTheWholeScaleSettles) {
     // A frame of 60 ms at the whole scale, seen by a Host iterating at 120
     // Hz: the scale falls once to where frames fit, then tries steps up

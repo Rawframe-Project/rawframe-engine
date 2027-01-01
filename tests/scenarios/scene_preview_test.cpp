@@ -45,6 +45,7 @@
 #include "rawframe/world_runtime/simulation.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -52,6 +53,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -412,11 +414,12 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
         composition::LentCapability{view::kPlayerViews.name, composition::provideAs(views)}};
     std::vector<composition::Problem> problems;
     const auto kPlan = composition::compose(
-        composition::CompositionRequest{
-            .registrars = kPlayed, .lent = kLent, .shutdownBudget = execution::MonotonicDuration::fromSeconds(4)},
+        composition::CompositionRequest{.registrars = kPlayedAndRead,
+                                        .lent = kLent,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(4)},
         problems);
-    const auto kConfiguration =
-        composition::Configuration::parse("kest.game = " + (kBase / "views.game").generic_string() + "\n");
+    const auto kConfiguration = composition::Configuration::parse(
+        "kest.game = " + (kBase / "views.game").generic_string() + "\nscene.render_scale_percent = 50\n");
     RAWFRAME_EXPECT(kPlan.has_value() && kConfiguration.has_value());
     for (const composition::Problem& kProblem : problems) {
         std::fprintf(stderr, "problem: %s: %s\n", kProblem.subject.c_str(), kProblem.detail.c_str());
@@ -464,6 +467,14 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     RAWFRAME_EXPECT((kViews() == Seen{}));
     playing->owned = {*world.create(), *world.create()};
     RAWFRAME_EXPECT((kViews() == Seen{true, true, true, true}));
+    // At half of its pixels each way a view has half the lines of its region, by
+    // which what is far off is chosen.
+    RAWFRAME_EXPECT(frames != nullptr && frames->regionFrames().size() == 2);
+    for (const render_scene::RegionFrame& region :
+         frames != nullptr ? frames->regionFrames() : std::span<const render_scene::RegionFrame>{}) {
+        RAWFRAME_EXPECT(region.height == 720 && region.frame != nullptr &&
+                        std::abs((region.frame->halfLine * region.frame->projection[5] * 360) - 1) < 0.001F);
+    }
     RAWFRAME_EXPECT(world.destroy(playing->owned[0]).has_value());
     RAWFRAME_EXPECT((kViews() == Seen{false, true, false, true}));
     playing->owned[1] = {};
@@ -504,6 +515,7 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     composition.stop();
     playing = nullptr;
     RAWFRAME_EXPECT(!views.perspective(0).has_value() && !views.orthographic(0).has_value());
+    frames = nullptr;
     std::filesystem::remove_all(kBase);
 }
 

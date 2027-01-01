@@ -10,6 +10,29 @@
 
 namespace rawframe::render_scene_gpu {
 
+namespace {
+
+/// A view 60 degrees high and of 1,080 lines, for which a stand's distances are.
+constexpr float kHalfOfSixty = 0.57735F;
+constexpr float kLinesMeant = 1080;
+/// How many times nearer and further fewer or more lines take its levels at the
+/// most: twice as far is four times as many plants of a nearer form.
+constexpr float kLeastFiner = 0.25F;
+constexpr float kMostFiner = 2;
+
+/// What `shown` takes of the stands, as large and as fine as it shows them.
+cover_gpu::StandView standViewOf(const render_scene::SceneFrame& shown) noexcept {
+    // A view in parallel shows nothing larger for being nearer.
+    const bool kNarrows = shown.projection[15] == 0;
+    const float kTall = kNarrows ? 1 / std::abs(shown.projection[5]) : kHalfOfSixty;
+    const float kFiner = kNarrows && shown.halfLine > 0 ? kTall / (kLinesMeant * shown.halfLine) : 1;
+    return {.view = coverViewOf(shown),
+            .larger = kHalfOfSixty / kTall,
+            .finer = std::clamp(kFiner, kLeastFiner, kMostFiner)};
+}
+
+} // namespace
+
 result::Result<Stood> Stood::create(render::Device& device) {
     Stood made;
     RAWFRAME_TRY_ASSIGN(made.stands_, cover_gpu::Stands::create(device));
@@ -32,12 +55,7 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
         places.insert(kStand.materials.begin(), kStand.materials.end());
     }
     // The camera first: what a full frame leaves out is a shadow's.
-    // A view in parallel shows nothing larger for being nearer.
-    const auto kLarger = [](const render_scene::SceneFrame& shown) {
-        constexpr float kHalfOfSixty = 0.57735F;
-        return shown.projection[15] == 0 ? std::abs(shown.projection[5]) * kHalfOfSixty : 1;
-    };
-    std::vector<cover_gpu::StandView> views = {{.view = coverViewOf(frame), .larger = kLarger(frame)}};
+    std::vector<cover_gpu::StandView> views = {standViewOf(frame)};
     const auto kCast = [&views](const render_scene::SceneFrame& shown) {
         for (std::size_t at = 0; at < std::min(shown.shadows.count, shown.shadows.cascades.size()); ++at) {
             // Behind the sun's square nothing it holds is shaded; before it,
@@ -53,7 +71,7 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
     mirror_ = static_cast<std::uint32_t>(views.size());
     if (frame.mirror.has_value()) {
         const render_scene::SceneFrame& kShown = *frame.mirror->frame;
-        views.push_back({.view = coverViewOf(kShown), .larger = kLarger(kShown) * frame.mirror->resolution});
+        views.push_back(standViewOf(kShown));
         kCast(kShown);
     }
     plan_ = cover_gpu::standsPlanned(
