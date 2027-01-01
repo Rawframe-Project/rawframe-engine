@@ -104,7 +104,8 @@ RAWFRAME_TEST(AFileIsReadWhole) {
     RAWFRAME_EXPECT(base::readWholeFile(kDirectory / "empty.bin", std::size_t{1} << 30U) ==
                     std::optional<std::string>{std::string{}});
     RAWFRAME_EXPECT(!base::readWholeFile(kDirectory / "absent.bin", std::size_t{1} << 30U).has_value());
-    // One that holds more than the caller says is no such file; nor is a folder.
+    // One that holds more than the caller says is no such file; nor is a folder,
+    // which some systems open and fail only as it is read.
     RAWFRAME_EXPECT(kRead.has_value() && base::readWholeFile(kDirectory / "picture.bin", kRead->size()).has_value() &&
                     !base::readWholeFile(kDirectory / "picture.bin", kRead->size() - 1).has_value());
     RAWFRAME_EXPECT(!base::readWholeFile(kDirectory, std::size_t{1} << 30U).has_value());

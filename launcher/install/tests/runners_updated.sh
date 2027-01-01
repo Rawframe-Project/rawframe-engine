@@ -238,6 +238,19 @@ cat "$work/newer.txt"
 test "$code" = 3
 grep -q "^current rawframe/runners stable, release $first_release, sequence 3$" "$work/newer.txt"
 grep -q "^newer engine 99.0.0, sequence 4$" "$work/newer.txt"
+# With that pointer there and not to be read, nothing is released: the next would
+# take its number again.
+newer=$mirror/channels/rawframe/runners/stable.engine/99.0.0
+mv "$newer" "$work/newer-pointer"
+: >"$newer"
+if "$build" release "$mirror" "$work/0.2.0.composition" 0.2.1 stable "$work/keys/$kid.key" 2>"$work/unread.txt"; then
+    echo "released past a pointer that cannot be read"
+    exit 1
+fi
+grep -q 'stable.engine.99.0.0 cannot be read' "$work/unread.txt"
+mv -f "$work/newer-pointer" "$newer"
+# What a system leaves in a folder is no pointer, and stops nobody.
+: >"$(dirname "$newer")/.DS_Store"
 # And a mend for this engine's folders after that, past every other sequence.
 "$build" release "$mirror" "$work/0.2.0.composition" 0.2.1 stable "$work/keys/$kid.key"
 "$install" follow "$followed" rawframe/runners stable "${over[@]}" >"$work/mended.txt" || true
