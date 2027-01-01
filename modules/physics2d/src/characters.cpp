@@ -430,6 +430,27 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
     return found;
 }
 
+/// The step under a character at `at` whose capsule rests on its `edge` with its
+/// middle past it: walkable ground within its snap under its middle, and the
+/// edge that of ground to walk on too, not the face of something steep.
+[[nodiscard]] bool stepUnder(const m2World* world,
+                             const CharacterShape& shape,
+                             const Character2D& character,
+                             m2Transform at,
+                             const m2CastHit& edge,
+                             m2CastHit& under) noexcept {
+    const m2Vec2 kDown{0, -(shape.halfHeight + shape.radius + character.snap)};
+    if (!(edge.normal.y > kSlope) || !m2World_CastRayClosest(world, at.p, kDown, shape.filter, &under) ||
+        under.normal.y < character.groundNormal) {
+        return false;
+    }
+    const m2Pos2 kBehind{edge.point.x - static_cast<double>(edge.normal.x > 0 ? kTouching : -kTouching),
+                         edge.point.y + static_cast<double>(2 * kSkin)};
+    m2CastHit top{};
+    return m2World_CastRayClosest(world, kBehind, m2Vec2{0, -kTouching}, shape.filter, &top) &&
+           top.normal.y >= character.groundNormal;
+}
+
 /// Whether a character at `at` that touches nothing walkable is held there all
 /// the same, by two slopes that face each other or a gap it does not fit
 /// through: it finds no way down.
@@ -558,28 +579,40 @@ CharacterMove moveCharacter(const m2World* world,
     // Up a step it may rest on the step's edge, whose slanted normal is no
     // ground: what it stands on is the tread the climb found, or on its way
     // over the edge since, the tread still before it.
-    const bool kOnEdge = climbed || (kMayClimb && on.ground == physics::Ground::Sliding && on.normal.x * wish.x < 0 &&
-                                     treadAt(world, shape, character, at, wish.x > 0 ? 1.0F : -1.0F, at, tread));
-    if (kOnEdge && on.ground != physics::Ground::Grounded) {
+    bool onEdge = climbed || (kMayClimb && on.ground == physics::Ground::Sliding && on.normal.x * wish.x < 0 &&
+                              treadAt(world, shape, character, at, wish.x > 0 ? 1.0F : -1.0F, at, tread));
+    if (onEdge && on.ground != physics::Ground::Grounded) {
         on.ground = physics::Ground::Grounded;
         on.normal = tread.normal;
         on.groundShape = tread.shapeId;
     }
 
     // Walked off ground it stood on, and not rising: down to ground within
-    // the snap below, if there is any.
+    // the snap below, if there is any, or onto the edge of a step it goes down.
     if (on.ground != physics::Ground::Grounded && wasGrounded && character.snap > 0 && wish.y <= 0) {
         const m2Vec2 kDown{0, -(character.snap + kSkin)};
         m2CastHit hit{};
-        if (cast(world, shape, at, kDown, hit) && hit.normal.y >= character.groundNormal) {
-            const float kDrop = std::max(0.0F, (hit.fraction * -kDown.y) - kSkin);
-            shift(at, m2Vec2{0, -kDrop});
+        const bool kHit = cast(world, shape, at, kDown, hit);
+        const float kDrop = std::max(0.0F, (hit.fraction * -kDown.y) - kSkin);
+        m2Transform down = at;
+        shift(down, m2Vec2{0, -kDrop});
+        const bool kGround = kHit && hit.normal.y >= character.groundNormal;
+        m2CastHit under{};
+        const bool kStep = kHit && !kGround && stepUnder(world, shape, character, down, hit, under);
+        if (kGround || kStep) {
+            at = down;
             moved.y -= kDrop;
             on = classify(world, shape, character, at, planes, count, apart);
         }
+        if (kStep && on.ground != physics::Ground::Grounded) {
+            on.ground = physics::Ground::Grounded;
+            on.normal = under.normal;
+            on.groundShape = under.shapeId;
+            onEdge = true;
+        }
     }
     // Come to ground near enough to count as on it: the rest of the way too.
-    if (on.ground == physics::Ground::Grounded && !kOnEdge && wish.y <= 0 && apart > kSkin + kStill) {
+    if (on.ground == physics::Ground::Grounded && !onEdge && wish.y <= 0 && apart > kSkin + kStill) {
         m2CastHit hit{};
         if (cast(world, shape, at, m2Vec2{0, -kSettle}, hit) && hit.normal.y > 0) {
             const float kDrop = std::max(0.0F, (hit.fraction * kSettle) - kSkin);

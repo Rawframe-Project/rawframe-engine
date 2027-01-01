@@ -134,6 +134,33 @@ RAWFRAME_TEST(ACharacterOfAnySizeGoesUphillAtItsSpeedAndStandsInAValley) {
     }
 }
 
+RAWFRAME_TEST(ACharacterGoesDownStairsOnItsFeet) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 60U}) {
+            for (const float speed : {2.0F, 5.0F}) {
+                // Twelve steps of 17 by 28 cm.
+                Place place{rate, size};
+                place.box(Motion::Static, -10, 2.04 - 5, 10, 5);
+                for (int step = 1; step < 12; ++step) {
+                    place.box(Motion::Static, (step * 0.28) - 0.14, 2.04 - (step * 0.17) - 5, 0.14F, 5);
+                }
+                place.box(Motion::Static, 13.08, -5, 10, 5);
+                place.enter(-0.5, 2.04);
+                place.wait(0.3);
+                bool stood = true;
+                double rose = 0;
+                while (stood && place.pose(place.who).x < 4) {
+                    const double kWas = place.feet();
+                    place.go(speed);
+                    stood = place.stands();
+                    rose = std::max(rose, place.feet() - kWas);
+                }
+                hold(stood && rose < 0.006 && place.feet() < 0.02, "down stairs", size, rate, speed);
+            }
+        }
+    }
+}
+
 RAWFRAME_TEST(ACharacterStaysOnALiftOfAnySpeed) {
     for (const Size& size : kSizes) {
         for (const std::uint32_t rate : {20U, 60U}) {

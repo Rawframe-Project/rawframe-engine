@@ -218,7 +218,8 @@ struct Character3D {
     /// y, from 0 to 1 (0.7 stands on slopes up to about 45 degrees).
     float groundNormal = 0;
     /// A character that was on ground and now is not is stepped down to
-    /// ground within this far below it; nought never.
+    /// ground within this far below it, or onto the edge of a step whose
+    /// tread is, so that it never leaves the ground down stairs; nought never.
     float snap = 0;
     /// Written by every step: the physics::Ground it is on, and the normal of
     /// what it stands on or slides along (nought in the air).

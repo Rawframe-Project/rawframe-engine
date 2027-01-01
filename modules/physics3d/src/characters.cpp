@@ -486,6 +486,33 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
     return found;
 }
 
+/// The step under a character at `at` whose capsule rests on its `edge` with its
+/// middle past it: walkable ground within its snap under its middle, and the
+/// edge that of ground to walk on too, not the face of something steep.
+[[nodiscard]] CastResult stepUnder(const m3World* world,
+                                   const CharacterShape& shape,
+                                   const Character3D& character,
+                                   m3Pos3 at,
+                                   const CastResult& edge) noexcept {
+    CastResult under =
+        closestRay(world, at, m3Vec3{0, -(shape.halfHeight + shape.radius + character.snap), 0}, shape.filter);
+    const float kAcross = std::sqrt((edge.normal.x * edge.normal.x) + (edge.normal.z * edge.normal.z));
+    if (!under.hit || under.normal.y < character.groundNormal || !(edge.normal.y > kSlope) || !(kAcross > 0)) {
+        under.hit = false;
+        return under;
+    }
+    // From the middle of its lower cap to the edge, a little above it and behind.
+    const float kOut = thinnerOf(shape) + (kTouching / kAcross);
+    m3Pos3 behind = at;
+    shift(behind,
+          m3Vec3{-edge.normal.x * kOut,
+                 (2 * kSkin) - shape.halfHeight - (edge.normal.y * thinnerOf(shape)),
+                 -edge.normal.z * kOut});
+    const CastResult kTop = closestRay(world, behind, m3Vec3{0, -kTouching, 0}, shape.filter);
+    under.hit = kTop.hit && kTop.normal.y >= character.groundNormal;
+    return under;
+}
+
 /// Whether a character at `at` that touches nothing walkable is held there all
 /// the same, by two slopes that face each other or a gap it does not fit
 /// through: it finds no way down.
@@ -631,15 +658,25 @@ CharacterMove moveCharacter(const m3World* world,
     }
 
     // Walked off ground it stood on, and not rising: down to ground within
-    // the snap below, if there is any.
+    // the snap below, if there is any, or onto the edge of a step it goes down.
     if (on.ground != physics::Ground::Grounded && wasGrounded && character.snap > 0 && wish.y <= 0) {
         const float kReach = character.snap + kSkin;
         const CastResult kHit = cast(world, shape, at, m3Vec3{0, -kReach, 0});
-        if (kHit.hit && kHit.normal.y >= character.groundNormal) {
-            const float kDrop = std::max(0.0F, (kHit.fraction * kReach) - kSkin);
-            shift(at, m3Vec3{0, -kDrop, 0});
+        const float kDrop = std::max(0.0F, (kHit.fraction * kReach) - kSkin);
+        m3Pos3 down = at;
+        shift(down, m3Vec3{0, -kDrop, 0});
+        const bool kGround = kHit.hit && kHit.normal.y >= character.groundNormal;
+        const CastResult kStep = kHit.hit && !kGround ? stepUnder(world, shape, character, down, kHit) : CastResult{};
+        if (kGround || kStep.hit) {
+            at = down;
             moved.y -= kDrop;
             on = classify(world, shape, character, at, planes, count, apart);
+        }
+        if (kStep.hit && on.ground != physics::Ground::Grounded) {
+            on.ground = physics::Ground::Grounded;
+            on.normal = kStep.normal;
+            on.groundShape = kStep.shapeId;
+            tread = kStep;
         }
     }
     // Come to ground near enough to count as on it: the rest of the way too.
