@@ -245,10 +245,10 @@ GameScenes::namedSceneSpawns(const GameFiles& files, std::string_view sceneText,
 }
 
 result::Status GameScenes::addScenes(const GameFiles& files,
+                                     scene::ResolvedScenes& kept,
                                      std::vector<GameSpawn>& spawns,
                                      std::vector<SceneReference>& references,
                                      std::vector<SceneRange>* ranges) const {
-    scene::ResolvedScenes kept;
     for (const std::string& path : game_.scenes) {
         RAWFRAME_TRY_ASSIGN(SceneSpawns scene, sceneSpawns(files, path, kept));
         RAWFRAME_TRY(namePersistent(files, path, scene));
@@ -266,8 +266,8 @@ result::Status GameScenes::addScenes(const GameFiles& files,
     return {};
 }
 
-result::Status GameScenes::addModScenes(const GameFiles& files, std::vector<GameSpawn>& spawns) const {
-    scene::ResolvedScenes kept;
+result::Status
+GameScenes::addModScenes(const GameFiles& files, scene::ResolvedScenes& kept, std::vector<GameSpawn>& spawns) const {
     for (const GameModScene& contributed : files.modScenes()) {
         const std::string kLabel = contributed.mod + ":" + contributed.point;
         const auto kPoint = std::ranges::find(game_.mods.points, contributed.point, &GameExtensionPoint::name);
@@ -379,9 +379,9 @@ void place(GameSpawnComponent& pose, const scatter::Placement& at, bool threeDim
 } // namespace
 
 result::Status GameScenes::addScatters(const GameFiles& files,
+                                       scene::ResolvedScenes& kept,
                                        std::vector<GameSpawn>& spawns,
                                        std::vector<SceneReference>& references) const {
-    scene::ResolvedScenes kept;
     // A prefab many scatters place is read once.
     std::map<std::string, SceneSpawns> placed;
     for (const GameScatterResource& kScattered : files.scatters()) {
@@ -400,12 +400,8 @@ result::Status GameScenes::addScatters(const GameFiles& files,
             read = placed.emplace(kPrefab, std::move(scene)).first;
         }
         const SceneSpawns& kScene = read->second;
-        if (!kept.take(kScene.bytes, kScattered.placed.placements.size())) {
-            return std::unexpected<result::Error>{refuse(result::ErrorClass::InvalidArgument,
-                                                         WorldKestError::BadGameLine,
-                                                         "the copies scatters place come to more than 512 MiB")
-                                                      .error()
-                                                      .withContext("name", kScattered.path)};
+        if (auto taken = kept.take(kScene.bytes, kScattered.placed.placements.size()); !taken.has_value()) {
+            return std::unexpected<result::Error>{std::move(taken).error().withContext("name", kScattered.path)};
         }
         const bool kThree = game_.physics->dimensions == 3;
         const std::string_view kPose = kThree ? physics3d::Pose3D::kComponentName : physics2d::Pose2D::kComponentName;
@@ -429,10 +425,11 @@ result::Status GameScenes::addScatters(const GameFiles& files,
     return {};
 }
 
-result::Status GameScenes::addPrefabs(const GameFiles& files, std::vector<KestPrefab>& prefabs) const {
-    scene::ResolvedScenes kept;
+result::Status
+GameScenes::addPrefabs(const GameFiles& files, scene::ResolvedScenes& kept, std::vector<KestPrefab>& prefabs) const {
     for (const GamePrefab& declared : game_.prefabs) {
         RAWFRAME_TRY_ASSIGN(const SceneSpawns kScene, sceneSpawns(files, declared.path, kept));
+        RAWFRAME_TRY(takeValues(kScene.spawns, kept));
         KestPrefab& prefab = prefabs.emplace_back();
         prefab.id = declared.id;
         for (std::size_t index = 0; index < kScene.spawns.size(); ++index) {
@@ -457,6 +454,17 @@ result::Status GameScenes::addPrefabs(const GameFiles& files, std::vector<KestPr
     return {};
 }
 
+result::Status GameScenes::takeValues(std::span<const GameSpawn> spawns, scene::ResolvedScenes& kept) const {
+    for (const GameSpawn& spawn : spawns) {
+        std::uint64_t bytes = 0;
+        for (const GameSpawnComponent& part : spawn.components) {
+            bytes += layouts_[static_cast<std::size_t>(componentNamed(part.component) - game_.components.data())].size;
+        }
+        RAWFRAME_TRY(kept.take(bytes, spawn.count));
+    }
+    return {};
+}
+
 result::Result<SpawnValues> GameScenes::spawnValues(const GameSpawn& spawn) const {
     SpawnValues values;
     for (const GameSpawnComponent& part : spawn.components) {
@@ -465,10 +473,7 @@ result::Result<SpawnValues> GameScenes::spawnValues(const GameSpawn& spawn) cons
         std::vector<std::byte> bytes(layout.size);
         for (GameFieldValue value : part.fields) {
             value.value = spawnValue(game_, part.component, value);
-            const kest::Field* field = nullptr;
-            for (const kest::Field& candidate : layout.fields) {
-                field = candidate.name == value.field ? &candidate : field;
-            }
+            const kest::Field* const field = fields_[kIndex].find(layout.fields, &kest::Field::name, value.field);
             if (field == nullptr || !writeField(*field, value.value, bytes.data() + field->offset)) {
                 return std::unexpected<result::Error>{refuse(result::ErrorClass::InvalidArgument,
                                                              WorldKestError::UnknownName,

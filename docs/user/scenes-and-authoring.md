@@ -20,6 +20,8 @@ A scene (`*.scene`) is a document of entities: each with a stable id, a name and
 
 A game's `scene` lines name the scenes its World starts with; `prefab` lines name scenes a program spawns whole while it runs; `scatter` lines place copies of a prefab over an area. Scenes may hold instances of other scenes. An entity can be put on a layer (`rawframe.world.layer`), which an editor shows, hides and locks together. Each scene has a sidecar giving its identity.
 
+What a game starts with has a bound of 512 MiB: all its scenes, each instance again for what it brings, the copies its scatters place, and the values of its spawned entities. A scene holds at most 65,536 entities, and one that is full, with four components of six fields each, comes to about half of that. A game refused for it, which the error tells with both numbers, keeps less in the scenes it starts with and has its program spawn the rest as players come near, from prefabs or by itself.
+
 You may edit a scene by hand. `rawframe-author` edits it for you, checked against the game, with undo.
 
 ## One request at a time

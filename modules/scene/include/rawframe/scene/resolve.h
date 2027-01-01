@@ -12,6 +12,7 @@
 #include "rawframe/scene/scene.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 
@@ -24,8 +25,9 @@ inline constexpr std::size_t kMaximumInstanceDepth = 16;
 using SceneSource = std::function<result::Result<Scene>(base::Bits128 scene)>;
 
 /// The most that the scenes of one `ResolvedScenes` come to, in bytes: what
-/// they hold, and again for each instance that brings it.
-inline constexpr std::size_t kMaximumResolvedBytes = std::size_t{512} * 1024 * 1024;
+/// they hold, again for each instance that brings it, and whatever else is
+/// made of them and taken from the same sum.
+inline constexpr std::uint64_t kMaximumResolvedBytes = std::uint64_t{512} * 1024 * 1024;
 
 /// What `scene`'s own entities take in memory, near enough to bound it.
 [[nodiscard]] std::size_t bytesOf(const Scene& scene) noexcept;
@@ -42,23 +44,18 @@ public:
         std::size_t bytes = 0;
     };
 
-    explicit ResolvedScenes(std::size_t most = kMaximumResolvedBytes) noexcept : left_(most) {
+    explicit ResolvedScenes(std::uint64_t most = kMaximumResolvedBytes) noexcept : most_(most) {
     }
 
-    /// Takes `bytes`, `count` times over; or nothing, and false, where less
-    /// is left.
-    [[nodiscard]] bool take(std::size_t bytes, std::size_t count = 1) noexcept {
-        if (count != 0 && bytes > left_ / count) {
-            return false;
-        }
-        left_ -= bytes * count;
-        return true;
-    }
+    /// Takes `bytes`, `count` times over. Refused (`instance_invalid`), with
+    /// nothing taken, when it all comes to more than the most.
+    [[nodiscard]] result::Status take(std::uint64_t bytes, std::uint64_t count = 1);
 
     std::map<base::Bits128, Each> scenes;
 
 private:
-    std::size_t left_;
+    std::uint64_t most_;
+    std::uint64_t taken_ = 0;
 };
 
 /// Refused (`instance_invalid`) when the mapping is not exactly the source's

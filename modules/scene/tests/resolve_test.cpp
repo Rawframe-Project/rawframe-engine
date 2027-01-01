@@ -224,7 +224,7 @@ RAWFRAME_TEST(WhatInstancesBringIsCountedBeforeItIsMade) {
     // The level's own, the platform once as it is kept, and once an instance.
     const std::size_t kAll = bytesOf(level()) + (3 * bytesOf(platform()));
     ResolvedScenes enough{kAll};
-    RAWFRAME_EXPECT(resolveInstances(level(), kSources, enough).has_value() && !enough.take(1));
+    RAWFRAME_EXPECT(resolveInstances(level(), kSources, enough).has_value() && !enough.take(1).has_value());
     ResolvedScenes less{kAll - 1};
     RAWFRAME_EXPECT(unfit(resolveInstances(level(), kSources, less)));
 }

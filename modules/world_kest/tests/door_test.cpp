@@ -133,6 +133,19 @@ RAWFRAME_TEST(TheTypesOfAGameAreCountedBeforeTheyAreLaidOut) {
         return world_kest::boundedTypes(kFiles->description(), **kCompiled, most).has_value();
     };
     RAWFRAME_EXPECT(kBounded(10) && !kBounded(9) && !kBounded(5) && !kBounded(0));
+
+    // A spawn's values are counted whole, and for each of its entities.
+    const world_kest::GameDescription& kGame = kFiles->description();
+    std::vector<kest::TypeLayout> layouts(kGame.components.size());
+    layouts[0].size = 1000;
+    const world_kest::GameScenes kScenes{kGame, layouts};
+    const std::vector<world_kest::GameSpawn> kSpawns{
+        {.count = 3, .components = {{.component = "g.first", .fields = {}}}}};
+    scene::ResolvedScenes enough{3000};
+    RAWFRAME_EXPECT(kScenes.takeValues(kSpawns, enough).has_value());
+    scene::ResolvedScenes less{2999};
+    const auto kRefused = kScenes.takeValues(kSpawns, less);
+    RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().context()[0].value == "3000");
 }
 
 RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {

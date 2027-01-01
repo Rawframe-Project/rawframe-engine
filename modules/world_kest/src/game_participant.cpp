@@ -203,11 +203,14 @@ public:
             layouts_.push_back(std::move(layout));
         }
         fieldSets_ = componentFieldSets(game_, layouts_);
-        const GameScenes kScenes{game_, layouts_};
-        RAWFRAME_TRY(kScenes.addScenes(files, game_.spawns, references_, &sceneRanges_));
-        RAWFRAME_TRY(kScenes.addScatters(files, game_.spawns, references_));
-        RAWFRAME_TRY(kScenes.addModScenes(files, game_.spawns));
-        RAWFRAME_TRY(kScenes.addPrefabs(files, prefabs_));
+        const GameScenes& kScenes = sceneReader_.emplace(game_, layouts_);
+        // One sum for all that the game's scenes and spawns make.
+        scene::ResolvedScenes kept;
+        RAWFRAME_TRY(kScenes.addScenes(files, kept, game_.spawns, references_, &sceneRanges_));
+        RAWFRAME_TRY(kScenes.addScatters(files, kept, game_.spawns, references_));
+        RAWFRAME_TRY(kScenes.addModScenes(files, kept, game_.spawns));
+        RAWFRAME_TRY(kScenes.takeValues(game_.spawns, kept));
+        RAWFRAME_TRY(kScenes.addPrefabs(files, kept, prefabs_));
         RAWFRAME_TRY(planReplication(files.digest()));
         for (const content::BuildReference& build : files.modBuilds()) {
             mods_.push_back(world_snapshot::CheckpointMod{.subject = build.subject, .version = build.version});
@@ -661,11 +664,8 @@ public:
     /// Applies to the World what changed in the game's scenes.
     void followScenes(const std::filesystem::path& directory) noexcept {
         std::vector<result::Error> refusals;
-        const auto kChanges = scenes_.follow(*simulation_->world(),
-                                             GameScenes{game_, layouts_},
-                                             *files_,
-                                             readScenes(directory, scenes_.paths()),
-                                             refusals);
+        const auto kChanges = scenes_.follow(
+            *simulation_->world(), *sceneReader_, *files_, readScenes(directory, scenes_.paths()), refusals);
         for (const SceneChanges& changes : kChanges) {
             emitter_.log(diagnostics::Severity::Info,
                          kSceneFollowed,
@@ -1033,7 +1033,7 @@ private:
 
     /// The values one spawn gives each of its components.
     [[nodiscard]] result::Result<SpawnValues> spawnValues(const GameSpawn& spawn) const {
-        return GameScenes{game_, layouts_}.spawnValues(spawn);
+        return sceneReader_->spawnValues(spawn);
     }
 
     /// Splines: the game's components of the spline types, laid out
@@ -1187,6 +1187,8 @@ private:
     GameDescription game_;
     std::shared_ptr<const kest::Program> program_;
     std::vector<kest::TypeLayout> layouts_;
+    /// Of the two above, made once both stand.
+    std::optional<GameScenes> sceneReader_;
     /// The components field by field, for a reader of the World.
     std::vector<world_runtime::ComponentFieldSet> fieldSets_;
     std::vector<schema::ComponentDescriptor> descriptors_;

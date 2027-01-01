@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -102,13 +104,7 @@ resolve(const Scene& scene, const SceneSource& source, std::vector<base::Bits128
     for (const SchemaMark& mark : scene.schema) {
         RAWFRAME_TRY(kMark(mark));
     }
-    const auto kTake = [&kept](std::size_t bytes) -> result::Status {
-        if (!kept.take(bytes)) {
-            return unfit("the scenes that instances bring come to more than 512 MiB");
-        }
-        return {};
-    };
-    RAWFRAME_TRY(kTake(bytesOf(scene)));
+    RAWFRAME_TRY(kept.take(bytesOf(scene)));
     Scene made{.schema = {}, .entities = scene.entities, .instances = {}};
     std::size_t depth = 0;
     for (const SceneInstance& instance : scene.instances) {
@@ -148,7 +144,7 @@ resolve(const Scene& scene, const SceneSource& source, std::vector<base::Bits128
         if (made.entities.size() + resolved.entities.size() > kMaximumEntities + instance.overrides.size()) {
             return unfit("a scene brings more than 65,536 entities");
         }
-        RAWFRAME_TRY(kTake(found->second.bytes));
+        RAWFRAME_TRY(kept.take(found->second.bytes));
         Brought brought{.entities = resolved.entities, .places = {}, .removed = {}};
         brought.places.reserve(brought.entities.size());
         for (SceneEntity& entity : brought.entities) {
@@ -221,6 +217,20 @@ std::size_t bytesOf(const Scene& scene) noexcept {
         }
     }
     return bytes;
+}
+
+result::Status ResolvedScenes::take(std::uint64_t bytes, std::uint64_t count) {
+    if (count == 0 || bytes <= (most_ - taken_) / count) {
+        taken_ += bytes * count;
+        return {};
+    }
+    constexpr std::uint64_t kAll = std::numeric_limits<std::uint64_t>::max();
+    const std::uint64_t kAsked = bytes > (kAll - taken_) / count ? kAll : taken_ + (bytes * count);
+    return std::unexpected<result::Error>{
+        unfit("what a game's scenes, copies and spawns hold comes to more bytes than it may")
+            .error()
+            .withContext("bytes", std::to_string(kAsked))
+            .withContext("most", std::to_string(most_))};
 }
 
 result::Result<Scene> resolveInstances(const Scene& scene, const SceneSource& source) {
