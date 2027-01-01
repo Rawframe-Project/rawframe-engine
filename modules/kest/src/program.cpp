@@ -172,10 +172,13 @@ std::vector<std::string> Program::capabilitiesRequested() const {
     return names;
 }
 
-result::Result<TypeLayout> Program::layout(std::string_view type) const {
+namespace {
+
+/// What Kest laid out of the one type named `type`.
+result::Result<const KestLayout*> laidOut(const KestBuild* build, std::string_view type) {
     const std::string kName{type};
     const KestLayout* found = nullptr;
-    if (kest_build_layout(state_->build, kName.c_str(), &found) != 1 || found == nullptr) {
+    if (kest_build_layout(build, kName.c_str(), &found) != 1 || found == nullptr) {
         // Named, so what asked for it is found.
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::NotFound,
                                                            kKestDomain,
@@ -184,19 +187,45 @@ result::Result<TypeLayout> Program::layout(std::string_view type) const {
                                                   .error()
                                                   .withContext("type", kName)};
     }
+    return found;
+}
+
+/// The name of an enum field's case `tag`, or none past the last: Kest
+/// answers one for each number that is a case.
+const char* caseOf(const KestLayout* layout, std::uint16_t piece, std::int32_t tag) {
+    return tag < std::numeric_limits<std::uint16_t>::max() ? kest_case_of(layout, piece, tag, nullptr, nullptr)
+                                                           : nullptr;
+}
+
+} // namespace
+
+result::Result<TypeShape> Program::shape(std::string_view type) const {
+    RAWFRAME_TRY_ASSIGN(const KestLayout* const kFound, laidOut(state_->build, type));
+    return TypeShape{.size = kFound->size, .alignment = kFound->align, .mark = kest_layout_mark(kFound)};
+}
+
+result::Result<std::size_t> Program::parts(std::string_view type, std::size_t most) const {
+    RAWFRAME_TRY_ASSIGN(const KestLayout* const kFound, laidOut(state_->build, type));
+    std::size_t parts = kFound->count;
+    for (std::uint16_t index = 0; index < kFound->count && parts <= most; ++index) {
+        if (fieldKind(kFound->pieces[index].kind) == FieldKind::Tag) {
+            for (std::int32_t tag = 0; parts <= most && caseOf(kFound, index, tag) != nullptr; ++tag) {
+                ++parts;
+            }
+        }
+    }
+    return parts;
+}
+
+result::Result<TypeLayout> Program::layout(std::string_view type) const {
+    RAWFRAME_TRY_ASSIGN(const KestLayout* const found, laidOut(state_->build, type));
     TypeLayout layout{.size = found->size, .alignment = found->align, .mark = kest_layout_mark(found), .fields = {}};
     for (std::uint16_t index = 0; index < found->count; ++index) {
         const KestPiece& piece = found->pieces[index];
         Field field{
             .name = piece.name != nullptr ? piece.name : "", .offset = piece.offset, .kind = fieldKind(piece.kind)};
         if (field.kind == FieldKind::Tag) {
-            // Kest answers a case's name for each number that is one, and
-            // nothing past the last.
-            for (std::int32_t tag = 0; tag < std::numeric_limits<std::uint16_t>::max(); ++tag) {
-                const char* const kCase = kest_case_of(found, index, tag, nullptr, nullptr);
-                if (kCase == nullptr) {
-                    break;
-                }
+            for (std::int32_t tag = 0; const char* const kCase = caseOf(found, index, tag); ++tag) {
                 field.cases.emplace_back(kCase);
             }
         }

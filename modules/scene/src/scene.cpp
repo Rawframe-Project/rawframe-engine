@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -182,6 +183,10 @@ result::Status validate(const Scene& scene) {
             }
             held.push_back(mapping.instance);
         }
+        std::vector<base::Bits128> mapped;
+        mapped.reserve(instance.entities.size());
+        std::ranges::transform(instance.entities, std::back_inserter(mapped), &IdentityMapping::instance);
+        std::ranges::sort(mapped);
         for (std::size_t at = 0; at < instance.overrides.size(); ++at) {
             const Override& change = instance.overrides[at];
             const std::string kPlace = kInstance + ".overrides[" + idText(change.entity) + "]" +
@@ -189,7 +194,7 @@ result::Status validate(const Scene& scene) {
             const bool kOrdered =
                 at == 0 || std::tie(instance.overrides[at - 1].entity, instance.overrides[at - 1].component) <
                                std::tie(change.entity, change.component);
-            const bool kMapped = std::ranges::contains(instance.entities, change.entity, &IdentityMapping::instance);
+            const bool kMapped = std::ranges::binary_search(mapped, change.entity);
             const bool kInForm = change.kind == Override::Kind::Remove
                                      ? change.fields.empty()
                                      : !(change.kind == Override::Kind::Set && change.fields.empty());

@@ -549,6 +549,8 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
     // Reserved whole, so the texts `pending` views never move.
     std::vector<std::pair<base::Bits128, std::string>> found;
     found.reserve(scene::kMaximumInstances);
+    std::set<base::Bits128> named;
+    std::set<std::string> held{heldComponents_.begin(), heldComponents_.end()};
     while (!pending.empty()) {
         const auto [kText, kName] = pending.back();
         pending.pop_back();
@@ -559,13 +561,11 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
                                 : scene::readScene(kText));
         for (const scene::SceneEntity& entity : scene.entities) {
             for (const scene::SceneComponent& component : entity.components) {
-                if (!std::ranges::contains(heldComponents_, component.name)) {
-                    heldComponents_.push_back(component.name);
-                }
+                held.insert(component.name);
             }
         }
         for (const scene::SceneInstance& instance : scene.instances) {
-            if (std::ranges::contains(found, instance.scene, &std::pair<base::Bits128, std::string>::first)) {
+            if (!named.insert(instance.scene).second) {
                 continue;
             }
             if (found.size() == scene::kMaximumInstances) {
@@ -581,6 +581,7 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
     }
     std::ranges::sort(found, {}, &std::pair<base::Bits128, std::string>::first);
     instanced_ = std::move(found);
+    heldComponents_.assign(held.begin(), held.end());
     return {};
 }
 
@@ -1335,16 +1336,16 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
 }
 
 result::Result<std::string_view> GameFiles::document(std::string_view name) const {
-    const auto kFound = std::ranges::find(documents_, name, &Named::name);
-    if (kFound == documents_.end()) {
+    const Named* const kFound = documentsByName_.find(documents_, &Named::name, name);
+    if (kFound == nullptr) {
         return unreadable("the description names no such document", name);
     }
     return std::string_view{kFound->text};
 }
 
 result::Result<std::string_view> GameFiles::scene(std::string_view name) const {
-    const auto kFound = std::ranges::find(scenes_, name, &Named::name);
-    if (kFound == scenes_.end()) {
+    const Named* const kFound = scenesByName_.find(scenes_, &Named::name, name);
+    if (kFound == nullptr) {
         return unreadable("the description names no such scene", name);
     }
     return std::string_view{kFound->text};
@@ -1362,8 +1363,8 @@ result::Result<scene::Scene> GameFiles::takeScene(std::string_view name) const {
 }
 
 std::optional<base::Bits128> GameFiles::sceneIdentity(std::string_view name) const {
-    const auto kFound = std::ranges::find(scenes_, name, &Named::name);
-    return kFound != scenes_.end() ? kFound->identity : std::nullopt;
+    const Named* const kFound = scenesByName_.find(scenes_, &Named::name, name);
+    return kFound != nullptr ? kFound->identity : std::nullopt;
 }
 
 result::Result<std::string_view> GameFiles::sceneById(base::Bits128 scene) const {

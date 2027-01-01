@@ -4,6 +4,7 @@
 #include "rawframe/world_kest/game_files.h"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 namespace rawframe::world_kest {
@@ -37,6 +38,10 @@ std::vector<physics3d::Trunk> trunksOf(const stand::Packed& stand) {
 } // namespace
 
 result::Status GameFiles::readBodyStands() {
+    std::set<std::uint64_t> meshes;
+    for (const GameMesh& mesh : description_.meshes) {
+        meshes.insert(mesh.id);
+    }
     for (const GameStandResource& kStand : stands_) {
         // A document is long to read, and most have nothing solid.
         if (!kStand.cooked && !kStand.bytes.contains("solid")) {
@@ -51,7 +56,7 @@ result::Status GameFiles::readBodyStands() {
             continue;
         }
         // A Mesh3D names either.
-        if (std::ranges::contains(description_.meshes, kStand.id, &GameMesh::id)) {
+        if (meshes.contains(kStand.id)) {
             return std::unexpected<result::Error>{
                 result::fail(result::ErrorClass::InvalidArgument,
                              kWorldKestDomain,

@@ -7,11 +7,13 @@
 #include "rawframe/base/bits128.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/result/result.h"
+#include "rawframe/scene/resolve.h"
 #include "rawframe/schema/stable_id.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/kest_systems.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -53,7 +55,15 @@ struct SceneSpawns {
     /// Its instances streamed as districts, each with the entities it
     /// brings that the scene keeps.
     std::vector<SceneUnit> units;
+    /// What the scene takes in memory (`scene::bytesOf`).
+    std::size_t bytes = 0;
 };
+
+/// Of references in the order of their spawns, as every list of them is made,
+/// those written into `spawn`.
+[[nodiscard]] inline auto referencesOf(std::span<const SceneReference> references, std::size_t spawn) {
+    return std::ranges::equal_range(references, spawn, {}, &SceneReference::spawn);
+}
 
 /// Where one of the game's scenes lies among the spawns `addScenes`
 /// appends: its path, its first spawn, and each spawn's entity id in
@@ -70,47 +80,64 @@ struct SceneRange {
 /// Both must outlive it.
 class GameScenes {
 public:
-    GameScenes(const GameDescription& game, std::span<const kest::TypeLayout> layouts) noexcept
-        : game_(game), layouts_(layouts) {
+    GameScenes(const GameDescription& game, std::span<const kest::TypeLayout> layouts)
+        : game_(game), layouts_(layouts), fields_(layouts.size()) {
+        for (std::size_t at = 0; at < layouts.size(); ++at) {
+            fields_[at].make(layouts[at].fields, &kest::Field::name);
+        }
     }
 
     /// The scene the description names `path`, read with its instances
     /// resolved: its components must be the game's, laid out as the scene
-    /// was authored against.
-    [[nodiscard]] result::Result<SceneSpawns> sceneSpawns(const GameFiles& files, const std::string& path) const;
-    /// The same of a scene's text, named `path` in what refuses it.
+    /// was authored against. `kept` holds the scenes it instances for the
+    /// next that names them.
     [[nodiscard]] result::Result<SceneSpawns>
-    sceneSpawns(const GameFiles& files, std::string_view sceneText, const std::string& path) const;
-    /// The same of a scene read already, or refused.
-    [[nodiscard]] result::Result<SceneSpawns>
-    sceneSpawns(const GameFiles& files, result::Result<scene::Scene> authored, const std::string& path) const;
+    sceneSpawns(const GameFiles& files, const std::string& path, scene::ResolvedScenes& kept) const;
+    /// The same of a scene read already, or refused, named `path` in what
+    /// refuses it.
+    [[nodiscard]] result::Result<SceneSpawns> sceneSpawns(const GameFiles& files,
+                                                          result::Result<scene::Scene> authored,
+                                                          const std::string& path,
+                                                          scene::ResolvedScenes& kept) const;
 
     /// A scene's text read as `sceneSpawns` reads it, its persistent
     /// entities named as `addScenes` names them.
     [[nodiscard]] result::Result<SceneSpawns>
     namedSceneSpawns(const GameFiles& files, std::string_view sceneText, const std::string& path) const;
 
+    /// `kept` is one for all that a game makes: these take from its sum, and
+    /// are refused past it.
+    ///
     /// Appends each scene the description names to `spawns`, its persistent
     /// entities named and its references to `references`, and where each
     /// scene lies among them to `ranges` if given.
     [[nodiscard]] result::Status addScenes(const GameFiles& files,
+                                           scene::ResolvedScenes& kept,
                                            std::vector<GameSpawn>& spawns,
                                            std::vector<SceneReference>& references,
                                            std::vector<SceneRange>* ranges = nullptr) const;
     /// Appends each scene a mod contributes: every entity one spawn
     /// holding the point's component and nothing else, so a mod adds values
     /// and never a behavior, a reference, or a persistent name.
-    [[nodiscard]] result::Status addModScenes(const GameFiles& files, std::vector<GameSpawn>& spawns) const;
+    [[nodiscard]] result::Status
+    addModScenes(const GameFiles& files, scene::ResolvedScenes& kept, std::vector<GameSpawn>& spawns) const;
     /// Appends each scatter's copies of its prefab: the prefab's
     /// entities once for each placement, each that has a pose placed there,
     /// its own offset and turn within the prefab kept, and each copy's
     /// references among its own entities. A copy is not persistent, as a
     /// prefab's is not.
-    [[nodiscard]] result::Status
-    addScatters(const GameFiles& files, std::vector<GameSpawn>& spawns, std::vector<SceneReference>& references) const;
+    [[nodiscard]] result::Status addScatters(const GameFiles& files,
+                                             scene::ResolvedScenes& kept,
+                                             std::vector<GameSpawn>& spawns,
+                                             std::vector<SceneReference>& references) const;
     /// Appends each prefab the description names, as a program spawns it.
-    [[nodiscard]] result::Status addPrefabs(const GameFiles& files, std::vector<KestPrefab>& prefabs) const;
+    [[nodiscard]] result::Status
+    addPrefabs(const GameFiles& files, scene::ResolvedScenes& kept, std::vector<KestPrefab>& prefabs) const;
 
+    /// Takes from `kept` what the values of `spawns` will hold, each
+    /// component whole, with what holds it in memory, and once for each
+    /// entity: to ask before they are made.
+    [[nodiscard]] result::Status takeValues(std::span<const GameSpawn> spawns, scene::ResolvedScenes& kept) const;
     /// The values one spawn gives each of its components.
     [[nodiscard]] result::Result<SpawnValues> spawnValues(const GameSpawn& spawn) const;
 
@@ -129,6 +156,8 @@ private:
 
     const GameDescription& game_;
     std::span<const kest::TypeLayout> layouts_;
+    /// Each layout's fields by their names.
+    std::vector<NameIndex> fields_;
 };
 
 } // namespace rawframe::world_kest

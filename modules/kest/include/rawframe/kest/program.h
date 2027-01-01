@@ -95,6 +95,14 @@ struct TypeLayout {
     std::vector<Field> fields;
 };
 
+/// A type's layout without its fields, for who asks only whether there is
+/// one, or whether two are the same.
+struct TypeShape {
+    std::size_t size = 0;
+    std::size_t alignment = 0;
+    std::uint64_t mark = 0;
+};
+
 class Program {
 public:
     struct State;
@@ -127,6 +135,11 @@ public:
     /// The layout of a type the program declares, by the name a lend uses
     /// (`Position`, or `game.Position` where two modules have one).
     [[nodiscard]] result::Result<TypeLayout> layout(std::string_view type) const;
+    /// The same type without its fields, which a large one has thousands of.
+    [[nodiscard]] result::Result<TypeShape> shape(std::string_view type) const;
+    /// How many fields `layout` would answer, and cases of them, counted no
+    /// further than one past `most`.
+    [[nodiscard]] result::Result<std::size_t> parts(std::string_view type, std::size_t most) const;
 
     /// For this module's own sources.
     [[nodiscard]] State& state() const noexcept {

@@ -433,7 +433,7 @@ result::Result<std::unique_ptr<ClientPresentation>> ClientPresentation::create(P
         }
     }
     for (const GameComponent& component : game.components) {
-        if (settings.program->layout(component.kestType).has_value()) {
+        if (settings.program->shape(component.kestType).has_value()) {
             state->components.push_back(KestComponent{.component = component.id, .kestType = component.kestType});
         }
     }

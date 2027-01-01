@@ -5,6 +5,7 @@
 #include "rawframe/world_kest/layouts.h"
 
 #include <algorithm>
+#include <set>
 
 namespace rawframe::world_kest {
 
@@ -38,12 +39,13 @@ result::Result<std::optional<scene::FieldValue>> sceneValue(std::string_view tex
 result::Result<scene::Scene>
 spawnsAsScene(const GameDescription& game, const kest::Program& program, const std::function<base::Bits128()>& nextId) {
     scene::Scene made;
+    std::set<std::string_view> marked;
     for (const GameSpawn& spawn : game.spawns) {
         scene::SceneEntity entity;
         for (const GameSpawnComponent& part : spawn.components) {
             const GameComponent* const kComponent = componentNamed(game, part.component);
             RAWFRAME_TRY_ASSIGN(const kest::TypeLayout kLayout, componentLayout(game, program, *kComponent));
-            if (!std::ranges::contains(made.schema, part.component, &scene::SchemaMark::component)) {
+            if (marked.insert(part.component).second) {
                 made.schema.push_back(scene::SchemaMark{.component = part.component, .mark = kLayout.mark});
             }
             scene::SceneComponent component{.name = part.component, .fields = {}};

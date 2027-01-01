@@ -190,6 +190,45 @@ RAWFRAME_TEST(AnInstanceThatDoesNotFitItsSourceIsRefused) {
     RAWFRAME_EXPECT(resolveInstances(chain.at(base::Bits128{.high = 2, .low = 15}), sources(chain)).has_value());
 }
 
+RAWFRAME_TEST(ASceneIsResolvedOnceHoweverManyInstancesNameIt) {
+    const auto kLink = [](std::uint64_t depth) {
+        return base::Bits128{.high = 2, .low = depth};
+    };
+    // Ten instances of the one before, in each.
+    std::map<base::Bits128, Scene> chain;
+    for (std::uint64_t depth = 0; depth < 17; ++depth) {
+        Scene link{.schema = {}, .entities = {}};
+        for (int each = 0; depth > 0 && each < 10; ++each) {
+            link.instances.push_back(SceneInstance{.scene = kLink(depth - 1), .entities = {}, .overrides = {}});
+        }
+        chain.emplace(kLink(depth), std::move(link));
+    }
+    std::size_t read = 0;
+    const SceneSource kCounted = [&, all = sources(chain)](base::Bits128 scene) {
+        ++read;
+        return all(scene);
+    };
+    RAWFRAME_EXPECT(resolveInstances(chain.at(kLink(16)), kCounted).has_value() && read == 16);
+
+    // One resolved already still counts toward the depth.
+    Scene beside{.schema = {}, .entities = {}};
+    beside.instances.push_back(SceneInstance{.scene = kLink(15), .entities = {}, .overrides = {}});
+    Scene top = beside;
+    chain.insert_or_assign(kLink(16), beside);
+    top.instances.push_back(SceneInstance{.scene = kLink(16), .entities = {}, .overrides = {}});
+    RAWFRAME_EXPECT(unfit(resolveInstances(top, sources(chain))));
+}
+
+RAWFRAME_TEST(WhatInstancesBringIsCountedBeforeItIsMade) {
+    const auto kSources = sources({{kPlatformScene, platform()}});
+    // The level's own, the platform once as it is kept, and once an instance.
+    const std::size_t kAll = bytesOf(level()) + (3 * bytesOf(platform()));
+    ResolvedScenes enough{kAll};
+    RAWFRAME_EXPECT(resolveInstances(level(), kSources, enough).has_value() && !enough.take(1).has_value());
+    ResolvedScenes less{kAll - 1};
+    RAWFRAME_EXPECT(unfit(resolveInstances(level(), kSources, less)));
+}
+
 RAWFRAME_TEST(AnInstanceMayRemoveItsEntitiesButNotWhatIsStillNamed) {
     const SceneSource kSources = sources({{kPlatformScene, platform()}});
     // The first copy's marker removed whole: its platform stays.

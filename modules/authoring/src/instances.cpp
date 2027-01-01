@@ -55,13 +55,19 @@ std::set<base::Bits128> reachedFrom(base::Bits128 scene, const scene::SceneSourc
     return reached;
 }
 
-/// Whether the scene holds `id` in any way: its own entity, or one an
-/// instance maps, removed or not.
-bool holds(const scene::Scene& scene, base::Bits128 id) {
-    return std::ranges::contains(scene.entities, id, &scene::SceneEntity::id) ||
-           std::ranges::any_of(scene.instances, [id](const scene::SceneInstance& instance) {
-               return std::ranges::contains(instance.entities, id, &scene::IdentityMapping::instance);
-           });
+/// The ids the scene holds in any way: its own entities', and those its
+/// instances map, removed or not.
+std::set<base::Bits128> heldBy(const scene::Scene& scene) {
+    std::set<base::Bits128> held;
+    for (const scene::SceneEntity& entity : scene.entities) {
+        held.insert(entity.id);
+    }
+    for (const scene::SceneInstance& instance : scene.instances) {
+        for (const scene::IdentityMapping& mapping : instance.entities) {
+            held.insert(mapping.instance);
+        }
+    }
+    return held;
 }
 
 result::Result<Journal> add(const scene::Scene& scene,
@@ -100,8 +106,9 @@ result::Result<Journal> add(const scene::Scene& scene,
             scene::IdentityMapping{.source = entity.id, .instance = instanceEntityId(add.instance, entity.id)});
     }
     std::ranges::sort(made.entities, {}, &scene::IdentityMapping::source);
+    const std::set<base::Bits128> kHeld = heldBy(scene);
     for (const scene::IdentityMapping& mapping : made.entities) {
-        if (holds(scene, mapping.instance)) {
+        if (kHeld.contains(mapping.instance)) {
             return conflict(operation, "an instance's entity would take an id the scene holds");
         }
     }

@@ -162,6 +162,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
     } taken;
     // The words whose bound was told: once each, not for every line past it.
     std::set<std::string_view> past;
+    std::size_t spawned = 0;
     // The words of lines that were refused or passed over: what such a line
     // would have declared, a later one is not told that it does not exist.
     std::set<std::string_view> refused;
@@ -1057,6 +1058,10 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                                WorldKestError::BadGameLine,
                                "a spawn line is `spawn <count> <component> [field=value]...`");
             }
+            if (count > kMaximumSpawnCount - spawned) {
+                return kPast("spawn", "a game's spawn lines make more entities than they may", kMaximumSpawnCount);
+            }
+            spawned += count;
             GameSpawn spawn{.count = count, .components = {}};
             for (std::size_t at = 2; at < kWords.size(); ++at) {
                 const std::string_view kWord = kWords[at];

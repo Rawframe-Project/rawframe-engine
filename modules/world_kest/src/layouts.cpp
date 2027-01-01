@@ -192,6 +192,29 @@ bool laidOutAs(const kest::Program& program,
     return true;
 }
 
+result::Status boundedTypes(const GameDescription& game, const kest::Program& program, std::size_t most) {
+    std::size_t left = most;
+    for (const GameComponent& component : game.components) {
+        // A type the program lacks is the engine's, or refused as it is laid out.
+        const auto kParts = program.parts(component.kestType, left);
+        if (!kParts.has_value()) {
+            continue;
+        }
+        if (*kParts > left) {
+            return std::unexpected<result::Error>{
+                result::fail(result::ErrorClass::InvalidArgument,
+                             kWorldKestDomain,
+                             code(WorldKestError::BadGameLine),
+                             "the types of a game's components have more fields and cases together than they may")
+                    .error()
+                    .withContext("component", component.name)
+                    .withContext("most", std::to_string(most))};
+        }
+        left -= *kParts;
+    }
+    return {};
+}
+
 result::Result<kest::TypeLayout>
 componentLayout(const GameDescription& game, const kest::Program& program, const GameComponent& component) {
     auto layout = program.layout(component.kestType);

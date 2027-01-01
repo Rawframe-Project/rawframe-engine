@@ -168,23 +168,19 @@ const CookedGameVfx* CookedGame::vfxNamed(std::string_view path) const noexcept 
 }
 
 const CookedGameCover* CookedGame::cover(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(covers, path, &CookedGameCover::path);
-    return kFound == covers.end() ? nullptr : &*kFound;
+    return found(covers, path);
 }
 
 const CookedGameStand* CookedGame::stand(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(stands, path, &CookedGameStand::path);
-    return kFound == stands.end() ? nullptr : &*kFound;
+    return found(stands, path);
 }
 
 const CookedGameVolume* CookedGame::volume(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(volumes, path, &CookedGameVolume::path);
-    return kFound == volumes.end() ? nullptr : &*kFound;
+    return found(volumes, path);
 }
 
 const CookedGameAnalysis* CookedGame::analysis(std::string_view path) const noexcept {
-    const auto kFound = std::ranges::find(analyses, path, &CookedGameAnalysis::path);
-    return kFound == analyses.end() ? nullptr : &*kFound;
+    return found(analyses, path);
 }
 
 const CookedGameTexture* CookedGame::texture(std::string_view path) const noexcept {
