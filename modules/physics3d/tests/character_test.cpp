@@ -93,7 +93,7 @@ RAWFRAME_TEST(ACharacterAmongStaticBoxesMovesByTheSameBitsEverywhere) {
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
     std::printf("static boxes digest %016llx\n", static_cast<unsigned long long>(digest));
-    RAWFRAME_EXPECT(digest == 0x705ddbc849696c2dULL);
+    RAWFRAME_EXPECT(digest == 0x8e80dd87639aac1cULL);
     // Both were moved every tick.
     RAWFRAME_EXPECT(scene.physics->statistics().characterMoves == 960);
 }
@@ -468,5 +468,5 @@ RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
     std::printf("character digest %016llx\n", static_cast<unsigned long long>(digest));
-    RAWFRAME_EXPECT(digest == 0xb9066dea09716196ULL);
+    RAWFRAME_EXPECT(digest == 0x653ea53ee832f6d2ULL);
 }

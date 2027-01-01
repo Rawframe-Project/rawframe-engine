@@ -174,6 +174,32 @@ RAWFRAME_TEST(ACharacterLandsOnASlopeWhereItFalls) {
     }
 }
 
+RAWFRAME_TEST(ACharacterDoesNotHopOverTiles) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 60U}) {
+            for (const float speed : {2.0F, 5.0F, 20.0F}) {
+                // Level, or half a millimeter higher and lower in turn.
+                for (const double lip : {0.0, 0.0005}) {
+                    Place place{rate, size};
+                    for (int tile = -10; tile < 40; ++tile) {
+                        place.box(Motion::Static, tile * 0.3, -0.5 - (tile % 2 == 0 ? 0 : lip), 0.15F, 0.5F);
+                    }
+                    place.enter(0, 0);
+                    place.wait(0.3);
+                    double lowest = 1;
+                    double highest = 0;
+                    while (place.pose(place.who).x < 9) {
+                        place.go(speed);
+                        lowest = std::min(lowest, place.feet());
+                        highest = std::max(highest, place.feet());
+                    }
+                    hold(highest - lowest < 0.0065, "tiles", size, rate, speed);
+                }
+            }
+        }
+    }
+}
+
 RAWFRAME_TEST(ACharacterStaysOnALiftOfAnySpeed) {
     for (const Size& size : kSizes) {
         for (const std::uint32_t rate : {20U, 60U}) {

@@ -16,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace rawframe::physics3d {
 
@@ -57,6 +58,8 @@ constexpr std::int32_t kMet = 32;
 /// A surface whose normal is less upward than this is a wall or a ceiling,
 /// not a slope to slide down.
 constexpr float kSlope = 0.05F;
+/// Ground whose normal is more upward than this is level.
+constexpr float kLevelGround = 0.9999F;
 /// A way out whose normal is more upward or downward than this is up or down.
 constexpr float kUpright = 0.5F;
 /// Planes gathered before those the filter does not see are left out.
@@ -250,18 +253,82 @@ cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 transl
     return std::min(kClear, kCoreClear * kFurther);
 }
 
-/// How far up a move across by `x` and `z` goes on the walkable ground among
-/// `planes`, out of what it is in included: nought on the level and downhill.
-[[nodiscard]] float riseOf(const Planes& planes, std::int32_t count, float groundNormal, float x, float z) noexcept {
-    float rise = 0;
+/// How far up a move across by `x` and `z` goes on walkable ground that is no edge, out of
+/// what it is in included, and no more than it takes to stay a skin above what it
+/// only comes near.
+[[nodiscard]] float riseOn(const m3MoverPlane& plane, float groundNormal, float x, float z) noexcept {
+    if (plane.separation > kTouching || plane.normal.y < groundNormal || !(plane.normal.y > 0)) {
+        return 0;
+    }
+    const float kApart = plane.separation < 0 ? plane.separation : std::max(0.0F, plane.separation - kSkin);
+    return std::max(0.0F, -((x * plane.normal.x) + (z * plane.normal.z) + kApart) / plane.normal.y);
+}
+
+/// How high over the feet of a character at `at` each of `planes` ends, where it
+/// is not a slope that goes on but the edge of something its round end touches:
+/// what a ray down just past it meets is no higher. Asked only of those a move by
+/// `wish` rises on.
+using Tops = std::array<float, M3_MAX_MOVER_PLANES>;
+[[nodiscard]] Tops topsOf(const m3World* world,
+                          const CharacterShape& shape,
+                          m3Pos3 at,
+                          const Planes& planes,
+                          std::int32_t count,
+                          float groundNormal,
+                          m3Vec3 wish) noexcept {
+    Tops tops{};
+    tops.fill(std::numeric_limits<float>::infinity());
     for (std::int32_t index = 0; index < count; ++index) {
-        const m3MoverPlane& plane = planes[static_cast<std::size_t>(index)];
-        if (plane.separation <= kTouching && plane.normal.y >= groundNormal && plane.normal.y > 0) {
-            const float kIn = std::min(plane.separation, 0.0F);
-            rise = std::max(rise, -((x * plane.normal.x) + (z * plane.normal.z) + kIn) / plane.normal.y);
+        const auto slot = static_cast<std::size_t>(index);
+        const m3MoverPlane& plane = planes[slot];
+        // Level ground ends nowhere, and out of what it is in it goes all the way.
+        if (plane.normal.y > kLevelGround || plane.separation < -kSkin ||
+            !(riseOn(plane, groundNormal, wish.x, wish.z) > kSkin)) {
+            continue;
+        }
+        const float kLevel = std::sqrt((plane.normal.x * plane.normal.x) + (plane.normal.z * plane.normal.z));
+        const float kSteep = kLevel / plane.normal.y;
+        const float kOut = shape.radius + plane.separation;
+        const m3Pos3 kPoint{at.x - static_cast<double>(plane.normal.x * kOut),
+                            at.y - static_cast<double>(shape.halfHeight + (plane.normal.y * kOut)),
+                            at.z - static_cast<double>(plane.normal.z * kOut)};
+        m3Pos3 ahead = kPoint;
+        const float kAbove = (kSteep * kTouching) + kSkin;
+        shift(ahead, m3Vec3{-plane.normal.x / kLevel * kTouching, kAbove, -plane.normal.z / kLevel * kTouching});
+        const CastResult kBeyond = closestRay(world, ahead, m3Vec3{0, -(kAbove + kTouching), 0}, shape.filter);
+        if (kBeyond.hit && kBeyond.normal.y > 0 &&
+            kBeyond.point.y - kPoint.y < static_cast<double>(kSteep * kTouching / 2)) {
+            tops[slot] = static_cast<float>(kPoint.y - at.y) + shape.halfHeight + shape.radius;
         }
     }
+    return tops;
+}
+
+/// How far up a move across by `x` and `z` goes on the walkable ground among `planes`,
+/// over edges no higher than their `tops`: nought on the level and downhill.
+[[nodiscard]] float
+riseOf(const Planes& planes, const Tops& tops, std::int32_t count, float groundNormal, float x, float z) noexcept {
+    float rise = 0;
+    for (std::int32_t index = 0; index < count; ++index) {
+        const auto slot = static_cast<std::size_t>(index);
+        rise = std::max(rise, std::min(riseOn(planes[slot], groundNormal, x, z), std::max(0.0F, tops[slot])));
+    }
     return rise;
+}
+
+/// The part of a move by `wish` after which it is over the nearest edge among
+/// `planes`, and goes on across.
+[[nodiscard]] float
+partToEdge(const Planes& planes, const Tops& tops, std::int32_t count, float groundNormal, m3Vec3 wish) noexcept {
+    float part = 1;
+    for (std::int32_t index = 0; index < count; ++index) {
+        const auto slot = static_cast<std::size_t>(index);
+        const float kRise = riseOn(planes[slot], groundNormal, wish.x, wish.z);
+        if (tops[slot] > kSkin && tops[slot] < kRise) {
+            part = std::min(part, tops[slot] / kRise);
+        }
+    }
+    return part;
 }
 
 /// `translation` without what of it goes deeper into any of `planes` that is as
@@ -335,8 +402,13 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
                 left.y = -((left.x * kPlane->normal.x) + (left.z * kPlane->normal.z)) / kPlane->normal.y;
             }
         }
+        Tops tops{};
+        float toEdge = 1;
         if (walks) {
-            const float kRise = riseOf(planes, kCount, groundNormal, left.x, left.z);
+            tops = topsOf(world, shape, at, planes, kCount, groundNormal, left);
+            toEdge = partToEdge(planes, tops, kCount, groundNormal, left);
+            left = scaled(left, toEdge);
+            const float kRise = riseOf(planes, tops, kCount, groundNormal, left.x, left.z);
             risen += std::max(0.0F, kRise - left.y);
             left.y = std::max(left.y, kRise);
         }
@@ -344,8 +416,9 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
         if (walks) {
             // No higher than the ground is where it gets to: a wall on a slope
             // stops the walk, and does not turn it into a climb.
-            solved.translation.y = std::min(
-                solved.translation.y, riseOf(planes, kCount, groundNormal, solved.translation.x, solved.translation.z));
+            solved.translation.y =
+                std::min(solved.translation.y,
+                         riseOf(planes, tops, kCount, groundNormal, solved.translation.x, solved.translation.z));
         } else if (wish.y <= 0 && solved.translation.y > 0) {
             const bool kSteep = std::any_of(planes.begin(), planes.begin() + kCount, [&](const m3MoverPlane& plane) {
                 const auto kIndex = static_cast<std::uint32_t>(&plane - planes.data());
@@ -364,7 +437,7 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
         moved.x += kStep.x;
         moved.y += kStep.y;
         moved.z += kStep.z;
-        if ((kPart == 1 && solved.pressed == 0) || lengthOf(kStep) < kStill) {
+        if ((kPart == 1 && toEdge == 1 && solved.pressed == 0) || lengthOf(kStep) < kStill) {
             break;
         }
     }
@@ -677,9 +750,16 @@ CharacterMove moveCharacter(const m3World* world,
         const bool kGround = kHit.hit && kHit.normal.y >= character.groundNormal;
         const CastResult kStep = kHit.hit && !kGround ? stepUnder(world, shape, character, down, kHit) : CastResult{};
         if (kGround || kStep.hit) {
+            on = classify(world, shape, character, down, planes, count, apart);
+            // A sweep ends as far inside what it meets as the library lets
+            // shapes overlap: back up to a skin above it.
+            const float kBack = on.ground == physics::Ground::Airborne
+                                    ? 0.0F
+                                    : std::clamp((kSkin - apart) / std::max(on.normal.y, kUpright), 0.0F, kDrop);
             at = down;
-            moved.y -= kDrop;
-            on = classify(world, shape, character, at, planes, count, apart);
+            shift(at, m3Vec3{0, kBack, 0});
+            moved.y -= kDrop - kBack;
+            apart = std::max(apart, kSkin);
         }
         if (kStep.hit && on.ground != physics::Ground::Grounded) {
             on.ground = physics::Ground::Grounded;
@@ -692,7 +772,8 @@ CharacterMove moveCharacter(const m3World* world,
     if (on.ground == physics::Ground::Grounded && !tread.hit && wish.y <= 0 && apart > kSkin + kStill) {
         const CastResult kHit = cast(world, shape, at, m3Vec3{0, -kSettle, 0});
         if (kHit.hit && kHit.normal.y > 0) {
-            const float kDrop = std::max(0.0F, (kHit.fraction * kSettle) - kSkin);
+            const float kDrop =
+                std::min(std::max(0.0F, (kHit.fraction * kSettle) - kSkin), (apart - kSkin) / on.normal.y);
             shift(at, m3Vec3{0, -kDrop, 0});
             moved.y -= kDrop;
         }
