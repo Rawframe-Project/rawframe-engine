@@ -225,12 +225,7 @@ std::optional<CameraPlace> placeOf(const Camera& camera, const physics3d::Pose3D
         return std::nullopt;
     }
     if (kRides) {
-        const float kLength =
-            std::sqrt((pose->qx * pose->qx) + (pose->qy * pose->qy) + (pose->qz * pose->qz) + (pose->qw * pose->qw));
-        // A rotation of all noughts, as a pose authored with none has, is none.
-        const std::array<float, 4> kTurn =
-            kLength > 0 ? std::array{pose->qx / kLength, pose->qy / kLength, pose->qz / kLength, pose->qw / kLength}
-                        : std::array{0.0F, 0.0F, 0.0F, 1.0F};
+        const std::array<float, 4> kTurn = unitOf({pose->qx, pose->qy, pose->qz, pose->qw});
         const auto [kAcross, kUpward, kBack] = turnOf(kTurn);
         for (std::size_t axis = 0; axis < 3; ++axis) {
             place.eye.at(axis) = (kAcross.at(axis) * camera.offsetX) + (kUpward.at(axis) * camera.offsetY) +

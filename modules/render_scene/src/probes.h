@@ -16,10 +16,6 @@
 
 namespace rawframe::render_scene {
 
-/// `rotation` as a turn; one that is none leaves a box along the World's
-/// axes.
-[[nodiscard]] std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept;
-
 /// A room no lamp shines out of or into through its sides, whether or not a
 /// frame keeps its probe.
 struct ClosedRoom {
