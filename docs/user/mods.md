@@ -43,7 +43,7 @@ What a mod takes of a tick is bounded too, in steps of its program:
 
 - All its handlers and services share `kest.mod_fuel_per_tick`, 1,000,000 steps. Once they are spent, what is left of the mod does not run until the next tick.
 - All mods with a program have no more than `kest.all_mods_fuel_per_tick` together, 4,000,000 steps, in even parts: with eight of them each has 500,000. So a mod that ran well beside two others can be refused beside eight. `mod_fuel`, logged at the start, has the number of mods and the part of each; raise the setting if the server has room.
-- A mod that spends its part in 60 ticks in a row (`kest.mod_spent_ticks`; 0 for never) is put aside: it runs no more, its services give the game's own values back, and what it made stays. A game's system that it replaced does not run either. It stays aside in checkpoints; a server started again from its save gives it a new chance.
+- A mod that spends its part in 60 ticks in a row (`kest.mod_spent_ticks`; 0 for never) is put aside: it runs no more, its services give the game's own values back, and what it made stays. A game's system that it replaced does not run either. It stays aside in checkpoints; a server started again from its save gives it a new chance. A checkpoint does not hold the heap of a mod's program, so a mod close to the limit of its heap may take a few steps more or fewer after a restore.
 
 The log names each handler (`system_failed`) and service (`mod_service_failed`) that was refused, with the steps the mod had, and a mod put aside (`mod_put_aside`). Run your mod on a server of your own before players do.
 

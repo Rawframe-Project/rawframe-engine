@@ -142,6 +142,9 @@ void ModServices::tellFailures(diagnostics::Emitter& emitter) {
         if (std::optional<result::Error> failed = std::exchange(service->failed, std::nullopt); failed.has_value()) {
             report.failures.push_back({.system = service->provider, .error = std::move(*failed)});
         }
+        if (service->sharedFuel != nullptr && service->sharedFuel->aside()) {
+            report.retired.push_back(service->provider);
+        }
     }
     told_.report(report, tick_, rate_, emitter);
 }

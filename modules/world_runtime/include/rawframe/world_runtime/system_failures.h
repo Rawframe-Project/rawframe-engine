@@ -17,7 +17,8 @@ namespace rawframe::world_runtime {
 /// The first failure is said at once, with all it has. While the system goes
 /// on failing it is said once a minute, or once a second where the error is
 /// another; each record counts the failures since the one before. A system
-/// that has not failed for a second is said to run again.
+/// that has not failed for a second is said to run again, and one that does
+/// not run any more is forgotten without a word.
 class SystemFailures {
 public:
     /// `failed` and `runsAgain` name the records; `message` says what a

@@ -265,6 +265,7 @@ private:
                     context.world.lifecycle().markRead(context.system);
                     fresh_ = false;
                 }
+                context.retired = true;
                 return {};
             }
             if (fuel == 0) {

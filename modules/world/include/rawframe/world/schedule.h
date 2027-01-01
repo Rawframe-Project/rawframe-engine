@@ -47,6 +47,9 @@ struct SystemContext {
     diagnostics::Emitter emitter;
     std::string_view system;
     std::span<const std::string> declaredStreams;
+    /// Set by a system that does not run any more, as of a mod put aside: a
+    /// tick without a failure then says nothing of it.
+    bool retired = false;
 
     /// A random stream this system declared, owned by the World and derived
     /// from the system's identity and the stream's name. `not_found` for a
@@ -102,6 +105,8 @@ struct TickReport {
     };
     /// Systems that returned an Error; their commands were discarded.
     std::vector<Failure> failures;
+    /// Systems that said they do not run any more (`SystemContext::retired`).
+    std::vector<std::string_view> retired;
     /// How long each system ran, in execution order, where the tick was
     /// timed: what a profiler shows, never what a system sees.
     struct SystemTime {

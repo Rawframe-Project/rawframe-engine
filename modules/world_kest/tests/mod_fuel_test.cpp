@@ -2,10 +2,12 @@
 // that spends them all tick after tick is put aside, and a World restored in
 // the middle of that puts it aside in the same tick as the one that ran on.
 
+#include "rawframe/diagnostics/router.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/kest_systems.h"
 #include "rawframe/world_kest/mod_fuel.h"
+#include "rawframe/world_runtime/system_failures.h"
 #include "rawframe/world_snapshot/checkpoint.h"
 
 #include <algorithm>
@@ -43,6 +45,14 @@ fn spin(rows: i32, counts: [Count]) {
 }
 )";
 
+/// The codes of what was logged.
+struct Codes final : diagnostics::Sink {
+    std::vector<std::string> codes;
+    void accept(const diagnostics::Record& record) noexcept override {
+        codes.emplace_back(record.identity.code);
+    }
+};
+
 /// A World with one count, which a mod's first handler raises each tick; its
 /// second never ends, so its third is left no steps.
 struct Greedy {
@@ -54,6 +64,11 @@ struct Greedy {
     std::optional<world::Schedule> schedule;
     world::TickIndex tick;
     int spent = 0;
+    /// What the log says of its handlers.
+    Codes codes;
+    std::array<diagnostics::Sink*, 1> sinks = {&codes};
+    diagnostics::Router router{diagnostics::RouterSettings{}, sinks};
+    world_runtime::SystemFailures told{{"test", "failed"}, {"test", "runs_again"}, "a handler failed"};
 
     explicit Greedy(std::string mod = "fan/greedy") {
         part.add(std::move(mod), fuel);
@@ -91,6 +106,10 @@ struct Greedy {
         for (int each = 0; each < ticks; ++each) {
             auto report = schedule->runTick(*world, tick, *world::TickRate::of(60));
             RAWFRAME_EXPECT(report.has_value());
+            if (report.has_value()) {
+                diagnostics::Emitter emitter = router.emitter();
+                told.report(*report, report->tick.value, *world::TickRate::of(60), emitter);
+            }
             if (report.has_value() && !report->failures.empty()) {
                 RAWFRAME_EXPECT(report->failures.size() == 2 &&
                                 report->failures[1].error.code() ==
@@ -187,6 +206,10 @@ RAWFRAME_TEST(AModThatSpendsTickAfterTickIsPutAside) {
     RAWFRAME_EXPECT(second.restore(kTaken) == 0 && second.capture() == kTaken);
     second.run(4);
     RAWFRAME_EXPECT(second.spent == 1 && second.capture() == first.capture());
+    // Two seconds on, the log has told of the two that failed and says of
+    // none that it runs again.
+    first.run(120);
+    RAWFRAME_EXPECT(first.codes.codes == std::vector<std::string>({"failed", "failed"}));
 
     // Beside another mod the state is left aside, and that one starts anew.
     Greedy other{"fan/other"};

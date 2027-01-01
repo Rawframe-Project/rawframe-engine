@@ -239,6 +239,9 @@ result::Result<TickReport> Schedule::runTick(World& world,
                 entry.commands->clear();
                 report.failures.push_back(TickReport::Failure{entry.identity, std::move(ran).error()});
             }
+            if (context.retired) {
+                report.retired.push_back(entry.identity);
+            }
         }
         world.unlockStructure();
     }

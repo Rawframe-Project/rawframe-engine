@@ -47,6 +47,9 @@ void SystemFailures::report(const world::TickReport& report,
     }
     std::erase_if(failing_, [&](const auto& each) {
         const auto& [kSystem, kFailing] = each;
+        if (std::ranges::contains(report.retired, kSystem)) {
+            return true;
+        }
         if (tick - kFailing.failedAt < kSecond) {
             return false;
         }
