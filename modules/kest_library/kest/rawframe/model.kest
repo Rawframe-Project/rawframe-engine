@@ -355,18 +355,21 @@ struct Clearance {
 // the same entity as its camera, whose `exposure` it starts from: the
 // frame's light measured in a histogram of its luminance, the darkest
 // `low` and the brightest past `high` of its pixels (fractions, nought to
-// one) left out, the rest averaged into an EV100 less `compensation`
-// stops, kept between `minimum` and `maximum`, and reached at `brighten`
-// EV a second when the picture must brighten and `darken` when it must
-// darken; at once when the metering starts or the eye cuts away. The
-// middle of the picture counts more by `centered` (nought to one): at one,
-// a pixel in the middle counts sixteen times one in a corner. A picture
-// metered at an EV100 of `dark` or less, before any compensation, takes
-// `darkCompensation` in place of `compensation`, one metered at `bright` or
-// more the plain one, and one between them its share of both: an evening that
-// stays darker than the noon. With `bright` not above `dark` there is the one
-// compensation. A maximum not above its minimum meters nothing. Without one,
-// the camera's `exposure` holds.
+// one) left out, the rest averaged into an EV100, kept between `minimum`
+// and `maximum`, and reached at `brighten` EV a second when the picture
+// must brighten and `darken` when it must darken; at once when the metering
+// starts or the eye cuts away. The middle of the picture counts more by
+// `centered` (nought to one): at one, a pixel in the middle counts sixteen
+// times one in a corner. Each hour is as bright as it looks: the meter's gray
+// is a tenth of white, and a clear noon (EV100 15) is a stop and a half brighter
+// than it, a lit room by night (6) half a stop, a dusk (3) half a stop darker
+// and a night (-1) two and a half. `compensation` makes every hour that many
+// stops brighter still. A game that wants other numbers for its hours names
+// `dark` and, above it, `bright`: then what is metered at `dark` or less is
+// `darkCompensation` stops from the gray, at `bright` or more `compensation`,
+// and between them its share of both. With `flat` every hour is the gray but for
+// those. A maximum not above its minimum meters nothing. Without one, the
+// camera's `exposure` holds.
 struct AutoExposure {
     minimum: f32
     maximum: f32
@@ -379,6 +382,7 @@ struct AutoExposure {
     dark: f32
     bright: f32
     darkCompensation: f32
+    flat: bool
 }
 
 // The sun, on any entity: light arriving along the direction (`directionX`,

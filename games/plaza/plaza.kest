@@ -377,12 +377,12 @@ fn clear(count: i32, sticks: [controls.Stick], clearances: [model.Clearance]) {
 // How a client's eye meets the light: metered from what the walker
 // sees, between EV100 5 and 17, brightening at three stops a second and
 // darkening at one, the darkest tenth and the brightest tenth of the
-// picture left out, a stop brighter than the average: the plaza's pale
-// paving fills most of the view; every pixel counted alike.
+// picture left out, each hour as bright as it looks; every pixel counted
+// alike.
 fn meter(count: i32, sticks: [controls.Stick], meters: [model.AutoExposure]) {
     let i = 0
     while i < count {
-        meters[i] = model.AutoExposure(5.0, 17.0, 3.0, 1.0, 1.0, 0.1, 0.9, 0.0, 0.0, 0.0, 0.0)
+        meters[i] = model.AutoExposure(5.0, 17.0, 3.0, 1.0, 0.0, 0.1, 0.9, 0.0, 0.0, 0.0, 0.0, false)
         i = i + 1
     }
 }
