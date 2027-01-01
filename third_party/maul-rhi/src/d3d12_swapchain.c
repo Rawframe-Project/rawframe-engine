@@ -14,6 +14,7 @@
 #include "d3d12_swapchain.h"
 
 #include "d3d12_names.h"
+#include "d3d12_refusal.h"
 #include "d3d12_surface.h"
 #include "invariant.h"
 
@@ -94,18 +95,18 @@ static mrhiResult Make(const mrhiD3d12Swapchains* swapchains, mrhiD3d12Swapchain
         .Flags = made->flags,
     };
     IDXGISwapChain1* one = nullptr;
-    if (FAILED(IDXGIFactory4_CreateSwapChainForHwnd(swapchains->factory,
-                                                    (IUnknown*)swapchains->queue, made->window,
-                                                    &desc, nullptr, nullptr, &one)))
-    {
-        return mrhi_errorPlatform;
-    }
     HRESULT result =
-        IDXGISwapChain1_QueryInterface(one, &IID_IDXGISwapChain3, (void**)&made->swapchain);
+        IDXGIFactory4_CreateSwapChainForHwnd(swapchains->factory, (IUnknown*)swapchains->queue,
+                                             made->window, &desc, nullptr, nullptr, &one);
+    if (FAILED(result))
+    {
+        return mrhiD3d12Status(result);
+    }
+    result = IDXGISwapChain1_QueryInterface(one, &IID_IDXGISwapChain3, (void**)&made->swapchain);
     IDXGISwapChain1_Release(one);
     if (FAILED(result))
     {
-        return mrhi_errorPlatform;
+        return mrhiD3d12Status(result);
     }
     (void)IDXGIFactory4_MakeWindowAssociation(swapchains->factory, made->window,
                                               DXGI_MWA_NO_ALT_ENTER);
@@ -121,10 +122,11 @@ static mrhiResult Make(const mrhiD3d12Swapchains* swapchains, mrhiD3d12Swapchain
     made->waitable = IDXGISwapChain3_GetFrameLatencyWaitableObject(made->swapchain);
     for (UINT i = 0; i < MRHI_D3D12_IMAGES; ++i)
     {
-        if (FAILED(IDXGISwapChain3_GetBuffer(made->swapchain, i, &IID_ID3D12Resource,
-                                             (void**)&made->images[i])))
+        result = IDXGISwapChain3_GetBuffer(made->swapchain, i, &IID_ID3D12Resource,
+                                           (void**)&made->images[i]);
+        if (FAILED(result))
         {
-            return mrhi_errorPlatform;
+            return mrhiD3d12Status(result);
         }
     }
     return made->waitable != nullptr ? mrhi_success : mrhi_errorPlatform;
@@ -169,13 +171,20 @@ mrhiResult mrhiD3d12Acquire(mrhiD3d12Swapchains* swapchains, uint64_t handle, ui
 {
     *imageOut = 0;
     mrhiD3d12Swapchain* swapchain = At(swapchains, handle);
-    if (IsIconic(swapchain->window))
+    RECT client = {0};
+    bool known = GetClientRect(swapchain->window, &client);
+    if (IsIconic(swapchain->window) || (known && (client.right == 0 || client.bottom == 0)))
     {
         return mrhi_occluded;
     }
     if (!swapchain->waited)
     {
-        (void)WaitForSingleObjectEx(swapchain->waitable, WAIT_MS, FALSE);
+        // DXGI takes no present: the wait stays unspent, for the next
+        // acquire.
+        if (WaitForSingleObjectEx(swapchain->waitable, WAIT_MS, FALSE) == WAIT_TIMEOUT)
+        {
+            return mrhi_occluded;
+        }
         swapchain->waited = true;
     }
     UINT index = IDXGISwapChain3_GetCurrentBackBufferIndex(swapchain->swapchain);
@@ -186,10 +195,9 @@ mrhiResult mrhiD3d12Acquire(mrhiD3d12Swapchains* swapchains, uint64_t handle, ui
         return mrhi_errorDeviceLost;
     }
     *imageOut = (uint64_t)index + 1;
-    RECT client = {0};
-    bool fits = GetClientRect(swapchain->window, &client) &&
-                (uint32_t)(client.right - client.left) == swapchain->width &&
-                (uint32_t)(client.bottom - client.top) == swapchain->height;
+    // A client area begins at 0, 0.
+    bool fits = known && (uint32_t)client.right == swapchain->width &&
+                (uint32_t)client.bottom == swapchain->height;
     return fits ? mrhi_success : mrhi_suboptimal;
 }
 

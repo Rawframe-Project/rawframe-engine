@@ -112,7 +112,9 @@ extern "C"
         // The outcome its devices' frames finish with; mrhi_success by default.
         mrhiResult frameOutcome;
         // A budget its devices' drivers run out of at every submission,
-        // refusing the frame with mrhi_errorCapacity and naming it; 0 for none.
+        // refusing the frame and naming it, with mrhi_errorMemory for
+        // mrhi_diagnosticSubmitMemory and mrhi_diagnosticSubmitCommandLists and
+        // mrhi_errorCapacity for any other; 0 for none.
         mrhiDiagnosticCode submitBudget;
         // What pipelines made on the adapter's devices are answered with at the
         // next poll: mrhi_success, or the error their creation fails with.
@@ -139,8 +141,8 @@ extern "C"
         // Set to lose the adapter's devices at their next poll, submission or
         // acquire, read each time; NULL for never.
         const bool* loseDevice;
-        // Set to refuse every object its devices make with mrhi_errorCapacity,
-        // as a driver out of memory does, read at each; NULL for never.
+        // Set to refuse every object its devices make with mrhi_errorMemory, as
+        // a driver out of memory does, read at each; NULL for never.
         const bool* refuseObjects;
         // Has the driver refuse every device at once with this result, telling
         // of the rest; result mrhi_success for none.

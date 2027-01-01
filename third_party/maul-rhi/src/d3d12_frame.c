@@ -393,7 +393,7 @@ mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refus
                        refusal, mrhi_refusedQueue, 0) ||
         !OpenLanes(&frames->lanes, refusal))
     {
-        return mrhi_errorCapacity;
+        return mrhiD3d12Refused(refusal->nativeResult);
     }
     frames->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (frames->event == nullptr)
@@ -420,7 +420,7 @@ mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refus
                                       frames->readbackSize, &frames->readbackBytes, refusal);
         made = frames->readback != nullptr;
     }
-    return made ? mrhi_success : mrhi_errorCapacity;
+    return made ? mrhi_success : mrhiD3d12Refused(refusal->nativeResult);
 }
 
 static void Retire(mrhiD3d12Frames* frames, const mrhiD3d12Retiree* retiree)
@@ -548,10 +548,10 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
     Drop(frames->fence);
 }
 
-// Fills the frame's table, its transients taken in the slot: whether
-// D3D12 made them all.
-MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
-                                       const mrhiDriverFrame* frame)
+// Fills the frame's table, its transients taken in the slot: success, or
+// what D3D12 says when it makes one of them not.
+static mrhiResult TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
+                              const mrhiDriverFrame* frame)
 {
     MRHI_ASSERT(frame->resourceCount <= frames->resourceLimit);
     bool found = true;
@@ -596,8 +596,9 @@ MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12S
         }
         found = found && object->resource != nullptr;
     }
-    return found && mrhiD3d12TakeTransients(&slot->transients, frames->objects, frame,
-                                            frames->placing, frames->table);
+    return found ? mrhiD3d12TakeTransients(&slot->transients, frames->objects, frame,
+                                           frames->placing, frames->table)
+                 : mrhi_errorPlatform;
 }
 
 static mrhiD3d12Ring RingOf(ID3D12Device* device, ID3D12DescriptorHeap* heap,
@@ -628,8 +629,9 @@ static void RunNative(mrhiD3d12Frames* frames, const mrhiDriverPass* pass)
 // Records a frame into its slot's lists: its passes, each on its lane
 // after its barriers, then the barriers at its end. Answers success,
 // mrhi_errorCapacity when a descriptor ring or the scratch buffer ran
-// out or D3D12 made no list, or mrhi_errorDeviceLost when D3D12 fails a
-// list.
+// out, what D3D12 says where it makes no list, mrhi_errorMemory when it has
+// none to reset or close one, or mrhi_errorDeviceLost when it fails that for
+// another reason.
 static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrhiDriverFrame* frame)
 {
     mrhiD3d12Recorder* recorder = &frames->recorder;
@@ -641,7 +643,8 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .frame = frame,
         .recording = ++frames->recordings,
         .table = frames->table,
-        .staging = slot->staging,
+        .staging = frames->slots[frame->stagingRegion].staging,
+        .words = slot->staging,
         .readback = frames->readback,
         .targets = RingOf(frames->device, slot->targetHeap, D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
                           frames->targetLimit),
@@ -702,7 +705,8 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         MRHI_ASSERT(recorder->barrierAt == frame->barrierCount);
     }
     slot->readbackCount = recorder->readbackCount;
-    return mrhiD3d12CloseLanes(lanes) ? recorder->status : mrhi_errorDeviceLost;
+    mrhiD3d12CloseLanes(lanes);
+    return recorder->status;
 }
 
 // Notes the device removed when D3D12 says so: whether it has.
@@ -752,19 +756,27 @@ static void NoteUsed(const mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     }
 }
 
-// Takes the frame's objects and records it, with the budget it ran out of
-// in budgetOut: success, mrhi_errorCapacity or mrhi_errorDeviceLost.
+// Takes the frame's objects and records it, with what it ran out of in
+// budgetOut. A removed device refuses everything, whatever it calls that.
 static mrhiResult TakeAndRecord(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
                                 const mrhiDriverFrame* frame, mrhiDiagnosticCode* budgetOut)
 {
-    if (!TakeObjects(frames, slot, frame))
+    *budgetOut = 0;
+    mrhiDiagnosticCode budget = mrhi_diagnosticSubmitMemory;
+    mrhiResult status = TakeObjects(frames, slot, frame);
+    if (status == mrhi_success)
     {
-        bool removed = Removed(frames);
-        *budgetOut = removed ? 0 : mrhi_diagnosticSubmitMemory;
-        return removed ? mrhi_errorDeviceLost : mrhi_errorCapacity;
+        status = Record(frames, slot, frame);
+        budget = frames->recorder.budget;
     }
-    mrhiResult status = Record(frames, slot, frame);
-    *budgetOut = status == mrhi_errorCapacity ? frames->recorder.budget : 0;
+    if (status != mrhi_success && Removed(frames))
+    {
+        return mrhi_errorDeviceLost;
+    }
+    if (status == mrhi_errorCapacity || status == mrhi_errorMemory)
+    {
+        *budgetOut = budget;
+    }
     return status;
 }
 
@@ -777,11 +789,8 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     }
     mrhiD3d12Slot* slot = &frames->slots[frames->submitted % frames->slotCount];
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
-    if (frame->stagingBytes > 0)
-    {
-        MRHI_ASSERT(frame->stagingBytes <= frames->uploadBytes);
-        memcpy(slot->stagingBytes, frame->staging, frame->stagingBytes);
-    }
+    MRHI_ASSERT(frame->stagingBytes <= frames->uploadBytes &&
+                frame->stagingRegion < frames->slotCount);
     // A frame that finds too few places left in the visible heaps, which it
     // shares with those before it, waits until no frame reads them and is
     // recorded again into the emptied heaps.

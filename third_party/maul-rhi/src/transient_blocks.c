@@ -261,6 +261,6 @@ mrhiBlockChange mrhiFitBlocks(mrhiFrameBlocks* blocks, const mrhiDriverFrame* fr
 void mrhiCountBlocks(const mrhiFrameBlocks* blocks, mrhiDeviceMemory* memoryOut)
 {
     uint64_t held = HeldBytes(blocks, true);
-    memoryOut->textureBlockBytes += held;
-    memoryOut->textureUsedBytes += blocks->neededBytes < held ? blocks->neededBytes : held;
+    memoryOut->frameBlockBytes += held;
+    memoryOut->frameUsedBytes += blocks->neededBytes < held ? blocks->neededBytes : held;
 }

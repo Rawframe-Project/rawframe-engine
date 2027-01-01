@@ -318,6 +318,7 @@ mrhiLeftOutReason mrhiDescribeVulkanAdapter(const mrhiVulkan* vulkan,
     adapterOut->features = mrhiVulkanFeaturesOf(&facts, Float32Filterable(vulkan, device),
                                                 Rg11b10Renderable(vulkan, device));
     adapterOut->limits = mrhiVulkanLimitsOf(&facts);
+    adapterOut->mapsUploads = true;
     return 0;
 }
 

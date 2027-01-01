@@ -11,6 +11,7 @@
 #include "d3d12_shared.h"
 
 #include "d3d12_names.h"
+#include "d3d12_refusal.h"
 #include "invariant.h"
 
 #include <string.h>
@@ -89,13 +90,12 @@ mrhiResult mrhiD3d12ExportTexture(const mrhiD3d12Objects* objects, uint64_t text
 }
 
 // The answer to an NT handle D3D12 would not open: mrhi_errorInvalid
-// for one that names nothing D3D12 shares, mrhi_errorPlatform for
-// another failure.
+// for one that names nothing D3D12 shares.
 static mrhiResult Refused(HRESULT result)
 {
     return result == E_INVALIDARG || result == E_HANDLE || result == E_NOINTERFACE
                ? mrhi_errorInvalid
-               : mrhi_errorPlatform;
+               : mrhiD3d12Status(result);
 }
 
 // Whether an opened resource is the texture the description and the def

@@ -42,7 +42,7 @@
             {
               "name": "occluded",
               "value": 4,
-              "doc": "No surface image, since its window is hidden or has no size; the frame goes on without it."
+              "doc": "No surface image, since its window is minimized or has no size, or since none came within a second, as while a screen is off; the frame goes on without it."
             },
             {
               "name": "error_invalid",
@@ -52,7 +52,7 @@
             {
               "name": "error_capacity",
               "value": -2,
-              "doc": "A caller buffer, a named limit or the allocator is too small for the result."
+              "doc": "A caller buffer, a named limit or the program's allocator is too small for the result."
             },
             {
               "name": "error_stale",
@@ -103,6 +103,11 @@
               "name": "error_device_lost",
               "value": -33,
               "doc": "The device is lost: the GPU was reset, removed or its driver failed."
+            },
+            {
+              "name": "error_memory",
+              "value": -34,
+              "doc": "The system, the GPU or its driver had no memory left for what was asked. Letting go of something may help, or asking for less; a larger limit does not. The program's own allocator failing is mrhi_errorCapacity."
             }
           ]
         },
@@ -7219,7 +7224,7 @@
           "doc": "Makes a device on an adapter. It returns at once with the device opening, and the instance's queue answers the request with mrhi_instanceDeviceReady.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the device opening; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a zero budget, a framePasses budget past UINT32_MAX - 1, a frameAccesses or frameBarriers budget past UINT32_MAX less frameResources, limits below the floor, an alignment that is not a power of two or an allocator with one function; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for an adapter the instance no longer has; `mrhi_errorUnsupported` for features or limits beyond the adapter's, or a critical extension the library does not know; `mrhi_errorCapacity` when the instance's queue has no room for the answer, when budgets and limits size the device's tables past what size_t counts or the most parts the planner may cut one resource into (from frameAccesses and the texture limits) past UINT32_MAX, or when an allocator fails; `mrhi_errorBusy` for a call from inside the instance's allocator."
+            "doc": "`mrhi_success` with the device opening; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a zero budget, a framePasses budget past UINT32_MAX - 1, a frameAccesses or frameBarriers budget past UINT32_MAX less frameResources, limits below the floor, an alignment that is not a power of two or an allocator with one function; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for an adapter the instance no longer has; `mrhi_errorUnsupported` for features or limits beyond the adapter's, or a critical extension the library does not know; `mrhi_errorCapacity` when the instance's queue has no room for the answer, when budgets and limits size the device's tables past what size_t counts or the most parts the planner may cut one resource into (from frameAccesses and the texture limits) past UINT32_MAX, or when an allocator fails; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver refuses it for another reason, which mrhiInstance_GetDeviceRefusal tells; `mrhi_errorBusy` for a call from inside the instance's allocator."
           },
           "args": [
             {
@@ -7448,7 +7453,7 @@
         {
           "kind": "struct",
           "name": "device_memory",
-          "doc": "How the memory of a device's graphics card stands. Vulkan and Direct3D 12 place buffers and textures in blocks the library makes, where many share one; Metal and WebGPU place each themselves, and their devices report no blocks. A resource too large for a block, a render target or a storage texture may have memory of its own, which no block counts. The resources that frames declare lie in blocks of their own, one or a few for each frame in flight, which count as blocks for textures and are kept with some room for the frames after.",
+          "doc": "How the memory of a device's graphics card stands. Vulkan and Direct3D 12 place buffers and textures in blocks the library makes, where many share one; Metal and WebGPU place each themselves, and their devices report no blocks. A resource too large for a block, a render target or a storage texture may have memory of its own, which no block counts. The resources that frames declare lie in blocks of their own, a few for each frame in flight, which are kept with some room for the frames after and counted apart.",
           "members": [
             {
               "name": "budget_bytes",
@@ -7478,7 +7483,17 @@
             {
               "name": "texture_used_bytes",
               "type": "uint64",
-              "doc": "The bytes of those that textures take, and that the last frames' declared resources took."
+              "doc": "The bytes of those that textures take."
+            },
+            {
+              "name": "frame_block_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the blocks for what frames declare, of every frame in flight. No reservation counts them."
+            },
+            {
+              "name": "frame_used_bytes",
+              "type": "uint64",
+              "doc": "The bytes of those that the last frame of each needed."
             }
           ],
           "mapping": {
@@ -7557,7 +7572,7 @@
           "doc": "Makes blocks of the card's memory ahead, so that making buffers and textures later need not ask the system for memory, which takes milliseconds and may halt a frame. Call it while loading. The device's blocks for each kind then hold at least the bytes asked for, those in use included, and stay as many until the device ends or a later call asks for less, which gives empty blocks back. Resources with memory of their own (mrhiDeviceMemory) take none of it. Only a reservation stops at the system's budget: after one that fell short, making a resource asks the system for memory as it would have without it, and fails only where the system refuses.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`, also on a device whose driver has no blocks, which does nothing; `mrhi_errorCapacity` when the system refuses memory, its budget for this process is reached or the device can keep no more blocks: those made until then stay, and mrhiDevice_GetMemory tells how many bytes they hold; `mrhi_errorPlatform` when the system fails in another way, which keeps them too; `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState` for a device that is not ready; `mrhi_errorDeviceLost`."
+            "doc": "`mrhi_success`, also on a device whose driver has no blocks, which does nothing; `mrhi_errorMemory` when the system refuses memory or its budget for this process is reached, `mrhi_errorCapacity` when the device can keep no more blocks: after either, those made until then stay, and mrhiDevice_GetMemory tells how many bytes they hold; `mrhi_errorPlatform` when the system fails in another way, which keeps them too; `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState` for a device that is not ready; `mrhi_errorDeviceLost`."
           },
           "args": [
             {
@@ -8660,7 +8675,7 @@
           "doc": "Makes a sampler on a ready device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a value out of range, anisotropy with a nearest filter, or levels of detail infinite or out of order; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the device's sampler limit is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, a value out of range, anisotropy with a nearest filter, or levels of detail infinite or out of order; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the device's sampler limit is reached; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -9068,7 +9083,7 @@
           "doc": "Makes a buffer on a ready device. It reads as zeros until the frame graph writes it: the first frame that imports it clears it whole, in a pass of the library's own that takes nothing from the frame's budgets, so the program's first use of it sees zeros. Passes that do not use it may run beside that clear.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or no usage or an unknown one; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's bufferBytes limit or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's bufferBytes limit within the adapter's, or when the device's buffer limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or no usage or an unknown one; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's bufferBytes limit or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's bufferBytes limit within the adapter's, or when the device's buffer limit is reached; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -9745,7 +9760,7 @@
           "doc": "Makes a texture on a ready device. It reads as zeros until the frame graph writes it, in every mip, layer and aspect: the first frame that imports it clears it whole, in a pass of the library's own that takes nothing from the frame's budgets, so the program's first use of it sees zeros. Passes that do not use it may run beside that clear. A texture of one mip and layer whose first use is a target that clears it and keeps the result is not cleared before, as that use writes all of it. A transient texture is never cleared, as its contents live only inside a render pass.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, format, usage or view format, a zero size, a size or layer count that does not fit the kind or the format's block, a 3D texture of a compressed, depth or stencil format, too many mips, an unusable sample count, or a transient texture that is not only a render target, or is not one 2D layer of one mip without view formats; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's limits, a usage or sample count the format cannot take on the device, a compressed format without its feature, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's texture limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, format, usage or view format, a zero size, a size or layer count that does not fit the kind or the format's block, a 3D texture of a compressed, depth or stencil format, too many mips, an unusable sample count, or a transient texture that is not only a render target, or is not one 2D layer of one mip without view formats; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a size past the adapter's limits, a usage or sample count the format cannot take on the device, a compressed format without its feature, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's texture limit is reached; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -10071,7 +10086,7 @@
           "doc": "Opens a texture another device shares, usually in another process, from what its mrhiTexture_ExportShared gave. The texture is sampled and a copy source here, whatever usages it was made with, and rests sampled between frames. The two sides take turns on it, the maker's first: in this side's turn, once mrhiTexture_IsSharedReady says so, a frame may import it and use it, and mrhiResource_HandOver gives the turn back. Destroying either side's texture leaves the other's valid. A device opens each export once: the texture of an export opened again would take turns of its own beside the first. The program's handles stay its own: close them after the call.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, or a label that is not UTF-8 without NUL; `mrhi_errorFormat` for a malformed description, which comes from the other process and so counts no misuse: an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle or a handle that names nothing, a turn no export gives (an odd one, or one past 2^62), or a zero id; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a device without the shared_textures feature, a description of another driver or adapter, a size past the device's limits, or a format the device cannot sample; `mrhi_errorState` for a device that is not ready, or an export it has open already, which counts no misuse either; `mrhi_errorCapacity` when the device's texture limit is reached; `mrhi_errorPlatform` for handles the platform refuses, or memory that does not match the description; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, or a label that is not UTF-8 without NUL; `mrhi_errorFormat` for a malformed description, which comes from the other process and so counts no misuse: an unknown driver, format or usage, a zero size or memory size, a texture the shared usage does not take, no handle or a handle that names nothing, a turn no export gives (an odd one, or one past 2^62), or a zero id; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorUnsupported` for a device without the shared_textures feature, a description of another driver or adapter, a size past the device's limits, or a format the device cannot sample; `mrhi_errorState` for a device that is not ready, or an export it has open already, which counts no misuse either; `mrhi_errorCapacity` when the device's texture limit is reached; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` for handles the platform refuses, or memory that does not match the description; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -10538,7 +10553,7 @@
           "doc": "Makes a view of a texture on a ready device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, usage or aspect, a kind the texture cannot be seen as, a format the texture was not given, uses the texture lacks or, on a transient texture, not all of its uses, an aspect its format lacks, or a mip or layer range that is empty, past the texture's end or wrong for the kind; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorUnsupported` for a use the view's format cannot take on the device, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's view limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, an unknown kind, usage or aspect, a kind the texture cannot be seen as, a format the texture was not given, uses the texture lacks or, on a transient texture, not all of its uses, an aspect its format lacks, or a mip or layer range that is empty, past the texture's end or wrong for the kind; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorUnsupported` for a use the view's format cannot take on the device, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's view limit is reached; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -10843,7 +10858,7 @@
           "doc": "Makes a query set on a ready device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or an unknown type; `mrhi_errorLimit` for a count past MRHI_MAX_QUERY_SET_QUERIES or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know, timestamps without the timestamp_query feature, or pipeline statistics without the pipeline_statistics_query feature; `mrhi_errorCapacity` when the device's querySets budget is reached or its queries budget lacks a run of count queries; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or an unknown type; `mrhi_errorLimit` for a count past MRHI_MAX_QUERY_SET_QUERIES or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready; `mrhi_errorUnsupported` for a critical extension the library does not know, timestamps without the timestamp_query feature, or pipeline statistics without the pipeline_statistics_query feature; `mrhi_errorCapacity` when the device's querySets budget is reached or its queries budget lacks a run of count queries; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -11291,7 +11306,7 @@
           "doc": "Makes a bindless heap on a ready device, every entry empty.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or 0 entries; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device still opening or that failed to open; `mrhi_errorDeviceLost` for a lost device; `mrhi_errorUnsupported` for a critical extension the library does not know, a device without the bindless_sampling feature, or entries or samplers past the adapter's heapSize or samplerHeapSize; `mrhi_errorCapacity` for entries or samplers past the device's heapSize or samplerHeapSize within the adapter's, or when the device's heaps budget is reached or the allocator fails; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a label that is not UTF-8 without NUL, or 0 entries; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device still opening or that failed to open; `mrhi_errorDeviceLost` for a lost device; `mrhi_errorUnsupported` for a critical extension the library does not know, a device without the bindless_sampling feature, or entries or samplers past the adapter's heapSize or samplerHeapSize; `mrhi_errorCapacity` for entries or samplers past the device's heapSize or samplerHeapSize within the adapter's, or when the device's heaps budget is reached or the allocator fails; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -12783,7 +12798,7 @@
           "doc": "Configures a surface on a ready device, or reconfigures one the device holds. A refused reconfiguration keeps the surface configured as it was, unless the platform's call failed after retiring the old swapchain, which leaves the surface unconfigured.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a config without its cookie, an unknown color field or usage, a transient or shared usage, a view format that is neither the color format nor its twin, a zero size, or other than one present mode and one alpha mode; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorUnsupported` for a surface the device's adapter cannot present to, a color, usage, present mode or alpha mode it does not report, a usage the format cannot take on the device, a size past the adapter's limits, view formats the device cannot give the surface's images, or a critical extension the library does not know; `mrhi_errorOutOfDate` for a size the window does not take now, where the window fixes its images' size (Vulkan on Win32, X11 and Android), to be configured again with the window's size; `mrhi_errorState` for a device that is not ready, or a surface configured on another device; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's surface limit is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator, or while its instance is busy."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a config without its cookie, an unknown color field or usage, a transient or shared usage, a view format that is neither the color format nor its twin, a zero size, or other than one present mode and one alpha mode; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorUnsupported` for a surface the device's adapter cannot present to, a color, usage, present mode or alpha mode it does not report, a usage the format cannot take on the device, a size past the adapter's limits, view formats the device cannot give the surface's images, or a critical extension the library does not know; `mrhi_errorOutOfDate` for a size the window does not take now, where the window fixes its images' size (Vulkan on Win32, X11 and Android), to be configured again with the window's size; `mrhi_errorState` for a device that is not ready, or a surface configured on another device; `mrhi_errorCapacity` for a size past the device's limits within the adapter's, or when the device's surface limit is reached; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call from inside the device's allocator, or while its instance is busy."
           },
           "args": [
             {
@@ -12917,7 +12932,7 @@
             {
               "name": "device_pipeline_ready",
               "value": 1,
-              "doc": "A pipeline's creation finished: its outcome is mrhi_success, the error that ended it, or mrhi_errorStale when it was destroyed first."
+              "doc": "A pipeline's creation finished: its outcome is mrhi_success, the error that ended it, or mrhi_errorStale when it was destroyed first. mrhi_errorPlatform is a pipeline the driver refuses; mrhi_errorMemory is one it found no memory to compile, where it says so: Metal and a browser do not, and answer mrhi_errorPlatform."
             },
             {
               "name": "device_readback_ready",
@@ -13049,7 +13064,7 @@
           "doc": "Submits the open frame to the GPU, compiling it first if it is not, and closes it. Its token is answered by one mrhi_deviceFrameDone record. The call does not wait for the GPU, but on Direct3D 12 where the frames still running leave too few descriptors for this one's tables: it then waits until enough of them have finished.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the token; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorState` for a device without an open frame, or a pass begun and not ended, the frame staying open; `mrhi_errorUnsupported` when compiling finds a declared texture its format cannot take, the frame staying open; `mrhi_errorCapacity` when the device's queue has no room for the answer, or a pass's commands did not fit the frame's, the frame staying open to be dropped, or when the driver runs out of what it submits the frame with, which a diagnostic names, the frame closing; `mrhi_errorPlatform` when the driver fails, the frame closing, or when compiling meets a memory alignment of zero or not a power of two from the driver, the frame staying open; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` with the token; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorState` for a device without an open frame, or a pass begun and not ended, the frame staying open; `mrhi_errorUnsupported` when compiling finds a declared texture its format cannot take, the frame staying open; `mrhi_errorCapacity` when the device's queue has no room for the answer, or a pass's commands did not fit the frame's, the frame staying open to be dropped, or when the driver runs out of what it submits the frame with, which a diagnostic names, the frame closing; `mrhi_errorMemory` when the system or the GPU has no memory for the frame, which a diagnostic names too, the frame closing; `mrhi_errorPlatform` when the driver fails, the frame closing, or when compiling meets a memory alignment of zero or not a power of two from the driver, the frame staying open; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -13395,7 +13410,7 @@
           "doc": "Acquires the next image of a surface configured on the device into the open frame, as a texture of the configured format, size, usages and view formats that begins undefined and is presented when the frame is submitted. Acquiring it again in the frame gives the same answer and image.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` or `mrhi_suboptimal` with an image; `mrhi_occluded` without one, the window hidden or without size; `mrhi_errorOutOfDate` without one, the surface to be configured again first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorState` for a device without an open frame, a frame already compiled, or a surface not configured on the device; `mrhi_errorCapacity` when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` or `mrhi_suboptimal` with an image; `mrhi_occluded` without one, the window minimized or without size, or no image within a second; `mrhi_errorOutOfDate` without one, the surface to be configured again first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for a surface the instance no longer has; `mrhi_errorState` for a device without an open frame, a frame already compiled, or a surface not configured on the device; `mrhi_errorCapacity` when the device's frameResources budget is reached; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -13427,7 +13442,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "the frame latency waitable object, then GetCurrentBackBufferIndex; a minimized window is occluded, and one whose size is no longer the swapchain's suboptimal"
+              "note": "the frame latency waitable object, then GetCurrentBackBufferIndex; a window minimized or without size is occluded, as is one with no room for a present within a second, and one whose size is no longer the swapchain's suboptimal"
             },
             "metal": {
               "class": "direct",
@@ -16942,7 +16957,7 @@
           "doc": "Loads a shader container on a ready device, checking every byte of it as hostile input.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, or bytes that are not 8-byte aligned; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for a container that is malformed, damaged or contradicts itself, or holds a table of more than MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of another version or holding a section type the library does not know, which another release's tools cooked (mrhi_diagnosticShaderContainerVersion says which); `mrhi_errorUnsupported` for a root block, bindings, a workgroup or interface variables past the adapter's limits, 16-bit floats on a device without shaderF16, the primitive index builtin, subgroup operations over clusters, heap uses on a device without bindless_sampling, or storage ones without bindless_heterogeneous, a storage texture of a format the device does not store, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a root block, bindings, a workgroup or interface variables past the device's limits within the adapter's, or when the device's shader limit is reached or its allocator fails; `mrhi_errorPlatform` when the driver refuses the code, which a driver that compiles it only for a pipeline tells there; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, or bytes that are not 8-byte aligned; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for a container that is malformed, damaged or contradicts itself, or holds a table of more than MRHI_MAX_TABLE_BINDINGS bindings; `mrhi_errorVersion` for a container of another version or holding a section type the library does not know, which another release's tools cooked (mrhi_diagnosticShaderContainerVersion says which); `mrhi_errorUnsupported` for a root block, bindings, a workgroup or interface variables past the adapter's limits, 16-bit floats on a device without shaderF16, the primitive index builtin, subgroup operations over clusters, heap uses on a device without bindless_sampling, or storage ones without bindless_heterogeneous, a storage texture of a format the device does not store, or a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for a root block, bindings, a workgroup or interface variables past the device's limits within the adapter's, or when the device's shader limit is reached or its allocator fails; `mrhi_errorMemory` when the system or the GPU has no memory for it; `mrhi_errorPlatform` when the driver refuses the code, which a driver that compiles it only for a pipeline tells there; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -19957,7 +19972,7 @@
           "doc": "Makes a graphics pipeline on a ready device, checked against its shader's reflection and the device as WebGPU checks it. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success. One made with mrhi_buildByProgram is not compiled here, and is answered only after the program had it built.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a build the library does not know, a NULL vertex entry, a NULL fragment entry with a length, constants as for compute pipelines, or state that contradicts itself or WebGPU's rules; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not as vertex and fragment entries, constants as for compute pipelines, or state the reflection refuses: a vertex input without an attribute of its scalar class, a fragment depth without a depth format, a target its fragment output does not fit, blending by an alpha or a second source the output lacks, alpha to coverage with a written sample mask, or a fragment input no vertex output matches; more color targets than the bound are refused first, unread; invalid input outranks format, format outranks unsupported, and unsupported outranks capacity; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-stage variables or color bytes past the adapter's limits, target formats the device cannot render, blend or multisample as asked, unclipped depth or dual-source blending without its feature, views past one without multiview or past the adapter's limit, a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-stage variables, color bytes or views past the device's limits within the adapter's, or when the device's pipeline limit is reached or its queue has no room for the answer, or when the allocator fails to hold what the build of a pipeline made with mrhi_buildByProgram needs; `mrhi_errorPlatform` when the driver refuses at once, the shader's code included; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a build the library does not know, a NULL vertex entry, a NULL fragment entry with a length, constants as for compute pipelines, or state that contradicts itself or WebGPU's rules; `mrhi_errorLimit` for more than MRHI_MAX_COLOR_TARGETS color targets or a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for entries the shader has not as vertex and fragment entries, constants as for compute pipelines, or state the reflection refuses: a vertex input without an attribute of its scalar class, a fragment depth without a depth format, a target its fragment output does not fit, blending by an alpha or a second source the output lacks, alpha to coverage with a written sample mask, or a fragment input no vertex output matches; more color targets than the bound are refused first, unread; invalid input outranks format, format outranks unsupported, and unsupported outranks capacity; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for vertex buffers, attributes, strides, inter-stage variables or color bytes past the adapter's limits, target formats the device cannot render, blend or multisample as asked, unclipped depth or dual-source blending without its feature, views past one without multiview or past the adapter's limit, a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` for vertex buffers, attributes, strides, inter-stage variables, color bytes or views past the device's limits within the adapter's, or when the device's pipeline limit is reached or its queue has no room for the answer, or when the allocator fails to hold what the build of a pipeline made with mrhi_buildByProgram needs; `mrhi_errorMemory` when the driver finds no memory for it at once; `mrhi_errorPlatform` when the driver refuses at once, the shader's code included; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -20191,7 +20206,7 @@
           "doc": "Makes a compute pipeline on a ready device. It returns at once with the pipeline pending, and the device's queue answers the request with mrhi_devicePipelineReady; a pipeline is usable once that answer is mrhi_success. One made with mrhi_buildByProgram is not compiled here, and is answered only after the program had it built.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a build the library does not know, a NULL entry, NULL constants with a count, or a constant given twice; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for an entry the shader has not as a compute entry, a constant the shader has not or with a value its type cannot hold, or a constant without a default left unset; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's pipeline limit is reached or its queue has no room for the answer, or when the allocator fails to hold what the build of a pipeline made with mrhi_buildByProgram needs; `mrhi_errorPlatform` when the driver refuses at once, the shader's code included; `mrhi_errorBusy` for a call from inside the device's allocator."
+            "doc": "`mrhi_success` with the pipeline pending; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a bad label, a build the library does not know, a NULL entry, NULL constants with a count, or a constant given twice; `mrhi_errorLimit` for a label past MRHI_MAX_LABEL_BYTES; `mrhi_errorFormat` for an entry the shader has not as a compute entry, a constant the shader has not or with a value its type cannot hold, or a constant without a default left unset; `mrhi_errorStale` for a shader the device no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity` when the device's pipeline limit is reached or its queue has no room for the answer, or when the allocator fails to hold what the build of a pipeline made with mrhi_buildByProgram needs; `mrhi_errorMemory` when the driver finds no memory for it at once; `mrhi_errorPlatform` when the driver refuses at once, the shader's code included; `mrhi_errorBusy` for a call from inside the device's allocator."
           },
           "args": [
             {
@@ -24088,7 +24103,7 @@
             {
               "name": "submit_budget",
               "type": "enum.diagnostic_code",
-              "doc": "A budget its devices' drivers run out of at every submission, refusing the frame with mrhi_errorCapacity and naming it; 0 for none."
+              "doc": "A budget its devices' drivers run out of at every submission, refusing the frame and naming it, with mrhi_errorMemory for mrhi_diagnosticSubmitMemory and mrhi_diagnosticSubmitCommandLists and mrhi_errorCapacity for any other; 0 for none."
             },
             {
               "name": "pipeline_outcome",
@@ -24133,7 +24148,7 @@
               "name": "refuse_objects",
               "type": "bool",
               "pointer": "const",
-              "doc": "Set to refuse every object its devices make with mrhi_errorCapacity, as a driver out of memory does, read at each; NULL for never."
+              "doc": "Set to refuse every object its devices make with mrhi_errorMemory, as a driver out of memory does, read at each; NULL for never."
             },
             {
               "name": "device_refusal",
@@ -24204,5 +24219,5 @@
       ]
     }
   ],
-  "contract_version": 68
+  "contract_version": 69
 }

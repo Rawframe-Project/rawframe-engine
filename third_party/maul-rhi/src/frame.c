@@ -380,7 +380,7 @@ mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
         device, device->driver.vtable->submitFrame(device->driver.self, &view, token, &budget));
     // Only a submit code reaches the program; a driver that names
     // another named no budget.
-    if (status == mrhi_errorCapacity &&
+    if ((status == mrhi_errorCapacity || status == mrhi_errorMemory) &&
         (budget == mrhi_diagnosticSubmitMemory || budget == mrhi_diagnosticSubmitDescriptors ||
          budget == mrhi_diagnosticSubmitScratch || budget == mrhi_diagnosticSubmitCommandLists ||
          budget == mrhi_diagnosticSubmitKernel))

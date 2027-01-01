@@ -374,6 +374,7 @@ extern "C"
     /// that is not ready, or a surface configured on another device;
     /// `mrhi_errorCapacity` for a size past the device's limits within the
     /// adapter's, or when the device's surface limit is reached;
+    /// `mrhi_errorMemory` when the system or the GPU has no memory for it;
     /// `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call
     /// from inside the device's allocator, or while its instance is busy.
     /// @par Thread safety

@@ -16,9 +16,10 @@
 #include "maul-rhi/frame.h"
 
 // A running frame: its tag, and the command buffers it committed with its
-// set of transients; its staging and readback buffers, kept for the frames
-// that use the slot after it; and the core's readback ring, with the range
-// the frame writes.
+// set of transients; its readback buffer, kept for the frames that use the
+// slot after it; and the core's readback ring, with the range the frame
+// writes. The staging is that of the core's region of the slot's number,
+// which another slot's frame may use.
 typedef struct mrhiMetalSlot
 {
     uint64_t tag;
@@ -46,6 +47,9 @@ typedef struct mrhiMetalFrames
     // after them on a device that fills transients.
     id<MTLBuffer> zeros;
     bool fills;
+    // The bytes of a region of uploads, and the regions.
+    uint64_t uploadBytes;
+    uint32_t uploadRegions;
     // Whether the device draws counted multi-draws, and the kernel that
     // clamps their records, made when it does.
     bool counted;
@@ -78,7 +82,7 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refus
 // Waits for every running frame and releases what the frames keep.
 void mrhiMetalCloseFrames(mrhiMetalFrames* frames);
 
-// Records and commits a frame: success, or mrhi_errorCapacity when Metal
+// Records and commits a frame: success, or mrhi_errorMemory when Metal
 // makes no buffer or transient the frame needs.
 mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* frame,
                                 uint64_t tag);

@@ -9,8 +9,13 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
+#include "vulkan_refusal.h"
 #include "vulkan_resource.h"
 #include "vulkan_surface.h"
+
+// The longest an acquire waits for an image, one second. A compositor may
+// give none while its screen is off.
+#define WAIT_NS UINT64_C(1000000000)
 
 static mrhiVulkanSwapchain* Find(const mrhiVulkanSwapchains* swapchains, uint64_t handle)
 {
@@ -50,33 +55,33 @@ static void Free(const mrhiVulkanSwapchains* swapchains, mrhiVulkanSwapchain* sl
     *slot = (mrhiVulkanSwapchain){.generation = slot->generation + 1};
 }
 
-// The result for a swapchain the window has changed under: occluded
-// while the window has no area, out of date otherwise.
-static mrhiResult Outdated(const mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface)
+// Whether the surface's window has no area, as a minimized one on Windows.
+MRHI_NODISCARD static bool IsEmpty(const mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface)
 {
     VkSurfaceCapabilitiesKHR caps;
     VkResult result = swapchains->vulkan->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
         swapchains->physical, surface, &caps);
-    bool empty =
-        result == VK_SUCCESS && (caps.currentExtent.width == 0 || caps.currentExtent.height == 0);
-    return empty ? mrhi_occluded : mrhi_errorOutOfDate;
+    return result == VK_SUCCESS &&
+           (caps.currentExtent.width == 0 || caps.currentExtent.height == 0);
+}
+
+// The result for a swapchain the window has changed under: occluded
+// while the window has no area, out of date otherwise.
+static mrhiResult Outdated(const mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface)
+{
+    return IsEmpty(swapchains, surface) ? mrhi_occluded : mrhi_errorOutOfDate;
 }
 
 static mrhiResult StatusOf(VkResult result)
 {
     switch (result)
     {
-    case VK_SUCCESS:
-        return mrhi_success;
     case VK_ERROR_OUT_OF_DATE_KHR:
     case VK_ERROR_SURFACE_LOST_KHR:
     case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
         return mrhi_errorOutOfDate;
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-        return mrhi_errorCapacity;
     default:
-        return mrhi_errorPlatform;
+        return mrhiVulkanStatus(result);
     }
 }
 
@@ -378,6 +383,13 @@ mrhiResult mrhiVulkanAcquire(mrhiVulkanSwapchains* swapchains, uint64_t handle, 
 {
     mrhiVulkanSwapchain* slot = Find(swapchains, handle);
     MRHI_ASSERT(slot != nullptr);
+    // A driver may call a window that lost its area suboptimal and go on
+    // giving images. The window is asked only then, not in every frame.
+    if ((slot->presented == VK_SUBOPTIMAL_KHR || slot->taken == VK_SUBOPTIMAL_KHR) &&
+        IsEmpty(swapchains, slot->surface))
+    {
+        return mrhi_occluded;
+    }
     if (slot->kept != 0)
     {
         *imageOut = slot->kept;
@@ -395,8 +407,14 @@ mrhiResult mrhiVulkanAcquire(mrhiVulkanSwapchains* swapchains, uint64_t handle, 
     }
     uint32_t index = 0;
     VkResult result =
-        swapchains->api->vkAcquireNextImageKHR(swapchains->device, slot->swapchain, UINT64_MAX,
+        swapchains->api->vkAcquireNextImageKHR(swapchains->device, slot->swapchain, WAIT_NS,
                                                slot->acquired[semaphore], VK_NULL_HANDLE, &index);
+    if (result == VK_TIMEOUT)
+    {
+        // The semaphore is as it was, for the next acquire.
+        return mrhi_occluded;
+    }
+    slot->taken = result;
     if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
     {
         // An index past the swapchain's images is the implementation's

@@ -408,6 +408,19 @@ MRHI_NODISCARD static bool IsRead(D3D12_RESOURCE_STATES state)
     return state != D3D12_RESOURCE_STATE_COMMON && (state & WRITES) == 0;
 }
 
+// Whether a buffer in one state may be used in another as it is.
+MRHI_NODISCARD static bool Serves(D3D12_RESOURCE_STATES current, D3D12_RESOURCE_STATES needed)
+{
+    return needed == D3D12_RESOURCE_STATE_COMMON || current == needed ||
+           (IsRead(current) && IsRead(needed) && (current & needed) == needed);
+}
+
+bool mrhiD3d12IsReady(const mrhiD3d12Recorder* recorder, uint32_t object,
+                      D3D12_RESOURCE_STATES needed)
+{
+    return Serves(recorder->table[object - 1].state[recorder->lane], needed & recorder->laneStates);
+}
+
 void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_STATES needed)
 {
     MRHI_ASSERT(object != 0 && object <= recorder->frame->resourceCount);
@@ -418,12 +431,11 @@ void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_S
     // A read the lane's lists cannot name is a use its work never makes,
     // as a sealed buffer's index reads on the compute queue.
     needed &= recorder->laneStates;
-    bool gather = IsRead(current) && IsRead(needed);
-    if (needed == D3D12_RESOURCE_STATE_COMMON || current == needed ||
-        (gather && (current & needed) == needed))
+    if (Serves(current, needed))
     {
         return;
     }
+    bool gather = IsRead(current) && IsRead(needed);
     D3D12_RESOURCE_STATES next = gather ? current | needed : needed;
     // D3D12 promotes a buffer from the common state to its first use, and
     // from there to other reads, without a barrier. It does so for the

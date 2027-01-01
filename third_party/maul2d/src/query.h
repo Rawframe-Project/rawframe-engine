@@ -117,6 +117,28 @@ m2ProxyQuery m2MakeProxyQuery(const m2DistanceProxy* castLocal, m2Transform pose
 void m2ProxiesInBodyFrame(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
                           m2DistanceProxy* target, m2DistanceProxy* cast, m2Vec2* translationLocal,
                           m2Vec2* poseOriginLocal);
-M2_NODISCARD bool m2ChainGhostSide(const m2World* world, int32_t shapeIndex, m2Vec2 startLocal);
+M2_NODISCARD bool m2ChainGhostSide(const m2World* world, int32_t shapeIndex,
+                                   const m2DistanceProxy* cast);
+
+// Where a cast shape meets one shape.
+typedef struct m2ShapeHit
+{
+    bool hit;
+    bool overlaps;   // from the start on: no normal, and the point is the cast's origin
+    double fraction; // of the whole way
+    m2Vec2 normal;   // in the world
+    m2Pos2 point;
+} m2ShapeHit;
+
+// Casts a shape at one shape, within the first `most` of its way. Nothing on the ghost
+// side of a chain. What lies far from its body's origin, or from where the cast starts,
+// is met as exactly as what lies near.
+m2ShapeHit m2CastAtShape(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
+                         double most);
+
+// Whether a one-way shape stops a closest cast that hit it so: from the side it holds,
+// or already on it, no deeper than its margin, and on the way in. Any other shape does.
+M2_NODISCARD bool m2OneWayStopsCast(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
+                                    const m2ShapeHit* hit);
 
 #endif // MAUL2D_SRC_QUERY_H

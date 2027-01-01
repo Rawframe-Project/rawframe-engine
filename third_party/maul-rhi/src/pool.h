@@ -32,8 +32,14 @@ void mrhiPoolInit(mrhiPool* pool, uint32_t capacity, uint32_t* generations, uint
 // every slot is used.
 MRHI_NODISCARD bool mrhiPoolAcquire(mrhiPool* pool, uint32_t* index1Out, uint32_t* generationOut);
 
-// Whether an id names a slot in use.
-MRHI_NODISCARD bool mrhiPoolIsLive(const mrhiPool* pool, uint32_t index1, uint32_t generation);
+// Whether an id names a slot in use. Here, since every recorded call asks
+// it of each object it names.
+MRHI_NODISCARD static inline bool mrhiPoolIsLive(const mrhiPool* pool, uint32_t index1,
+                                                 uint32_t generation)
+{
+    return index1 != 0 && index1 <= pool->capacity && (generation & 1u) == 1u &&
+           pool->generations[index1 - 1] == generation;
+}
 
 // Frees a live slot and ends its ids.
 void mrhiPoolRelease(mrhiPool* pool, uint32_t index1);

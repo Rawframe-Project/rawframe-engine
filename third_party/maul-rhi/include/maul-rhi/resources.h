@@ -131,7 +131,9 @@ extern "C"
     /// MRHI_MAX_LABEL_BYTES; `mrhi_errorState` for a device that is not ready;
     /// `mrhi_errorUnsupported` for a critical extension the library does not
     /// know; `mrhi_errorCapacity` when the device's sampler limit is reached;
-    /// `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// `mrhi_errorMemory` when the system or the GPU has no memory for it;
+    /// `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call
+    /// from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateSampler(mrhiDevice* device,
@@ -226,6 +228,7 @@ extern "C"
     /// know; `mrhi_errorState` for a device that is not ready;
     /// `mrhi_errorCapacity` for a size past the device's bufferBytes limit
     /// within the adapter's, or when the device's buffer limit is reached;
+    /// `mrhi_errorMemory` when the system or the GPU has no memory for it;
     /// `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a call
     /// from inside the device's allocator.
     /// @par Thread safety
@@ -377,8 +380,9 @@ extern "C"
     /// critical extension the library does not know; `mrhi_errorState` for a
     /// device that is not ready; `mrhi_errorCapacity` for a size past the
     /// device's limits within the adapter's, or when the device's texture limit
-    /// is reached; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy`
-    /// for a call from inside the device's allocator.
+    /// is reached; `mrhi_errorMemory` when the system or the GPU has no memory
+    /// for it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for
+    /// a call from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateTexture(mrhiDevice* device,
@@ -519,10 +523,10 @@ extern "C"
     /// adapter, a size past the device's limits, or a format the device cannot
     /// sample; `mrhi_errorState` for a device that is not ready, or an export
     /// it has open already, which counts no misuse either; `mrhi_errorCapacity`
-    /// when the device's texture limit is reached; `mrhi_errorPlatform` for
-    /// handles the platform refuses, or memory that does not match the
-    /// description; `mrhi_errorBusy` for a call from inside the device's
-    /// allocator.
+    /// when the device's texture limit is reached; `mrhi_errorMemory` when the
+    /// system or the GPU has no memory for it; `mrhi_errorPlatform` for handles
+    /// the platform refuses, or memory that does not match the description;
+    /// `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiImportSharedTexture(mrhiDevice* device,
@@ -642,7 +646,8 @@ extern "C"
     /// `mrhi_errorUnsupported` for a use the view's format cannot take on the
     /// device, or a critical extension the library does not know;
     /// `mrhi_errorState` for a device that is not ready; `mrhi_errorCapacity`
-    /// when the device's view limit is reached; `mrhi_errorPlatform` when the
+    /// when the device's view limit is reached; `mrhi_errorMemory` when the
+    /// system or the GPU has no memory for it; `mrhi_errorPlatform` when the
     /// driver fails; `mrhi_errorBusy` for a call from inside the device's
     /// allocator.
     /// @par Thread safety
@@ -738,8 +743,10 @@ extern "C"
     /// does not know, timestamps without the timestamp_query feature, or
     /// pipeline statistics without the pipeline_statistics_query feature;
     /// `mrhi_errorCapacity` when the device's querySets budget is reached or
-    /// its queries budget lacks a run of count queries; `mrhi_errorBusy` for a
-    /// call from inside the device's allocator.
+    /// its queries budget lacks a run of count queries; `mrhi_errorMemory` when
+    /// the system or the GPU has no memory for it; `mrhi_errorPlatform` when
+    /// the driver fails; `mrhi_errorBusy` for a call from inside the device's
+    /// allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateQuerySet(mrhiDevice* device,

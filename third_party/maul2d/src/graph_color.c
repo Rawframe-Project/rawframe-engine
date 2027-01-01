@@ -22,15 +22,11 @@
 
 void m2ClearColors(m2World* world)
 {
-    uint32_t* masks = world->solver.colorMasks;
-    for (int32_t i = 0; i < world->bodies.maxBodyIndex; ++i)
-    {
-        masks[i] = 0;
-    }
+    memset(world->solver.colorMasks, 0, (size_t)world->bodies.maxBodyIndex * sizeof(uint32_t));
 }
 
 // The lowest color no bit of used marks: M2_GRAPH_COLORS when all are
-// taken, since no bit above them is ever set.
+// taken, since the bit above them is never set.
 static int32_t LowestFree(uint32_t used)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -43,7 +39,7 @@ static int32_t LowestFree(uint32_t used)
 }
 
 // The lowest color neither dynamic body uses yet, M2_GRAPH_COLORS for the
-// overflow; the color is then marked on both.
+// overflow; the color, or that there was none, is then marked on both.
 static int32_t TakeColor(m2World* world, int32_t bodyA, int32_t bodyB)
 {
     uint32_t* masks = world->solver.colorMasks;
@@ -51,27 +47,32 @@ static int32_t TakeColor(m2World* world, int32_t bodyA, int32_t bodyB)
     bool dynB = world->bodies.types[bodyB] == (uint8_t)m2_dynamicBody;
     uint32_t used = (dynA ? masks[bodyA] : 0u) | (dynB ? masks[bodyB] : 0u);
     int32_t color = LowestFree(used);
-    if (color < M2_GRAPH_COLORS)
+    uint32_t mark = color < M2_GRAPH_COLORS ? 1u << color : M2_TOUCHED_MARK;
+    if (dynA)
     {
-        if (dynA)
-        {
-            masks[bodyA] |= 1u << color;
-        }
-        if (dynB)
-        {
-            masks[bodyB] |= 1u << color;
-        }
+        masks[bodyA] |= mark;
+    }
+    if (dynB)
+    {
+        masks[bodyB] |= mark;
     }
     return color;
 }
 
-_Static_assert(M2_GRAPH_COLORS < M2_JOINT_SOLVED, "a color must leave the marks' bits free");
+_Static_assert(M2_GRAPH_COLORS < M2_JOINT_TURNS, "a color must leave the marks' bits free");
 
-// Colors the solved joints in slot order, leaves the plain mark on those a
+// The kind of block that takes a joint of these marks.
+static int32_t BlockKind(const m2World* world, int32_t joint, uint32_t marks)
+{
+    bool rope = world->joints.jointType[joint] == (uint8_t)m2_distanceJoint;
+    return rope ? m2_ropeBlock : ((marks & M2_JOINT_TURNS) != 0 ? m2_turnBlock : m2_pinBlock);
+}
+
+// Colors the solved joints in slot order, leaves the lane mark on those a
 // block's lane takes, and lays out each color's blocks and slots.
 static void LayOutJoints(m2World* world, m2JointColors* colors)
 {
-    int32_t plain[M2_GRAPH_COLORS + 1] = {0};
+    int32_t laned[m2_jointBlockKinds][M2_GRAPH_COLORS + 1] = {{0}, {0}, {0}};
     int32_t others[M2_GRAPH_COLORS + 1] = {0};
     for (int32_t j = 0; j < world->joints.maxJointIndex; ++j)
     {
@@ -81,10 +82,10 @@ static void LayOutJoints(m2World* world, m2JointColors* colors)
             continue;
         }
         int32_t color = TakeColor(world, world->joints.jointBodyA[j], world->joints.jointBodyB[j]);
-        bool lane = color < M2_GRAPH_COLORS && (marks & M2_JOINT_PLAIN) != 0;
-        world->solver.jointColors[j] =
-            (uint8_t)((uint32_t)color | M2_JOINT_SOLVED | (lane ? M2_JOINT_PLAIN : 0u));
-        plain[color] += lane ? 1 : 0;
+        bool lane = color < M2_GRAPH_COLORS && (marks & M2_JOINT_LANED) != 0;
+        uint32_t kept = lane ? marks & (M2_JOINT_LANED | M2_JOINT_TURNS) : 0u;
+        world->solver.jointColors[j] = (uint8_t)((uint32_t)color | M2_JOINT_SOLVED | kept);
+        laned[BlockKind(world, j, kept)][color] += lane ? 1 : 0;
         others[color] += lane ? 0 : 1;
     }
     m2JointBlock* blocks = (m2JointBlock*)world->solver.jointBlocks;
@@ -96,12 +97,18 @@ static void LayOutJoints(m2World* world, m2JointColors* colors)
     }
     for (int32_t c = 0; c < M2_GRAPH_COLORS; ++c)
     {
-        int32_t used = (plain[c] + M2_JOINT_LANES - 1) / M2_JOINT_LANES;
-        colors->blockStart[c + 1] = colors->blockStart[c] + used;
-        for (int32_t b = 0; b < used; ++b)
+        int32_t next = colors->blockStart[c];
+        for (int32_t kind = 0; kind < m2_jointBlockKinds; ++kind)
         {
-            blocks[colors->blockStart[c] + b].lanes = 0;
+            colors->kindStart[kind][c] = next;
+            int32_t count = (laned[kind][c] + M2_JOINT_LANES - 1) / M2_JOINT_LANES;
+            for (int32_t b = 0; b < count; ++b, ++next)
+            {
+                blocks[next].lanes = 0;
+                blocks[next].kind = kind;
+            }
         }
+        colors->blockStart[c + 1] = next;
     }
 }
 
@@ -109,9 +116,9 @@ void m2ColorJoints(m2World* world, m2JointConstraint* slots, m2JointColors* colo
 {
     LayOutJoints(world, colors);
     m2JointBlock* blocks = (m2JointBlock*)world->solver.jointBlocks;
-    int32_t block[M2_GRAPH_COLORS + 1];
+    int32_t block[m2_jointBlockKinds][M2_GRAPH_COLORS];
     int32_t slot[M2_GRAPH_COLORS + 1];
-    memcpy(block, colors->blockStart, sizeof(block));
+    memcpy(block, colors->kindStart, sizeof(block));
     memcpy(slot, colors->slotStart, sizeof(slot));
     for (int32_t j = 0; j < world->joints.maxJointIndex; ++j)
     {
@@ -120,17 +127,18 @@ void m2ColorJoints(m2World* world, m2JointConstraint* slots, m2JointColors* colo
         {
             continue;
         }
-        uint32_t color = marks & ~(M2_JOINT_SOLVED | M2_JOINT_PLAIN);
-        if ((marks & M2_JOINT_PLAIN) == 0)
+        uint32_t color = marks & ~(M2_JOINT_SOLVED | M2_JOINT_LANED | M2_JOINT_TURNS);
+        if ((marks & M2_JOINT_LANED) == 0)
         {
             slots[slot[color]].jointIndex = j;
             slot[color] += 1;
             continue;
         }
-        m2JointBlock* into = &blocks[block[color]];
+        int32_t* next = &block[BlockKind(world, j, marks)][color];
+        m2JointBlock* into = &blocks[*next];
         into->jointIndex[into->lanes] = j;
         into->lanes += 1;
-        block[color] += into->lanes == M2_JOINT_LANES ? 1 : 0;
+        *next += into->lanes == M2_JOINT_LANES ? 1 : 0;
     }
 }
 
@@ -140,7 +148,8 @@ int32_t m2ColorContacts(m2World* world, int32_t* colorStart, int32_t* twoCount)
 {
     uint32_t* masks = world->solver.colorMasks;
     uint64_t* edges = world->contacts.pairScratch;
-    int32_t pairCount = world->contacts.pairCount;
+    const int32_t* pairs = world->contacts.busyPairs;
+    int32_t pairCount = world->contacts.busyCount;
     int32_t dummy = world->bodies.bodyCapacity;
     int32_t counts[2][M2_GRAPH_COLORS + 1] = {{0}, {0}}; // of one point, of two
     int32_t count = 0;
@@ -169,7 +178,7 @@ int32_t m2ColorContacts(m2World* world, int32_t* colorStart, int32_t* twoCount)
             heldMask = masks[a];
         }
         int32_t color = LowestFree(heldMask | masks[b]);
-        uint32_t mark = color < M2_GRAPH_COLORS ? 1u << color : 0u;
+        uint32_t mark = color < M2_GRAPH_COLORS ? 1u << color : M2_TOUCHED_MARK;
         heldMask |= a != (uint32_t)dummy ? mark : 0u;
         masks[b] |= mark;
         uint32_t two = (uint32_t)(edge >> (2 * M2_EDGE_BODY_BITS + 1));
@@ -177,9 +186,10 @@ int32_t m2ColorContacts(m2World* world, int32_t* colorStart, int32_t* twoCount)
         // The solved pairs gather at the front, over edges already read:
         // the pair, its color and whether it has two points.
         edges[count] =
-            (uint64_t)(uint32_t)i | (uint64_t)(uint32_t)color << 32 | (uint64_t)two << 40;
+            (uint64_t)(uint32_t)pairs[i] | (uint64_t)(uint32_t)color << 32 | (uint64_t)two << 40;
         count += 1;
     }
+    masks[held] = heldMask;
     int32_t cursors[2][M2_GRAPH_COLORS + 1];
     colorStart[0] = 0;
     for (int32_t c = 0; c <= M2_GRAPH_COLORS; ++c)

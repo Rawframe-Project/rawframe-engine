@@ -6,6 +6,7 @@
 #include "d3d12_memory.h"
 
 #include "block_plan.h"
+#include "d3d12_refusal.h"
 #include "invariant.h"
 
 // The most bytes a heap takes.
@@ -69,8 +70,8 @@ static DXGI_QUERY_VIDEO_MEMORY_INFO BudgetOf(const mrhiD3d12Memory* memory)
     return info;
 }
 
-// Adds a heap to a pool: whether one could be made.
-MRHI_NODISCARD static bool AddHeap(mrhiD3d12Memory* memory, mrhiD3d12Pool pool)
+// Adds a heap to a pool.
+static mrhiResult AddHeap(mrhiD3d12Memory* memory, mrhiD3d12Pool pool)
 {
     static const D3D12_HEAP_FLAGS flags[mrhiD3d12PoolCount] = {
         [mrhiD3d12PoolBuffers] = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
@@ -88,20 +89,21 @@ MRHI_NODISCARD static bool AddHeap(mrhiD3d12Memory* memory, mrhiD3d12Pool pool)
         .Flags = flags[pool],
     };
     ID3D12Heap* heap = nullptr;
-    if (FAILED(ID3D12Device_CreateHeap(memory->device, &desc, &IID_ID3D12Heap, (void**)&heap)))
+    HRESULT result = ID3D12Device_CreateHeap(memory->device, &desc, &IID_ID3D12Heap, (void**)&heap);
+    if (FAILED(result))
     {
-        return false;
+        return mrhiD3d12Status(result);
     }
     // The node store is sized for every heap the table holds.
     if (mrhiTlsfAddBlock(&memory->pools[pool].ranges, &memory->nodes, slot, desc.SizeInBytes) == 0)
     {
         ID3D12Heap_Release(heap);
-        return false;
+        return mrhi_errorCapacity;
     }
     memory->heaps[slot] = (mrhiD3d12Block){.heap = heap};
     ++memory->pools[pool].heaps;
     ++memory->pools[pool].empty;
-    return true;
+    return mrhi_success;
 }
 
 // Whether a resource gets memory of its own whatever its size: a target
@@ -140,7 +142,7 @@ ID3D12Resource* mrhiD3d12PlaceResource(mrhiD3d12Memory* memory, const D3D12_RESO
                                      needs.Alignment, &heap, &offset);
     if (node == 0)
     {
-        if (!AddHeap(memory, pool))
+        if (AddHeap(memory, pool) != mrhi_success)
         {
             return nullptr;
         }
@@ -239,20 +241,24 @@ mrhiResult mrhiD3d12KeepHeaps(mrhiD3d12Memory* memory, const uint64_t bytes[mrhi
     {
         GiveHeaps(memory, &memory->pools[i], steps[i].give);
     }
+    mrhiResult status = mrhi_success;
+    bool full = mrhiBlocksPast(counts, MRHI_D3D12_KEPT_HEAPS);
     bool all = true;
-    bool refused = false;
     for (uint32_t i = 0; i < MRHI_BLOCK_KINDS; ++i)
     {
         uint32_t missing = steps[i].make;
-        while (missing > 0 && !refused)
+        while (missing > 0 && status == mrhi_success)
         {
-            refused = !AddHeap(memory, (mrhiD3d12Pool)i);
-            missing -= refused ? 0 : 1;
+            status = AddHeap(memory, (mrhiD3d12Pool)i);
+            missing -= status == mrhi_success ? 1 : 0;
         }
         memory->pools[i].keptHeaps = steps[i].keep - missing;
         all = all && memory->pools[i].keptHeaps == counts[i].asked;
     }
-    return all ? mrhi_success : mrhi_errorCapacity;
+    return status != mrhi_success ? status
+           : all                  ? mrhi_success
+           : full                 ? mrhi_errorCapacity
+                                  : mrhi_errorMemory;
 }
 
 void mrhiD3d12ReportMemory(const mrhiD3d12Memory* memory, mrhiDeviceMemory* memoryOut)

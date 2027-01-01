@@ -9,6 +9,7 @@
 
 #include "block_plan.h"
 #include "invariant.h"
+#include "vulkan_refusal.h"
 
 // The most bytes a block takes.
 #define BLOCK_BYTES (UINT64_C(64) << 20)
@@ -73,13 +74,6 @@ uint32_t mrhiVulkanMemoryType(const VkPhysicalDeviceMemoryProperties* properties
     return fallback;
 }
 
-static mrhiResult StatusOf(VkResult result)
-{
-    return result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY
-               ? mrhi_errorCapacity
-               : mrhi_errorPlatform;
-}
-
 static VkDeviceSize BlockBytes(const mrhiVulkanMemory* memory, uint32_t type)
 {
     const VkPhysicalDeviceMemoryProperties* properties = &memory->properties;
@@ -107,7 +101,7 @@ static void ReadBudget(const mrhiVulkanMemory* memory, uint32_t heap, VkDeviceSi
     *usedOut = budget.heapUsage[heap];
 }
 
-// Adds a block to a pool: mrhi_errorCapacity when memory runs out.
+// Adds a block to a pool: mrhi_errorMemory when there is none.
 static mrhiResult AddBlock(mrhiVulkanMemory* memory, uint32_t pool, uint32_t type,
                            VkDeviceSize bytes)
 {
@@ -126,7 +120,7 @@ static mrhiResult AddBlock(mrhiVulkanMemory* memory, uint32_t pool, uint32_t typ
     VkResult result = memory->api->vkAllocateMemory(memory->device, &info, nullptr, &block);
     if (result != VK_SUCCESS)
     {
-        return StatusOf(result);
+        return mrhiVulkanStatus(result);
     }
     // The node store is sized for every block the table holds.
     if (mrhiTlsfAddBlock(&memory->pools[pool].ranges, &memory->nodes, slot, bytes) == 0)
@@ -191,7 +185,7 @@ static mrhiResult Dedicate(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage im
     *allocationOut = (mrhiVulkanAllocation){0};
     VkResult result =
         memory->api->vkAllocateMemory(memory->device, &info, nullptr, &allocationOut->memory);
-    return result == VK_SUCCESS ? mrhi_success : StatusOf(result);
+    return result == VK_SUCCESS ? mrhi_success : mrhiVulkanStatus(result);
 }
 
 mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage image,
@@ -231,9 +225,9 @@ mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage im
     bool apart = alone.prefersDedicatedAllocation || alone.requiresDedicatedAllocation ||
                  size->size > BlockBytes(memory, type) / 2;
     mrhiResult status =
-        apart ? mrhi_errorCapacity : Suballocate(memory, pool, type, size, allocationOut);
+        apart ? mrhi_errorMemory : Suballocate(memory, pool, type, size, allocationOut);
     // Where the system refuses a block, its own bytes may still fit.
-    if (status == mrhi_errorCapacity)
+    if (status == mrhi_errorMemory)
     {
         status = Dedicate(memory, buffer, image, type, size->size, allocationOut);
     }
@@ -251,7 +245,7 @@ mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage im
     if (result != VK_SUCCESS)
     {
         mrhiVulkanRelease(memory, allocationOut);
-        return StatusOf(result);
+        return mrhiVulkanStatus(result);
     }
     return mrhi_success;
 }
@@ -342,6 +336,7 @@ mrhiResult mrhiVulkanKeepBlocks(mrhiVulkanMemory* memory, const uint64_t bytes[M
     {
         GiveBlocks(memory, &memory->pools[2 * types[i] + i], sizes[i], steps[i].give);
     }
+    bool full = mrhiBlocksPast(counts, MRHI_VULKAN_KEPT_BLOCKS);
     bool all = true;
     mrhiResult status = mrhi_success;
     for (uint32_t i = 0; i < MRHI_BLOCK_KINDS; ++i)
@@ -356,7 +351,10 @@ mrhiResult mrhiVulkanKeepBlocks(mrhiVulkanMemory* memory, const uint64_t bytes[M
         memory->pools[from].keptBlocks = steps[i].keep - missing;
         all = all && memory->pools[from].keptBlocks == counts[i].asked;
     }
-    return status == mrhi_success && !all ? mrhi_errorCapacity : status;
+    return status != mrhi_success ? status
+           : all                  ? mrhi_success
+           : full                 ? mrhi_errorCapacity
+                                  : mrhi_errorMemory;
 }
 
 void mrhiVulkanReportMemory(const mrhiVulkanMemory* memory, mrhiDeviceMemory* memoryOut)

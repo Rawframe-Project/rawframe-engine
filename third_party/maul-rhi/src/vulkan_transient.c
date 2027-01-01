@@ -260,10 +260,14 @@ static VkResult Fit(mrhiVulkanTransients* set, const mrhiVulkanMaker* maker,
     VkResult result = TakeEach(set, maker, frame, &types);
     if (result == VK_SUCCESS && frame->memoryBytes > 0)
     {
+        // The blocks' own type while the frame takes it, though it may not be
+        // the first it would have, as one of another type makes all anew.
+        bool same = held && (types >> set->memoryType & 1) != 0;
         uint32_t type =
-            mrhiVulkanMemoryType(maker->memory, types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0,
-                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-        bool other = type == UINT32_MAX || (held && set->memoryType != type);
+            same ? set->memoryType
+                 : mrhiVulkanMemoryType(maker->memory, types, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                        0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+        bool other = type == UINT32_MAX || (held && !same);
         result = other ? VK_ERROR_FEATURE_NOT_PRESENT : VK_SUCCESS;
         set->memoryType = other ? set->memoryType : type;
     }

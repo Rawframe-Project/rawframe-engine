@@ -92,9 +92,8 @@ MRHI_NODISCARD bool mrhiPassTakes(const mrhiDevice* device, mrhiFramePass* pass,
                                   const mrhiPassBinding* bindings, uint32_t count);
 
 // Whether the bindings that the pass's tables, all set, give a pipeline of
-// a reflection may stand in one draw or dispatch (scope.c). Notes it in the
-// pass, so it is asked only when a table or the pipeline changed.
-MRHI_NODISCARD bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection);
+// a reflection may stand in one draw or dispatch (scope.c).
+MRHI_NODISCARD bool mrhiBindingsAgree(const mrhiFramePass* pass, const mrhiReflection* reflection);
 
 // Whether the dispatch being recorded, with the pass's tables and a
 // pipeline ready to run, may overlap every dispatch since the pass's last

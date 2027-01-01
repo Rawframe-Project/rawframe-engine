@@ -319,6 +319,7 @@ static void Forget(mrhiD3d12Recorder* recorder)
     recorder->vertexSlots = 0;
     recorder->verticesChanged = false;
     recorder->indexObject = 0;
+    recorder->buffersReady = false;
 }
 
 void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)

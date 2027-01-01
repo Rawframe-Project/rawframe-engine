@@ -20,6 +20,7 @@
 
 #include "ccd.h"
 #include "contact_solver.h"
+#include "crossing.h"
 #include "graph_color.h"
 #include "integrate.h"
 #include "joint.h"
@@ -52,21 +53,48 @@ static m2BodyState StartState(const m2World* world, int32_t i)
     return state;
 }
 
-// Lists the bodies the integrator moves, in slot order, and starts every
-// body's solver state, and the padding lanes' dummy after them: the
-// contacts read a still body's too.
+// Whether the bodies [begin, end) all sleep; eight are looked at at once.
+M2_NODISCARD static bool AllSleep(const m2World* world, int32_t begin, int32_t end)
+{
+    uint64_t eight = 0;
+    if (end - begin == 8)
+    {
+        memcpy(&eight, world->bodies.asleep + begin, sizeof(eight));
+    }
+    return eight == 0x0101010101010101u;
+}
+
+// Lists the bodies the integrator moves, in slot order, and starts the solver
+// state of every body but the sleepers, and the padding lanes' dummy after them:
+// the contacts read a still body's too, but nothing a sleeper's.
 static int32_t ListMovingBodies(m2World* world)
 {
+    int32_t slots = world->bodies.maxBodyIndex;
     int32_t count = 0;
     int32_t dummy = world->bodies.bodyCapacity;
     world->solver.bodyStates[dummy] = StartState(world, dummy);
-    for (int32_t i = 0; i < world->bodies.maxBodyIndex; ++i)
+#ifndef NDEBUG
+    memset(world->solver.bodyStates, 0xFF, (size_t)slots * sizeof(m2BodyState)); // no numbers
+#endif
+    for (int32_t begin = 0; begin < slots; begin += 8)
     {
-        world->solver.bodyStates[i] = StartState(world, i);
-        if (Moving(world, i))
+        int32_t end = slots - begin < 8 ? slots : begin + 8;
+        if (AllSleep(world, begin, end))
         {
-            world->solver.movingBodies[count] = i;
-            count += 1;
+            continue;
+        }
+        for (int32_t i = begin; i < end; ++i)
+        {
+            if (world->bodies.asleep[i] != 0)
+            {
+                continue;
+            }
+            world->solver.bodyStates[i] = StartState(world, i);
+            if (Moving(world, i))
+            {
+                world->solver.movingBodies[count] = i;
+                count += 1;
+            }
         }
     }
     return count;
@@ -75,9 +103,11 @@ static int32_t ListMovingBodies(m2World* world)
 // Breaks overloaded joints. Reaction magnitudes come straight from the
 // stored impulses, so breaking is a pure function of state: twins snap on
 // the same step and replays never disagree. Canonical joint order; the
-// destroyed id is reported with the generation it had.
-static void BreakJoints(m2World* world, float invH)
+// destroyed id is reported with the generation it had. Returns whether any
+// broke.
+M2_NODISCARD static bool BreakJoints(m2World* world, float invH)
 {
+    bool any = false;
     for (int32_t j = 0; j < world->joints.maxJointIndex; ++j)
     {
         if (world->joints.jointAlive[j] == 0)
@@ -114,7 +144,9 @@ static void BreakJoints(m2World* world, float invH)
             e->torque = torque;
         }
         m2DestroyJointInternal(world, j);
+        any = true;
     }
+    return any;
 }
 
 /// The stages. The colors' stages run warm start, solve, relax and
@@ -131,6 +163,7 @@ enum
     STAGE_FINISH,
     STAGE_CONTINUOUS,
     STAGE_FAST,
+    STAGE_MEET,
     STAGE_COLOR,
 };
 
@@ -155,7 +188,9 @@ typedef struct StepWork
     float invH;
     bool firstSubstep;
     int32_t movingCount; // bodies the integrator moves
-    m2ContactStage op;   // what the color stages run
+    int32_t freeBullets; // the bullets that crossing.c looks at
+    m2Crossers crossers;
+    m2ContactStage op; // what the color stages run
 } StepWork;
 
 static int32_t Groups(int32_t count)
@@ -223,7 +258,7 @@ static void PlanStep(m2World* world, StepWork* w, float h, float invH)
     m2ClearColors(world);
     m2StagesRun(&w->runner, STAGE_SELECT_JOINTS, world->joints.maxJointIndex, PAIR_BLOCK);
     m2ColorJoints(world, w->joints, &w->jointColors);
-    m2StagesRun(&w->runner, STAGE_SELECT_CONTACTS, world->contacts.pairCount, PAIR_BLOCK);
+    m2StagesRun(&w->runner, STAGE_SELECT_CONTACTS, world->contacts.busyCount, PAIR_BLOCK);
     m2PlanContacts(world, &w->plan, h);
     RecordColoring(world, w);
 }
@@ -238,7 +273,7 @@ static int32_t JointBlocks(const StepWork* w)
     return w->jointColors.blockStart[M2_GRAPH_COLORS];
 }
 
-// The joints that have a slot: all but the plain ones in blocks.
+// The joints that have a slot: all but those in blocks.
 static int32_t JointSlots(const StepWork* w)
 {
     return w->jointColors.slotStart[M2_GRAPH_COLORS + 1];
@@ -317,7 +352,7 @@ static void RunJointBlocks(StepWork* w, int32_t begin, int32_t end)
     }
     else if (w->op == m2_stageSolve || w->op == m2_stageRelax)
     {
-        m2SolveJointBlocks(w->world, begin, end, w->op == m2_stageSolve);
+        m2SolveJointBlocks(w->world, begin, end, w->op == m2_stageSolve, w->invH);
     }
 }
 
@@ -354,6 +389,53 @@ static void RunColor(StepWork* w, int32_t color, int32_t begin, int32_t end)
     }
 }
 
+// The next slots in a row among the moving bodies [*place, end), as a range of
+// slots; false when none is left.
+M2_NODISCARD static bool NextRun(const int32_t* moving, int32_t* place, int32_t end, int32_t* first,
+                                 int32_t* last)
+{
+    int32_t k = *place;
+    if (k >= end)
+    {
+        return false;
+    }
+    *first = moving[k];
+    // The list ascends: where nobody between them rests, the rest is one run.
+    k = moving[end - 1] - moving[k] == end - 1 - k ? end : k + 1;
+    while (k < end && moving[k] == moving[k - 1] + 1)
+    {
+        k += 1;
+    }
+    *last = moving[k - 1] + 1;
+    *place = k;
+    return true;
+}
+
+// Runs the sweeps of the bullets, or of the other fast bodies, for the moving
+// bodies [begin, end).
+static void Sweep(StepWork* w, int32_t stage, int32_t begin, int32_t end)
+{
+    m2World* world = w->world;
+    int32_t first = 0;
+    int32_t last = 0;
+    while (NextRun(world->solver.movingBodies, &begin, end, &first, &last))
+    {
+        if (stage == STAGE_CONTINUOUS)
+        {
+            m2SolveContinuous(world, first, last);
+            continue;
+        }
+        m2SweepFastBodies(world, first, last);
+        // Every body of the range is where the step leaves it, but for the
+        // bullets that meet something.
+        m2MarkLeavers(world, first, last);
+        if (w->freeBullets > 0)
+        {
+            m2MarkTurned(world, first, last);
+        }
+    }
+}
+
 static void RunStage(void* context, int32_t stage, int32_t begin, int32_t end)
 {
     StepWork* w = (StepWork*)context;
@@ -363,7 +445,7 @@ static void RunStage(void* context, int32_t stage, int32_t begin, int32_t end)
         m2SelectJoints(w->world, begin, end);
         break;
     case STAGE_SELECT_CONTACTS:
-        m2SelectContacts(w->world, w->plan.constraints, begin, end);
+        m2SelectContacts(w->world, begin, end);
         break;
     case STAGE_PREPARE_JOINTS:
         PrepareJoints(w, begin, end);
@@ -384,12 +466,11 @@ static void RunStage(void* context, int32_t stage, int32_t begin, int32_t end)
         FinishBodies(w->world, begin, end);
         break;
     case STAGE_CONTINUOUS:
-        m2SolveContinuous(w->world, begin, end);
-        break;
     case STAGE_FAST:
-        m2SweepFastBodies(w->world, begin, end);
-        // Every body of the range is where the step leaves it.
-        m2MarkLeavers(w->world, begin, end);
+        Sweep(w, stage, begin, end);
+        break;
+    case STAGE_MEET:
+        m2MeetCrossers(w->world, begin, end, w->crossers);
         break;
     default:
         RunColor(w, stage - STAGE_COLOR, begin, end);
@@ -421,14 +502,14 @@ static void RunColors(StepWork* w, m2ContactStage op)
 // velocity the push added.
 static void Substep(StepWork* w, int32_t index)
 {
-    int32_t bodies = w->world->bodies.maxBodyIndex;
     w->firstSubstep = index == 0;
     w->plan.reversed = (index & 1) != 0;
     m2StagesRun(&w->runner, STAGE_INTEGRATE_VELOCITIES, w->movingCount, BODY_BLOCK);
     RunColors(w, m2_stageWarmStart);
     RunColors(w, m2_stageSolve);
     m2StagesRun(&w->runner, STAGE_INTEGRATE_POSITIONS, w->movingCount, BODY_BLOCK);
-    m2StagesRun(&w->runner, STAGE_CONTINUOUS, bodies, BULLET_BLOCK); // the last to move bodies
+    m2StagesRun(&w->runner, STAGE_CONTINUOUS, w->movingCount,
+                BULLET_BLOCK); // the last to move bodies
     RunColors(w, m2_stageRelax);
 }
 
@@ -444,6 +525,7 @@ void m2SolveStep(m2World* world, float dt, int32_t substepCount)
                 JOINT_BLOCK);
     m2StagesRun(&w.runner, STAGE_PREPARE_CONTACTS, LaneBlocks(&w) + Groups(OverflowCount(&w)),
                 LANE_BLOCK);
+    w.freeBullets = m2ListFreeBullets(world, w.movingCount);
     for (int32_t sub = 0; sub < substepCount; ++sub)
     {
         Substep(&w, sub);
@@ -456,7 +538,19 @@ void m2SolveStep(m2World* world, float dt, int32_t substepCount)
     m2RunContactOverflow(world, &w.plan, m2_stageStore);
     m2StagesRun(&w.runner, STAGE_FINISH, w.movingCount, BODY_BLOCK);
     // Then the fast bodies sweep from where the step began.
-    m2StagesRun(&w.runner, STAGE_FAST, world->bodies.maxBodyIndex, BULLET_BLOCK);
+    memset(world->solver.leftBoxes, 0, (size_t)world->bodies.maxBodyIndex);
+    m2StagesRun(&w.runner, STAGE_FAST, w.movingCount, BULLET_BLOCK);
+    // And then the bullets meet the bodies that moved.
+    if (w.freeBullets > 0)
+    {
+        w.crossers = m2FindCrossers(world, w.freeBullets);
+        m2StagesRun(&w.runner, STAGE_MEET, w.freeBullets, BULLET_BLOCK);
+        m2SettleMeetings(world, w.freeBullets);
+    }
     m2StagesEnd(&w.runner);
-    BreakJoints(world, invH);
+    world->solver.movingCount = w.movingCount;
+    if (BreakJoints(world, invH))
+    {
+        world->solver.movingCount = ListMovingBodies(world); // a break wakes
+    }
 }

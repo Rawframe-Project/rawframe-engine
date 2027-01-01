@@ -411,7 +411,7 @@ static void PlaceFrameParts(mrhiDevice* device, unsigned char* block, const Fram
 }
 
 // The device's block: the struct, then its tables, sized by its limits.
-static mrhiDevice* Allocate(const mrhiDeviceDef* def)
+static mrhiDevice* Allocate(const mrhiDeviceDef* def, bool mapsUploads)
 {
     const mrhiDeviceBudgets* limits = &def->budgets;
     mrhiLayout layout = {.size = sizeof(mrhiDevice)};
@@ -431,9 +431,14 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
     size_t countsInFlightAt =
         mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint32_t), alignof(uint32_t));
-    size_t stagingAt = mrhiLayoutAdd(
-        &layout, mrhiLayoutTimes(&layout, def->limits.framesInFlight, limits->frameUploadBytes), 1,
-        alignof(max_align_t));
+    size_t uploadsAt =
+        mrhiLayoutAdd(&layout, def->limits.framesInFlight, sizeof(uint8_t*), alignof(uint8_t*));
+    // Room for the uploads only where the driver has none.
+    size_t stagingAt =
+        mrhiLayoutAdd(&layout,
+                      mrhiLayoutTimes(&layout, mapsUploads ? 0 : def->limits.framesInFlight,
+                                      limits->frameUploadBytes),
+                      1, alignof(max_align_t));
     FrameParts frame = AddFrameParts(&layout, def);
     size_t queueAt = mrhiLayoutAdd(&layout, limits->notifications, sizeof(mrhiDeviceNotification),
                                    alignof(mrhiDeviceNotification));
@@ -451,7 +456,12 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
     device->running = (uint32_t*)(block + runningAt);
     device->runningRegions = (uint32_t*)(block + regionsAt);
     device->runningSerials = (uint64_t*)(block + serialsAt);
-    device->frameStaging = block + stagingAt;
+    device->uploadRegions = (uint8_t**)(block + uploadsAt);
+    for (uint32_t i = 0; i < def->limits.framesInFlight; ++i)
+    {
+        device->uploadRegions[i] =
+            mapsUploads ? nullptr : block + stagingAt + (size_t)i * limits->frameUploadBytes;
+    }
     device->readbacks = (mrhiReadback*)(block + readbacksAt);
     device->readbackRing = block + ringAt;
     device->runningReadbackFirst = (uint32_t*)(block + firstsAt);
@@ -471,6 +481,19 @@ static mrhiDevice* Allocate(const mrhiDeviceDef* def)
                         limits->diagnostics);
     PlaceFrameParts(device, block, &frame);
     return device;
+}
+
+// Takes the driver's memory for the frames' uploads: success, or
+// mrhi_errorPlatform where it said it had some and gives none.
+static mrhiResult TakeUploadRegions(mrhiDevice* device)
+{
+    bool given = device->driver.vtable->uploadRegion != nullptr;
+    for (uint32_t i = 0; given && i < device->limits.framesInFlight; ++i)
+    {
+        device->uploadRegions[i] = device->driver.vtable->uploadRegion(device->driver.self, i);
+        given = device->uploadRegions[i] != nullptr;
+    }
+    return given ? mrhi_success : mrhi_errorPlatform;
 }
 
 // Opens the device's driver on the adapter, the instance busy while the
@@ -497,6 +520,10 @@ static mrhiResult OpenDriver(mrhiInstance* instance, const mrhiDriverAdapter* ad
     {
         // The handshake; destroy comes first in every version.
         status = mrhiCheckDeviceVtable(device->driver.vtable);
+        if (status == mrhi_success && adapter->mapsUploads && def->budgets.frameUploadBytes > 0)
+        {
+            status = TakeUploadRegions(device);
+        }
         if (status != mrhi_success && device->driver.vtable != nullptr &&
             device->driver.vtable->destroy != nullptr)
         {
@@ -551,7 +578,7 @@ mrhiResult mrhiCreateDevice(mrhiInstance* instance, const mrhiDeviceDef* def,
     instance->lastDevice = 0;
     // The def's allocator serves the instance until the device holds it.
     instance->allocatorGuard.busy = true;
-    mrhiDevice* device = Allocate(def);
+    mrhiDevice* device = Allocate(def, adapter->mapsUploads);
     instance->allocatorGuard.busy = false;
     if (device == nullptr)
     {

@@ -28,6 +28,7 @@
 
 #include "allocator.h"
 #include "d3d12_device.h"
+#include "d3d12_refusal.h"
 #include "d3d12_surface.h"
 #include "d3d12_visible.h"
 #include "format_caps.h"
@@ -324,6 +325,22 @@ static void LetGo(Held* held)
     held->count = 0;
 }
 
+// DXGI's factory. One lists the cards and screens there were when it was
+// made, so after a card or its driver changed it goes on naming a card that
+// is gone: it is made again once it says it is no longer current, and stays
+// where that fails. Open devices keep the one they were made with.
+static IDXGIFactory4* CurrentFactory(D3d12Driver* driver)
+{
+    IDXGIFactory4* made = nullptr;
+    if (!IDXGIFactory4_IsCurrent(driver->factory) &&
+        SUCCEEDED(driver->api.createFactory(0, &IID_IDXGIFactory4, (void**)&made)))
+    {
+        IDXGIFactory4_Release(driver->factory);
+        driver->factory = made;
+    }
+    return driver->factory;
+}
+
 static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
     (void)search;
@@ -425,6 +442,7 @@ MRHI_NODISCARD static bool Describe(D3d12Driver* driver, IDXGIAdapter1* adapter,
         .info = InfoOf(adapter, &desc, device),
         .features = features,
         .limits = LimitsOf(&features),
+        .mapsUploads = true,
     };
     if (search->most > 0 && !held)
     {
@@ -444,7 +462,8 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
 {
     D3d12Driver* driver = self;
     IDXGIFactory6* factory = nullptr;
-    if (FAILED(IDXGIFactory4_QueryInterface(driver->factory, &IID_IDXGIFactory6, (void**)&factory)))
+    if (FAILED(IDXGIFactory4_QueryInterface(CurrentFactory(driver), &IID_IDXGIFactory6,
+                                            (void**)&factory)))
     {
         factory = nullptr;
     }
@@ -501,16 +520,18 @@ static void DestroySurface(void* self, uint64_t handle)
 static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
                            mrhiSurfaceCaps* capsOut)
 {
-    const D3d12Driver* driver = self;
+    // The driver's own memory, const only in what the caller sees.
+    D3d12Driver* driver = (D3d12Driver*)self;
     (void)adapter;
-    mrhiD3d12SurfaceCaps(driver->factory, surface, capsOut);
+    mrhiD3d12SurfaceCaps(CurrentFactory(driver), surface, capsOut);
 }
 
 // The adapter an adapter handle names: nullptr when it is gone.
-static IDXGIAdapter1* AdapterOf(const D3d12Driver* driver, uint64_t handle)
+static IDXGIAdapter1* AdapterOf(D3d12Driver* driver, uint64_t handle)
 {
+    IDXGIFactory4* factory = CurrentFactory(driver);
     IDXGIAdapter1* adapter = nullptr;
-    for (UINT i = 0; IDXGIFactory4_EnumAdapters1(driver->factory, i, &adapter) == S_OK; ++i)
+    for (UINT i = 0; IDXGIFactory4_EnumAdapters1(factory, i, &adapter) == S_OK; ++i)
     {
         DXGI_ADAPTER_DESC1 desc;
         if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &desc)) && HandleOf(&desc, i) == handle)
@@ -548,7 +569,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     if (device == nullptr)
     {
         mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, refused);
-        return mrhi_errorPlatform;
+        return mrhiD3d12Refused(refused);
     }
     mrhiResult status = mrhiCreateD3d12Device(&def->allocator, &driver->api, driver->factory,
                                               device, def, deviceOut, refusalOut);

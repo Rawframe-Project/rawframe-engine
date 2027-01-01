@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 35
+#define MRHI_SPI_VERSION 36
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 6abf2aee44c94e6f6bb2509f420d0817e382bedb543e2e256979e0e63c7671bd
+// SPI digest: d998765c2a17c371973760380b2361bb79203995a52578c2ad204f558140e20a
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -47,6 +47,9 @@ typedef struct mrhiDriverAdapter
     mrhiAdapterInfo info;
     mrhiFeatures features;
     mrhiLimits limits;
+    // Whether its devices have memory of their own that the core writes
+    // uploads to (uploadRegion).
+    bool mapsUploads;
 } mrhiDriverAdapter;
 
 // The adapters a search saw and left out, as a driver and then the core
@@ -276,7 +279,8 @@ typedef struct mrhiDriverHeapEntry
 // order they run, each before a pass or, with a null pass id, at the
 // frame's end; its command chunks; its upload bytes, which copies from
 // staging read at the offsets they name, valid until the frame
-// finishes; the readback ring, which the driver fills at the offsets
+// finishes, and the region they are in, whose memory is the driver's where
+// it gave some (uploadRegion); the readback ring, which the driver fills at the offsets
 // readbacks name before it reports the frame finished; and the bytes
 // its transients take together. Everything else is valid during the
 // call.
@@ -292,6 +296,7 @@ typedef struct mrhiDriverFrame
     uint32_t chunkCount;
     const uint8_t* staging;
     uint64_t stagingBytes;
+    uint32_t stagingRegion;
     uint8_t* readbackRing;
     uint64_t readbackBytes;
     uint64_t memoryBytes;
@@ -398,20 +403,31 @@ typedef struct mrhiDeviceDriverVtable
     size_t (*exportPipelineCache)(void* self, void* bytes, size_t capacity);
     // The bytes a declared texture with its derived usages takes, and
     // their alignment, a power of two; 0 bytes when the GPU keeps it on
-    // chip.
+    // chip. The answer rests on the def alone: the core keeps it and may
+    // never ask for a like def again.
     void (*textureMemory)(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
                           uint64_t* alignmentOut);
     // The bytes a declared buffer with its derived usages takes, and their
     // alignment, a power of two.
     void (*bufferMemory)(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
                          uint64_t* alignmentOut);
+    // The memory of a region of uploads, below the device's framesInFlight,
+    // of frameUploadBytes and aligned to 512, the same until the device is
+    // destroyed; no function where the adapter does not say mapsUploads. The
+    // core asks for each region once, when a device that uploads is made,
+    // and writes there what a frame stages, forward and never reading it, so
+    // write-combined memory serves; what a pass wrote has left the
+    // processor's own buffers once the pass has ended. A region belongs to
+    // one frame until that has finished or was dropped.
+    uint8_t* (*uploadRegion)(void* self, uint32_t region);
     // Has the blocks that buffers and textures are placed in hold at least
     // these bytes, those in use included, until the next call. A kind asked
     // for less than before frees its empty blocks past that first, then what
     // is missing is made; blocks that are there count, and asking again
-    // changes nothing, a spare empty block included. mrhi_errorCapacity when
-    // memory, the system's budget for it or the driver's own room for blocks
-    // runs out, or mrhi_errorPlatform, with the blocks made until then kept.
+    // changes nothing, a spare empty block included. mrhi_errorMemory when
+    // memory or the system's budget for it runs out, mrhi_errorCapacity when
+    // the driver's own room for blocks does, or mrhi_errorPlatform, with the
+    // blocks made until then kept.
     // A resource made later is not held to the budget. A driver that places
     // nothing itself succeeds and does nothing.
     mrhiResult (*reserveMemory)(void* self, uint64_t bufferBytes, uint64_t textureBytes);
@@ -426,9 +442,9 @@ typedef struct mrhiDeviceDriverVtable
     // driver cannot tell stays 0. A frame may be open.
     void (*deviceMemory)(void* self, mrhiDeviceMemory* memoryOut);
     // Runs a frame on the GPU; finished, it is reported by poll with the
-    // tag. A refusal for capacity names the budget that ran out in
-    // budgetOut, one of the mrhi_diagnosticSubmit codes; any other
-    // answer leaves it 0.
+    // tag. A refusal with mrhi_errorCapacity or mrhi_errorMemory names
+    // what ran out in budgetOut, one of the mrhi_diagnosticSubmit codes; any
+    // other answer leaves it 0.
     mrhiResult (*submitFrame)(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                               mrhiDiagnosticCode* budgetOut);
     // Moves up to capacity finished frames and pipelines into events and

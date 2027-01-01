@@ -127,15 +127,14 @@ MRHI_NODISCARD static bool AllAgree(const mrhiFramePass* pass, const mrhiReflect
     return true;
 }
 
-bool mrhiBindingsAgree(mrhiFramePass* pass, const mrhiReflection* reflection)
+bool mrhiBindingsAgree(const mrhiFramePass* pass, const mrhiReflection* reflection)
 {
     bool writes = false;
     for (uint32_t i = 0; !writes && i < reflection->bindingCount; ++i)
     {
         writes = mrhiSlotWrites(&reflection->bindings[i]);
     }
-    pass->tablesAgree = !writes || AllAgree(pass, reflection);
-    return pass->tablesAgree;
+    return !writes || AllAgree(pass, reflection);
 }
 
 // What a pass with targets has bound of a use it declares, kept in the

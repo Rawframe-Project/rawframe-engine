@@ -19,6 +19,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/contact_solver.c
     src/contact_kernel.c
     src/core.c
+    src/crossing.c
     src/decompose.c
     src/destruction.c
     src/distance.c
@@ -57,6 +58,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/math_functions.c
     src/mover.c
     src/object_ids.c
+    src/one_way.c
     src/pair_search.c
     src/parallel.c
     src/particle.c
@@ -78,6 +80,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/state_checks.c
     src/solver.c
     src/state_block.c
+    src/sweep.c
     src/world.c
     src/world_validate.c
     src/world_hash.c

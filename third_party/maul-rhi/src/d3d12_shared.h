@@ -19,8 +19,8 @@ mrhiResult mrhiD3d12ExportTexture(const mrhiD3d12Objects* objects, uint64_t text
 // Opens a texture another device shares: success with its handle;
 // mrhi_errorUnsupported for another adapter's, mrhi_errorInvalid for a
 // handle that names no shared resource or fence, mrhi_errorPlatform for
-// a resource other than described, and mrhi_errorCapacity when the table
-// is full.
+// a resource other than described or another failure, mrhi_errorMemory when
+// D3D12 has none for it, and mrhi_errorCapacity when the table is full.
 mrhiResult mrhiD3d12ImportTexture(mrhiD3d12Objects* objects, const mrhiSharedTexture* shared,
                                   const mrhiTextureDef* def, uint64_t* handleOut);
 

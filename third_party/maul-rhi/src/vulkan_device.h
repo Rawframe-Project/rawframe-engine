@@ -15,8 +15,9 @@
 #include "maul-rhi/vulkan.h"
 
 // Opens a device on a listed physical device with the def's features:
-// mrhi_success with the device driver, mrhi_errorCapacity when memory
-// runs out, or mrhi_errorPlatform when Vulkan refuses. The instance's
+// mrhi_success with the device driver, mrhi_errorCapacity when the
+// allocator fails, mrhi_errorMemory when Vulkan has no memory, or
+// mrhi_errorPlatform when it refuses. The instance's
 // functions must outlive the device.
 mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulkan* vulkan,
                                   VkPhysicalDevice physical, const mrhiDeviceDef* def,

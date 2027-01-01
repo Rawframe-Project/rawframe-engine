@@ -27,7 +27,7 @@
 #endif
 
 // Makes a texture with mrhi_textureShared on a new IOSurface, its
-// timeline at 0: success with its handle, mrhi_errorCapacity when there
+// timeline at 0: success with its handle, mrhi_errorMemory when there
 // is no memory for either surface or the texture.
 mrhiResult mrhiMetalMakeShared(id<MTLDevice> device, const mrhiTextureDef* def,
                                uint64_t* handleOut);
@@ -42,8 +42,8 @@ mrhiResult mrhiMetalExportShared(id<MTLDevice> device, uint64_t texture,
 // Opens a texture another device shares as a texture of the def: its
 // handle, never zero. The ports stay the program's. mrhi_errorUnsupported
 // for another device's, mrhi_errorInvalid for a port that names no
-// surface, mrhi_errorPlatform for a surface other than described, and
-// mrhi_errorCapacity when Metal makes no texture.
+// surface, and mrhi_errorPlatform for a surface other than described, on
+// which Metal makes no texture either.
 mrhiResult mrhiMetalImportShared(id<MTLDevice> device, const mrhiSharedTexture* shared,
                                  const mrhiTextureDef* def, uint64_t* handleOut);
 

@@ -97,8 +97,8 @@ uint32_t mrhiVulkanMemoryType(const VkPhysicalDeviceMemoryProperties* properties
                               VkMemoryPropertyFlags avoided);
 
 // Places a buffer or an image (the other VK_NULL_HANDLE) in
-// device-local memory and binds it: mrhi_success, mrhi_errorCapacity
-// when memory runs out, or mrhi_errorPlatform.
+// device-local memory and binds it: mrhi_success, mrhi_errorMemory when
+// there is none, or mrhi_errorPlatform.
 mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage image,
                            mrhiVulkanAllocation* allocationOut);
 
@@ -110,9 +110,9 @@ void mrhiVulkanRelease(mrhiVulkanMemory* memory, const mrhiVulkanAllocation* all
 
 // Has the blocks for buffers and for textures, by mrhiVulkanKind, hold at
 // least some bytes from now on, of the memory type such an object takes,
-// as mrhiPlanBlocks settles it. mrhi_errorCapacity where the memory, its
-// budget or the bookkeeping has no more, or mrhi_errorPlatform; what was
-// made stays.
+// as mrhiPlanBlocks settles it. mrhi_errorMemory where the memory or its
+// budget ends, mrhi_errorCapacity where the bookkeeping does, or
+// mrhi_errorPlatform; what was made stays.
 mrhiResult mrhiVulkanKeepBlocks(mrhiVulkanMemory* memory, const uint64_t bytes[2]);
 
 // Fills in the budget, its use and the pools' bytes.

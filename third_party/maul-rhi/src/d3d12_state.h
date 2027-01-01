@@ -181,7 +181,10 @@ typedef struct mrhiD3d12Recorder
     // The frame's objects by slot less one; a null resource for one no
     // pass uses.
     mrhiD3d12Object* table;
+    // The buffer the frame's uploads are in, its region's, and the slot's
+    // own, which has the records its single draws are written to.
     ID3D12Resource* staging;
+    ID3D12Resource* words;
     ID3D12Resource* readback;
     mrhiD3d12Ring targets;
     mrhiD3d12Ring depths;
@@ -237,6 +240,12 @@ typedef struct mrhiD3d12Recorder
     uint32_t vertexSlots;
     bool verticesChanged;
     uint32_t indexObject;
+    // Whether every buffer the pass has set is in the state its use needs:
+    // until a pipeline, a table or a buffer is set. Nothing else within a
+    // pass takes one out of it: read-only uses gather their states, and a
+    // buffer that a pass both writes and reads as storage changes between
+    // the two with a table.
+    bool buffersReady;
     // The queries the pass has open, by set, 0 for none, and index: the list
     // does not close with one open.
     uint64_t openOcclusionSet;
@@ -261,7 +270,7 @@ typedef struct mrhiD3d12Recorder
     D3D12_RESOURCE_STATES scratchState;
     uint64_t argumentsAt;
     // Where the frame's single draws of that kind have their records: in
-    // the staging buffer from a byte on, past the core's part of it.
+    // the slot's own buffer from a byte on, past the room for uploads.
     uint32_t* places;
     uint64_t placesAt;
     uint32_t placeCount;
@@ -272,9 +281,9 @@ typedef struct mrhiD3d12Recorder
     // buffer, and the device's workgroupsPerDimension.
     const mrhiD3d12Kernel* guard;
     uint32_t workgroupsPerDimension;
-    // mrhi_errorCapacity once a descriptor ring, the scratch buffer or a
-    // command list runs out, which fails the frame, and the budget that
-    // ran out.
+    // mrhi_errorCapacity once a descriptor ring or the scratch buffer runs
+    // out, or what D3D12 says where it makes no command list, which fails
+    // the frame, and the budget that ran out.
     mrhiResult status;
     mrhiDiagnosticCode budget;
 } mrhiD3d12Recorder;

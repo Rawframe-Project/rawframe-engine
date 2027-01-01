@@ -224,6 +224,55 @@ static mrhiResult CheckSampler(const mrhiDevice* device, const mrhiShaderBinding
     return mrhi_success;
 }
 
+// Whether a binding to a buffer or texture asks for what is recorded of it,
+// whose object and slot are the same: its range or view, given or left to
+// be resolved.
+MRHI_NODISCARD static bool AsksFor(const mrhiFrameResource* resource, bool buffer,
+                                   const mrhiBinding* binding, const mrhiCommandBinding* recorded)
+{
+    if (buffer)
+    {
+        return binding->offset == recorded->offset &&
+               (binding->size == recorded->size ||
+                (binding->size == MRHI_WHOLE_SIZE &&
+                 recorded->offset + recorded->size == mrhiBufferBytesOf(resource)));
+    }
+    const mrhiTextureDef* texture = mrhiFrameTextureOf(resource);
+    const mrhiTextureRange* range = &binding->range;
+    uint32_t mips = mrhiResolveCount(range->mipCount, range->baseMip, texture->mipLevels);
+    uint32_t layers =
+        mrhiResolveCount(range->layerCount, range->baseLayer,
+                         texture->kind == mrhi_texture3d ? 1 : texture->depthOrLayers);
+    mrhiFormat format =
+        binding->viewFormat == mrhi_formatNone ? texture->format : binding->viewFormat;
+    return (uint32_t)format == recorded->viewFormat &&
+           (uint32_t)binding->viewKind == recorded->viewKind &&
+           (uint32_t)range->aspect == recorded->aspect && range->baseMip == recorded->baseMip &&
+           mips == recorded->mipCount && range->baseLayer == recorded->offset &&
+           layers == recorded->size;
+}
+
+// Whether a binding asks for what the pass's table of the same container
+// has in its place already, in a record. Then it is known to be right as
+// long as its resource lives, which is asked first: a frame's resources and
+// a pass's accesses stand once the frame is compiled, and what a scope holds
+// against it was noted when that table was set. A sampler is never known,
+// as another may have come back under its handle.
+MRHI_NODISCARD static bool IsThere(mrhiDevice* device, const mrhiBinding* binding,
+                                   const mrhiCommand* record)
+{
+    mrhiCommandBinding recorded;
+    memcpy(&recorded, record, sizeof(recorded));
+    if (recorded.kind == mrhi_bindingSampler || recorded.slot != binding->slot ||
+        recorded.object != binding->resource.index1 ||
+        mrhiFindFrameResource(device, binding->resource) == 0)
+    {
+        return false;
+    }
+    return AsksFor(&device->frameResources[recorded.object - 1],
+                   recorded.kind <= mrhi_bindingReadOnlyStorageBuffer, binding, &recorded);
+}
+
 // Checks one binding against its slot and the pass, recording it:
 // success, or the refusal.
 static mrhiResult CheckBinding(mrhiDevice* device, const mrhiFramePass* pass,
@@ -288,10 +337,16 @@ static mrhiResult CheckBinding(mrhiDevice* device, const mrhiFramePass* pass,
 static mrhiResult CheckTable(mrhiDevice* device, mrhiFramePass* pass,
                              const mrhiReflection* reflection, uint32_t table,
                              const mrhiBinding* bindings, uint32_t count,
-                             mrhiCommandBinding recorded[MRHI_MAX_TABLE_BINDINGS])
+                             mrhiCommand records[MRHI_MAX_TABLE_BINDINGS])
 {
     mrhiPassBinding used[MRHI_MAX_TABLE_BINDINGS];
     uint64_t seen[(MRHI_TABLES * MRHI_MAX_TABLE_BINDINGS + 63) / 64] = {0};
+    // The table the pass has set there of the same container, whose slots
+    // are the same.
+    const mrhiCommand* before =
+        memcmp(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES) == 0
+            ? pass->tables[table]
+            : nullptr;
     uint32_t at = 0;
     bool both = false;
     for (uint32_t i = 0; i < count; ++i)
@@ -302,8 +357,18 @@ static mrhiResult CheckTable(mrhiDevice* device, mrhiFramePass* pass,
             return mrhiDeviceMisuse(device, mrhi_diagnosticBindingsSlot);
         }
         seen[at / 64] |= UINT64_C(1) << (at % 64);
+        used[i].use = 0;
+        if (before != nullptr && IsThere(device, &bindings[i], &before[1 + i]))
+        {
+            records[i] = before[1 + i];
+            ++at;
+            continue;
+        }
+        mrhiCommandBinding recorded;
         mrhiResult status = CheckBinding(device, pass, &reflection->bindings[at], &bindings[i],
-                                         &recorded[i], &used[i]);
+                                         &recorded, &used[i]);
+        records[i] = (mrhiCommand){0};
+        mrhiPutBinding(&records[i], &recorded);
         ++at;
         both = both || used[i].use != 0;
         if (status != mrhi_success)
@@ -354,8 +419,8 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
         return mrhiDeviceMisuse(device, mrhi_diagnosticBindingsCount);
     }
     // Checked first, so that a refused table takes no room.
-    mrhiCommandBinding recorded[MRHI_MAX_TABLE_BINDINGS];
-    status = CheckTable(device, pass, reflection, table, bindings, count, recorded);
+    mrhiCommand checked[MRHI_MAX_TABLE_BINDINGS];
+    status = CheckTable(device, pass, reflection, table, bindings, count, checked);
     if (status != mrhi_success)
     {
         return status;
@@ -372,12 +437,9 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
         }
         records[0] = (mrhiCommand){
             .type = mrhiCommandBindings, .payload = (uint16_t)count, .a = table, .b = count};
-        for (uint32_t i = 0; i < count; ++i)
-        {
-            mrhiPutBinding(&records[1 + i], &recorded[i]);
-        }
+        memcpy(&records[1], checked, count * sizeof(checked[0]));
         pass->tables[table] = records;
-        pass->tablesAgree = false;
+        pass->tablesReady = false;
     }
     pass->tablesSet |= (uint8_t)(1u << table);
     memcpy(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES);

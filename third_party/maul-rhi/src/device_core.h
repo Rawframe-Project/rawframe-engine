@@ -353,6 +353,18 @@ typedef struct mrhiFrameUse
     uint32_t layerCount;
 } mrhiFrameUse;
 
+// The bytes a declared texture takes with its derived usages, and their
+// alignment, as the driver said: they rest on nothing but its def.
+typedef struct mrhiMeasuredTexture
+{
+    mrhiTextureDef def;
+    uint64_t bytes;
+    uint64_t alignment;
+} mrhiMeasuredTexture;
+
+// Several times the textures a game's frame declares.
+#define MRHI_MEASURED_TEXTURES 64
+
 // A use's place among its pass's by resource: the resource, and the use's
 // index in the pass.
 typedef struct mrhiUsePlace
@@ -461,9 +473,10 @@ typedef struct mrhiFramePass
     uint32_t pipeline;
     uint32_t pipelineGeneration;
     uint8_t tablesSet;
-    // Whether the tables' bindings were found to agree for the pipeline
-    // since either was last set (scope.c).
-    bool tablesAgree;
+    // Whether every table the pipeline reads was found set for it, with
+    // bindings that agree (scope.c), since a table or the pipeline was last
+    // set. Whether the pipeline still lives is asked at every draw.
+    bool tablesReady;
     uint8_t tableDigests[MRHI_TABLES][MRHI_DIGEST_BYTES];
     // The tables' commands, whose payloads are their bindings. Then of the
     // group its last dispatch is in (overlap.c): its number, 0 before the
@@ -695,6 +708,12 @@ struct mrhiDevice
     // the placed resources a new one meets.
     uint64_t frameMemory;
     uint32_t* frameOrder;
+    // What the driver said that declared textures take (memory.c): those it
+    // was asked for last, in a ring, how many there have been, and where in
+    // it the last one looked for was.
+    mrhiMeasuredTexture measured[MRHI_MEASURED_TEXTURES];
+    uint32_t measuredCount;
+    uint32_t measuredAt;
     // The first declared resource a kept pass uses, by first pass and then
     // by slot, which begins the list placement follows (0 for none).
     uint32_t framePlaced;
@@ -720,10 +739,11 @@ struct mrhiDevice
     // submitted and not yet answered, each with room for its answer.
     mrhiPresentTimeRecord* presentTimes;
     uint32_t presentTimesOwed;
-    // The frames' staging: framesInFlight regions of frameUploadBytes,
-    // the open frame's region, the bytes taken of it, and the region of
-    // each running frame, beside its token in running.
-    uint8_t* frameStaging;
+    // The frames' staging: framesInFlight regions of frameUploadBytes, the
+    // driver's or the core's own, only ever written here, as the driver's
+    // may be slow to read; the open frame's region, the bytes taken of it,
+    // and the region of each running frame, beside its token in running.
+    uint8_t** uploadRegions;
     uint32_t stagingRegion;
     _Atomic uint64_t stagingTaken;
     // The draws the open frame's counted multi-draws make at most, in

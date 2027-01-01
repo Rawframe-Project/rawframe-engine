@@ -26,10 +26,10 @@ extern "C"
 #define MRHI_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MRHI_VERSION_MINOR 52
+#define MRHI_VERSION_MINOR 53
 // x-release-please-end
 // x-release-please-start-patch
-#define MRHI_VERSION_PATCH 1
+#define MRHI_VERSION_PATCH 0
 // x-release-please-end
 
 // The binary interface the headers describe, which the root def carries: the
@@ -99,14 +99,15 @@ extern "C"
         // A surface image was acquired and is usable, but the surface no longer
         // matches its window as it could: configure it again soon.
         mrhi_suboptimal = 3,
-        // No surface image, since its window is hidden or has no size; the
-        // frame goes on without it.
+        // No surface image, since its window is minimized or has no size, or
+        // since none came within a second, as while a screen is off; the frame
+        // goes on without it.
         mrhi_occluded = 4,
         // An argument is invalid: a null pointer where one is required, a value
         // out of range, a def without its cookie.
         mrhi_errorInvalid = -1,
-        // A caller buffer, a named limit or the allocator is too small for the
-        // result.
+        // A caller buffer, a named limit or the program's allocator is too
+        // small for the result.
         mrhi_errorCapacity = -2,
         // An id names an object that no longer exists.
         mrhi_errorStale = -3,
@@ -140,6 +141,11 @@ extern "C"
         mrhi_errorOutOfDate = -32,
         // The device is lost: the GPU was reset, removed or its driver failed.
         mrhi_errorDeviceLost = -33,
+        // The system, the GPU or its driver had no memory left for what was
+        // asked. Letting go of something may help, or asking for less; a larger
+        // limit does not. The program's own allocator failing is
+        // mrhi_errorCapacity.
+        mrhi_errorMemory = -34,
     };
 
     // A library version: major, minor and patch.

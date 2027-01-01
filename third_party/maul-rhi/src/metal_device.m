@@ -467,6 +467,13 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiMetalBufferMemory(device->device, def, bytesOut, alignmentOut);
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const MetalDevice* device = self;
+    MRHI_ASSERT(region < device->frames.uploadRegions);
+    return device->frames.slots[region].staging.contents;
+}
+
 // Metal places each resource itself, so there is nothing to make ahead.
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
@@ -511,7 +518,7 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
     mrhiResult status = mrhiMetalSubmitFrame(&device->frames, frame, tag);
     // Metal runs out only of the memory a frame's buffers and transients
     // take.
-    if (status == mrhi_errorCapacity)
+    if (status == mrhi_errorMemory)
     {
         *budgetOut = mrhi_diagnosticSubmitMemory;
     }
@@ -597,6 +604,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
@@ -738,25 +746,26 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
 }
 
 // Opens a placed device's queues, what its frames share and, for heaps, its
-// residency set: whether Metal made them all.
-static bool OpenParts(MetalDevice* device, bool heaps, mrhiDeviceRefusal* refusal)
+// residency set.
+static mrhiResult OpenParts(MetalDevice* device, bool heaps, mrhiDeviceRefusal* refusal)
 {
     if (!mrhiMetalOpenLanes(&device->frames.lanes, device->device, device->queue,
                             device->queue.label))
     {
         mrhiRefusePart(refusal, mrhi_refusedQueue, 0, 0);
-        return false;
+        return mrhi_errorPlatform;
     }
-    if (mrhiMetalOpenFrames(&device->frames, refusal) != mrhi_success)
+    mrhiResult status = mrhiMetalOpenFrames(&device->frames, refusal);
+    if (status != mrhi_success)
     {
-        return false;
+        return status;
     }
     if (heaps && !OpenResidency(device))
     {
         mrhiRefusePart(refusal, mrhi_refusedProgram, 0, 0);
-        return false;
+        return mrhi_errorPlatform;
     }
-    return true;
+    return mrhi_success;
 }
 
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
@@ -805,6 +814,8 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
     made->budgets[KIND_HEAP] = budgets->heaps;
     made->frames.counted = def->features.multiDrawIndirectCount;
     made->frames.fills = def->fillTransients;
+    made->frames.uploadBytes = budgets->frameUploadBytes;
+    made->frames.uploadRegions = def->limits.framesInFlight;
     if (def->features.timestampQuery)
     {
         [made->device sampleTimestamps:&made->cpuAt gpuTimestamp:&made->gpuAt];
@@ -816,10 +827,11 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
                                        ? (samplerBytes + METAL_OFFSET_ALIGNMENT - 1) /
                                              METAL_OFFSET_ALIGNMENT * METAL_OFFSET_ALIGNMENT
                                        : 0;
-    if (!OpenParts(made, def->features.bindlessSampling, refusalOut))
+    mrhiResult status = OpenParts(made, def->features.bindlessSampling, refusalOut);
+    if (status != mrhi_success)
     {
         Destroy(made);
-        return mrhi_errorPlatform;
+        return status;
     }
     *deviceOut = (mrhiDeviceDriver){.vtable = &s_vtable, .self = made};
     return mrhi_success;

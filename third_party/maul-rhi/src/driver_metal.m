@@ -298,6 +298,7 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
                 .info = InfoOf(device),
                 .features = FeaturesOf(device),
                 .limits = LimitsOf(device),
+                .mapsUploads = true,
             };
         }
         [devices release];

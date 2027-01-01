@@ -65,7 +65,7 @@ MRHI_NODISCARD bool mrhiVulkanDefExtensions(const mrhiDeviceDef* def, const char
 MRHI_NODISCARD bool mrhiVulkanDefFeaturesKnown(const mrhiDeviceDef* def);
 
 // Composes the recipe for a def on a physical device: mrhi_success,
-// mrhi_errorCapacity when memory runs out, mrhi_errorInvalid for a
+// mrhi_errorCapacity when the allocator fails, mrhi_errorInvalid for a
 // malformed extension list, or mrhi_errorUnsupported for a features
 // chain with a struct other than the core feature structs.
 mrhiResult mrhiVulkanComposeDevice(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,

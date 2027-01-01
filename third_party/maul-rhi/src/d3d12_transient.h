@@ -66,11 +66,10 @@ typedef struct mrhiD3d12Transients
 // the table by frame slot: a kept one made the same at the same place,
 // or a new one, placed where the core put it when placing, else
 // committed. The table's entries are set and hold no transient's
-// resource yet. False when D3D12 makes one not, with those taken still
-// in the set.
-MRHI_NODISCARD bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, mrhiD3d12Objects* objects,
-                                            const mrhiDriverFrame* frame, bool placing,
-                                            mrhiD3d12Object* table);
+// resource yet. On a failure those taken are still in the set.
+mrhiResult mrhiD3d12TakeTransients(mrhiD3d12Transients* set, mrhiD3d12Objects* objects,
+                                   const mrhiDriverFrame* frame, bool placing,
+                                   mrhiD3d12Object* table);
 
 // Notes the states a frame submitted leaves its transients in, from its
 // table, which the next frame's submit takes.

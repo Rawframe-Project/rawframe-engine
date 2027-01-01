@@ -54,7 +54,7 @@ mrhiResult mrhiMetalCreateBuffer(id<MTLDevice> device, const mrhiBufferDef* def,
         *handleOut = HandleOf(buffer);
         if (buffer == nil)
         {
-            return mrhi_errorCapacity;
+            return mrhi_errorMemory;
         }
         if (def->labelLength > 0)
         {
@@ -130,7 +130,7 @@ mrhiResult mrhiMetalCreateTexture(id<MTLDevice> device, const mrhiTextureDef* de
         *handleOut = HandleOf(texture);
         if (texture == nil)
         {
-            return mrhi_errorCapacity;
+            return mrhi_errorMemory;
         }
         if (def->labelLength > 0)
         {
@@ -155,7 +155,7 @@ mrhiResult mrhiMetalCreateView(uint64_t texture, const mrhiViewDef* def, uint64_
         *handleOut = HandleOf(view);
         if (view == nil)
         {
-            return mrhi_errorCapacity;
+            return mrhi_errorPlatform;
         }
         if (def->labelLength > 0)
         {
@@ -197,7 +197,7 @@ mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* de
         *handleOut = HandleOf(sampler);
         if (sampler == nil)
         {
-            return mrhi_errorCapacity;
+            return mrhi_errorPlatform;
         }
     }
     return mrhi_success;
@@ -214,7 +214,7 @@ mrhiResult mrhiMetalCreateHeap(id<MTLDevice> device, uint64_t resourcesAt, uint3
         *handleOut = HandleOf(buffer);
         if (buffer == nil)
         {
-            return mrhi_errorCapacity;
+            return mrhi_errorMemory;
         }
         memset(buffer.contents, 0, bytes);
         if (labelLength > 0)
@@ -306,10 +306,14 @@ static mrhiResult CreateTimestamps(id<MTLDevice> device, const mrhiQuerySetDef* 
     {
         describe.label = mrhiMetalLabel(def->label, def->labelLength);
     }
+    NSError* error = nil;
     id<MTLCounterSampleBuffer> samples = [device newCounterSampleBufferWithDescriptor:describe
-                                                                                error:nil];
+                                                                                error:&error];
     *handleOut = HandleOf(samples);
-    return samples != nil ? mrhi_success : mrhi_errorCapacity;
+    // The one maker that says why.
+    bool memory = [error.domain isEqualToString:MTLCounterErrorDomain] &&
+                  error.code == MTLCounterSampleBufferErrorOutOfMemory;
+    return samples != nil ? mrhi_success : memory ? mrhi_errorMemory : mrhi_errorPlatform;
 }
 
 mrhiResult mrhiMetalCreateQuerySet(id<MTLDevice> device, const mrhiQuerySetDef* def,
@@ -327,7 +331,7 @@ mrhiResult mrhiMetalCreateQuerySet(id<MTLDevice> device, const mrhiQuerySetDef* 
         *handleOut = HandleOf(results);
         if (results == nil)
         {
-            return mrhi_errorCapacity;
+            return mrhi_errorMemory;
         }
         if (def->labelLength > 0)
         {

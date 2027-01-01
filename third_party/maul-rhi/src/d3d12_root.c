@@ -17,6 +17,7 @@
 #include "d3d12_root.h"
 
 #include "container.h"
+#include "d3d12_refusal.h"
 #include "invariant.h"
 
 #include <limits.h>
@@ -204,9 +205,10 @@ static uint32_t AddHeapTables(const mrhiContainer* container, mrhiD3d12Layout* l
     return words;
 }
 
-// Serializes and makes a root signature: nullptr when D3D12 refuses.
-static ID3D12RootSignature* Make(const mrhiD3d12Api* api, ID3D12Device* device,
-                                 const D3D12_ROOT_PARAMETER1* parameters, uint32_t count)
+// Serializes and makes a root signature; nothing on a failure.
+static mrhiResult Make(const mrhiD3d12Api* api, ID3D12Device* device,
+                       const D3D12_ROOT_PARAMETER1* parameters, uint32_t count,
+                       ID3D12RootSignature** rootOut)
 {
     D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc = {
         .Version = D3D_ROOT_SIGNATURE_VERSION_1_1,
@@ -221,15 +223,14 @@ static ID3D12RootSignature* Make(const mrhiD3d12Api* api, ID3D12Device* device,
     {
         ID3D10Blob_Release(errors);
     }
-    ID3D12RootSignature* root = nullptr;
     if (SUCCEEDED(result))
     {
         result = ID3D12Device_CreateRootSignature(device, 0, ID3D10Blob_GetBufferPointer(blob),
                                                   ID3D10Blob_GetBufferSize(blob),
-                                                  &IID_ID3D12RootSignature, (void**)&root);
+                                                  &IID_ID3D12RootSignature, (void**)rootOut);
         ID3D10Blob_Release(blob);
     }
-    return SUCCEEDED(result) ? root : nullptr;
+    return mrhiD3d12Status(result);
 }
 
 mrhiResult mrhiD3d12MakeRoot(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
@@ -277,8 +278,7 @@ mrhiResult mrhiD3d12MakeRoot(const mrhiAllocator* allocator, const mrhiD3d12Api*
     mrhiResult status = mrhi_errorUnsupported;
     if (words <= ROOT_WORDS)
     {
-        *rootOut = Make(api, device, parameters, count);
-        status = *rootOut != nullptr ? mrhi_success : mrhi_errorPlatform;
+        status = Make(api, device, parameters, count, rootOut);
     }
     mrhiRelease(allocator, ranges, bytes, alignof(D3D12_DESCRIPTOR_RANGE1));
     return status;

@@ -248,7 +248,7 @@ static void Expand(mrhiD3d12Recorder* recorder, const Batch* batch, uint32_t obj
     ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(
         list, 0, sizeof(*batch) / sizeof(uint32_t), batch, 0);
     ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(
-        list, 2, ID3D12Resource_GetGPUVirtualAddress(recorder->staging) + places);
+        list, 2, ID3D12Resource_GetGPUVirtualAddress(recorder->words) + places);
     ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
         list, 3, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + to);
     ID3D12GraphicsCommandList_Dispatch(list, (batch->count + 63) / 64, 1, 1);

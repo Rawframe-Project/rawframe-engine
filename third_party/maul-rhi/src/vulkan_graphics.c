@@ -13,6 +13,7 @@
 #include "vulkan_adapter.h"
 #include "vulkan_label.h"
 #include "vulkan_pipeline.h"
+#include "vulkan_refusal.h"
 
 // Each vertex format's Vulkan format, as its mapping row names it.
 static const VkFormat s_vertexFormats[] = {

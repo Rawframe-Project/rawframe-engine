@@ -12,6 +12,7 @@
 
 #include "d3d12_barrier.h"
 #include "d3d12_copy.h"
+#include "d3d12_refusal.h"
 #include "d3d12_shared.h"
 #include "invariant.h"
 
@@ -44,10 +45,29 @@ static D3D12_RESOURCE_STATES StatesOf(mrhiD3d12Lane lane)
     }
 }
 
-// Notes a failure of the frame, the first only.
-static void Fail(mrhiD3d12Recorder* recorder, mrhiResult status)
+// Notes what D3D12 says of a list it closes or resets, or of an allocator.
+// For want of memory the frame is refused, unless it failed already. Any
+// other failure is of a recording the core never makes: the device is gone to
+// the program, whatever ran out before.
+static void Note(mrhiD3d12Recorder* recorder, HRESULT result)
 {
-    recorder->status = recorder->status == mrhi_success ? status : recorder->status;
+    if (FAILED(result) && mrhiD3d12Status(result) != mrhi_errorMemory)
+    {
+        recorder->status = mrhi_errorDeviceLost;
+    }
+    else if (FAILED(result) && recorder->status == mrhi_success)
+    {
+        recorder->status = mrhi_errorMemory;
+        recorder->budget = mrhi_diagnosticSubmitCommandLists;
+    }
+}
+
+// Releases a list D3D12 did not close or reset, which may still be recording:
+// the slot's next frame has it made anew.
+static void LetGo(ID3D12GraphicsCommandList** list)
+{
+    ID3D12GraphicsCommandList_Release(*list);
+    *list = nullptr;
 }
 
 static mrhiD3d12Lane LaneOfClass(mrhiPassClass passClass)
@@ -197,10 +217,7 @@ void mrhiD3d12BeginLanes(mrhiD3d12Lanes* lanes, mrhiD3d12LaneSlot* slot,
         lanes->started[lane] = false;
         memset(lanes->waited[lane], 0, sizeof(lanes->waited[lane]));
         slot->listsUsed[lane] = 0;
-        if (FAILED(ID3D12CommandAllocator_Reset(slot->allocators[lane])))
-        {
-            Fail(lanes->recorder, mrhi_errorDeviceLost);
-        }
+        Note(lanes->recorder, ID3D12CommandAllocator_Reset(slot->allocators[lane]));
     }
     for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
     {
@@ -264,19 +281,26 @@ static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
     if (*list == nullptr)
     {
         // A list is made recording.
-        if (FAILED(ID3D12Device_CreateCommandList(lanes->device, 0, mrhiD3d12ListType(lane),
-                                                  slot->allocators[lane], nullptr,
-                                                  &IID_ID3D12GraphicsCommandList, (void**)list)))
+        HRESULT result = ID3D12Device_CreateCommandList(
+            lanes->device, 0, mrhiD3d12ListType(lane), slot->allocators[lane], nullptr,
+            &IID_ID3D12GraphicsCommandList, (void**)list);
+        if (FAILED(result))
         {
             *list = nullptr;
             mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitCommandLists);
+            recorder->status = mrhiD3d12Status(result);
             return;
         }
     }
-    else if (FAILED(ID3D12GraphicsCommandList_Reset(*list, slot->allocators[lane], nullptr)))
+    else
     {
-        Fail(recorder, mrhi_errorDeviceLost);
-        return;
+        HRESULT result = ID3D12GraphicsCommandList_Reset(*list, slot->allocators[lane], nullptr);
+        if (FAILED(result))
+        {
+            Note(recorder, result);
+            LetGo(list);
+            return;
+        }
     }
     ++slot->listsUsed[lane];
     lanes->lists[lane] = *list;
@@ -311,17 +335,23 @@ static void BeginPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
 }
 
 // Ends a lane's part, if one is recording, and adds it, then a list of
-// the program's (none when NULL), to the lane's batch: whether D3D12
-// closed it.
-MRHI_NODISCARD static bool EndPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, void* native)
+// the program's (none when NULL), to the lane's batch, which does not run
+// when D3D12 does not close it.
+static void EndPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, void* native)
 {
     ID3D12GraphicsCommandList* list = lanes->lists[lane];
     if (list == nullptr)
     {
-        return true;
+        return;
     }
     lanes->lists[lane] = nullptr;
-    bool closed = SUCCEEDED(ID3D12GraphicsCommandList_Close(list));
+    HRESULT result = ID3D12GraphicsCommandList_Close(list);
+    if (FAILED(result))
+    {
+        Note(lanes->recorder, result);
+        LetGo(&lanes->slot->lists[lane][lanes->slot->listsUsed[lane] - 1]);
+        return;
+    }
     uint32_t* count = &lanes->laneRunCount[lane];
     MRHI_ASSERT(*count + (native != nullptr ? 2u : 1u) <= MRHI_D3D12_BATCH_RUNS);
     lanes->laneRuns[lane][(*count)++] = (ID3D12CommandList*)list;
@@ -329,7 +359,6 @@ MRHI_NODISCARD static bool EndPart(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, vo
     {
         lanes->laneRuns[lane][(*count)++] = (ID3D12CommandList*)native;
     }
-    return closed;
 }
 
 // Opens a batch on a lane that waits for the other lanes' given values,
@@ -359,21 +388,20 @@ static void Open(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane, const uint64_t* wait
 
 // Closes a lane's open batch, if any: its lists join the slot's runs,
 // and with work beyond the direct lane it signals the lane's next value.
-// After a failure its list is only closed, and nothing runs: false when
-// D3D12 fails to close it.
-MRHI_NODISCARD static bool Close(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
+// After a failure its list is only closed, and nothing runs.
+static void Close(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
 {
     if (lanes->open[lane] == 0)
     {
-        return true;
+        return;
     }
-    bool closed = EndPart(lanes, lane, nullptr);
+    EndPart(lanes, lane, nullptr);
     mrhiD3d12LaneSlot* slot = lanes->slot;
     mrhiD3d12Batch* batch = &slot->batches[lanes->open[lane] - 1];
     lanes->open[lane] = 0;
     if (lanes->recorder->status != mrhi_success)
     {
-        return closed;
+        return;
     }
     MRHI_ASSERT(slot->runCount + lanes->laneRunCount[lane] <= lanes->runLimit);
     batch->firstRun = slot->runCount;
@@ -387,7 +415,6 @@ MRHI_NODISCARD static bool Close(mrhiD3d12Lanes* lanes, mrhiD3d12Lane lane)
         batch->signal = ++lanes->values[lane];
         lanes->last[lane] = batch->signal;
     }
-    return closed;
 }
 
 // Leaves out of a lane's waits those its batches of the frame have waited
@@ -443,9 +470,9 @@ void mrhiD3d12EnterPass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass)
         waits[other] = batch->signal > waits[other] ? batch->signal : waits[other];
     }
     lanes->lastOf[pass->passClass] = pass->id.index1;
-    if (LeaveNew(lanes, lane, waits) && !Close(lanes, lane))
+    if (LeaveNew(lanes, lane, waits))
     {
-        Fail(recorder, mrhi_errorDeviceLost);
+        Close(lanes, lane);
     }
     if (recorder->status != mrhi_success)
     {
@@ -464,10 +491,9 @@ void mrhiD3d12EnterPass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass)
 
 void mrhiD3d12LeavePass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass)
 {
-    if (lanes->followed[pass->id.index1] && lanes->recorder->status == mrhi_success &&
-        !Close(lanes, lanes->passLanes[pass->id.index1]))
+    if (lanes->followed[pass->id.index1] && lanes->recorder->status == mrhi_success)
     {
-        Fail(lanes->recorder, mrhi_errorDeviceLost);
+        Close(lanes, lanes->passLanes[pass->id.index1]);
     }
 }
 
@@ -477,15 +503,12 @@ void mrhiD3d12EndLanes(mrhiD3d12Lanes* lanes)
     // The direct lane, the first, is closed only for a wait it has not had.
     for (int lane = mrhiD3d12LaneDirect + 1; lane < mrhiD3d12LaneCount; ++lane)
     {
-        if (!Close(lanes, (mrhiD3d12Lane)lane))
-        {
-            Fail(lanes->recorder, mrhi_errorDeviceLost);
-        }
+        Close(lanes, (mrhiD3d12Lane)lane);
         waits[lane] = lanes->last[lane];
     }
-    if (LeaveNew(lanes, mrhiD3d12LaneDirect, waits) && !Close(lanes, mrhiD3d12LaneDirect))
+    if (LeaveNew(lanes, mrhiD3d12LaneDirect, waits))
     {
-        Fail(lanes->recorder, mrhi_errorDeviceLost);
+        Close(lanes, mrhiD3d12LaneDirect);
     }
     if (lanes->recorder->status != mrhi_success)
     {
@@ -501,25 +524,22 @@ void mrhiD3d12EndLanes(mrhiD3d12Lanes* lanes)
     }
 }
 
-bool mrhiD3d12CloseLanes(mrhiD3d12Lanes* lanes)
+void mrhiD3d12CloseLanes(mrhiD3d12Lanes* lanes)
 {
-    bool closed = true;
     for (int lane = 0; lane < mrhiD3d12LaneCount; ++lane)
     {
-        closed = Close(lanes, (mrhiD3d12Lane)lane) && closed;
+        Close(lanes, (mrhiD3d12Lane)lane);
     }
-    return closed;
 }
 
 void mrhiD3d12NextPart(mrhiD3d12Lanes* lanes, void* native)
 {
     MRHI_ASSERT(lanes->current == mrhiD3d12LaneDirect);
-    if (!EndPart(lanes, mrhiD3d12LaneDirect, native))
+    EndPart(lanes, mrhiD3d12LaneDirect, native);
+    if (lanes->recorder->status == mrhi_success)
     {
-        Fail(lanes->recorder, mrhi_errorDeviceLost);
-        return;
+        BeginPart(lanes, mrhiD3d12LaneDirect);
     }
-    BeginPart(lanes, mrhiD3d12LaneDirect);
 }
 
 // Whether a batch, or one of its lane's before it, waits on a lane for a
