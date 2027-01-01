@@ -5,12 +5,12 @@
 # bots turn the view at random, by how fast the machine runs, within the
 # quarter radian either way the fixture allows; each measure was taken at
 # both ends and the middle, with the point lamps on and off: the red
-# lamp's pixels (red past 1.3 times green and blue: none without it, 3,500
-# to 6,750 with), the green's (green past 1.1 times red and blue: none,
-# 480 to 700), the blue's on the ground below the horizon (blue past 1.3
-# times red: 1,500 to 3,200 from the sky alone, 9,500 to 18,200 with it),
-# and what the spot light and the glowing block make nearly white (about
-# 2,300 to 2,600). A machine with no adapter the configuration allows
+# lamp's pixels (red past 1.3 times green and blue: 2,150 to 2,900 without
+# it, 10,300 to 19,100 with), the green's (green past 1.1 times red and
+# blue: 20, 1,030 to 1,280), the blue's on the ground below the horizon
+# (blue past 1.3 times red: 900 to 2,550 from the sky alone, 13,900 to
+# 22,800 with it), and what the spot light and the glowing block make
+# nearly white (about 2,300 to 2,600). A machine with no adapter the configuration allows
 # skips, unless RAWFRAME_REQUIRE_GPU is set (as drawn.py).
 #
 # usage: lighting_seen.py <rawframe-arena> <configuration> <capture>
@@ -59,7 +59,7 @@ def main():
         return 1
     found = counts(capture)
     print("seen: red %(red)d, green %(green)d, blue %(blue)d, white %(white)d" % found)
-    if found["red"] >= 1000 and found["green"] >= 200 and found["blue"] >= 6000 and found["white"] >= 500:
+    if found["red"] >= 6000 and found["green"] >= 400 and found["blue"] >= 7000 and found["white"] >= 500:
         print("lit by every lamp")
         return 0
     print("a lamp's light is missing")

@@ -246,6 +246,7 @@ struct Pipelines {
     mrhiDevice* native = nullptr;
     mrhiShaderId sceneShader{};
     mrhiShaderId tonemapShader{};
+    mrhiShaderId colorsShader{};
     mrhiShaderId shadowShader{};
     mrhiShaderId temporalShader{};
     mrhiShaderId skyShader{};
@@ -358,6 +359,8 @@ struct Pipelines {
     Asked mirrorLook;
     Asked temporal;
     Asked tonemap;
+    /// What it reads: a camera's table and tonemapper worked out into a volume.
+    Asked colors;
     Asked fxaa;
     /// The post processes: in scene-linear light, in the picture's
     /// display-referred light, and the picture graded only, the light the

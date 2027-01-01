@@ -185,7 +185,8 @@ struct PictureBlock {
     /// The bloom's share, and one over its chain's levels.
     std::array<float, 4> bloom{};
     /// One where the picture is dithered; one where its colors are
-    /// looked up in the grading table.
+    /// looked up in the grading table; one where it is graded only; one where
+    /// table and tonemapper are read from the volume of colors.
     std::array<float, 4> display{};
     /// One where each place is lifted or lowered by the local exposure.
     std::array<float, 4> local{};

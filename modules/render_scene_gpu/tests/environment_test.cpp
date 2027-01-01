@@ -47,6 +47,7 @@ SceneFrame facing(float yaw, float pitch) {
     SceneFrame made =
         scene->queue({.yaw = yaw, .pitch = pitch, .fovY = 1.5707964F, .near = 0.1F, .exposure = 15, .aspect = 1});
     made.temporal.enabled = false;
+    made.tonemapper = render_scene::Tonemapper::Agx;
     made.shadows.count = 0;
     made.lights.sun = {0, 0, 0};
     made.lights.ground = {0, 0, 0};
