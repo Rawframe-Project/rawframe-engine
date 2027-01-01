@@ -17,6 +17,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/character.c
     src/contact_ahead.c
     src/contact_kernel.c
+    src/contact_mass.c
     src/contact_meet.c
     src/contact_prepare.c
     src/contact_seams.c
@@ -48,16 +49,16 @@ add_library(rawframe_maul3d_vendor STATIC
     src/joint_distance.c
     src/joint_gear.c
     src/joint_generic.c
+    src/joint_lanes.c
     src/joint_lever.c
     src/joint_motor.c
+    src/joint_order.c
     src/joint_parallel.c
     src/joint_params.c
     src/joint_prismatic.c
     src/joint_pulley.c
     src/joint_revolute.c
     src/joint_row.c
-    src/joint_lanes.c
-    src/joint_order.c
     src/joint_solver.c
     src/joint_spherical.c
     src/joint_weld.c
@@ -79,14 +80,20 @@ add_library(rawframe_maul3d_vendor STATIC
     src/misuse.c
     src/motor_joint_params.c
     src/mover.c
+    src/mover_exit.c
+    src/mover_plane.c
+    src/mover_solve.c
     src/moving.c
     src/narrowphase.c
     src/pair_list.c
+    src/pair_rank.c
     src/pair_search.c
     src/parallel.c
     src/query.c
     src/query_proxy.c
     src/quickhull.c
+    src/ray_hull.c
+    src/ray_seam.c
     src/raycast.c
     src/replay.c
     src/rigid_flow.c
