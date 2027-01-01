@@ -91,7 +91,8 @@ void Scene::State::hangOn(const ModelInstance& instance, float radius) {
         {.position = instance.position,
          .rotation = {instance.rotation[0], instance.rotation[1], instance.rotation[2], instance.rotation[3]},
          .scale = kLargest,
-         .wind = {static_cast<double>(kWind[0]) + kMoved[0], kMoved[1], static_cast<double>(kWind[1]) + kMoved[2]}},
+         .wind = {static_cast<double>(kWind[0]) + kMoved[0], kMoved[1], static_cast<double>(kWind[1]) + kMoved[2]},
+         .jumps = instance.jumps},
         kWeight,
         shownPose);
 }
@@ -396,6 +397,11 @@ void Scene::extract(world::World& world, const world_animation::ShownPoses* pose
                 instance.position[1] += kLift * (1.0 - (2.0 * ((kX * kX) + (kZ * kZ))));
                 instance.position[2] += kLift * 2.0 * ((kY * kZ) + (kW * kX));
                 instance.joints = state.jointsPosed(instance);
+                if (instance.joints != 0 && state.jumps) {
+                    const auto* const kJumps =
+                        static_cast<const world::Jumps*>(world.getErased(instance.entity, *state.jumps));
+                    instance.jumps = kJumps != nullptr ? kJumps->count : 0;
+                }
                 state.extracted.push_back(instance);
             }
         });

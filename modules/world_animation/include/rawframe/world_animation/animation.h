@@ -150,6 +150,8 @@ struct Standing {
     double scale = 1;
     /// The air's way there, in meters a second.
     std::array<double, 3> wind{};
+    /// How often it was put somewhere instead of going there (world::Jumps).
+    std::uint32_t jumps = 0;
 };
 
 /// The figures of a World as a frame shows them: what drawing asks.

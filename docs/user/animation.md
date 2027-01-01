@@ -152,4 +152,4 @@ A graph hangs them by its last modifier:
 ]
 ```
 
-Its `weight` may be a parameter, as for any modifier: 0 leaves the pose to the clips. Springs are only drawn. The World's wind and what moves the air in it carry them, a figure that leaps to another place has them at rest, and one less than 64 lines tall in the picture has none. So no program reads them: `Animation.bone` gives the bone where the clips put it.
+Its `weight` may be a parameter, as for any modifier: 0 leaves the pose to the clips. Springs are only drawn. The World's wind and what moves the air in it carry them, a figure set down elsewhere has them at rest, which the system that moves it says by [`world.jumped`](gameplay-in-kest.md), and one less than 64 lines tall in the picture has none. So no program reads them: `Animation.bone` gives the bone where the clips put it.

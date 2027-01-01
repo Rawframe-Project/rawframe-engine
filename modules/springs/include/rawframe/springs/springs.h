@@ -13,6 +13,7 @@
 #include "rawframe/result/result.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 
 namespace rawframe::springs {
@@ -41,6 +42,8 @@ struct Around {
     std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};
     /// The air's way there, in meters a second.
     std::array<double, 3> wind{};
+    /// How often it was put somewhere instead of going there (world::Jumps).
+    std::uint32_t jumps = 0;
 };
 
 /// How one figure's springs hang.
@@ -54,8 +57,8 @@ public:
     /// Moves them on by `seconds` and hangs them on `model`, a pose of the graph's
     /// skeleton in model space, by `weight` from nought, which leaves it as it is, to
     /// one. Every bone below a swung one goes with it. They move alike at any frame
-    /// rate. The first time, after a third of a second unseen, and where the figure
-    /// leapt, they hang at rest.
+    /// rate. The first time, after a third of a second unseen, where the figure jumped,
+    /// and where it went farther than anything goes, they hang at rest.
     void hang(const Around& around, double seconds, double weight, animation::Pose& model);
 
 private:

@@ -141,9 +141,9 @@ RAWFRAME_TEST(ALockOfOneBoneSwingsByItsTip) {
 RAWFRAME_TEST(ATailHangsAtRestWhereItWasNotSeenAndWhereItLeapt) {
     const auto kSet = tail({.stiffness = 1, .drag = 0.4});
     Swing swing{kSet};
-    const auto kHung = [&swing](double at, double seconds, double weight) {
+    const auto kHung = [&swing](double at, double seconds, double weight, std::uint32_t jumps = 0) {
         animation::Pose shown = standing();
-        swing.hang({.position = {0, 0, at}}, seconds, weight, shown);
+        swing.hang({.position = {0, 0, at}, .jumps = jumps}, seconds, weight, shown);
         return shown;
     };
     const animation::Pose kRest = standing();
@@ -159,6 +159,9 @@ RAWFRAME_TEST(ATailHangsAtRestWhereItWasNotSeenAndWhereItLeapt) {
     RAWFRAME_EXPECT(apart(kHung(900, 1.0 / 60, 1).bones[kTip], kRest.bones[kTip]) < 1e-6);
     RAWFRAME_EXPECT(kSwings());
     RAWFRAME_EXPECT(apart(kHung(3, 1, 1).bones[kTip], kRest.bones[kTip]) < 1e-6);
+    // Set down a step away, which no distance tells.
+    RAWFRAME_EXPECT(kSwings());
+    RAWFRAME_EXPECT(apart(kHung(3, 1.0 / 60, 1, 1).bones[kTip], kRest.bones[kTip]) < 1e-6);
     // By no weight the pose is left to the bit.
-    RAWFRAME_EXPECT(kHung(3.1, 1.0 / 60, 0) == kRest);
+    RAWFRAME_EXPECT(kHung(3.1, 1.0 / 60, 0, 1) == kRest);
 }

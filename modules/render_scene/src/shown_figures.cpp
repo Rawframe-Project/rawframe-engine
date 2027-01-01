@@ -82,7 +82,8 @@ void ShownFigures::hang(world::EntityHandle entity,
         return;
     }
     // In the model's own measure, which the springs' numbers are in.
-    springs::Around around{.position = standing.position, .rotation = standing.rotation, .wind = standing.wind};
+    springs::Around around{
+        .position = standing.position, .rotation = standing.rotation, .wind = standing.wind, .jumps = standing.jumps};
     for (std::size_t axis = 0; axis < 3; ++axis) {
         around.position[axis] /= standing.scale;
         around.wind[axis] /= standing.scale;

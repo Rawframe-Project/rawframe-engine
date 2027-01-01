@@ -30,7 +30,8 @@ using Vector = std::array<double, 3>;
 constexpr float kRate = 60;
 /// Past this nobody saw what it did, and it hangs at rest.
 constexpr double kUnseen = 1.0 / 3;
-/// Farther than this a figure leapt: what it goes in a second, and anyway.
+/// Farther than this a figure leapt, though nobody said it jumped: what it goes in a
+/// second, and anyway.
 constexpr double kFastest = 200;
 constexpr double kAnyway = 1;
 
@@ -423,6 +424,7 @@ struct Swing::State {
     /// Where it was last, and where it was when it last hung at rest: the library counts
     /// in binary32 from there.
     std::optional<Vector> last;
+    std::uint32_t jumps = 0;
     Vector origin{};
 };
 
@@ -442,13 +444,14 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
         square += kWent * kWent;
     }
     // Said the other way round, so that what is no number leaps.
-    const bool kGoesOn = state.last.has_value() && seconds >= 0 && seconds <= kUnseen &&
+    const bool kGoesOn = state.last.has_value() && state.jumps == around.jumps && seconds >= 0 && seconds <= kUnseen &&
                          std::sqrt(square) <= kAnyway + (kFastest * seconds);
     if (!kGoesOn) {
         maniSpringState_Reset(state.state);
         state.origin = around.position;
     }
     state.last = around.position;
+    state.jumps = around.jumps;
     if (!(weight > 0)) {
         // Nobody sees them, so they begin at rest when they are seen again.
         state.last.reset();

@@ -216,6 +216,8 @@ struct ModelInstance {
     /// and how many; none for a model drawn as its mesh was bound.
     std::optional<std::uint32_t> palette;
     std::uint32_t joints = 0;
+    /// Its entity's count of jumps (world::Jumps); read of a posed one alone.
+    std::uint32_t jumps = 0;
 };
 
 /// The light a frame is drawn in, linear Rec. 709 in physical
