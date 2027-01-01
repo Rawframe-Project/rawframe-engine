@@ -59,6 +59,8 @@ struct Stream {
     /// Whether MsQuic holds bytes that came on it until there is room
     /// (`ProviderProfile::receivingWaits`).
     bool waits = false;
+    /// The owner takes no more of it for now (`Provider::hold`).
+    bool held = false;
 };
 
 /// Bytes MsQuic reads until it says it is done with them.

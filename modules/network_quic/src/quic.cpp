@@ -498,6 +498,23 @@ public:
         return moved;
     }
 
+    bool hold(ConnectionId connection, StreamId stream, bool held) noexcept override {
+        const std::lock_guard kLock{core_->mutex};
+        Connection* link = core_->find(connection.value);
+        if (!core_->profile.receivingWaits || link == nullptr || !link->open) {
+            return false;
+        }
+        const auto kStream = link->streams.find(stream.value);
+        if (kStream == link->streams.end()) {
+            return false;
+        }
+        kStream->second->held = held;
+        if (!held) {
+            receiveOn(*link);
+        }
+        return true;
+    }
+
     std::size_t pendingBytes(ConnectionId connection, StreamId stream) const noexcept override {
         const std::lock_guard kLock{core_->mutex};
         const Connection* link = core_->find(connection.value);
@@ -518,15 +535,19 @@ private:
     /// queue is free, so that it is not asked for each byte read.
     void receiveOn() noexcept {
         for (const auto& [kId, link] : core_->connections) {
-            if (!link->open || link->queuedEvents > core_->profile.maximumQueuedEvents / 2 ||
-                link->queuedBytes > core_->profile.maximumQueuedBytes / 2 || core_->roomToReceive(*link) == 0) {
-                continue;
-            }
-            for (const auto& [kStream, stream] : link->streams) {
-                if (stream->waits) {
-                    stream->waits = false;
-                    static_cast<void>(core_->api->StreamReceiveSetEnabled(stream->handle, TRUE));
-                }
+            receiveOn(*link);
+        }
+    }
+
+    void receiveOn(Connection& link) noexcept {
+        if (!link.open || link.queuedEvents > core_->profile.maximumQueuedEvents / 2 ||
+            link.queuedBytes > core_->profile.maximumQueuedBytes / 2 || core_->roomToReceive(link) == 0) {
+            return;
+        }
+        for (const auto& [kStream, stream] : link.streams) {
+            if (stream->waits && !stream->held) {
+                stream->waits = false;
+                static_cast<void>(core_->api->StreamReceiveSetEnabled(stream->handle, TRUE));
             }
         }
     }

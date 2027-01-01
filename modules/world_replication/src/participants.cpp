@@ -103,6 +103,8 @@ public:
         const auto kPlayers = static_cast<std::size_t>(kConnections);
         network::ProviderProfile profile = providerProfile(kPlayers + admissionRoom(kPlayers));
         profile.newestFirst = true;
+        // A server that stands, as one that loads, keeps its players.
+        profile.receivingWaits = true;
         RAWFRAME_TRY_ASSIGN(provider_, transport->provider(profile));
         RAWFRAME_TRY_ASSIGN(const network::Compatibility kExpected, compatibilityOf(context, *plan));
         RAWFRAME_TRY_ASSIGN(sessions_,

@@ -521,6 +521,22 @@ void ReplicationServer::State::loseCommand(Peer& peer) {
     }
 }
 
+void ReplicationServer::State::limitCommands() {
+    if (settings.commandForms.empty()) {
+        return;
+    }
+    // A World that stands for long, as a paused game, takes none of them: a sender
+    // who waited for it would give its lane up. What finds no room is lost then.
+    constexpr auto kStands = execution::MonotonicDuration::fromSeconds(1);
+    const bool kWait = stood < kStands;
+    for (const auto& [id, peer] : peers) {
+        sessions->limitLane(peer.connection,
+                            kGameCommandLane,
+                            kWait ? kMaximumCommandsWaiting - peer.commandsWaiting.size() : SIZE_MAX,
+                            kWait ? kMaximumCommandBytesWaiting - peer.commandBytesWaiting : SIZE_MAX);
+    }
+}
+
 void ReplicationServer::State::takeWaitingCommands() {
     for (auto& [id, peer] : peers) {
         while (!peer.commandsWaiting.empty() && takesCommand(peer)) {
@@ -850,11 +866,17 @@ void ReplicationServer::forgetWorld() noexcept {
 
 void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
     State& state = *state_;
+    // The time between two pumps counts for a tenth of a second at most: a server
+    // that stood still itself has not seen the World stand.
+    const auto kSince = std::exchange(state.pumped, state.sessions->now());
+    state.stood = state.stood + std::min(state.pumped - kSince, execution::MonotonicDuration::fromMilliseconds(100));
     if (tick.value != state.pumpTick) {
         state.tickBefore = std::exchange(state.pumpTick, tick.value);
+        state.stood = {};
     }
     state.sessions->setTickOrigin(tick.value);
     state.takeWaitingCommands();
+    state.limitCommands();
     state.events.clear();
     state.sessions->pump(state.events);
     for (network::SessionEvent& event : state.events) {
