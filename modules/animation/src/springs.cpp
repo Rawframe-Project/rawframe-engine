@@ -121,6 +121,9 @@ Value valueOf(const SpringChain& chain) {
     }
     Value made = Value::object();
     made.add("bones", std::move(bones));
+    if (chain.tip.has_value()) {
+        made.add("tip", three(*chain.tip));
+    }
     addJoint(chain.joint, made);
     if (!chain.colliders.empty()) {
         Value colliders = Value::array();
@@ -259,13 +262,16 @@ std::optional<SpringChain> chainOf(const Value& value, const SpringLimits& limit
                              }
                              return std::pair{*kAt, std::move(*made)};
                          });
+    const Value* tip = value.find("tip");
+    const auto kTip = threeOf(tip);
     const Value* center = value.find("center");
     const auto kCenter = bits128Of(center);
     if (!bones.has_value() || !joint.has_value() || !colliders.has_value() || !joints.has_value() ||
-        (center != nullptr && !kCenter.has_value())) {
+        (tip != nullptr && !kTip.has_value()) || (center != nullptr && !kCenter.has_value())) {
         return std::nullopt;
     }
     return SpringChain{.bones = std::move(*bones),
+                       .tip = kTip,
                        .joint = std::move(*joint),
                        .colliders = std::move(*colliders),
                        .center = kCenter,
@@ -303,8 +309,14 @@ result::Status validate(const Springs& springs, const SpringLimits& limits) {
     }
     std::set<base::Bits128> swung;
     for (const SpringChain& chain : springs.chains) {
-        if (chain.bones.size() < 2 || chain.center == base::Bits128{}) {
-            return invalid("a springs' chain has two bones or more, and its center, if any, is a bone");
+        // How many of its bones swing: all but one that is only the end.
+        const std::size_t kSwing = chain.bones.size() - (chain.tip.has_value() || chain.bones.empty() ? 0 : 1);
+        if (kSwing == 0 || chain.center == base::Bits128{}) {
+            return invalid("a springs' chain has two bones, or one and its tip, or more, and its center, if any, is a "
+                           "bone");
+        }
+        if (chain.tip.has_value() && (!near(*chain.tip) || *chain.tip == std::array<double, 3>{})) {
+            return invalid("a chain's tip is away from its last bone, by a thousand at most");
         }
         for (const base::Bits128 kBone : chain.bones) {
             if (kBone == base::Bits128{} || !swung.insert(kBone).second) {
@@ -323,9 +335,9 @@ result::Status validate(const Springs& springs, const SpringLimits& limits) {
         }
         for (std::size_t at = 0; at < chain.joints.size(); ++at) {
             const auto& [place, joint] = chain.joints[at];
-            if (place + 1 >= chain.bones.size() || (at > 0 && chain.joints[at - 1].first >= place) || !inForm(joint) ||
+            if (place >= kSwing || (at > 0 && chain.joints[at - 1].first >= place) || !inForm(joint) ||
                 joint == chain.joint) {
-                return invalid("a chain's joints are bones of it but the last, in order, that swing otherwise than it");
+                return invalid("a chain's joints are bones of it that swing, in order, that swing otherwise than it");
             }
         }
     }

@@ -42,7 +42,10 @@ animation::Skeleton body() {
                                          kDown(5, "ribbon", animation::BoneIndex{2})}};
 }
 
-std::shared_ptr<const SpringSet> tail(const animation::SpringJoint& joint) {
+/// A body whose tail swings as `joint` has it, by the whole tail or by `chain`.
+std::shared_ptr<const SpringSet> tail(const animation::SpringJoint& joint,
+                                      animation::SpringChain chain = {.bones = {{1, 2}, {1, 3}, {1, 4}}}) {
+    chain.joint = joint;
     const animation::Graph kGraph{
         .nodes = {animation::GraphNode{.id = 1, .node = animation::ClipNode{.clip = kClipId}},
                   animation::GraphNode{.id = 2, .node = animation::OutputNode{.pose = {.node = 1}}}},
@@ -52,8 +55,7 @@ std::shared_ptr<const SpringSet> tail(const animation::SpringJoint& joint) {
         {kClipId, std::make_shared<const animation::Clip>(animation::Clip{.skeleton = kSkeletonId, .duration = 1.0})}};
     const std::vector<animation::NamedSprings> kSprings{
         {kHairId,
-         std::make_shared<const animation::Springs>(animation::Springs{
-             .skeleton = kSkeletonId, .chains = {{.bones = {{1, 2}, {1, 3}, {1, 4}}, .joint = joint}}})}};
+         std::make_shared<const animation::Springs>(animation::Springs{.skeleton = kSkeletonId, .chains = {chain}})}};
     const auto kCompiled = test::needed(
         animation::CompiledGraph::compile(kGraph, body(), kSkeletonId, kClips, {}, {}, nullptr, kSprings), "a graph");
     return test::needed(SpringSet::make(*kCompiled), "a tail");
@@ -124,6 +126,16 @@ RAWFRAME_TEST(ATailTurnsNoFartherThanItsLimit) {
     const animation::Pose kShown = after(kSet, 1, 60, 20, 0);
     const double kBack = -(kShown.bones[kSecond].translation[2] - kShown.bones[1].translation[2]);
     RAWFRAME_EXPECT(kBack > 0.2 * std::sin(0.30) && kBack < 0.2 * std::sin(0.36));
+}
+
+RAWFRAME_TEST(ALockOfOneBoneSwingsByItsTip) {
+    // The tail's tip, which no chain of bones alone could swing.
+    const auto kSet = tail({.stiffness = 0.3, .drag = 0.4}, {{.bones = {{1, 4}}, .tip = {{0, -0.2, 0}}}});
+    const animation::Pose kShown = after(kSet, 1, 60, 4, 0);
+    const animation::Transform& tip = kShown.bones[kTip];
+    RAWFRAME_EXPECT(apart(tip, standing().bones[kTip]) < 1e-6);
+    // It hangs down, so what it turned about the left is how far its end went back.
+    RAWFRAME_EXPECT(tip.rotation[0] > 0.1);
 }
 
 RAWFRAME_TEST(ATailHangsAtRestWhereItWasNotSeenAndWhereItLeapt) {

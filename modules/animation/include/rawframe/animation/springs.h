@@ -40,7 +40,9 @@
 // of its speed the air takes, from nought to one, and `gravity` pulls in the World's
 // axes. `radius` is how thick it is to the colliders it names by their places.
 //
-// A chain may say besides: `limit`, how far a bone may turn from where the clips put it;
+// A chain may say besides: `tip`, where its last bone ends, in that bone's space, for a
+// skeleton with no bone there: then the last swings too, and a chain may be one bone, as
+// a lock of a mane often is; `limit`, how far a bone may turn from where the clips put it;
 // `center`, a bone at or above it whose own movement does not stir it; and `joints`, the
 // bones of it with numbers of their own, by their places, all of them said again.
 
@@ -115,13 +117,15 @@ struct SpringJoint {
 };
 
 struct SpringChain {
-    /// Two or more, from the root on.
+    /// Two or more, or one or more with a tip, from the root on.
     std::vector<base::Bits128> bones;
+    /// Where the last bone ends, in its space; without one it is only an end itself.
+    std::optional<std::array<double, 3>> tip;
     SpringJoint joint;
     /// Places in `Springs::colliders`, in order, each once.
     std::vector<std::uint32_t> colliders;
     std::optional<base::Bits128> center;
-    /// Bones that swing otherwise than `joint`, by their places, in order; never the last.
+    /// Bones that swing otherwise than `joint`, by their places, in order; the last only with a tip.
     std::vector<std::pair<std::uint32_t, SpringJoint>> joints;
 
     friend bool operator==(const SpringChain&, const SpringChain&) = default;

@@ -207,6 +207,8 @@ struct SpringSet::Made {
     struct Kept {
         std::size_t bone = 0;
         std::optional<std::size_t> above;
+        /// For a chain's tip, which is no bone of the skeleton: where it stands to the last.
+        std::optional<maniTransform> tip;
     };
     std::vector<Kept> kept;
     /// Every bone that goes with the chains, parents first: the nearest kept one above,
@@ -242,8 +244,8 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
     for (const animation::SpringChain& chain : springs.chains) {
         for (const base::Bits128 kBone : chain.bones) {
             keeps[kBoneOf(kBone)] = true;
-            // The last only ends the one before.
-            swings[kBoneOf(kBone)] = kBone != chain.bones.back();
+            // Without a tip the last only ends the one before.
+            swings[kBoneOf(kBone)] = chain.tip.has_value() || kBone != chain.bones.back();
         }
         if (chain.center.has_value()) {
             keeps[kBoneOf(*chain.center)] = true;
@@ -278,6 +280,19 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
                            .parent = above[bone].has_value() ? static_cast<std::int32_t>(source[*above[bone]]) : -1,
                            .rest = asTheirs(kRest)});
     }
+    const auto kTipName = [](std::size_t chain) {
+        return "tip" + std::to_string(chain);
+    };
+    for (std::size_t each = 0; each < springs.chains.size(); ++each) {
+        const animation::SpringChain& chain = springs.chains[each];
+        if (chain.tip.has_value()) {
+            names.push_back(kTipName(each));
+            bones.push_back(maniBoneSource{.name = nullptr,
+                                           .nameLength = names.back().size(),
+                                           .parent = static_cast<std::int32_t>(source[kBoneOf(chain.bones.back())]),
+                                           .rest = asTheirs(Transform{.translation = *chain.tip})});
+        }
+    }
     for (std::size_t each = 0; each < bones.size(); ++each) {
         bones[each].name = names[each].data();
     }
@@ -305,7 +320,7 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
         if (keeps[bone]) {
             const std::string& kName = names[source[bone]];
             placed[bone] = maniSkeleton_FindBone(&made->skeleton, kName.data(), kName.size());
-            made->kept[placed[bone]] = {.bone = bone, .above = above[bone]};
+            made->kept[placed[bone]] = {.bone = bone, .above = above[bone], .tip = std::nullopt};
         }
         if (goes[bone] || swings[bone]) {
             made->carried.push_back({.bone = bone,
@@ -342,10 +357,16 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
                 std::ranges::find(chain.joints, at, &std::pair<std::uint32_t, animation::SpringJoint>::first);
             const animation::SpringJoint& joint = kOwn != chain.joints.end() ? kOwn->second : chain.joint;
             joints[each].push_back(jointOf(joint, placed[kBoneOf(chain.bones[at])]));
-            if (at + 1 < chain.bones.size()) {
+            if (at + 1 < chain.bones.size() || chain.tip.has_value()) {
                 made->caught += joint.drag;
                 ++moved;
             }
+        }
+        if (chain.tip.has_value()) {
+            const std::string kName = kTipName(each);
+            const std::uint32_t kPlaced = maniSkeleton_FindBone(&made->skeleton, kName.data(), kName.size());
+            made->kept[kPlaced].tip = asTheirs(Transform{.translation = *chain.tip});
+            joints[each].push_back(jointOf(chain.joint, kPlaced));
         }
         chains[each] =
             maniSpringSource{.name = "",
@@ -435,6 +456,10 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
     }
     for (std::size_t each = 0; each < made.kept.size(); ++each) {
         const SpringSet::Made::Kept& kept = made.kept[each];
+        if (kept.tip.has_value()) {
+            state.bones[each] = *kept.tip;
+            continue;
+        }
         const Transform& bone = model.bones[kept.bone];
         state.bones[each] = asTheirs(kept.above.has_value() ? within(model.bones[*kept.above], bone) : bone);
     }

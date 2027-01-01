@@ -42,7 +42,7 @@ Skeleton horse() {
                               kBone(kMane[1], "mane_end", 5)}};
 }
 
-/// All a document can say: each shape and limit, a center, and a bone of its own numbers.
+/// All a document can say: each shape and limit, a tip, a center, and a bone of its own numbers.
 Springs hair() {
     const double kHalf = 0.5;
     return Springs{
@@ -56,6 +56,7 @@ Springs hair() {
                       SpringCollider{.shape = SpringCollider::Shape::Plane, .bone = kRump, .tail = {0, 1, 0}}},
         .chains = {
             SpringChain{.bones = {kTail.begin(), kTail.end()},
+                        .tip = {{0, 0.25, 0}},
                         .joint = {.gravity = {0, -0.2, 0},
                                   .radius = 0.02,
                                   .limit = SpringLimit{.shape = SpringLimit::Shape::Cone, .angle = 42}},
@@ -102,6 +103,9 @@ RAWFRAME_TEST(SpringsOutOfTheirRulesAreRefused) {
                                                                     each.chains[1].bones.pop_back();
                                                                 },
                                                                 [](Springs& each) {
+                                                                    each.chains[0].tip = {{0, 0, 0}};
+                                                                },
+                                                                [](Springs& each) {
                                                                     each.chains[1].bones[1] = kTail[1];
                                                                 },
                                                                 [](Springs& each) {
@@ -120,7 +124,7 @@ RAWFRAME_TEST(SpringsOutOfTheirRulesAreRefused) {
                                                                     each.chains[0].joint.limit->yaw = 1;
                                                                 },
                                                                 [](Springs& each) {
-                                                                    each.chains[0].joints[0].first = 2;
+                                                                    each.chains[0].joints[0].first = 3;
                                                                 },
                                                                 [](Springs& each) {
                                                                     each.chains[0].joints[0].second =
