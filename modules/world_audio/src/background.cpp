@@ -47,7 +47,8 @@ float BackgroundWatch::heed(composition::Shown shown, execution::MonotonicInstan
     const float kAsked = shown == composition::Shown::Minimized ? levels_.minimized
                          : shown == composition::Shown::Behind  ? levels_.unfocused
                                                                 : 0;
-    if (kAsked >= level_) {
+    const bool kFromTheFirst = !std::exchange(heeded_, true) && shown == composition::Shown::Minimized;
+    if (kAsked >= level_ || kFromTheFirst) {
         level_ = kAsked;
         lowerSince_.reset();
         return level_;

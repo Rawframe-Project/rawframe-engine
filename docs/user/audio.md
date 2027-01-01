@@ -102,7 +102,7 @@ A control without a source is what only the client knows. Its present systems se
 A control goes to a new number over `glide` seconds (0 to 10, default at once). Each of its 1 to 16 `drives` moves one thing by a `curve` as a sound's own drives have it, of two to sixteen points, straight between them and held past its ends:
 
 - **`volume`** is decibels, at most 24, on top of the bus's fader, its snapshots and the player's volume. What several controls give one bus adds up, to 24 at most.
-- **`pitch`** is a ratio, 0.125 to 8, times the pitch of every sound played into the bus or a bus under it. What several give multiplies, with the buses above too, within the same two. A sound that waits out of hearing goes on by it as well. Music keeps the time of its bars and does not follow.
+- **`pitch`** is a ratio, 0.125 to 8, times the pitch of every sound played into the bus or a bus under it. What several give multiplies, with the buses above too, within the same two. A sound that waits out of hearing goes on by it as well. One that changes more often than every 0.15 s is followed smoothly, a twentieth of a second late, without a `glide` too. Music keeps the time of its bars and does not follow.
 - **An effect's value** is named as a snapshot names it, by `effect`, `band` and `parameter`, in that field's range. One control alone drives it, and no snapshot may move it.
 
 A mixer has at most 32 controls. For one entity's own sound, an engine among many, give the sound [parameters](#sounds) instead.
@@ -133,7 +133,7 @@ A sound's `parameters` let the game's own numbers move it while it plays: an eng
 ]
 ```
 
-Drives that move the same thing multiply, within what one may give, and all of it is on top of the `volume` and `pitch` a play drew.
+Drives that move the same thing multiply, within what one may give, and all of it is on top of the `volume` and `pitch` a play drew. A pitch that a number keeps moving follows it smoothly, a twentieth of a second late, so an engine whose speed changes once a tick climbs without steps. After 0.15 s without a change the next is heard at once; a sound with `doppler` that moves has one all the time, so there a single jump goes over in about a tenth of a second.
 
 Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus, as each clip's sidecar `tier` says; long sounds stream.
 
@@ -288,13 +288,13 @@ A player who goes to another window leaves the game playing. `background` in the
 - **`unfocused`**: another window has the focus. The game goes on, seen beside that one or wholly under it: music behind a browser plays on alike on every system.
 - **`minimized`**: the player has put the game away. It is silent.
 
-A field at its default is left out, as everywhere. The level changes by a fade of 0.3 s, down once the window has stood so for half a second and up at once. The sounds and the music play on unheard, so they come back where they would be. A game that is shown in a headset is never turned down, however its window stands.
+A field at its default is left out, as everywhere. The level changes by a fade of 0.3 s, down once the window has stood so for half a second and up at once. A game that is minimized as its sound begins is silent from the first. The sounds and the music play on unheard, so they come back where they would be. A game that is shown in a headset is never turned down, however its window stands.
 
 A bus with `"playsInBackground": true` is heard as ever, with every bus under it: a call that a match is ready, or a voice chat. What it sends to a bus that is turned down, such as an echo they share, is not.
 
 `audio.unfocused` and `audio.minimized` in the client's configuration are the player's own choice, in whole decibels, and go before the game's.
 
-Windows, macOS and X11 tell of a minimized window. A game that fills the screen counts as minimized on Windows too while the player is on another of its desktops or has locked the session. Wayland tells of one that its own button minimized, and of none that the desktop did: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too.
+Windows, macOS and X11 tell of a minimized window. A game that fills the screen counts as minimized on Windows too while the player is on another of its desktops, has locked the session or has let the display go off. Wayland tells of one that its own button minimized, and of none that the desktop did: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too. Studio's viewport plays on however Studio's window stands, so these levels are heard in the game's own window alone.
 
 ## The player's device
 

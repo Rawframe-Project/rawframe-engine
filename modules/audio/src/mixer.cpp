@@ -2,6 +2,7 @@
 
 #include "background.h"
 #include "effects.h"
+#include "glide.h"
 #include "hrtf_state.h"
 #include "rawframe/audio/errors.h"
 #include "rawframe/audio/stream.h"
@@ -144,7 +145,7 @@ struct Voice {
     /// passed: what lies before the frame it reads from.
     bool round = false;
     std::array<float, 2> passed{};
-    float pitch = 1;
+    Glide pitch;
     float gain = 1;
     float currentGain = 0;
     /// Its pan's gains, and those it was last heard by.
@@ -207,7 +208,7 @@ struct BusRuntime {
     float currentFader = 1;
     bool muted = false;
     /// What its controls and its parents' take its sounds' pitch by.
-    float pitch = 1;
+    Glide pitch;
 };
 
 std::unexpected<result::Error> queueFull() {
@@ -510,7 +511,7 @@ struct Mixer::State {
                           .channels = kChannels,
                           .bus = command.bus,
                           .position = static_cast<double>(command.startFrame),
-                          .pitch = command.pitch,
+                          .pitch = Glide{command.pitch},
                           .gain = command.value,
                           .currentGain = command.value,
                           .sides = kSides,
@@ -535,7 +536,7 @@ struct Mixer::State {
             if (command.keepsTime && command.at != 0 && command.at < rendered) {
                 // Late, it comes in where it would be, from within its wave.
                 const std::uint32_t kRate = command.stream != nullptr ? command.stream->rate() : command.clip->rate;
-                voice.position += static_cast<double>(rendered - command.at) * voice.pitch *
+                voice.position += static_cast<double>(rendered - command.at) * command.pitch *
                                   static_cast<double>(kRate) / static_cast<double>(settings.rate);
                 voice.risen = 0;
             }
@@ -564,11 +565,13 @@ struct Mixer::State {
         case Command::Kind::Pitch: {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation) {
-                (command.kind == Command::Kind::Volume ? voice.gain : voice.pitch) = command.value;
-                // One waiting for its frame begins at its latest volume.
-                if (command.kind == Command::Kind::Volume && voice.startAt != 0) {
-                    voice.currentGain = command.value;
+                if (command.kind == Command::Kind::Pitch) {
+                    voice.pitch.go(command.value, rendered, settings.rate);
+                    break;
                 }
+                voice.gain = command.value;
+                // One waiting for its frame begins at its latest volume.
+                voice.currentGain = voice.startAt != 0 ? command.value : voice.currentGain;
             }
             break;
         }
@@ -589,7 +592,7 @@ struct Mixer::State {
             buses[command.bus].muted = command.value != 0;
             break;
         case Command::Kind::BusPitch:
-            buses[command.bus].pitch = command.value;
+            buses[command.bus].pitch.go(command.value, rendered, settings.rate);
             break;
         case Command::Kind::EffectParameter:
             buses[command.bus].effects[command.effect].set(command.parameter, command.band, command.value);
@@ -754,7 +757,7 @@ struct Mixer::State {
         }
         const Clip& clip = *voice.clip;
         const std::size_t kLength = clip.frames();
-        const double kStep = pitchOf(voice) * static_cast<double>(clip.rate) / static_cast<double>(settings.rate);
+        const Steps kSteps = stepsOf(voice, clip.rate, frames);
         const float kFrom = voice.currentGain;
         const float kRamp = (voice.gain - kFrom) / static_cast<float>(frames);
         const std::size_t kSpan = voice.loopEnd - voice.loopStart;
@@ -808,15 +811,14 @@ struct Mixer::State {
                 const float kSide = kSides[side] + (kTurn[side] * static_cast<float>(frame));
                 out[(frame * 2) + side] += heard[std::min<std::size_t>(side, clip.channels - 1)] * kGain * kSide;
             }
-            voice.position += kStep;
+            voice.position += kSteps.at(frame);
         }
         voice.currentGain = voice.gain;
     }
 
-    /// A voice's pitch with what its bus is driven by, which one that keeps its own
-    /// time does not follow.
-    [[nodiscard]] double pitchOf(const Voice& voice) const noexcept {
-        return static_cast<double>(voice.pitch) * (voice.keepsTime ? 1.0F : buses[voice.bus].pitch);
+    /// By a voice's pitch and its bus's, which one that keeps its own time does not follow.
+    [[nodiscard]] Steps stepsOf(const Voice& voice, std::uint32_t rate, std::size_t frames) const noexcept {
+        return {voice.pitch, voice.keepsTime ? Glide{} : buses[voice.bus].pitch, double(rate) / settings.rate, frames};
     }
 
     /// One streaming voice into its bus: its position counts from the
@@ -830,12 +832,12 @@ struct Mixer::State {
                    const std::array<float, 2>& sides,
                    const std::array<float, 2>& turn) noexcept {
         Stream& stream = *voice.stream;
-        const double kStep = pitchOf(voice) * static_cast<double>(stream.rate()) / static_cast<double>(settings.rate);
+        const Steps kSteps = stepsOf(voice, stream.rate(), frames);
         const float kFrom = voice.currentGain;
         const float kRamp = (voice.gain - kFrom) / static_cast<float>(frames);
         // A frame on: what it passes is let go of, as far as it is there.
-        const auto kGoOn = [&voice, &stream, kStep](std::size_t available) {
-            voice.position += kStep;
+        const auto kGoOn = [&voice, &stream, &kSteps](std::size_t available, std::size_t frame) {
+            voice.position += kSteps.at(frame);
             const auto kPassed = std::min(static_cast<std::size_t>(voice.position), available);
             if (kPassed != 0) {
                 voice.passed = {stream.sample(kPassed - 1, 0), stream.sample(kPassed - 1, 1)};
@@ -865,7 +867,7 @@ struct Mixer::State {
                     stream.countUnderrun();
                     if (voice.keepsTime) {
                         // It comes back where it would be, from within its wave.
-                        kGoOn(kAvailable);
+                        kGoOn(kAvailable, frame);
                         voice.risen = 0;
                     }
                     continue;
@@ -887,7 +889,7 @@ struct Mixer::State {
                 const float kSide = sides[channel] + (turn[channel] * static_cast<float>(frame));
                 out[(frame * 2) + channel] += kValue * kGain * kSide;
             }
-            kGoOn(kAvailable);
+            kGoOn(kAvailable, frame);
         }
         voice.currentGain = voice.gain;
     }
@@ -956,10 +958,12 @@ struct Mixer::State {
         }
         for (BusRuntime& bus : buses) {
             std::fill_n(bus.buffer.begin(), frames * 2, 0.0F);
+            bus.pitch.pass(frames, settings.rate);
         }
         giveEars(frames);
         for (Voice& voice : voices) {
             if (voice.active) {
+                voice.pitch.pass(frames, settings.rate);
                 mixVoice(voice, frames);
             }
             if (std::exchange(voice.leavesEars, false) && voice.ears >= 0) {

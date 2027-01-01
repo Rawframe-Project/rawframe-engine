@@ -37,6 +37,10 @@ BackgroundLevel::BackgroundLevel(const Layout& layout, std::uint32_t rate)
 }
 
 bool BackgroundLevel::advance(std::size_t frames) noexcept {
+    if (!begun_ && told_.load(std::memory_order_acquire)) {
+        begun_ = true;
+        current_ = target_.load(std::memory_order_relaxed);
+    }
     const float kMost = step_ * static_cast<float>(frames);
     from_ = current_;
     current_ += std::clamp(target_.load(std::memory_order_relaxed) - current_, -kMost, kMost);

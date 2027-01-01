@@ -212,6 +212,9 @@ public:
     /// faster by a stop at once with a shorter fade.
     void stop(Playback playback, float fade = 0, std::uint64_t at = 0);
     void setVolume(Playback playback, float decibels);
+    /// At once the first time and after 0.15 seconds without another; told more often, as
+    /// by a game's number in every tick, it is followed smoothly, a twentieth of a second
+    /// late. Not finite or not above nought, it changes nothing.
     void setPitch(Playback playback, float pitch);
     /// From hard left (minus one) to hard right (one).
     void setPan(Playback playback, float pan);
@@ -247,14 +250,14 @@ public:
     /// has, `None`, and a volume not finite change nothing.
     void setRoleVolume(Role role, float decibels);
     /// Turns everything down by `decibels`, at most 0, and to silence at -80, but for the
-    /// buses that play in the background and what is under them: over 0.3 seconds from
-    /// where it is, so one that turns back on its way goes on from there. The sounds play
-    /// on unheard. What is not finite changes nothing.
+    /// buses that play in the background and what is under them: at once the first time it
+    /// is told, then over 0.3 seconds from where it is, so one that turns back on its way
+    /// goes on from there. The sounds play on unheard. What is not finite changes nothing.
     void setBackground(float decibels);
     /// What the layout's controls drive on bus `bus` (`Controls`):
     /// `decibels` on top of its fader and its role's volume, and `pitch`
-    /// times that of every sound played into it or into a bus under it,
-    /// from the next block on, but of none that keeps its own time (music).
+    /// times that of every sound played into it or into a bus under it, followed as
+    /// `setPitch`'s is, but of none that keeps its own time (music).
     /// Nought and one, as at first, leave it as it is. False where the full queue
     /// took not all of it, to be asked again, and, changing nothing, for decibels
     /// that are not finite, a pitch not finite or not above nought, and a bus the

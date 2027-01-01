@@ -236,7 +236,7 @@ RAWFRAME_TEST(ControlsDriveTheirBusesByTheirCurves) {
     // first lasts, and the level of the second in decibels of its own.
     const auto kHeard = [&] {
         controls.update(0, *mixer);
-        std::vector<float> settled(512 * 2);
+        std::vector<float> settled(4'800 * 2);
         mixer->render(settled);
         RAWFRAME_EXPECT(mixer->play(constant(0.5F, 1'000), {.bus = 2, .pan = -1}).has_value());
         RAWFRAME_EXPECT(mixer->play(constant(0.5F, 1'024), {.bus = 1, .pan = 1}).has_value());
