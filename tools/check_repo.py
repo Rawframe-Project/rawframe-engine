@@ -124,6 +124,11 @@ LIBM_CALL = re.compile(
 # from the left, whichever opens first, so '"' is a character and "'" a string.
 LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"' r"|(?<![0-9A-Fa-f])'(?:[^'\\]|\\(?:'|[^']+))'")
 PRESENTATION_ONLY = "// presentation only"
+# What a module's tests are compiled with, and in it a file they read by the builder's
+# path: RAWFRAME_TEST_FILES is where the files are on the machine that runs them, which
+# may be a device (tools/android_tests.sh).
+TEST_DEFINITIONS = re.compile(r"target_compile_definitions\(\s*rawframe_\w+_tests\b[^()]*\)")
+BUILDER_FILE = re.compile(r"\$\{(?:PROJECT|CMAKE)_SOURCE_DIR\}/(?:games|modules|tests|third_party)/")
 BOUNDS_HEADER = Path("modules/execution/include/rawframe/execution/bounds.h")
 BOUNDS_LITERAL = re.compile(r"\b(4096|1024)\b|from(Milli)?[Ss]econds\(\s*\d")
 # Vendored providers stay behind their module: no public
@@ -369,6 +374,21 @@ def check_libm_calls(files, findings):
                                 "platforms; call rawframe/base/elementary.h, or say `// presentation only`")
 
 
+def builder_files_in(text):
+    """The lines of a CMakeLists.txt that give a module's tests a file by the builder's path."""
+    return [text.count("\n", 0, block.start() + found.start()) + 1
+            for block in TEST_DEFINITIONS.finditer(text)
+            for found in BUILDER_FILE.finditer(block.group())]
+
+
+def check_test_files(files, findings):
+    for path in files:
+        if path.name == "CMakeLists.txt" and path.relative_to(ROOT).parts[0] == "modules":
+            for number in builder_files_in(path.read_text()):
+                findings.append(f"{path.relative_to(ROOT)}:{number}: a test reads its files from "
+                                "${RAWFRAME_TEST_FILES}, which a device has too")
+
+
 def check_bounds_literals(files, findings):
     for path in files:
         relative = path.relative_to(ROOT)
@@ -566,6 +586,7 @@ def main():
     check_filesystem_calls(files, findings)
     check_libm_calls(files, findings)
     check_bounds_literals(files, findings)
+    check_test_files(files, findings)
     check_sizes(files, findings, notes)
     check_owner_rules(files, findings)
     check_surfaces(findings)

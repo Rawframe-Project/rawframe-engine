@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_repo import attribution_in, inline_python_in, libm_call_in, raw_joins_in, run_blocks, throwing_calls_in  # noqa: E402
+from check_repo import attribution_in, builder_files_in, inline_python_in, libm_call_in, raw_joins_in, run_blocks, throwing_calls_in  # noqa: E402
 
 # The squash message of #38, which explains the rule and so names every
 # attribution it refuses, quoted and wrapped.
@@ -236,6 +236,18 @@ class LibmCalls(unittest.TestCase):
 
     def test_presentation_says_so(self):
         self.assertIsNone(libm_call_in("    const float kYaw = std::atan2(x, z); // presentation only"))
+
+
+class TestFiles(unittest.TestCase):
+    def test_a_file_by_the_builders_path_is_found(self):
+        self.assertEqual(builder_files_in('if(TARGET x)\n    target_compile_definitions(rawframe_x_tests PRIVATE A="1"\n'
+                                          '        B="${PROJECT_SOURCE_DIR}/games/plaza/")\n'), [3])
+
+    def test_the_devices_path_a_tool_and_a_fuzz_target_pass(self):
+        self.assertEqual(builder_files_in('target_compile_definitions(rawframe_x_tests PRIVATE '
+                                          'A="${RAWFRAME_TEST_FILES}/games/" B="${PROJECT_SOURCE_DIR}/tools/gen.py")\n'
+                                          'target_compile_definitions(rawframe_x_fuzz_y PRIVATE '
+                                          'C="${PROJECT_SOURCE_DIR}/games/")\n'), [])
 
 
 if __name__ == "__main__":
