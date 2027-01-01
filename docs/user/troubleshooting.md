@@ -29,6 +29,11 @@ The server's `tick_summary` gives its tick durations. A World that falls behind 
 
 A server started along with a player's own game, as an exported game's launcher and Studio's Play do, does not end for it, nor does a player's client: the game plays slower instead, and `plays_slower` in the log says how much time was lost.
 
+## Bodies pass through each other
+
+- **A body could not be made.** The log names it and says why, as `body_refused`.
+- **More bodies lie against each other than a World has room for:** 32,768 pairs of them, which some 2,900 bodies in one heap need. The log says so once, as `pairs_dropped`. Have fewer in one place, or let what stands be fewer, larger shapes.
+
 ## Something in the game never happens
 
 A system that is refused changes nothing in that tick and is run again in the next, so a game goes on without it and nothing stops. The log names it, in the server's as `system_failed`, in the client's as `present_failed`, `frame_system_failed` or `predicted_failed`: once at the first failure, then once a minute with the number since. `error` has the reason and the line of the script. When it runs again the log says `system_runs_again`, `present_runs_again`, `frame_system_runs_again` or `predicted_runs_again`.

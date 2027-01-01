@@ -1180,3 +1180,25 @@ RAWFRAME_TEST(AttachedEntitiesFollowTheirParents) {
     RAWFRAME_EXPECT(std::abs(kHandPose.x - kCartPose.x) < 0.05 && std::abs(kHandPose.y - (kCartPose.y + 3)) < 0.05);
     RAWFRAME_EXPECT(std::abs(kHandPose.s - 1) < 0.02 && scene.physics->statistics().attachmentsRefused == 0);
 }
+
+RAWFRAME_TEST(TheLogSaysOnceThatPairsOfBodiesHadNoRoom) {
+    // Twenty in one place make 190 pairs, and there is room for eight for each.
+    Scene scene{{.bodyCapacity = 20, .shapeCapacity = 20}};
+    for (int left = 20; left > 0; --left) {
+        static_cast<void>(scene.body(Body2D{.motion = static_cast<std::uint8_t>(Motion::Dynamic),
+                                            .shape = static_cast<std::uint8_t>(Shape::Circle),
+                                            .width = 0.5F,
+                                            .height = 0.5F},
+                                     {}));
+    }
+    struct Told final : diagnostics::Sink {
+        int times = 0;
+        void accept(const diagnostics::Record& record) noexcept override {
+            times += record.identity.code == "pairs_dropped" ? 1 : 0;
+        }
+    } told;
+    diagnostics::Sink* const kSinks[] = {&told};
+    diagnostics::Router router{{}, kSinks};
+    scene.run(3, router.emitter());
+    RAWFRAME_EXPECT(told.times == 1);
+}

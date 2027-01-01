@@ -7,6 +7,7 @@
 #include "rawframe/base/assert.h"
 #include "rawframe/execution/step_workers.h"
 #include "rawframe/physics/attachments.h"
+#include "rawframe/physics/dropped_pairs.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
@@ -45,6 +46,7 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics2DEr
 }
 
 constexpr diagnostics::EventIdentity kJointRefused{"physics2d", "joint_refused"};
+constexpr diagnostics::EventIdentity kPairsDropped{"physics2d", "pairs_dropped"};
 
 } // namespace
 
@@ -91,6 +93,7 @@ struct Physics2D::State {
     DynamicBodies dynamicBodies;
     std::map<world::EntityHandle, MappedJoint> joints;
     physics::JointRefusals jointRefusals;
+    physics::DroppedPairs droppedPairs;
     std::vector<std::pair<world::EntityHandle, Joint2D*>> jointRows;
     /// Whose each live shape is, by its index; the generation tells a
     /// reused index from the shape an event names.
@@ -772,6 +775,10 @@ struct Physics2D::State {
         const m2Result kStepped = m2World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps));
         RAWFRAME_CHECK(kStepped == m2_success, "Maul2D refused a step whose length and substeps were checked");
         ++statistics.steps;
+        // Asking goes over every body, and a heap with no room lasts.
+        if (statistics.steps % 32 == 1) {
+            droppedPairs.count(m2World_GetCounters(physics).pairsDropped);
+        }
         // 4b. Characters carried with what they stood on as the step moved it, or
         // by what they keep of its speed, in entity order.
         for (const Row& row : rows) {
@@ -822,6 +829,7 @@ public:
     result::Status run(world::SystemContext& context) noexcept override {
         auto stepped = state_->step(context.world, context.rate, context.tick);
         state_->jointRefusals.tell(context.emitter, kJointRefused);
+        state_->droppedPairs.tell(context.emitter, kPairsDropped);
         return stepped;
     }
 
