@@ -244,6 +244,42 @@ RAWFRAME_TEST(ABlendSpaceTakesItsTimeToAnotherPlaceAtEveryRate) {
     }
 }
 
+RAWFRAME_TEST(APlaneGoesAsFarAsItsPointsAndArrivesOnEachAxis) {
+    const std::vector<NamedClip> kClips{
+        holding(1, 0.0, 0.0), holding(2, 1.0, 0.0), holding(3, 2.0, 0.0), holding(4, 0.0, 1.0)};
+    const auto kGoes = [](GraphInstance& instance, std::array<double, 2> heading, int ticks) {
+        std::vector<GraphEvent> events;
+        double most = 0;
+        PoseEvaluator evaluator;
+        Pose pose;
+        std::array<double, 3> was{};
+        for (int tick = 0; tick < ticks; ++tick) {
+            RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, heading).has_value());
+            RAWFRAME_EXPECT(instance.advance(1.0 / 60, events));
+            evaluator.evaluate(instance, pose);
+            most = tick > 0 ? std::max(most, std::abs(pose.bones[0].translation[1] - was[1])) : 0;
+            was = pose.bones[0].translation;
+        }
+        return std::pair{was[0], most};
+    };
+    // Told ten times as far as its points lie, it is nine tenths of the way to the last of
+    // them in its time, and so on the way back. On that line it shows 1.5 and half its place.
+    GraphInstance far{*CompiledGraph::compile(plane(), rig(), kSkeletonId, kClips)};
+    static_cast<void>(kGoes(far, {0, 0}, 1));
+    RAWFRAME_EXPECT(near(kGoes(far, {10, 0}, 12).first, 1.95));
+    static_cast<void>(kGoes(far, {10, 0}, 60));
+    RAWFRAME_EXPECT(near(kGoes(far, {0, 0}, 12).first, 1.55));
+    // 180 to each side and one up and down: what is near on the one is not on the other.
+    Graph wide = plane();
+    for (BlendSpacePoint& point : std::get<BlendSpace2DNode>(wide.nodes[4].node).points) {
+        point.at[0] *= 180;
+    }
+    GraphInstance turns{*CompiledGraph::compile(wide, rig(), kSkeletonId, kClips)};
+    static_cast<void>(kGoes(turns, {0, 0}, 1));
+    static_cast<void>(kGoes(turns, {0, 1}, 8));
+    RAWFRAME_EXPECT(kGoes(turns, {0, 1}, 40).second < 0.1);
+}
+
 RAWFRAME_TEST(APlaneSharesWithinItsTriangles) {
     // Back holds (0, 0), left (1, 0), right (2, 0), up (0, 1).
     const auto kAt = [](double x, double y) {

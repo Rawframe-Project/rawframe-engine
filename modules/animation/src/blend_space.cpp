@@ -323,7 +323,7 @@ void lineShares(std::span<const Plane> points, double position, std::span<double
     shares[*above] = kAlong;
 }
 
-void planeShares(std::span<const Plane> points,
+bool planeShares(std::span<const Plane> points,
                  std::span<const std::array<std::size_t, 3>> triangles,
                  const Plane& position,
                  std::span<double> shares) {
@@ -340,7 +340,7 @@ void planeShares(std::span<const Plane> points,
             shares[triangle[0]] = kA;
             shares[triangle[1]] = kB;
             shares[triangle[2]] = kC;
-            return;
+            return true;
         }
     }
     // Outside them all: the nearest point on any triangle's edge.
@@ -370,6 +370,7 @@ void planeShares(std::span<const Plane> points,
     }
     shares[from] = 1.0 - along;
     shares[to] += along;
+    return false;
 }
 
 namespace {
@@ -378,6 +379,8 @@ namespace {
 constexpr double kNearlyThere = 3.8897201698674286;
 /// How much of its points' width a blend space may be off and be there: nothing seen.
 constexpr double kThere = 1e-3;
+/// Seconds that are none.
+constexpr double kAtOnce = 1e-9;
 
 } // namespace
 
@@ -390,22 +393,41 @@ void GraphInstance::ease(double seconds, bool begins) {
         }
         Place& place = places_[at];
         Plane told = step.positionParameter.has_value() ? values_[step.positionParameter->value] : step.position;
-        const auto [kLeast, kMost] = std::ranges::minmax(step.points);
-        if (step.triangles.empty()) {
-            // Past the last point nothing is seen of the way.
-            told[0] = std::clamp(told[0], kLeast[0], kMost[0]);
+        if (step.ease <= std::max(kAtOnce, kThere * seconds)) {
+            place = {.at = told};
+            continue;
         }
-        if (begins || step.ease <= 0.0) {
+        Plane widths{};
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const auto [kLeast, kMost] = std::ranges::minmax(step.points, {}, [axis](const Plane& each) {
+                return each[axis];
+            });
+            widths[axis] = kMost[axis] - kLeast[axis];
+            if (step.triangles.empty() && axis == 0) {
+                told[0] = std::clamp(told[0], kLeast[0], kMost[0]);
+            }
+        }
+        // Past the points nothing is seen of the way, so it goes to the nearest place on them.
+        std::vector<double>& shares = shares_[at];
+        shares.resize(step.points.size());
+        if (!step.triangles.empty() && !planeShares(step.points, step.triangles, told, shares)) {
+            told = {};
+            for (std::size_t point = 0; point < shares.size(); ++point) {
+                told[0] += step.points[point][0] * shares[point];
+                told[1] += step.points[point][1] * shares[point];
+            }
+        }
+        if (begins) {
             place = {.at = told};
             continue;
         }
         // A spring without overshoot, by its closed form, so it goes alike at every rate.
         const double kPull = kNearlyThere / step.ease;
         const double kKept = base::exp(-kPull * seconds);
-        const double kClose = kThere * (kMost[0] - kLeast[0]);
         Place next;
         bool there = true;
         for (std::size_t axis = 0; axis < 2; ++axis) {
+            const double kClose = kThere * widths[axis];
             const double kOff = place.at[axis] - told[axis];
             const double kTurned = place.speed[axis] + (kPull * kOff);
             const double kLeft = (kOff + (kTurned * seconds)) * kKept;
