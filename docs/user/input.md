@@ -35,6 +35,8 @@ A game's `actions` line names an `input.actions` document:
 
 A touch screen is virtual controls: each half of the screen a floating stick and a button.
 
+A pen needs no binding. On a desktop and in a page it is the mouse: its tip the left button, the button on its barrel the right one, and near the surface it points. On a phone or a tablet its tip is a finger. A pen that the system takes away, for a palm or a gesture, counts as lifted, so what is under it is pressed.
+
 ## Reading actions
 
 The game's `sample` function runs on the client each tick and fills the player's input component from committed actions, by their identities:

@@ -42,6 +42,7 @@
 #include "rawframe/view/typing.h"
 #include "rawframe/window/surfaces.h"
 #include "rawframe/window/windows.h"
+#include "rawframe/window_host/pen.h"
 #include "rawframe/world_kest/loading_picture.h"
 #include "rawframe/world_tooling/forwarding.h"
 
@@ -197,6 +198,8 @@ private:
     /// `event` made a finger's where the mouse plays one; whether it is
     /// still acted on, a touch screen having no hover or other buttons.
     bool asFinger(window::Event& event) noexcept;
+    /// A pen's records, made the mouse's or a finger's before anything reads them.
+    Pen pen_;
     /// What the preview's input does to its camera: flown as an editor's
     /// viewport camera where `preview.flight` says so, the input then the
     /// preview's and the game hearing none of it; and when it was last

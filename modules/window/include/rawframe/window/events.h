@@ -5,7 +5,7 @@
 // it. Positions and sizes are logical (the platform's scaled units) unless
 // a type says pixels. Gamepads are here too, since Maul Window owns them;
 // their records are about no window. What Maul Window reports past
-// these vocabularies (pens, drags in progress, system facts) waits for the
+// these vocabularies (drags in progress, system facts) waits for the
 // amendment that admits it.
 
 #include <compare>
@@ -185,6 +185,20 @@ struct Touch {
     float pressure = -1;
 };
 
+/// A pen near the surface or on it: where it is, its pressure from 0 to 1,
+/// how far it leans, in degrees from upright toward positive x and y, and
+/// whether its tip touches, the button on its barrel is held, and it is
+/// turned to its eraser. The button is the barrel's in a button record.
+struct Pen {
+    Position position;
+    float pressure = 0;
+    float tiltX = 0;
+    float tiltY = 0;
+    bool touching = false;
+    bool barrel = false;
+    bool eraser = false;
+};
+
 /// An input method's composition, whose text is the record's `text`: the
 /// caret (-1 where hidden) and the selection, in bytes of the text. Empty
 /// text ends the composition.
@@ -274,6 +288,13 @@ enum class EventKind : std::uint8_t {
     TouchMoved,
     TouchUp,
     TouchCancelled,
+    /// With `pen`. No record of a mouse or a touch comes beside a pen's, and
+    /// none when it goes out of reach.
+    PenMoved,
+    PenDown,
+    PenUp,
+    PenButtonDown,
+    PenButtonUp,
     ImePreedit,
     /// With `paths`.
     FilesDropped,
@@ -321,6 +342,7 @@ struct Event {
     Pointer pointer;
     Motion motion;
     Touch touch;
+    Pen pen;
     Preedit preedit;
     /// A drop's files as validated UTF-8 paths: inert data that grant no
     /// access to them. `truncated` says some were left out for the limit.
