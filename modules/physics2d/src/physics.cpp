@@ -7,6 +7,7 @@
 #include "rawframe/base/assert.h"
 #include "rawframe/execution/step_workers.h"
 #include "rawframe/physics/attachments.h"
+#include "rawframe/physics/body_refusals.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
@@ -44,6 +45,7 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics2DEr
     return result::fail(errorClass, kPhysics2DDomain, code(error), why);
 }
 
+constexpr diagnostics::EventIdentity kBodyRefused{"physics2d", "body_refused"};
 constexpr diagnostics::EventIdentity kJointRefused{"physics2d", "joint_refused"};
 
 } // namespace
@@ -90,6 +92,7 @@ struct Physics2D::State {
     std::optional<Drives> drives;
     DynamicBodies dynamicBodies;
     std::map<world::EntityHandle, MappedJoint> joints;
+    physics::BodyRefusals bodyRefusals;
     physics::JointRefusals jointRefusals;
     std::vector<std::pair<world::EntityHandle, Joint2D*>> jointRows;
     /// Whose each live shape is, by its index; the generation tells a
@@ -145,8 +148,7 @@ struct Physics2D::State {
                        (body.shape == static_cast<std::uint8_t>(Shape::Tiles) && kRuns == nullptr);
         into.reach = kRuns != nullptr ? reachOf(*kRuns) : reachOf(body);
         if (into.refused) {
-            ++statistics.bodiesRefused;
-            return false;
+            return refuseBody(row.entity, into, physics::kNoBodyCanBe);
         }
         m2BodyDef definition = m2DefaultBodyDef();
         definition.type = static_cast<m2BodyType>(body.motion);
@@ -160,10 +162,9 @@ struct Physics2D::State {
         definition.enableBullet = body.bullet;
         definition.dominance = body.dominance;
         m2BodyId kBody{};
-        if (m2CreateBody(physics, &definition, &kBody) != m2_success) {
-            into.refused = true;
-            ++statistics.bodiesRefused;
-            return false;
+        if (const m2Result kOutcome = m2CreateBody(physics, &definition, &kBody); kOutcome != m2_success) {
+            return refuseBody(
+                row.entity, into, kOutcome == m2_errorCapacity ? physics::kNoRoomForBody : physics::kNoBodyCanBe);
         }
         m2ShapeDef shape = m2DefaultShapeDef();
         shape.density = body.density;
@@ -177,10 +178,10 @@ struct Physics2D::State {
         if (into.character) {
             shape.maskBits &= ~physics::kCharacterQuery;
         }
-        // The shape made, or the null shape where Maul2D refused it.
+        // The shape made, or the null shape where Maul2D refused it, and why.
+        m2Result result = m2_success;
         const auto kShape = [&](const m2ShapeDef& definitionOf) {
             m2ShapeId made{};
-            m2Result result = m2_success;
             if (body.shape == static_cast<std::uint8_t>(Shape::Circle)) {
                 const m2Circle kCircle{.center = {0, 0}, .radius = body.width};
                 result = m2CreateCircleShape(physics, kBody, &definitionOf, &kCircle, &made);
@@ -210,9 +211,8 @@ struct Physics2D::State {
         if (kMade.index1 == 0 || (!body.sensor && filter.triggerMask != 0 && twin.index1 == 0)) {
             // A body made a moment ago, with nothing joined to it yet.
             static_cast<void>(m2DestroyBody(physics, kBody));
-            into.refused = true;
-            ++statistics.bodiesRefused;
-            return false;
+            return refuseBody(
+                row.entity, into, result == m2_errorCapacity ? physics::kNoRoomForShapes : physics::kNoBodyCanBe);
         }
         into.body = kBody;
         into.shape = kMade;
@@ -223,6 +223,14 @@ struct Physics2D::State {
         }
         ++statistics.bodiesMade;
         return true;
+    }
+
+    /// Leaves the body unmade until what it is made from changes.
+    bool refuseBody(world::EntityHandle entity, Mapped& into, std::string_view why) {
+        into.refused = true;
+        ++statistics.bodiesRefused;
+        bodyRefusals.add(entity, why);
+        return false;
     }
 
     /// A tiles body's shapes, a box for each run, from the map's top-left
@@ -243,13 +251,15 @@ struct Physics2D::State {
                 m2Vec2{kLeft, kBottom}, m2Vec2{kRight, kBottom}, m2Vec2{kRight, kTop}, m2Vec2{kLeft, kTop}};
             m2Polygon box{};
             m2ShapeId made{};
-            if (m2MakePolygon(kCorners.data(), static_cast<std::int32_t>(kCorners.size()), 0, &box) != m2_success ||
-                m2CreatePolygonShape(physics, body, &shape, &box, &made) != m2_success) {
+            m2Result outcome = m2MakePolygon(kCorners.data(), static_cast<std::int32_t>(kCorners.size()), 0, &box);
+            if (outcome == m2_success) {
+                outcome = m2CreatePolygonShape(physics, body, &shape, &box, &made);
+            }
+            if (outcome != m2_success) {
                 // A body made a moment ago, with nothing joined to it yet.
                 static_cast<void>(m2DestroyBody(physics, body));
-                into.refused = true;
-                ++statistics.bodiesRefused;
-                return false;
+                return refuseBody(
+                    entity, into, outcome == m2_errorCapacity ? physics::kNoRoomForShapes : physics::kNoBodyCanBe);
             }
             pieces.push_back(made);
         }
@@ -821,6 +831,7 @@ public:
     }
     result::Status run(world::SystemContext& context) noexcept override {
         auto stepped = state_->step(context.world, context.rate, context.tick);
+        state_->bodyRefusals.tell(context.emitter, kBodyRefused);
         state_->jointRefusals.tell(context.emitter, kJointRefused);
         return stepped;
     }
@@ -879,7 +890,7 @@ result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSett
     m2WorldDef definition = m2DefaultWorldDef();
     definition.gravity = m2Vec2{settings.gravityX, settings.gravityY};
     definition.bodyCapacity = static_cast<std::int32_t>(settings.bodyCapacity);
-    definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity);
+    definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity * state->filters.shapesEach());
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.enableSleep = settings.sleeping;
     state->workers = std::make_unique<execution::StepWorkers>(helpers, kLeastAwake);

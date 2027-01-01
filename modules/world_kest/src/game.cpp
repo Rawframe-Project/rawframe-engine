@@ -821,8 +821,8 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             uses.emplace_back(number, hint.component);
             game.fieldHints.push_back(std::move(hint));
         } else if (kKeyword == "physics2d" || kKeyword == "physics3d") {
-            // physics2d [gravity <x> <y>] [substeps <n>]
-            // physics3d [gravity <x> <y> <z>] [substeps <n>]
+            // physics2d [gravity <x> <y>] [substeps <n>] [bodies <count>]
+            // physics3d [gravity <x> <y> <z>] [substeps <n>] [bodies <count>]
             GamePhysics physics{.dimensions = static_cast<std::uint8_t>(kKeyword == "physics3d" ? 3 : 2)};
             bool shaped = !game.physics.has_value();
             std::size_t at = 1;
@@ -842,6 +842,8 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                     }
                 } else if (kWhat == "substeps") {
                     kNumber(physics.substeps);
+                } else if (kWhat == "bodies") {
+                    kNumber(physics.bodies);
                 } else {
                     shaped = false;
                 }
@@ -849,8 +851,15 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             if (!shaped) {
                 return badLine(number,
                                WorldKestError::BadGameLine,
-                               "a game has at most one physics line, `physics2d [gravity <x> <y>] [substeps <n>]` or "
-                               "`physics3d [gravity <x> <y> <z>] [substeps <n>]`");
+                               "a game has at most one physics line, `physics2d [gravity <x> <y>] [substeps <n>] "
+                               "[bodies <count>]` or `physics3d [gravity <x> <y> <z>] [substeps <n>] [bodies "
+                               "<count>]`");
+            }
+            if (physics.substeps == 0 || physics.substeps > kMaximumPhysicsSubsteps || physics.bodies == 0 ||
+                physics.bodies > kMaximumPhysicsBodies) {
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "a physics line has 1 to 64 `substeps`, and room for 1 to 16384 `bodies`");
             }
             const PhysicsFacts kFacts = physicsFacts(physics.dimensions);
             for (const schema::ComponentLayout& layout : kFacts.components) {

@@ -11,6 +11,7 @@
 #include "probes.h"
 #include "rawframe/execution/step_workers.h"
 #include "rawframe/physics/attachments.h"
+#include "rawframe/physics/body_refusals.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
@@ -48,15 +49,6 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics3DEr
 
 constexpr diagnostics::EventIdentity kBodyRefused{"physics3d", "body_refused"};
 constexpr diagnostics::EventIdentity kJointRefused{"physics3d", "joint_refused"};
-/// The refused bodies the log names; those after are only counted.
-constexpr std::uint64_t kRefusalsTold = 8;
-
-/// Why a body was refused: for room, or for what it is, which the body has to
-/// change and no setting does.
-std::string_view reasonOf(m3Result outcome) noexcept {
-    return outcome == m3_errorCapacity ? "it needs more bodies, shapes or meshes than the World has room for"
-                                       : "its shape, mesh, class, mass, pose or velocity is none a body can have";
-}
 
 } // namespace
 
@@ -85,8 +77,7 @@ struct Physics3D::State {
     mutable std::size_t told = 0;
     m3World* physics = nullptr;
     Physics3DStatistics statistics;
-    /// The bodies refused and not yet told of, and why.
-    std::vector<std::pair<world::EntityHandle, std::string_view>> untold;
+    physics::BodyRefusals bodyRefusals;
     std::map<world::EntityHandle, Mapped> mapped;
     /// Counts the bodies made, made anew and taken away.
     std::uint64_t reachVersion = 0;
@@ -155,7 +146,7 @@ struct Physics3D::State {
         into.refused = false;
         if (!makeable(body, *row.pose, *row.velocity) || !kClass.has_value() ||
             (body.shape == static_cast<std::uint8_t>(Shape::Mesh) && kMesh == nullptr)) {
-            return refuseBody(row.entity, into, reasonOf(m3_errorInvalid));
+            return refuseBody(row.entity, into, physics::kNoBodyCanBe);
         }
         m3BodyDef definition = m3DefaultBodyDef();
         definition.type = body.motion;
@@ -176,7 +167,8 @@ struct Physics3D::State {
         }
         m3BodyId kBody{};
         if (const m3Result kOutcome = m3CreateBody(physics, &definition, &kBody); kOutcome != m3_success) {
-            return refuseBody(row.entity, into, reasonOf(kOutcome));
+            return refuseBody(
+                row.entity, into, kOutcome == m3_errorCapacity ? physics::kNoRoomForBody : physics::kNoBodyCanBe);
         }
         if (body.motion == static_cast<std::uint8_t>(physics::Motion::Static)) {
             ++staticRevision;
@@ -256,7 +248,8 @@ struct Physics3D::State {
         if (kMade.index1 == 0 || (!body.sensor && filter.triggerMask != 0 && twin.index1 == 0)) {
             // A body made a moment ago, with nothing joined to it yet.
             static_cast<void>(m3DestroyBody(physics, kBody));
-            return refuseBody(row.entity, into, reasonOf(result));
+            return refuseBody(
+                row.entity, into, result == m3_errorCapacity ? physics::kNoRoomForShapes : physics::kNoBodyCanBe);
         }
         into.body = kBody;
         into.shape = kMade;
@@ -272,22 +265,14 @@ struct Physics3D::State {
     /// Leaves the body unmade until what it is made from changes.
     bool refuseBody(world::EntityHandle entity, Mapped& into, std::string_view why) {
         into.refused = true;
-        if (++statistics.bodiesRefused <= kRefusalsTold) {
-            untold.emplace_back(entity, why);
-        }
+        ++statistics.bodiesRefused;
+        bodyRefusals.add(entity, why);
         return false;
     }
 
     /// Says which bodies and joints were refused.
     void tell(const diagnostics::Emitter& emitter) {
-        for (const auto& [kEntity, kWhy] : untold) {
-            emitter.log(
-                diagnostics::Severity::Warning,
-                kBodyRefused,
-                "a 3D body could not be made, and everything passes through it",
-                {diagnostics::field("entity", std::uint64_t{kEntity.slot}), diagnostics::field("reason", kWhy)});
-        }
-        untold.clear();
+        bodyRefusals.tell(emitter, kBodyRefused);
         jointRefusals.tell(emitter, kJointRefused);
     }
 
@@ -346,8 +331,14 @@ struct Physics3D::State {
         }
         if (outcome != m3_success) {
             // A body made a moment ago, with nothing joined to it yet.
+            const bool kPieces =
+                m3World_GetCounters(physics).meshCount >= static_cast<std::int32_t>(settings.meshCapacity);
             static_cast<void>(m3DestroyBody(physics, body));
-            return refuseBody(entity, into, reasonOf(outcome));
+            return refuseBody(entity,
+                              into,
+                              outcome != m3_errorCapacity ? physics::kNoBodyCanBe
+                              : kPieces                   ? physics::kNoRoomForMesh
+                                                          : physics::kNoRoomForShapes);
         }
         into.body = body;
         into.shape = made.front();
@@ -969,8 +960,10 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     m3WorldDef definition = m3DefaultWorldDef();
     definition.gravity = m3Vec3{settings.gravityX, settings.gravityY, settings.gravityZ};
     definition.bodyCapacity = static_cast<std::int32_t>(settings.bodyCapacity);
-    definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity + trunks);
-    // As many as without the trunks, which never pair with one another.
+    definition.shapeCapacity =
+        static_cast<std::int32_t>((settings.shapeCapacity * state->filters.shapesEach()) + trunks);
+    // As many as without the trunks, which never pair with one another, and without
+    // what triggers.
     definition.pairCapacity = static_cast<std::int32_t>(settings.shapeCapacity * 8);
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.meshCapacity = static_cast<std::int32_t>(settings.meshCapacity);

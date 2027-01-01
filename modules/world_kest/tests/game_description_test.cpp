@@ -428,12 +428,37 @@ RAWFRAME_TEST(PhysicsIsDeclaredByLine) {
     for (const std::string_view kLine : {"physics2d gravity 1\n",
                                          "physics2d spin 3\n",
                                          "physics2d substeps four\n",
+                                         "physics2d substeps 0\n",
+                                         "physics3d substeps 65\n",
+                                         "physics2d bodies 0\n",
+                                         "physics3d bodies 16385\n",
                                          "physics2d\nphysics2d\n",
                                          "physics3d gravity 0 -10\n",
                                          "physics2d\nphysics3d\n"}) {
         const std::string kText = "program p.kest\n" + std::string{kLine};
         RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "2") ||
                         refusedAt(kText, WorldKestError::BadGameLine, "3"));
+    }
+}
+
+RAWFRAME_TEST(APhysicsLineSaysHowManyBodiesAWorldHolds) {
+    for (const std::string kDimensions : {"2d", "3d"}) {
+        const auto kGame = [&kDimensions](std::string_view room) {
+            const std::string kName = "rawframe.physics" + kDimensions;
+            const std::string kBody = " " + kName + ".body " + kName + ".pose";
+            // The last has no velocity, so the step makes no body of it.
+            return *parseGame("program p.kest\nphysics" + kDimensions + std::string{room} + "\nspawn 4000" + kBody +
+                              " " + kName + ".velocity\nspawn 97 " + kName + ".velocity" + kBody + "\nspawn 1" + kBody +
+                              "\n");
+        };
+        const world_kest::GameDescription kRoomy = kGame(" bodies 16384");
+        RAWFRAME_EXPECT(kRoomy.physics->bodies == 16384 && world_kest::roomForBodies(kRoomy).has_value());
+        RAWFRAME_EXPECT(world_kest::roomForBodies(kGame(" bodies 4097")).has_value());
+        // One more than there is room for unless the line says otherwise.
+        const auto kFull = world_kest::roomForBodies(kGame(""));
+        RAWFRAME_EXPECT(!kFull.has_value() && std::ranges::any_of(kFull.error().context(), [](const auto& field) {
+            return field.key == "made" && field.value == "4097";
+        }));
     }
 }
 

@@ -24,11 +24,23 @@ physics::CollisionDocument collisionDocumentOf(const GameDescription& game) {
     return document;
 }
 
+namespace {
+
+/// A body may be made of many shapes, as a tilemap is, so a game with few bodies has
+/// room for as many shapes as one that says nothing.
+std::uint32_t shapesFor(std::uint32_t bodies) noexcept {
+    return std::max(bodies, GamePhysics{}.bodies);
+}
+
+} // namespace
+
 physics2d::Physics2DSettings physics2dSettingsOf(const GameDescription& game,
                                                  const std::vector<GameTilemapResource>& tilemaps) {
     physics2d::Physics2DSettings settings{.gravityX = game.physics->gravityX,
                                           .gravityY = game.physics->gravityY,
                                           .substeps = game.physics->substeps,
+                                          .bodyCapacity = game.physics->bodies,
+                                          .shapeCapacity = shapesFor(game.physics->bodies),
                                           .collision = collisionDocumentOf(game)};
     for (const GameTilemapResource& each : tilemaps) {
         if (each.map != nullptr) {
@@ -50,9 +62,37 @@ physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game, co
                                         .gravityY = game.physics->gravityY,
                                         .gravityZ = game.physics->gravityZ,
                                         .substeps = game.physics->substeps,
+                                        .bodyCapacity = game.physics->bodies,
+                                        .shapeCapacity = shapesFor(game.physics->bodies),
                                         .meshes = std::move(meshes),
                                         .stands = files.bodyStands(),
                                         .collision = collisionDocumentOf(game)};
+}
+
+result::Status roomForBodies(const GameDescription& game) {
+    const PhysicsFacts kFacts = physicsFacts(game.physics->dimensions);
+    std::uint64_t bodies = 0;
+    for (const GameSpawn& spawn : game.spawns) {
+        // A body, its pose and its velocity, which the facts name first: the step makes
+        // a body of what has all three.
+        const bool kBody =
+            std::ranges::all_of(kFacts.components.first(3), [&spawn](const schema::ComponentLayout& part) {
+                return std::ranges::contains(spawn.components, part.name, &GameSpawnComponent::component);
+            });
+        bodies += kBody ? spawn.count : 0;
+    }
+    if (bodies <= game.physics->bodies) {
+        return {};
+    }
+    return std::unexpected{
+        result::fail(result::ErrorClass::InvalidArgument,
+                     kWorldKestDomain,
+                     code(WorldKestError::BadGameLine),
+                     "a game's spawn lines and scenes make more bodies than its World has room for: its physics line "
+                     "says how many, `bodies <count>`")
+            .error()
+            .withContext("made", std::to_string(bodies))
+            .withContext("bodies", std::to_string(game.physics->bodies))};
 }
 
 result::Result<std::optional<world_replication::InterestSettings>>

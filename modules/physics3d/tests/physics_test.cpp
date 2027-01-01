@@ -4,6 +4,7 @@
 #include "rawframe/execution/cancellation.h"
 #include "rawframe/execution/executor.h"
 #include "rawframe/mesh/shape.h"
+#include "rawframe/physics/body_refusals.h"
 #include "rawframe/physics/errors.h"
 #include "rawframe/physics/joint.h"
 #include "rawframe/physics3d/components.h"
@@ -22,6 +23,7 @@
 #include <functional>
 #include <numbers>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -1402,4 +1404,37 @@ RAWFRAME_TEST(TheStaticBodiesAreTheirTrianglesAndTheirRevisionTellsAChange) {
     RAWFRAME_EXPECT(scene.physics->staticRevision() != kMade);
     scene.physics->staticGeometry(geometry);
     RAWFRAME_EXPECT(geometry.shapes.size() == 1 && geometry.indices.size() == 36);
+}
+
+RAWFRAME_TEST(AWorldHasRoomForEachOfItsBodiesAndSaysWhichFoundNone) {
+    // Eight crates of a class that triggers, each with a second shape for that, in a World
+    // for eight; and two that find none.
+    constexpr std::uint64_t kCoin = 0xC1;
+    Scene scene{
+        {.bodyCapacity = 8,
+         .shapeCapacity = 8,
+         .collision = {.classes = {{kCoin, "coin"}}, .rules = {{kCoin, kCoin, physics::CollisionRule::Trigger}}}}};
+    const Body3D kOne{.motion = static_cast<std::uint8_t>(Motion::Dynamic),
+                      .shape = static_cast<std::uint8_t>(Shape::Box),
+                      .collisionClass = kCoin,
+                      .width = 0.5F,
+                      .height = 0.5F,
+                      .depth = 0.5F,
+                      .density = 1};
+    for (int each = 0; each < 10; ++each) {
+        scene.body(kOne, {.x = each * 3.0});
+    }
+    struct Told final : diagnostics::Sink {
+        std::vector<std::string> reasons;
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code == "body_refused") {
+                reasons.emplace_back(record.fields[1].value.text);
+            }
+        }
+    } told;
+    diagnostics::Sink* const kSinks[] = {&told};
+    diagnostics::Router router{{}, kSinks};
+    scene.run(3, router.emitter());
+    RAWFRAME_EXPECT(scene.physics->statistics().bodiesMade == 8 && scene.physics->statistics().bodiesRefused == 2);
+    RAWFRAME_EXPECT(told.reasons == std::vector<std::string>(2, std::string{physics::kNoRoomForBody}));
 }

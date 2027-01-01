@@ -77,8 +77,8 @@ See [multiplayer](multiplayer.md).
 
 | Line | Meaning |
 |---|---|
-| `physics2d gravity <x> <y> [substeps <n>]` | 2D physics: the engine's `rawframe.physics2d` components and its step. Each tick is worked out in `substeps` equal parts, 1 to 64, 4 unless given: more hold stacks and joints better and cost more. How many a game needs goes with its [tick rate](dedicated-server.md#tick-rate-and-physics). |
-| `physics3d gravity <x> <y> <z> [substeps <n>]` | 3D physics, y up, with the same `substeps`. A game has one physics line at most. |
+| `physics2d gravity <x> <y> [substeps <n>] [bodies <count>]` | 2D physics: the engine's `rawframe.physics2d` components and its step. Each tick is worked out in `substeps` equal parts, 1 to 64, 4 unless given: more hold stacks and joints better and cost more. How many a game needs goes with its [tick rate](dedicated-server.md#tick-rate-and-physics). A World holds so many `bodies` at once, 1 to 16,384, 4,096 unless given: those that stand still count too. Each past 4,096 takes memory whether it is there or not, some 12 KB in 3D, on the server and on every client, so name what the game needs. A game whose spawn lines and scenes alone make more does not start; a body made later that finds no room, or one of a saved World that had room for more, is an entity that everything passes through, and the log names the first eight of them (`body_refused`). A World kept with another count goes on from where its bodies are and how fast they go. |
+| `physics3d gravity <x> <y> <z> [substeps <n>] [bodies <count>]` | 3D physics, y up, with the same `substeps` and `bodies`. A game has one physics line at most. |
 | `collision class <name> <16 hex digits>` | A collision class. |
 | `collision rule <class> <class> collide\|trigger\|ignore` | The rule between two classes. |
 | `collision default collide\|trigger\|ignore` | The rule for every pair not listed. |

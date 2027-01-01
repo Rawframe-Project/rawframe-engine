@@ -1160,6 +1160,7 @@ private:
             return {};
         }
         RAWFRAME_TRY(checkPhysicsLayouts(game_, *program_, layouts_));
+        RAWFRAME_TRY(roomForBodies(game_));
         if (!planOnly_ && game_.physics->dimensions == 3) {
             physics3d_ = physics3dSettingsOf(game_, *files_);
         } else if (!planOnly_) {
