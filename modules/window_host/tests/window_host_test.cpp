@@ -621,6 +621,12 @@ struct Leaving final : window::Program {
                                       std::pair{window::EventKind::FocusGained, window::Mode::Windowed}};
         if (++frames % 4 == 0 && told < kTold.size()) {
             const auto& [kKind, kMode] = kTold[told++];
+            if (kKind == window::EventKind::ModeChanged) {
+                // X11 takes a minimized window off the screen, and says so first.
+                const auto kTaken =
+                    kMode == window::Mode::Minimized ? window::EventKind::Hidden : window::EventKind::Shown;
+                RAWFRAME_EXPECT(window::testing::post(windows, {.kind = kTaken, .window = host.window()}).has_value());
+            }
             RAWFRAME_EXPECT(
                 window::testing::post(windows, {.kind = kKind, .window = host.window(), .mode = kMode}).has_value());
         }

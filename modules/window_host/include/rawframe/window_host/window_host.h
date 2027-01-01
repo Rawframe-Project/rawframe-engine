@@ -254,6 +254,8 @@ private:
     /// Lent where the window waits hidden until asked.
     view::WindowShowing showing_;
     bool showWhenAsked_ = false;
+    /// It was made hidden and not shown since.
+    bool hidden_ = false;
     /// It was made to fill the screen.
     bool fullscreen_ = false;
     std::vector<std::pair<window::RequestId, std::uint64_t>> dialogsShown_;
