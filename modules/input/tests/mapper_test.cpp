@@ -315,6 +315,7 @@ RAWFRAME_TEST(AWalkUnderAnotherContextKeepsItsKeysAndTakesNoOther) {
     // What the other one had as it closes does not become the walk's, until it is pressed anew.
     rig.press(kKeyboard, key("key_w"));
     rig.press(kKeyboard, key("key_d"));
+    RAWFRAME_EXPECT(near(rig.now(kSteer).x, 1));
     rig.mapper->deactivate(kFirst, kDriving);
     RAWFRAME_EXPECT(near(rig.now(kMove).x, 0) && near(rig.now(kMove).y, 1));
     rig.release(kKeyboard, key("key_d"));
