@@ -37,6 +37,8 @@ constexpr float kSkin = 0.005F;
 constexpr float kFurthest = 4;
 /// A pass that moves less than this ends the move.
 constexpr float kStill = 1.0e-4F;
+/// One that gets on by less than this part of a fall is held up.
+constexpr float kHeldUp = 0.1F;
 /// A plane this near after the move is one the character is on.
 constexpr float kTouching = 4 * kSkin;
 /// How far down the ground is looked for that a character is near enough to: from
@@ -375,12 +377,12 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
 /// Not where a body that moves is that deep in it: so far Maul2D's way out of
 /// one goes nowhere near, but a wall pushes what is before it by it.
 [[nodiscard]] m2MoverMove solve(const m2World* world, const Planes& planes, std::int32_t count, m2Vec2 left) noexcept {
-    // One that falls comes as near to a slope as a sweep ends before it, or it would
-    // be led straight at the slope, stopped there by the sweep, and hang.
+    // One that falls comes as near to a side as a sweep ends before it, or it would
+    // be led straight at the side, stopped there by the sweep, and hang.
     Planes near = planes;
     for (std::int32_t index = 0; index < count && left.y < 0; ++index) {
         m2MoverPlane& plane = near[static_cast<std::size_t>(index)];
-        if (plane.normal.y > kSlope && plane.separation > 0) {
+        if (plane.separation > 0) {
             plane.separation = std::max(0.0F, plane.separation - kSkin);
         }
     }
@@ -515,13 +517,19 @@ struct Stride {
             continue;
         }
         m2MoverMove solved = solve(world, planes, kCount, left);
-        if (wish.y <= 0 && solved.translation.y > 0) {
-            const bool kSteep = std::any_of(planes.begin(), planes.begin() + kCount, [&](const m2MoverPlane& plane) {
-                const auto kIndex = static_cast<std::uint32_t>(&plane - planes.data());
-                return (solved.pressed & (std::uint32_t{1} << kIndex)) != 0 && plane.normal.y < groundNormal;
-            });
-            if (kSteep) {
+        // Nor does a side too steep to stand on hold it up as it presses against it,
+        // but for one that the ground itself leads up.
+        if (wish.y <= 0 && solved.translation.y > -kStill) {
+            const auto kPresses = [&](bool ground) {
+                return std::any_of(planes.begin(), planes.begin() + kCount, [&](const m2MoverPlane& plane) {
+                    const auto kIndex = static_cast<std::uint32_t>(&plane - planes.data());
+                    return (solved.pressed & (std::uint32_t{1} << kIndex)) != 0 &&
+                           (plane.normal.y >= groundNormal) == ground;
+                });
+            };
+            if (kPresses(false) && !kPresses(true)) {
                 left = alongWalls(planes, kCount, solved.pressed, groundNormal, left);
+                left.y = std::min(left.y, 0.0F);
                 solved = solve(world, planes, kCount, left);
                 solved.translation.y = std::min(solved.translation.y, 0.0F);
             }
@@ -600,7 +608,7 @@ struct Stride {
     const float kLift = kStep * clearPart(world, shape, at, m2Vec2{0, kStep});
     shift(at, m2Vec2{0, kLift});
     const m2Vec2 kAhead = slide(world, shape, character.groundNormal, at, m2Vec2{across, 0});
-    if (!((kAhead.x * kToward) > progress + kStill)) {
+    if (!((kAhead.x * kToward) > std::max(progress, 0.0F) + kStill)) {
         return false;
     }
     const float kReach = kLift + kSkin;
@@ -780,6 +788,11 @@ CharacterMove moveCharacter(const m2World* world,
     const float kAcross = std::abs(wish.x);
     const bool kWalks = wasGrounded && wish.y <= 0 && kAcross > kStill;
     m2Vec2 moved = slide(world, shape, character.groundNormal, at, wish, kWalks);
+    // What it presses against holds nobody up.
+    if (!kWalks && wish.y < 0 && kAcross > 0 && lengthOf(moved) < kStill) {
+        at = from;
+        moved = slide(world, shape, character.groundNormal, at, m2Vec2{0, wish.y});
+    }
 
     // Grounded, not rising, and stopped short across: a step it may climb.
     bool climbed = false;
@@ -801,10 +814,16 @@ CharacterMove moveCharacter(const m2World* world,
     std::int32_t count = 0;
     float apart = 0;
     CharacterMove on = classify(world, shape, character, at, planes, count, apart);
+    // Neither higher nor further over it, it only hangs at the step's side.
+    if (climbed && on.ground == physics::Ground::Sliding && moved.y < kStill &&
+        (on.normal.x > 0 ? -moved.x : moved.x) < kStill) {
+        climbed = false;
+    }
     // Up a step it may rest on the step's edge, whose slanted normal is no
     // ground: what it stands on is the tread the climb found, or on its way
     // over the edge since, the tread still before it.
-    bool onEdge = climbed || (kMayClimb && on.ground == physics::Ground::Sliding && on.normal.x * wish.x < 0 &&
+    const bool kGetsOn = kMayClimb && (wish.x > 0 ? moved.x : -moved.x) >= kStill && moved.y > -kStill;
+    bool onEdge = climbed || (kGetsOn && on.ground == physics::Ground::Sliding && on.normal.x * wish.x < 0 &&
                               treadAt(world, shape, character, at, wish.x > 0 ? 1.0F : -1.0F, at, tread));
     if (onEdge && on.ground != physics::Ground::Grounded) {
         on.ground = physics::Ground::Grounded;
@@ -823,7 +842,9 @@ CharacterMove moveCharacter(const m2World* world,
         shift(down, m2Vec2{0, -kDrop});
         const bool kGround = kHit && hit.normal.y >= character.groundNormal;
         m2CastHit under{};
-        const bool kStep = kHit && !kGround && stepUnder(world, shape, character, down, hit, under);
+        // Not one whose side it presses against and gets no further.
+        const bool kPresses = wish.x * hit.normal.x < 0 && std::abs(moved.x) < kStill;
+        const bool kStep = kHit && !kGround && !kPresses && stepUnder(world, shape, character, down, hit, under);
         if (kGround || kStep) {
             at = down;
             moved.y -= kDrop;
@@ -847,9 +868,10 @@ CharacterMove moveCharacter(const m2World* world,
     }
     // Between two walls it touches nothing that faces up, but gets no further down.
     const bool kStopped = on.ground == physics::Ground::Airborne && count > 0 && moved.y > wish.y / 2;
-    const bool kStuck = (kStopped || on.ground == physics::Ground::Sliding) && wish.y < 0 && lengthOf(moved) < kStill;
-    if (kStuck ||
-        ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 && held(world, shape, character, at))) {
+    // Or a fall of this tick alone goes nowhere.
+    const bool kStuck = wish.y < -kStill && lengthOf(moved) < std::min(kStill, -wish.y * kHeldUp);
+    if ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 &&
+        (kStuck || held(world, shape, character, at))) {
         on.ground = physics::Ground::Grounded;
         on.normal = kStopped ? m2Vec2{0, 1} : on.normal;
     }

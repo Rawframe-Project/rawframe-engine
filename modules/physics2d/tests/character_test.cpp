@@ -56,12 +56,13 @@ RAWFRAME_TEST(ACharacterSlidesDownASteepSlopeAndStandsOnAGentleOne) {
     bool slid = false;
     for (int tick = 0; tick < 60; ++tick) {
         steep.walk(kSlider, 0);
-        slid = slid || steep.character(kSlider).ground == static_cast<std::uint8_t>(physics::Ground::Sliding);
+        // The slope pushes it left and up.
+        slid = slid || (steep.character(kSlider).ground == static_cast<std::uint8_t>(physics::Ground::Sliding) &&
+                        steep.character(kSlider).groundNormalX < -0.8F);
         RAWFRAME_EXPECT(steep.character(kSlider).ground != static_cast<std::uint8_t>(physics::Ground::Grounded));
     }
-    // Down the slope, which pushes it left and up.
+    // Down the slope, and off its end.
     RAWFRAME_EXPECT(slid && steep.pose(kSlider).x < -1);
-    RAWFRAME_EXPECT(steep.character(kSlider).groundNormalX < -0.8F);
 
     Scene gentle;
     kSlope(gentle, 0, 20);

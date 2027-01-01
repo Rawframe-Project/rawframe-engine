@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::physics;
@@ -72,6 +73,27 @@ struct Place : Scene {
     bool stands() {
         return walker().ground == static_cast<std::uint8_t>(Ground::Grounded);
     }
+    /// Whether it finds no way down, here or two centimeters beside: none that is
+    /// two centimeters wider than it. It keeps five millimeters from everything.
+    bool overSomething() {
+        const Probe3D kRoom{.shape = static_cast<std::uint8_t>(Shape::Capsule),
+                            .width = size.radius + 0.01F,
+                            .height = walker().stanceHeight,
+                            .without = who};
+        for (const std::array<double, 2>& beside : {std::array{0.0, 0.0},
+                                                    std::array{0.02, 0.0},
+                                                    std::array{-0.02, 0.0},
+                                                    std::array{0.0, 0.02},
+                                                    std::array{0.0, -0.02}}) {
+            Pose3D from = pose(who);
+            from.x += beside[0];
+            from.z += beside[1];
+            if (!physics->castShape(kRoom, from, {0, -0.1F, 0}, kEveryClass).hit) {
+                return false;
+            }
+        }
+        return true;
+    }
     double feet() {
         return pose(who).y - static_cast<double>(size.radius + walker().stanceHeight);
     }
@@ -79,10 +101,15 @@ struct Place : Scene {
         return static_cast<int>(std::lround(seconds * rate));
     }
 
-    /// One tick of a game that has it go at `along` and `across`, and fall unless it stands.
+    /// What a game asks for one that goes at `along` and `across`, and falls unless it stands.
+    void wish(float along, float across = 0) {
+        Velocity3D& asked = velocity(who);
+        asked =
+            Velocity3D{.x = along, .y = stands() ? 0 : asked.y - (kGravity / static_cast<float>(rate)), .z = across};
+    }
+    /// One tick of that game.
     void go(float along, float across = 0) {
-        Velocity3D& wish = velocity(who);
-        wish = Velocity3D{.x = along, .y = stands() ? 0 : wish.y - (kGravity / static_cast<float>(rate)), .z = across};
+        wish(along, across);
         step();
     }
     void step() {
@@ -254,19 +281,79 @@ RAWFRAME_TEST(ACharacterPushesACrateNoFasterThanItGoes) {
     }
 }
 
-RAWFRAME_TEST(ACharacterSlidesOffASlopeTooSteepToStandOn) {
-    for (const Size& size : kSizes) {
-        for (const std::uint32_t rate : {20U, 120U}) {
-            for (const float degrees : {46.0F, 50.0F, 54.0F}) {
-                const double kRadians = static_cast<double>(degrees) * 3.14159265 / 180;
-                Place place{rate, size};
-                place.box(Motion::Static, std::sin(kRadians) * 0.5, std::cos(kRadians) * -0.5, 60, 0.5F, degrees);
-                // A centimeter over it, from where it comes near slowly.
-                place.enter(0, (static_cast<double>(size.radius) * ((1 / std::cos(kRadians)) - 1)) + 0.01);
-                place.wait(0.3);
-                const double kAt = place.feet();
-                place.wait(1);
-                hold(place.feet() < kAt - 0.05, "steep slope", size, rate, degrees);
+RAWFRAME_TEST(ACharacterStandsWhereItCanAndFallsWhereItCannot) {
+    // Each has one flat side beside it, at every degree from a floor to a ceiling, or
+    // two, at every ten degrees around it, and goes against the first.
+    struct Beside {
+        std::array<int, 2> degrees;
+        world::EntityHandle who{};
+        /// Whether one of them is ground, or the two leave no way down.
+        bool held = false;
+        double was = 0;
+    };
+    for (const std::uint32_t rate : {20U, 60U, 120U}) {
+        Place place{rate, kSizes[1]};
+        const auto kReach = static_cast<double>(place.size.radius) + 0.505;
+        std::vector<Beside> all;
+        for (int degrees = 0; degrees <= 180; ++degrees) {
+            all.push_back({.degrees = {degrees, degrees}});
+        }
+        for (int first = 180; first > -180; first -= 10) {
+            for (int second = first - 10; second > -180; second -= 10) {
+                all.push_back({.degrees = {first, second}});
+            }
+        }
+        for (std::size_t index = 0; index < all.size(); ++index) {
+            Beside& one = all[index];
+            const double kX = static_cast<double>(index % 29) * 64;
+            const double kY = static_cast<double>(index / 29) * 64;
+            // How far across it goes for each meter down: between these two.
+            double least = -1.0e9;
+            double most = 1.0e9;
+            for (const int degrees : one.degrees) {
+                const double kRadians = degrees * 3.14159265 / 180;
+                const double kNormalX = -std::sin(kRadians);
+                const double kNormalY = std::cos(kRadians);
+                const double kEnd = place.size.halfHeight * (std::abs(degrees) > 90 ? 1.0 : -1.0);
+                place.box(Motion::Static,
+                          kX - (kNormalX * kReach),
+                          kY + kEnd - (kNormalY * kReach),
+                          20,
+                          0.5F,
+                          static_cast<float>(degrees));
+                one.held = one.held || kNormalY >= 0.7;
+                if (kNormalX > 1.0e-6) {
+                    least = std::max(least, kNormalY / kNormalX);
+                } else if (kNormalX < -1.0e-6) {
+                    most = std::min(most, kNormalY / kNormalX);
+                }
+            }
+            one.held = one.held || least > most + 1.0e-3;
+            place.enter(kX, kY - (static_cast<double>(place.size.tall()) / 2));
+            one.who = place.who;
+        }
+        for (int tick = 0; tick < place.ticksOf(1.2); ++tick) {
+            for (std::size_t index = 0; index < all.size(); ++index) {
+                place.who = all[index].who;
+                place.wish(index % 2 == 0 ? 0.5F : 5);
+                if (tick == place.ticksOf(0.8)) {
+                    all[index].was = place.feet();
+                }
+            }
+            place.step();
+            for (const Beside& one : all) {
+                place.who = one.who;
+                if (!one.held && place.stands()) {
+                    std::printf("%d and %d degrees: ", one.degrees[0], one.degrees[1]);
+                    hold(false, "stands on a side too steep", place.size, rate, 0);
+                }
+            }
+        }
+        for (const Beside& one : all) {
+            place.who = one.who;
+            if (one.held ? !place.stands() : place.feet() > one.was - 0.02) {
+                std::printf("%d and %d degrees: ", one.degrees[0], one.degrees[1]);
+                hold(false, one.held ? "does not stand" : "does not fall", place.size, rate, 0);
             }
         }
     }
@@ -406,13 +493,14 @@ struct Room {
         return at.y > 0 && at.y < 10 && std::abs(at.x) < 10 && std::abs(at.z) < 3;
     }
 
-    /// What went wrong, if anything: it left the room, or hung in the air for five
-    /// seconds.
+    /// What went wrong, if anything: it left the room, hung in the air for five
+    /// seconds, or was told to stand over nothing.
     const char* play() {
         const float kTick = 1 / static_cast<float>(place.rate);
         float along = 0;
         float across = 0;
         int hangs = 0;
+        int hovers = 0;
         for (int tick = 0; tick < place.ticksOf(30); ++tick) {
             if (dice.roll() < 3 * kTick) {
                 along = (dice.roll() - 0.5F) * 2 * most;
@@ -433,6 +521,11 @@ struct Room {
             hangs = place.stands() || std::hypot(at.x - kWas.x, at.y - kWas.y) > 0.02 ? 0 : hangs + 1;
             if (hangs > place.ticksOf(5)) {
                 return "caught";
+            }
+            // Not where it is only on its way up a step, or pushed off one.
+            hovers = place.stands() && !place.overSomething() ? hovers + 1 : 0;
+            if (hovers > place.ticksOf(0.25)) {
+                return "stands on nothing";
             }
         }
         return nullptr;
@@ -487,7 +580,7 @@ RAWFRAME_TEST(ACharacterStaysInAClosedRoomAndIsNeverCaughtInIt) {
         const std::uint64_t seed = kRooms == 0 && room == 1 ? 83568 : kFirst + room;
         for (const float most : {6.0F, 25.0F, 80.0F}) {
             for (const Size& size : {kSizes[0], kSizes[1]}) {
-                for (const std::uint32_t rate : {20U, 60U}) {
+                for (const std::uint32_t rate : {20U, 60U, 120U}) {
                     for (const bool moving : {false, true}) {
                         Room played{seed, rate, size, most, moving};
                         if (const char* const kWrong = played.play(); kWrong != nullptr) {
