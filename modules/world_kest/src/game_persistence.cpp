@@ -4,6 +4,8 @@
 #include "rawframe/world_kest/errors.h"
 
 #include <algorithm>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -11,28 +13,33 @@ namespace rawframe::world_kest {
 
 namespace {
 
-/// Whether `piece` of `component`'s layout is the slot or generation of an
-/// entity field an `entity` line names, and which line.
-const GameEntityField*
-entityPiece(const GameDescription& game, const GameComponent& component, const kest::Field& piece) {
-    const auto kEntity = std::ranges::find_if(game.entityFields, [&](const GameEntityField& each) {
-        return each.component == component.name &&
-               (piece.name == each.field + ".slot" || piece.name == each.field + ".generation");
-    });
-    return kEntity != game.entityFields.end() ? &*kEntity : nullptr;
+/// Each component's entity fields (`entityFieldsOf`).
+using EntityFields = std::map<std::string_view, std::set<std::string_view>>;
+
+/// Whether `piece` of a component's layout is the slot or generation of one
+/// of its entity fields, `named`, and of which.
+std::optional<std::string_view> entityPiece(const std::set<std::string_view>& named, const kest::Field& piece) {
+    for (const std::string_view kPart : {".slot", ".generation"}) {
+        const std::string_view kName = piece.name;
+        if (kName.ends_with(kPart)) {
+            const auto kFound = named.find(kName.substr(0, kName.size() - kPart.size()));
+            return kFound == named.end() ? std::nullopt : std::optional{*kFound};
+        }
+    }
+    return std::nullopt;
 }
 
 /// A component's fields as a save names them: each scalar by its Kest path,
 /// and each entity field an `entity` line names as one entity field in place
 /// of its slot and generation. None, and so no migration, for a layout with
 /// a field a save cannot name.
-std::vector<world_save::SavedField>
-savedFields(const GameDescription& game, const GameComponent& component, const kest::TypeLayout& layout) {
+std::vector<world_save::SavedField> savedFields(const std::set<std::string_view>& named,
+                                                const kest::TypeLayout& layout) {
     std::vector<world_save::SavedField> fields;
     for (const kest::Field& field : layout.fields) {
-        if (const GameEntityField* entity = entityPiece(game, component, field)) {
+        if (const auto kEntity = entityPiece(named, field); kEntity.has_value()) {
             if (field.name.ends_with(".slot")) {
-                fields.push_back(world_save::SavedField{.name = entity->field,
+                fields.push_back(world_save::SavedField{.name = std::string{*kEntity},
                                                         .offset = static_cast<std::uint32_t>(field.offset),
                                                         .kind = world_save::FieldKind::Entity});
             }
@@ -48,14 +55,16 @@ savedFields(const GameDescription& game, const GameComponent& component, const k
     return fields;
 }
 
-world_save::SaveDeclaration
-declaredSave(const GameDescription& game, std::span<const kest::TypeLayout> layouts, const GameSave& line) {
+world_save::SaveDeclaration declaredSave(const GameDescription& game,
+                                         std::span<const kest::TypeLayout> layouts,
+                                         EntityFields& entities,
+                                         const GameSave& line) {
     world_save::SaveDeclaration save{.document = line.document, .components = {}};
     for (const std::string& name : line.components) {
-        const auto kComponent = std::ranges::find(game.components, name, &GameComponent::name);
-        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
+        const GameComponent* const kComponent = componentNamed(game, name);
+        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.data())];
         save.components.push_back(world_save::SavedComponent{
-            .id = kComponent->id, .mark = layout.mark, .fields = savedFields(game, *kComponent, layout)});
+            .id = kComponent->id, .mark = layout.mark, .fields = savedFields(entities[kComponent->name], layout)});
     }
     return save;
 }
@@ -64,16 +73,23 @@ declaredSave(const GameDescription& game, std::span<const kest::TypeLayout> layo
 
 result::Result<GamePersistence> planPersistence(const GameDescription& game,
                                                 std::span<const kest::TypeLayout> layouts) {
+    EntityFields entities = entityFieldsOf(game);
+    // The pieces of each component that has entity fields, by their names.
+    std::map<std::size_t, std::map<std::string_view, const kest::Field*>> pieces;
     for (const GameEntityField& field : game.entityFields) {
-        const auto kComponent = std::ranges::find(game.components, field.component, &GameComponent::name);
-        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
-        const auto kPiece = [&](std::string_view suffix) -> const kest::Field* {
-            for (const kest::Field& piece : layout.fields) {
-                if (piece.name == field.field + std::string{suffix} && piece.kind == kest::FieldKind::U32) {
-                    return &piece;
+        const GameComponent* const kComponent = componentNamed(game, field.component);
+        const std::size_t kIndex = static_cast<std::size_t>(kComponent - game.components.data());
+        const auto [kPieces, kNew] = pieces.try_emplace(kIndex);
+        if (kNew) {
+            for (const kest::Field& piece : layouts[kIndex].fields) {
+                if (piece.kind == kest::FieldKind::U32) {
+                    kPieces->second.emplace(piece.name, &piece);
                 }
             }
-            return nullptr;
+        }
+        const auto kPiece = [&](std::string_view suffix) -> const kest::Field* {
+            const auto kFound = kPieces->second.find(field.field + std::string{suffix});
+            return kFound == kPieces->second.end() ? nullptr : kFound->second;
         };
         const kest::Field* slot = kPiece(".slot");
         const kest::Field* generation = kPiece(".generation");
@@ -92,7 +108,7 @@ result::Result<GamePersistence> planPersistence(const GameDescription& game,
         const kest::TypeLayout& layout = layouts[index];
         world_snapshot::SnapshotComponent projected{.id = component.id, .size = layout.size, .fields = {}};
         for (const kest::Field& piece : layout.fields) {
-            if (entityPiece(game, component, piece) != nullptr) {
+            if (entityPiece(entities[component.name], piece).has_value()) {
                 if (piece.name.ends_with(".slot")) {
                     projected.fields.push_back({piece.offset, world_snapshot::FieldKind::Entity});
                 }
@@ -109,8 +125,8 @@ result::Result<GamePersistence> planPersistence(const GameDescription& game,
             persistence.projection.components.push_back(std::move(projected));
         }
     }
-    persistence.save = declaredSave(game, layouts, game.save);
-    persistence.playerSave = declaredSave(game, layouts, game.playerSave);
+    persistence.save = declaredSave(game, layouts, entities, game.save);
+    persistence.playerSave = declaredSave(game, layouts, entities, game.playerSave);
     return persistence;
 }
 

@@ -41,7 +41,7 @@ spawnsAsScene(const GameDescription& game, const kest::Program& program, const s
     for (const GameSpawn& spawn : game.spawns) {
         scene::SceneEntity entity;
         for (const GameSpawnComponent& part : spawn.components) {
-            const auto kComponent = std::ranges::find(game.components, part.component, &GameComponent::name);
+            const GameComponent* const kComponent = componentNamed(game, part.component);
             RAWFRAME_TRY_ASSIGN(const kest::TypeLayout kLayout, componentLayout(game, program, *kComponent));
             if (!std::ranges::contains(made.schema, part.component, &scene::SchemaMark::component)) {
                 made.schema.push_back(scene::SchemaMark{.component = part.component, .mark = kLayout.mark});

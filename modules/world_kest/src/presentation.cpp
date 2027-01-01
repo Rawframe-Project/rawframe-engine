@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,11 +53,6 @@ constexpr diagnostics::EventIdentity kPresentRunsAgain{"world_kest", "present_ru
 constexpr diagnostics::EventIdentity kFrameFailed{"world_kest", "frame_system_failed"};
 constexpr diagnostics::EventIdentity kFrameRunsAgain{"world_kest", "frame_system_runs_again"};
 constexpr diagnostics::EventIdentity kLooksUpNothing{"world_kest", "present_looks_up_nothing"};
-
-const GameComponent* componentNamed(const GameDescription& game, std::string_view name) {
-    const auto kFound = std::ranges::find(game.components, name, &GameComponent::name);
-    return kFound == game.components.end() ? nullptr : &*kFound;
-}
 
 } // namespace
 
@@ -463,9 +459,10 @@ void ClientPresentation::tellEmptyLookups(diagnostics::Emitter emitter) const {
     if (game.replicated.empty()) {
         return;
     }
+    const std::set<std::string_view> kReaching = clientComponents(game);
     for (const GameSystem* const kSystem : state_->all) {
         for (const std::string& component : kSystem->lookups) {
-            if (!clientCanHave(game, component)) {
+            if (!kReaching.contains(component)) {
                 emitter.log(
                     diagnostics::Severity::Warning,
                     kLooksUpNothing,

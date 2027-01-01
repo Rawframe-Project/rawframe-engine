@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <set>
 
 namespace rawframe::world_kest {
 
@@ -236,11 +237,11 @@ std::optional<std::string_view> readFieldLine(std::span<const std::string_view> 
             hint.color = true;
         } else if (kWhat == "labels" && !labelled) {
             // Pairs to the line's end or the next hint's word.
+            std::set<std::int64_t> values;
+            std::set<std::string_view> names;
             while (at + 1 < words.size() && integerOf(words[at]).has_value()) {
                 const std::int64_t kValue = *integerOf(words[at]);
-                if (std::ranges::any_of(hint.labels, [&](const auto& label) {
-                        return label.first == kValue || label.second == words[at + 1];
-                    })) {
+                if (!values.insert(kValue).second || !names.insert(words[at + 1]).second) {
                     return "a field's labels name each value once, each by a name of its own";
                 }
                 hint.labels.emplace_back(kValue, std::string{words[at + 1]});

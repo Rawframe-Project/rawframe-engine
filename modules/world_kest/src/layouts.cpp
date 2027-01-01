@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -274,9 +276,9 @@ result::Status checkPhysicsLayouts(const GameDescription& game,
     std::vector<std::pair<const schema::ComponentLayout*, kest::TypeLayout>> checked;
     for (const schema::ComponentLayout& engine : kFacts.components) {
         // parseGame has checked every engine component is one of the game's.
-        const auto kComponent = std::ranges::find(game.components, engine.name, &GameComponent::name);
-        if (kComponent != game.components.end()) {
-            checked.emplace_back(&engine, layouts[static_cast<std::size_t>(kComponent - game.components.begin())]);
+        const GameComponent* const kComponent = componentNamed(game, engine.name);
+        if (kComponent != nullptr) {
+            checked.emplace_back(&engine, layouts[static_cast<std::size_t>(kComponent - game.components.data())]);
         }
     }
     // The queries' answers, those the program uses.
@@ -312,29 +314,22 @@ result::Status checkPhysicsLayouts(const GameDescription& game,
 std::vector<world_runtime::ComponentFieldSet> componentFieldSets(const GameDescription& game,
                                                                  std::span<const kest::TypeLayout> layouts) {
     std::vector<world_runtime::ComponentFieldSet> made;
+    std::map<std::string_view, std::set<std::string_view>> entities = entityFieldsOf(game);
     for (std::size_t at = 0; at < game.components.size() && at < layouts.size(); ++at) {
         const GameComponent& component = game.components[at];
         const kest::TypeLayout& layout = layouts[at];
         world_runtime::ComponentFieldSet set{.id = component.id, .size = layout.size, .fields = {}};
-        std::vector<std::string_view> references;
-        for (const GameEntityField& field : game.entityFields) {
-            if (field.component == component.name) {
-                references.push_back(field.field);
-            }
-        }
+        const std::set<std::string_view>& references = entities[component.name];
+        std::set<std::string_view> shown;
         for (const kest::Field& field : layout.fields) {
             // An entity is its parts in the layout; it is shown whole, at
             // its first part's offset.
-            const auto kReference = std::ranges::find_if(references, [&field](std::string_view reference) {
-                return field.name.size() > reference.size() && field.name.starts_with(reference) &&
-                       field.name[reference.size()] == '.';
-            });
+            const std::size_t kPart = field.name.rfind('.');
+            const auto kReference = kPart == std::string::npos
+                                        ? references.end()
+                                        : references.find(std::string_view{field.name}.substr(0, kPart));
             if (kReference != references.end()) {
-                const bool kShown =
-                    std::ranges::any_of(set.fields, [&](const world_runtime::ComponentFieldEntry& entry) {
-                        return entry.name == *kReference;
-                    });
-                if (!kShown) {
+                if (shown.insert(*kReference).second) {
                     set.fields.push_back({.name = std::string{*kReference},
                                           .offset = field.offset,
                                           .kind = world_runtime::ComponentFieldKind::Entity,

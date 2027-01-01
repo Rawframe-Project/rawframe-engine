@@ -141,12 +141,18 @@
 #include "rawframe/world_replication/prediction.h"
 #include "rawframe/world_replication/records.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rawframe::world_kest {
@@ -154,6 +160,15 @@ namespace rawframe::world_kest {
 /// The most lines a game description may have: enough to name as many of
 /// two kinds as a cooked game may, with what else it says.
 inline constexpr std::size_t kMaximumGameLines = 64 * 1024;
+/// The bytes of a description, and the words of one of its lines.
+inline constexpr std::size_t kMaximumGameBytes = std::size_t{8} * 1024 * 1024;
+inline constexpr std::size_t kMaximumGameWords = 4096;
+/// The components it declares, the engine's among them; also the names each
+/// list of components may hold (`replicate`, `player` and the like), and the
+/// fields its `entity` lines name.
+inline constexpr std::size_t kMaximumGameComponents = 4096;
+/// Its systems, and its present and frame systems together.
+inline constexpr std::size_t kMaximumGameSystems = 4096;
 /// The most entities one spawn line may create.
 inline constexpr std::uint32_t kMaximumSpawnCount = 1U << 20U;
 /// The `extension_points_per_game_max`.
@@ -756,6 +771,59 @@ struct GameSetting {
     std::string value;
 };
 
+/// The places of a list's things in the order of their names, by which one is
+/// found in steps that grow with the logarithm of how many there are: a
+/// description may hold thousands and name each many times.
+class NameIndex {
+public:
+    template <typename Named, typename Name> void make(const std::vector<Named>& named, Name name) {
+        order_.resize(named.size());
+        std::iota(order_.begin(), order_.end(), std::uint32_t{0});
+        // Of two with one name the first is found.
+        std::ranges::sort(order_, {}, [&](std::uint32_t at) {
+            return std::pair{std::string_view{std::invoke(name, named[at])}, at};
+        });
+    }
+    /// The one of `named`, as it was indexed, whose name is `wanted`, or none.
+    /// `looked` counts the names compared. A list that grew since is searched
+    /// from its front.
+    template <typename Named, typename Name>
+    [[nodiscard]] const Named*
+    find(const std::vector<Named>& named, Name name, std::string_view wanted, std::size_t* looked = nullptr) const {
+        const auto kCounted = [&](std::uint32_t at) {
+            if (looked != nullptr) {
+                ++*looked;
+            }
+            return std::string_view{std::invoke(name, named[at])};
+        };
+        if (order_.size() != named.size()) {
+            const auto kFound = std::ranges::find(named, wanted, name);
+            return kFound == named.end() ? nullptr : &*kFound;
+        }
+        const auto kFound = std::ranges::lower_bound(order_, wanted, {}, kCounted);
+        return kFound == order_.end() || kCounted(*kFound) != wanted ? nullptr : &named[*kFound];
+    }
+
+private:
+    std::vector<std::uint32_t> order_;
+};
+
+/// Where the names of a description's lists are: its components' by their
+/// names, and its files' by their paths.
+struct GameNames {
+    NameIndex components;
+    NameIndex meshes;
+    NameIndex stands;
+    NameIndex tilemaps;
+    NameIndex sequences;
+    NameIndex vfx;
+    NameIndex covers;
+    NameIndex volumes;
+    NameIndex textures;
+    NameIndex materials;
+    NameIndex animators;
+};
+
 struct GameDescription {
     std::string program;
     std::vector<GameComponent> components;
@@ -900,12 +968,21 @@ struct GameDescription {
     /// What each player's save keeps of their entity, from a `save player
     /// <document> <component>...` line.
     GameSave playerSave;
+    /// Of the lists above, made once every line is read.
+    GameNames names;
 };
+
+/// The component `game` declares as `name`, or none.
+[[nodiscard]] const GameComponent* componentNamed(const GameDescription& game, std::string_view name);
+
+/// The fields `entity` lines name, by their component's name; views of `game`.
+[[nodiscard]] std::map<std::string_view, std::set<std::string_view>> entityFieldsOf(const GameDescription& game);
 
 /// Parses a description. Refuses (`invalid_argument`, with the line number as
 /// context) an unknown keyword, a malformed ID or phase, a missing or second
 /// `program`, a column or spawn naming a component the text does not declare,
-/// and more than kMaximumGameLines lines. The Error is the first fault's;
+/// and more bytes, lines, words on a line, components or systems than the
+/// bounds above. A bound is told once, by the first line past it. The Error is the first fault's;
 /// `more`, if given, gets the others, `kMaximumGameFaults` in all: the lines
 /// wrong by themselves, and then the names nobody declares. What may follow
 /// from a fault is not told beside it.

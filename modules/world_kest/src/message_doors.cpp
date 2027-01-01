@@ -50,8 +50,8 @@ MessageDoors::create(const GameDescription& game, const kest::Program& program, 
         kind.everyone = "MessagesToAll." + message.name;
         kind.seeing = "MessagesSeeing." + message.name;
         if (!message.holders.empty()) {
-            const auto kHolders = std::ranges::find(game.components, message.holders, &GameComponent::name);
-            if (kHolders == game.components.end()) {
+            const GameComponent* const kHolders = componentNamed(game, message.holders);
+            if (kHolders == nullptr) {
                 return std::unexpected<result::Error>{
                     result::fail(result::ErrorClass::InvalidArgument,
                                  kWorldKestDomain,

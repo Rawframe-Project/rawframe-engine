@@ -33,6 +33,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -60,8 +61,13 @@ result::Result<world::Schedule> scheduleOfTheServer(const GameDescription& game,
                                                     std::vector<world::SystemDeclaration> scheduled) {
     Placeholder placeholder;
     std::vector<world::SystemDeclaration> all = scheduled;
-    const auto kLacks = [&all](std::string_view identity) {
-        return !std::ranges::contains(all, identity, &world::SystemDeclaration::identity);
+    std::set<std::string_view> known;
+    for (const world::SystemDeclaration& system : all) {
+        known.insert(system.identity);
+    }
+    // Once for each identity: who asks adds it.
+    const auto kLacks = [&known](std::string_view identity) {
+        return known.insert(identity).second;
     };
     std::vector<std::vector<std::string_view>> named;
     named.reserve(2 * game.systems.size());
@@ -80,6 +86,7 @@ result::Result<world::Schedule> scheduleOfTheServer(const GameDescription& game,
     if (game.navigation.has_value()) {
         for (world::SystemDeclaration& each : navigationOrder()) {
             each.system = &placeholder;
+            known.insert(each.identity);
             all.push_back(each);
         }
     }
@@ -98,10 +105,14 @@ result::Result<world::Schedule> scheduleOfTheServer(const GameDescription& game,
     RAWFRAME_TRY_ASSIGN(const world::Schedule kServers, world::Schedule::compile(all, registry));
     // Each after the one before it in its phase.
     std::vector<world::SystemDeclaration*> ordered;
+    std::map<std::string_view, world::SystemDeclaration*> byIdentity;
+    for (world::SystemDeclaration& system : scheduled) {
+        byIdentity.emplace(system.identity, &system);
+    }
     for (const std::string& identity : kServers.order()) {
-        const auto kHere = std::ranges::find(scheduled, identity, &world::SystemDeclaration::identity);
-        if (kHere != scheduled.end()) {
-            ordered.push_back(&*kHere);
+        const auto kHere = byIdentity.find(identity);
+        if (kHere != byIdentity.end()) {
+            ordered.push_back(kHere->second);
         }
     }
     for (std::size_t at = 0; at < ordered.size(); ++at) {
@@ -134,21 +145,17 @@ public:
         RAWFRAME_TRY_ASSIGN(registry_, builder.freeze());
         world_.emplace(registry_);
         RAWFRAME_TRY_ASSIGN(player_, world_->create());
-        const auto kIdOf = [&](std::string_view name) -> std::optional<schema::ComponentTypeId> {
-            for (const GameComponent& component : game.components) {
-                if (component.name == name) {
-                    return component.id;
-                }
-            }
-            return std::nullopt;
+        // parseGame has checked every name.
+        const auto kIdOf = [&game](std::string_view name) {
+            return componentNamed(game, name)->id;
         };
         for (const std::string& name : game.player) {
-            const schema::ComponentTypeId kId = *kIdOf(name);
+            const schema::ComponentTypeId kId = kIdOf(name);
             RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kRuntime, registry_->find(kId));
             std::vector<std::byte> zero(registry_->descriptor(kRuntime).size);
             RAWFRAME_TRY(world_->insertErased(player_, kRuntime, zero.data()));
         }
-        RAWFRAME_TRY_ASSIGN(input_, registry_->find(*kIdOf(game.input)));
+        RAWFRAME_TRY_ASSIGN(input_, registry_->find(kIdOf(game.input)));
 
         // The predicted systems, with storage of their own for everything a
         // declaration views.
@@ -168,17 +175,14 @@ public:
                     declared.columns.push_back(KestColumn{.component = {}, .element = {}, .entities = true});
                     continue;
                 }
-                for (const GameComponent& component : game.components) {
-                    if (component.name == column.component) {
-                        declared.columns.push_back(KestColumn{
-                            .component = component.id, .element = component.kestType, .access = column.access});
-                    }
-                }
+                const GameComponent& component = *componentNamed(game, column.component);
+                declared.columns.push_back(
+                    KestColumn{.component = component.id, .element = component.kestType, .access = column.access});
             }
             declared.after.assign(system.after.begin(), system.after.end());
             declared.before.assign(system.before.begin(), system.before.end());
             for (const std::string& name : system.lookups) {
-                declared.lookups.push_back(*kIdOf(name));
+                declared.lookups.push_back(kIdOf(name));
             }
         }
         std::vector<KestSystemDeclaration> declarations;

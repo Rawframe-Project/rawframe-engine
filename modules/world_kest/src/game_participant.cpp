@@ -55,8 +55,10 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -980,15 +982,12 @@ private:
     /// What replicates, from the description; and the game's identity: the
     /// description and its program, hashed together.
     result::Status planReplication(const base::Sha256Digest& game) {
-        const auto kCodec = [this](std::string_view name) -> result::Result<world_replication::ComponentCodec> {
+        std::map<std::string_view, std::set<std::string_view>> named = entityFieldsOf(game_);
+        const auto kCodec = [this, &named](std::string_view name) -> result::Result<world_replication::ComponentCodec> {
             const GameComponent& component = *componentNamed(name);
             const std::size_t kIndex = static_cast<std::size_t>(&component - game_.components.data());
-            std::vector<std::string> entities;
-            for (const GameEntityField& field : game_.entityFields) {
-                if (field.component == component.name) {
-                    entities.push_back(field.field);
-                }
-            }
+            const std::set<std::string_view>& fields = named[component.name];
+            const std::vector<std::string> entities{fields.begin(), fields.end()};
             return codecFor(component.id, layouts_[kIndex], entities);
         };
         std::vector<world_replication::ComponentCodec> codecs;
@@ -1172,13 +1171,9 @@ private:
     }
 
     [[nodiscard]] const GameComponent* componentNamed(std::string_view name) const noexcept {
-        for (const GameComponent& component : game_.components) {
-            if (component.name == name) {
-                return &component;
-            }
-        }
-        // parseGame has checked every name, so this is not reached.
-        return game_.components.data();
+        // parseGame has checked every name.
+        const GameComponent* const kFound = world_kest::componentNamed(game_, name);
+        return kFound != nullptr ? kFound : game_.components.data();
     }
 
     world_runtime::Simulation* simulation_ = nullptr;

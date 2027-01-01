@@ -89,13 +89,9 @@ bool writeField(const kest::Field& field, std::string_view text, std::byte* into
 } // namespace
 
 const GameComponent* GameScenes::componentNamed(std::string_view name) const noexcept {
-    for (const GameComponent& component : game_.components) {
-        if (component.name == name) {
-            return &component;
-        }
-    }
-    // parseGame has checked every name, so this is not reached.
-    return game_.components.data();
+    // parseGame has checked every name.
+    const GameComponent* const kFound = world_kest::componentNamed(game_, name);
+    return kFound != nullptr ? kFound : game_.components.data();
 }
 
 result::Result<SceneReference>
@@ -162,12 +158,12 @@ GameScenes::sceneSpawns(const GameFiles& files, result::Result<scene::Scene> aut
         return std::unexpected<result::Error>{std::move(read).error().withContext("scene", path)};
     }
     for (const scene::SchemaMark& mark : read->schema) {
-        const auto kComponent = std::ranges::find(game_.components, mark.component, &GameComponent::name);
-        if (kComponent == game_.components.end()) {
+        const GameComponent* const kComponent = world_kest::componentNamed(game_, mark.component);
+        if (kComponent == nullptr) {
             return kRefuse(
                 WorldKestError::UnknownName, "a scene names a component the game does not declare", mark.component);
         }
-        const std::size_t kIndex = static_cast<std::size_t>(kComponent - game_.components.begin());
+        const std::size_t kIndex = static_cast<std::size_t>(kComponent - game_.components.data());
         if (layouts_[kIndex].mark != mark.mark) {
             // The mark the game's layout has, as a scene writes it, so an
             // author writing one by hand learns it.
