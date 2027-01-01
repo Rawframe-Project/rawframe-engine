@@ -88,4 +88,11 @@ struct PastWindows {
 /// half upright, and without one the ground's light.
 void landInto(FrameBlock& block) noexcept;
 
+/// The light round a place in the open that the sun does not reach, the same every way:
+/// half of it the mean of the sky over its upper half, `sky` bright as it looks, and half
+/// what the land there gives back of what falls on it, or `ground` under a sky with no
+/// picture.
+std::array<float, 3>
+lightInShade(const FrameBlock& block, const std::array<float, 3>& sky, const std::array<float, 3>& ground) noexcept;
+
 } // namespace rawframe::render_scene_gpu

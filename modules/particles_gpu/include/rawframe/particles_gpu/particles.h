@@ -87,7 +87,7 @@ struct ViewBlock {
     /// none. `Particles` fills it from what it draws.
     std::array<float, 4> bodyFar{};
 };
-static_assert(sizeof(ViewBlock) == 6800, "the particles' shaders read the view as 6800 bytes");
+static_assert(sizeof(ViewBlock) == 6816, "the particles' shaders read the view as 6816 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);

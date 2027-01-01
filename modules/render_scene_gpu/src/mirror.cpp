@@ -107,6 +107,8 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     block.mirror = {kMirror.normal[0], kMirror.normal[1], kMirror.normal[2], kMirror.offset};
     block.reflections = {0, 0, 0, kMirror.pane ? kMirror.reach : 0.0F};
     block.air = view.block.air;
+    // The shade is gathered along the view's own way.
+    block.air.shade = {};
     shadowed_ = kShown.shadows.count > 0;
     if (!shadowed_) {
         block.cascadeFar = view.block.cascadeFar;
@@ -120,6 +122,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     // The sky through the air from the surface on: from as high as that is.
     buffers_.sky = skyOf(kShown, block, kToPoint);
     buffers_.sky.air = view.sky.air;
+    buffers_.sky.air.shade = {};
     buffers_.sky.air.eye[0] -= kMirror.offset * kMirror.normal[1];
     // The sky is past every room, and its pass does not know where on the
     // surface a way begins: the open air's light all along it.
@@ -218,7 +221,7 @@ result::Status MirrorPass::write(mrhiPassId upload) {
     return {};
 }
 
-result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4> sky) {
+result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 5> sky) {
     if (!enabled_) {
         return {};
     }

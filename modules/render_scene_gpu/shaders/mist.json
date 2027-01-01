@@ -1,0 +1,18 @@
+{
+  "root_block_bytes": 0,
+  "math": "free",
+  "d3d12_math": "free",
+  "entries": [
+    {"name": "gather", "stage": "compute", "workgroup": [8, 8, 1]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["compute"], "min_size": 3136},
+    {"table": 0, "slot": 1, "kind": "sampled_texture", "stages": ["compute"], "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 2, "kind": "sampler", "stages": ["compute"], "sampler": "comparison"},
+    {"table": 0, "slot": 3, "kind": "sampled_texture", "stages": ["compute"], "sample_type": "unfilterable_float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 4, "kind": "storage_texture", "stages": ["compute"], "access": "write_only", "format": "rgba16_float", "view_dimension": "3d"},
+    {"table": 0, "slot": 5, "kind": "sampled_texture", "stages": ["compute"], "sample_type": "float", "view_dimension": "3d", "multisampled": false},
+    {"table": 0, "slot": 6, "kind": "sampler", "stages": ["compute"], "sampler": "filtering"}
+  ],
+  "constants": []
+}

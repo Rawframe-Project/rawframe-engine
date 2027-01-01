@@ -13,6 +13,7 @@
 #include "generated/land_container.h"
 #include "generated/local_container.h"
 #include "generated/meter_container.h"
+#include "generated/mist_container.h"
 #include "generated/motion_container.h"
 #include "generated/occlusion_container.h"
 #include "generated/overlaid_container.h"
@@ -81,6 +82,7 @@ Pipelines::~Pipelines() {
                          &focusBokeh,
                          &focusCombine,
                          &contactShade,
+                         &mist,
                          &shadesFind,
                          &shadesEven,
                          &shadesJoin,
@@ -144,11 +146,11 @@ Pipelines::~Pipelines() {
         static_cast<void>(mrhiDestroySampler(native, kSampler));
     }
     for (const mrhiShaderId kShader :
-         {sceneShader,   tonemapShader, colorsShader,  shadowShader,    temporalShader, skyShader,      clearShader,
-          meterShader,   skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader,   reflectShader,
-          motionShader,  focusShader,   contactShader, shadesShader,    decalShader,    probeShader,    skiesShader,
-          resolveShader, postShader,    overlayShader, overlaidShader,  placesShader,   reexposeShader, localShader,
-          landShader,    sightShader,   keptShader}) {
+         {sceneShader,  tonemapShader, colorsShader,  shadowShader,    temporalShader, skyShader,    clearShader,
+          meterShader,  skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader, reflectShader,
+          motionShader, focusShader,   contactShader, mistShader,      shadesShader,   decalShader,  probeShader,
+          skiesShader,  resolveShader, postShader,    overlayShader,   overlaidShader, placesShader, reexposeShader,
+          localShader,  landShader,    sightShader,   keptShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     const auto kDestroy = [this](const ProgramShading& shading) {
@@ -767,6 +769,16 @@ result::Status Pipelines::askFor(Effect effect) {
         def.colorTargets[0].format = kContactFormat;
         return ask(def, contactShade);
     }
+    case Effect::Mist: {
+        // The shade in the air, a column of the view's volume at a time.
+        RAWFRAME_TRY(makeShader(kMistContainer, mistShader));
+        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+        constexpr std::string_view kEntry = "gather";
+        def.shader = mistShader;
+        def.entry = kEntry.data();
+        def.entryLength = kEntry.size();
+        return ask(def, mist);
+    }
     case Effect::LampShades: {
         // The lamps' soft shades, each pass a triangle over its target.
         RAWFRAME_TRY(makeShader(kShadesContainer, shadesShader));
@@ -804,11 +816,10 @@ result::Status Pipelines::askFor(Effect effect) {
         def.colorTargetCount = 1;
         def.colorTargets[0].format = kPictureFormat;
         RAWFRAME_TRY(ask(def, decalFill));
-        // A decal's normal texture into the normals' atlas.
         constexpr std::string_view kNormalLabel = "rawframe.scene.decals.fill.normal";
         def.label = kNormalLabel.data();
         def.labelLength = kNormalLabel.size();
-        def.colorTargets[0].format = kNormalsFormat;
+        def.fragmentEntry = "lean";
         RAWFRAME_TRY(ask(def, decalNormalFill));
         // The lit, masked, and translucent models under the decals.
         constexpr std::array<std::string_view, 3> kLabels = {
@@ -1055,6 +1066,8 @@ result::Result<bool> Pipelines::asked(Effect effect) {
         return answered({&postLinear, &postDisplay, &grade});
     case Effect::ContactShadows:
         return answered({&contactShade});
+    case Effect::Mist:
+        return answered({&mist});
     case Effect::LampShades:
         return answered({&shadesFind, &shadesEven, &shadesJoin, &shadesKeep});
     case Effect::Skinning:

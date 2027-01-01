@@ -56,6 +56,9 @@ public struct Air
     // Where the eye is above their height, in meters; and how many rooms there
     // are.
     public float4 eye;
+    // The light it scatters where the sun does not reach it, evenly each way; and how
+    // much of the sun there is to miss, nought where no shade is gathered.
+    public float4 shade;
     public Room rooms[kMostRooms];
     // The ball round each room: its middle relative to the eye, and its
     // radius's square.
@@ -241,14 +244,17 @@ float airPastOthers<let bent : bool>(
 // air's elsewhere. Where rooms share a stretch, the first has it. A `bent` way
 // is from `start`, relative to the eye. It may be off by `unseen`: the first
 // rooms, whose air is so near that of the ones they stand in, are passed over, as
-// a table's in a coach.
-float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far, float passes, float unseen)
+// a table's in a coach. `shaded` of all light there is comes from open air the sun does
+// not reach (`airShaded`).
+float3 airAdded<let bent : bool>(
+    Air air, float3 start, float3 toward, float far, float passes, float unseen, float shaded)
 {
     const float3 open = airLight(air, toward);
+    const float3 missed = max(open - air.shade.rgb, float3(0.0)) * shaded;
     const uint rooms = min(uint(air.eye.y), kMostRooms);
     if (rooms == 0u)
     {
-        return open * (1.0 - passes);
+        return open * (1.0 - passes) - missed;
     }
     uint first = 0u;
     while (first < rooms && air.rooms[first].extent.w < unseen)
@@ -292,7 +298,7 @@ float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far
         added += own * room.light.rgb;
         outside -= own;
     }
-    return added + open * max(outside, 0.0);
+    return added + max(open * max(outside, 0.0) - missed, float3(0.0));
 }
 
 // How much light nobody sees come or go beside `shown`, which is at `exposure`:
@@ -307,18 +313,19 @@ float unseenBeside(float3 shown, float exposure)
 public float3 airBefore(Air air, float3 placed, float passes)
 {
     const float far = max(length(placed), 1e-6);
-    return airAdded<false>(air, float3(0.0), placed / far, far, passes, 0.0);
+    return airAdded<false>(air, float3(0.0), placed / far, far, passes, 0.0, 0.0);
 }
 
 // `light` at `placed`, relative to the eye, seen through the air: what
-// arrives of it and the air's own, both at `exposure`.
-public float3 airOver(Air air, float3 placed, float3 light, float exposure)
+// arrives of it and the air's own, both at `exposure`, `shaded` of which the sun does
+// not reach (`airShaded`).
+public float3 airOver(Air air, float3 placed, float3 light, float exposure, float shaded = 0.0)
 {
     const float passes = airPasses(air, placed);
     const float far = max(length(placed), 1e-6);
     const float3 arrives = bounded(light) * passes;
     const float unseen = unseenBeside(arrives, exposure);
-    return bounded(arrives + airAdded<false>(air, float3(0.0), placed / far, far, passes, unseen) * exposure);
+    return bounded(arrives + airAdded<false>(air, float3(0.0), placed / far, far, passes, unseen, shaded) * exposure);
 }
 
 // `light` at `placed`, relative to `start`, seen from there through the air:
@@ -329,27 +336,27 @@ public float3 airOnward(Air air, float3 start, float3 placed, float3 light, floa
     const float far = max(length(placed), 1e-6);
     const float3 arrives = bounded(light) * passes;
     const float unseen = unseenBeside(arrives, exposure);
-    return bounded(arrives + airAdded<true>(air, start, placed / far, far, passes, unseen) * exposure);
+    return bounded(arrives + airAdded<true>(air, start, placed / far, far, passes, unseen, 0.0) * exposure);
 }
 
 // The sky's `light` seen along `toward` through all the air there is.
-public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
+public float3 airOverSky(Air air, float3 toward, float3 light, float exposure, float shaded = 0.0)
 {
     const float passes = airPassesSky(air, toward);
     const float unseen = unseenBeside(light * passes, exposure);
-    return bounded(light * passes + airAdded<false>(air, float3(0.0), toward, 1e7, passes, unseen) * exposure);
+    return bounded(light * passes + airAdded<false>(air, float3(0.0), toward, 1e7, passes, unseen, shaded) * exposure);
 }
 
 // The light at `placed`, relative to the eye, of which `seen` arrived with
 // the air's: the air before `placed` taken off again, for a surface there
 // that lets it through and is itself seen through that air.
 // `exposure` is the picture's, as where the air came over it.
-public float3 airOff(Air air, float3 placed, float3 seen, float exposure)
+public float3 airOff(Air air, float3 placed, float3 seen, float exposure, float shaded = 0.0)
 {
     const float passes = max(airPasses(air, placed), 1e-4);
     const float far = max(length(placed), 1e-6);
     const float unseen = unseenBeside(seen * exposure, exposure);
-    const float3 added = airAdded<false>(air, float3(0.0), placed / far, far, passes, unseen);
+    const float3 added = airAdded<false>(air, float3(0.0), placed / far, far, passes, unseen, shaded);
     return max(seen - added, float3(0.0)) / passes;
 }
 
@@ -360,5 +367,48 @@ public float3 airOffFrom(Air air, float3 start, float3 placed, float3 seen, floa
     const float passes = max(airPassesFrom<true>(air, start, placed), 1e-4);
     const float far = max(length(placed), 1e-6);
     const float unseen = unseenBeside(seen * exposure, exposure);
-    return max(seen - airAdded<true>(air, start, placed / far, far, passes, unseen), float3(0.0)) / passes;
+    return max(seen - airAdded<true>(air, start, placed / far, far, passes, unseen, 0.0), float3(0.0)) / passes;
+}
+
+// The volume the shade in the air is gathered in along the view (`mist.slang`): its
+// cells across, down and ahead of the eye, and the meters ahead its steps begin and
+// end at, each as many times as long as the one before. What lies past the end is as
+// the sky has it.
+public static const int3 kShadeCells = int3(128, 72, 32);
+static const float kShadeNearest = 0.5;
+static const float kShadeFarthest = 6000.0;
+static const float kShadeGrowth = log2(kShadeFarthest / kShadeNearest) / float(kShadeCells.z);
+
+// How far ahead of the eye the step `at` begins, in meters.
+public float shadeAhead(float at)
+{
+    return at <= 0.0 ? 0.0 : kShadeNearest * exp2(at * kShadeGrowth);
+}
+
+// Which step is `ahead` of the eye: the other way round.
+public float shadeStep(float ahead)
+{
+    return log2(max(ahead, 1e-6) / kShadeNearest) / kShadeGrowth;
+}
+
+// How much of the air's light may be told wrong where that saves the asking.
+public static const float kShadeUnseen = 0.004;
+
+// How much of all the light there is comes from air before a place that the sun does
+// not reach, seen at `seen` of the picture and `ahead` of the eye, by what is gathered
+// in `gathered`. `passes` of its light comes through that air: what so little of it
+// takes that nothing is read comes in by and by, without a line.
+public float airShaded(
+    Air air, Texture3D<float4> gathered, SamplerState filtered, float2 seen, float ahead, float passes)
+{
+    if (air.shade.w <= 0.0 || passes > 1.0 - kShadeUnseen)
+    {
+        return 0.0;
+    }
+    // A cell holds what the shaded air up to its end has put in: before the first
+    // one's end there is less, and none at the eye.
+    const float along = shadeStep(min(ahead, kShadeFarthest));
+    const float3 at = float3(seen, (along - 0.5) / float(kShadeCells.z));
+    const float begun = saturate((1.0 - passes) / kShadeUnseen - 1.0);
+    return gathered.SampleLevel(filtered, at, 0.0).r * saturate(along) * begun * air.shade.w;
 }
