@@ -95,7 +95,11 @@ result::Result<composition::ParticipantOwner> make(composition::ParticipantConte
             RAWFRAME_TRY(kTaken(GameFiles::fromHeld(kName, std::move(files), content, kHelpers, reading, &faults)));
         } else {
 #if RAWFRAME_FILE_SYSTEM
-            RAWFRAME_TRY(kTaken(GameFiles::fromDirectory(std::string{*kPath}, content, reading, kHelpers, &faults)));
+            if (result::Status read =
+                    kTaken(GameFiles::fromDirectory(std::string{*kPath}, content, reading, kHelpers, &faults));
+                !read.has_value()) {
+                return std::unexpected<result::Error>{std::move(read).error().withPath("kest.game", *kPath)};
+            }
 #else
             return result::fail(result::ErrorClass::FailedPrecondition,
                                 kWorldKestDomain,

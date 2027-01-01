@@ -1,9 +1,8 @@
 #include "version_control.h"
 
+#include "rawframe/base/files.h"
 #include "records.h"
 
-#include <fstream>
-#include <iterator>
 #include <system_error>
 
 namespace rawframe::studio {
@@ -83,10 +82,7 @@ std::optional<VersionControl::Ended> VersionControl::poll() {
     }
     child_.reset();
     Ended ended{.purpose = std::exchange(runningFor_, {}), .code = *kCode};
-    {
-        std::ifstream read{output_, std::ios::binary};
-        ended.output.assign(std::istreambuf_iterator<char>{read}, std::istreambuf_iterator<char>{});
-    }
+    ended.output = base::readWholeFile(output_, std::size_t{1} << 30U).value_or(std::string{});
     std::error_code error;
     std::filesystem::remove(output_, error);
     return ended;

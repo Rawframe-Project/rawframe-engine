@@ -100,6 +100,7 @@
 
 #include "folders.h"
 #include "licenses.h"
+#include "rawframe/base/files.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/content/composition_record.h"
@@ -126,8 +127,6 @@
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <optional>
 #include <span>
@@ -558,18 +557,11 @@ std::string backgroundOf(const fs::path& game, const std::string& file) {
 /// The icon at `path` as the client reads it: its texture, every
 /// level down to one texel, exact; or why not.
 std::expected<std::vector<std::byte>, std::string> iconOf(const fs::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    std::vector<std::byte> bytes;
-    if (file) {
-        const std::string kText{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-        for (const char kByte : kText) {
-            bytes.push_back(static_cast<std::byte>(kByte));
-        }
-    }
-    if (bytes.empty()) {
+    const std::optional<std::string> kFile = rawframe::base::readWholeFile(path, std::size_t{64} << 20U);
+    if (!kFile.has_value() || kFile->empty()) {
         return std::unexpected<std::string>{"not readable"};
     }
-    const auto kImage = rawframe::texture_import::decodeImage(bytes, {.maximumSide = 4096});
+    const auto kImage = rawframe::texture_import::decodeImage(std::as_bytes(std::span{*kFile}), {.maximumSide = 4096});
     if (!kImage.has_value()) {
         return std::unexpected<std::string>{"not an image this export reads (PNG, JPEG, BMP, or TGA)"};
     }

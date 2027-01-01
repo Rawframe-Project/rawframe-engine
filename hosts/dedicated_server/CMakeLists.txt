@@ -36,6 +36,12 @@ if(RAWFRAME_BUILD_TESTS)
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(dedicated_server_elsewhere PROPERTIES
                          PASS_REGULAR_EXPRESSION "\"code\":\"game_loaded\".*\"code\":\"stopped\"")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    # A path that is wrong is refused with a word of it, and never ends the
+    # server by an abort.
+    add_test(NAME dedicated_server_paths_given
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/paths_given.py
+                     $<TARGET_FILE:rawframe_host_dedicated_server> ${CMAKE_CURRENT_BINARY_DIR}/paths_given)
     # Serves the Kest game over QUIC with an identity made at start.
     add_test(NAME dedicated_server_quic
              COMMAND rawframe_host_dedicated_server --config ${CMAKE_CURRENT_SOURCE_DIR}/tests/quic.conf

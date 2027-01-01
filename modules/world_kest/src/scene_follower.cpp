@@ -1,16 +1,13 @@
 #include "scene_follower.h"
 
+#include "rawframe/base/files.h"
 #include "rawframe/base/sha256.h"
+#include "rawframe/document/json.h"
 #include "rawframe/document/source_text.h"
 
 #include <algorithm>
 #include <cstring>
 #include <map>
-
-#if RAWFRAME_FILE_SYSTEM
-#include <fstream>
-#include <iterator>
-#endif
 
 namespace rawframe::world_kest {
 
@@ -78,9 +75,8 @@ std::vector<std::optional<std::string>> readScenes(const std::filesystem::path& 
                                                    std::span<const std::string> paths) {
     std::vector<std::optional<std::string>> texts;
     for (const std::string& path : paths) {
-        std::ifstream file{directory / path, std::ios::binary};
-        std::optional<std::string>& text = texts.emplace_back(
-            file ? std::optional{std::string{std::istreambuf_iterator<char>{file}, {}}} : std::nullopt);
+        std::optional<std::string>& text =
+            texts.emplace_back(base::readWholeFile(directory / path, document::ReadLimits{}.maximumBytes));
         if (text.has_value()) {
             document::endLinesWithLineFeeds(*text);
         }

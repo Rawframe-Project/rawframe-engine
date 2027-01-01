@@ -3,6 +3,7 @@
 #include "game_reads.h"
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/variant.h"
+#include "rawframe/base/files.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/named_path.h"
@@ -22,17 +23,12 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <span>
-
-#if RAWFRAME_FILE_SYSTEM
-#include <fstream>
-#endif
 
 namespace rawframe::world_kest {
 
@@ -189,12 +185,11 @@ result::Result<std::string> readText(const std::filesystem::path& path, std::siz
                           path.string());
     }
     RAWFRAME_TRY(fits(path.string(), kSize, most));
-    std::ifstream file{path, std::ios::binary};
-    std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    if (!file.is_open() || text.size() != kSize) {
+    std::optional<std::string> text = base::readWholeFile(path, most);
+    if (!text.has_value() || text->size() != kSize) {
         return unreadable("a game file cannot be read", path.string());
     }
-    return text;
+    return std::move(*text);
 }
 
 /// The text of the file a game names `named`, which is in its directory.

@@ -148,7 +148,10 @@ public:
             return {};
         }
         if (!restorePath_.empty()) {
-            RAWFRAME_TRY(restore());
+            if (result::Status restored = restore(); !restored.has_value()) {
+                return std::unexpected<result::Error>{
+                    std::move(restored).error().withPath("checkpoint.restore", restorePath_)};
+            }
         }
         holdNext();
         return {};

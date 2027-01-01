@@ -19,6 +19,7 @@
 #include "rawframe/animation/errors.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation_import/import.h"
+#include "rawframe/base/files.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/named_path.h"
 #include "rawframe/content/sidecar.h"
@@ -29,7 +30,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -56,14 +56,10 @@ void print(const rawframe::result::Error& error) {
 }
 
 std::vector<std::byte> readBytes(const fs::path& path, bool& read) {
-    std::ifstream file{path, std::ios::binary};
-    read = static_cast<bool>(file);
-    const std::vector<char> kRead{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    std::vector<std::byte> bytes(kRead.size());
-    if (!kRead.empty()) {
-        std::memcpy(bytes.data(), kRead.data(), kRead.size());
-    }
-    return bytes;
+    const std::optional<std::string> kFile = rawframe::base::readWholeFile(path, std::size_t{1} << 30U);
+    read = kFile.has_value();
+    const std::span<const std::byte> kBytes = std::as_bytes(std::span{kFile ? std::string_view{*kFile} : ""});
+    return {kBytes.begin(), kBytes.end()};
 }
 
 /// The identity the sidecar beside `document` gives it, or a new random one.

@@ -6,10 +6,10 @@
 //   rawframe-import <source> <cooked.wav | cooked.rfopus>
 
 #include "rawframe/audio_import/import.h"
+#include "rawframe/base/files.h"
 
 #include <cstdio>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -20,13 +20,12 @@ int main(int argc, char** argv) {
         std::fputs("usage: rawframe-import <source> <cooked.wav | cooked.rfopus>\n", stderr);
         return 2;
     }
-    std::ifstream source{argv[1], std::ios::binary};
-    if (!source) {
+    const std::optional<std::string> kSource = rawframe::base::readWholeFile(argv[1], std::size_t{1} << 30U);
+    if (!kSource.has_value()) {
         std::fprintf(stderr, "rawframe-import: cannot read %s\n", argv[1]);
         return 1;
     }
-    const std::vector<char> kRead{std::istreambuf_iterator<char>{source}, std::istreambuf_iterator<char>{}};
-    const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(kRead.data()), kRead.size()};
+    const std::span<const std::byte> kBytes = std::as_bytes(std::span{*kSource});
     const auto kForm = rawframe::audio_import::sniff(kBytes);
     auto clip = rawframe::audio_import::importSound(kBytes);
     if (!clip.has_value()) {

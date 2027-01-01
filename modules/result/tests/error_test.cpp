@@ -2,6 +2,7 @@
 #include "rawframe/result/result.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -100,6 +101,19 @@ RAWFRAME_TEST(FramesBeyondTheBoundAreDroppedAndCounted) {
     RAWFRAME_EXPECT(error.framesDropped() == 3);
     RAWFRAME_EXPECT(error.frames()[0].description == "a");
     RAWFRAME_EXPECT(error.frames()[kMaximumFrames - 1].description == "h");
+}
+
+RAWFRAME_TEST(OfALongPathTheEndIsKept) {
+    const std::string kName = "ş/server.conf";
+    for (const std::size_t kLong : {std::size_t{1}, kMaximumContextValueBytes, kMaximumContextValueBytes + 1}) {
+        const std::string kPath = std::string(kLong, 'd') + "ş" + kName;
+        const Error kError = make().withPath("path", kPath);
+        const std::string_view kSaid = kError.context()[0].value;
+        RAWFRAME_EXPECT(!kError.contextTruncated() && kSaid.ends_with(kName));
+        RAWFRAME_EXPECT(kSaid.size() == std::min(kPath.size(), kMaximumContextValueBytes) ||
+                        kSaid.size() + 1 == kMaximumContextValueBytes);
+        RAWFRAME_EXPECT(kSaid.starts_with(kLong == 1 ? "d" : "..."));
+    }
 }
 
 RAWFRAME_TEST(ContextIsBoundedInCountAndLength) {

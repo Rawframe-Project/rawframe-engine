@@ -98,6 +98,9 @@ public:
     [[nodiscard]] Error withFrame(std::string_view description,
                                   std::source_location location = std::source_location::current()) &&;
     [[nodiscard]] Error withContext(std::string_view key, std::string_view value) &&;
+    /// The same for a path: of one too long for a value its end is kept, which
+    /// names the file, after three dots.
+    [[nodiscard]] Error withPath(std::string_view key, std::string_view path) &&;
     /// Maps this failure to another owner's vocabulary at a boundary, keeping the
     /// original as the cause when the depth bound allows.
     [[nodiscard]] Error mappedTo(ErrorClass errorClass,

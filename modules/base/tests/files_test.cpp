@@ -56,7 +56,7 @@ RAWFRAME_TEST(AFileIsReplacedWhole) {
     const auto kPut = [&](const std::string& text) {
         for (int each = 0; each < 40; ++each) {
             notPut += base::replaceFile(kPath, bytesOf(text)) ? 0 : 1;
-            const auto kNow = base::readWholeFile(kPath);
+            const auto kNow = base::readWholeFile(kPath, std::size_t{1} << 30U);
             notRead += kNow == kOne || kNow == kOther ? 0 : 1;
         }
     };
@@ -97,12 +97,17 @@ RAWFRAME_TEST(AFileIsReadWhole) {
     }
     RAWFRAME_EXPECT(
         base::writeWholeFile(kDirectory / "picture.bin", std::as_bytes(std::span{written.data(), written.size()})));
-    const std::optional<std::string> kRead = base::readWholeFile(kDirectory / "picture.bin");
+    const std::optional<std::string> kRead = base::readWholeFile(kDirectory / "picture.bin", std::size_t{1} << 30U);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == written);
     // Nothing at all is read as nothing, and a file not there as none.
     RAWFRAME_EXPECT(base::writeWholeFile(kDirectory / "empty.bin", {}));
-    RAWFRAME_EXPECT(base::readWholeFile(kDirectory / "empty.bin") == std::optional<std::string>{std::string{}});
-    RAWFRAME_EXPECT(!base::readWholeFile(kDirectory / "absent.bin").has_value());
+    RAWFRAME_EXPECT(base::readWholeFile(kDirectory / "empty.bin", std::size_t{1} << 30U) ==
+                    std::optional<std::string>{std::string{}});
+    RAWFRAME_EXPECT(!base::readWholeFile(kDirectory / "absent.bin", std::size_t{1} << 30U).has_value());
+    // One that holds more than the caller says is no such file; nor is a folder.
+    RAWFRAME_EXPECT(kRead.has_value() && base::readWholeFile(kDirectory / "picture.bin", kRead->size()).has_value() &&
+                    !base::readWholeFile(kDirectory / "picture.bin", kRead->size() - 1).has_value());
+    RAWFRAME_EXPECT(!base::readWholeFile(kDirectory, std::size_t{1} << 30U).has_value());
     std::filesystem::remove_all(kDirectory);
 }
 
@@ -122,7 +127,7 @@ RAWFRAME_TEST(AFileIsMovedOverOneBeingRead) {
     std::atomic<int> broken{0};
     std::thread reader{[&] {
         while (moving.load()) {
-            const std::optional<std::string> kRead = base::readWholeFile(kPicture);
+            const std::optional<std::string> kRead = base::readWholeFile(kPicture, std::size_t{1} << 30U);
             if (kRead.has_value()) {
                 ++reads;
                 if (*kRead != kFirst && *kRead != kSecond) {

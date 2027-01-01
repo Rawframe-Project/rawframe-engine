@@ -162,7 +162,10 @@ result::Result<std::shared_ptr<const DirectorySource>> DirectorySource::open(con
                                            nullptr)};
     const auto kInformation = held->directory.valid() ? informationOf(held->directory) : std::nullopt;
     if (!kInformation || (kInformation->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        return refuse(ContentError::SourceUnavailable, result::ErrorClass::Unavailable, unavailable);
+        return std::unexpected<result::Error>{
+            refuse(ContentError::SourceUnavailable, result::ErrorClass::Unavailable, unavailable)
+                .error()
+                .withPath("path", root.string())};
     }
     held->volume = kInformation->dwVolumeSerialNumber;
     return std::make_shared<const DirectorySource>(std::move(held));
@@ -289,7 +292,10 @@ result::Result<std::shared_ptr<const DirectorySource>> DirectorySource::open(con
     held->directory = Handle{::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
     struct stat status{};
     if (!held->directory.valid() || ::fstat(held->directory.get(), &status) != 0) {
-        return refuse(ContentError::SourceUnavailable, result::ErrorClass::Unavailable, unavailable);
+        return std::unexpected<result::Error>{
+            refuse(ContentError::SourceUnavailable, result::ErrorClass::Unavailable, unavailable)
+                .error()
+                .withPath("path", root.string())};
     }
     held->device = status.st_dev;
     return std::make_shared<const DirectorySource>(std::move(held));
