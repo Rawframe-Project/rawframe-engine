@@ -6,7 +6,8 @@
 //                                [additive bind | additive first_frame]
 //
 // `from-gltf` writes the source's first skin as `skeleton.rfanim` and each
-// of its animations as `<name>.rfanim` in the directory, each beside a
+// of its animations as `<name>.rfanim` in the directory, and VRM's spring bones, if it
+// has them, as `springs.rfanim`, each beside a
 // sidecar naming it for the cook's `rawframe.animation` importer. A
 // document whose sidecar is already there keeps its resource identity, so
 // importing again replaces the documents and nothing that names them breaks;
@@ -18,6 +19,7 @@
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/errors.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/animation_import/import.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/named_path.h"
@@ -157,6 +159,14 @@ int fromGltf(const fs::path& source,
         return 1;
     }
     documents.emplace_back(kSkeletonPath, std::move(*skeleton));
+    if (imported->springs.has_value()) {
+        auto springs = animation::writeSprings(*imported->springs);
+        if (!springs.has_value()) {
+            print(springs.error());
+            return 1;
+        }
+        documents.emplace_back(directory / "springs.rfanim", std::move(*springs));
+    }
     for (const auto& clip : imported->clips) {
         const fs::path kPath = directory / (fileNameOf(clip.name) + ".rfanim");
         for (const auto& [kWritten, kText] : documents) {
@@ -175,9 +185,11 @@ int fromGltf(const fs::path& source,
     for (const auto& [kPath, kText] : documents) {
         writeDocument(kPath, kText, kPath == kSkeletonPath ? kSkeletonId : identityFor(kPath));
     }
-    std::printf("skeleton of %zu bones, %zu clips, %zu channels skipped, %zu cubic rotations turned by slerp\n",
+    std::printf("skeleton of %zu bones, %zu clips, %zu chains of springs, %zu channels skipped, %zu cubic rotations "
+                "turned by slerp\n",
                 imported->skeleton.bones.size(),
                 imported->clips.size(),
+                imported->springs.has_value() ? imported->springs->chains.size() : 0,
                 imported->channelsSkipped,
                 imported->rotationsFlattened);
     return 0;

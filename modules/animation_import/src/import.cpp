@@ -1,6 +1,7 @@
 #include "rawframe/animation_import/import.h"
 
 #include "rawframe/animation/errors.h"
+#include "springs.h"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +23,8 @@ namespace {
 using animation::AnimationError;
 using animation::Transform;
 
-constexpr std::array<std::string_view, 1> kSupportedExtensions = {"KHR_mesh_quantization"};
+constexpr std::array<std::string_view, 3> kSupportedExtensions = {
+    "KHR_mesh_quantization", "VRMC_springBone", "VRMC_springBone_extended_collider"};
 
 /// Names what the glTF's buffer paths resolve against: with no directory in
 /// it, a path comes to `read` as the glTF wrote it, decoded.
@@ -702,7 +704,9 @@ importGltf(std::span<const std::byte> source, const ReadFile& read, const Import
     RAWFRAME_TRY_ASSIGN(Rig rig, rigOf(kData->skins[0]));
     RAWFRAME_TRY(animation::validate(rig.skeleton, settings.skeletonLimits));
     RAWFRAME_TRY(withinHeld(*kData, rig));
-    ImportedAnimation made{.skeleton = rig.skeleton, .clips = {}, .channelsSkipped = 0, .rotationsFlattened = 0};
+    ImportedAnimation made{
+        .skeleton = rig.skeleton, .clips = {}, .springs = std::nullopt, .channelsSkipped = 0, .rotationsFlattened = 0};
+    RAWFRAME_TRY_ASSIGN(made.springs, springsOf(*kData, rig.bones, rig.skeleton, settings.skeleton));
     Counts counts;
     for (cgltf_size i = 0; i < kData->animations_count; ++i) {
         const cgltf_animation& kAnimation = kData->animations[i];

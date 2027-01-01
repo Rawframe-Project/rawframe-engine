@@ -20,7 +20,7 @@ graph: document result base
 material: graph document result base
 animation: graph document result base
 springs: animation result base
-animation_import: animation result base
+animation_import: animation document result base
 localization: document result base
 mesh: result base
 texture: result base

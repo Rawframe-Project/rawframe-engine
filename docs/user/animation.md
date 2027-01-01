@@ -13,7 +13,7 @@ Animation is authored as `.rfanim` documents, each with a sidecar:
 - a **mask**: the bones a part of a graph owns;
 - **springs**: the chains of bones that lag and swing behind a figure, as hair, a tail or a skirt does.
 
-A glTF's skin and animations become documents with:
+A glTF's skin and animations become documents, and its VRM spring bones, if it has them, a `springs.rfanim` beside them, with:
 
 ```sh
 rawframe-animation from-gltf <source.gltf | source.glb> <directory> [loop] [additive bind | additive first_frame]
