@@ -39,6 +39,9 @@ enum class AnimationError : std::uint32_t {
     /// A mask document that is not one, or not in its one form: no chain, a
     /// root twice or out of order, a weight outside nought to one.
     MaskInvalid = 8,
+    /// A springs document that is not one, or not in its one form: no chain, a bone in
+    /// two, a collider it has not, a number past its bounds.
+    SpringsInvalid = 9,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(AnimationError error) noexcept {

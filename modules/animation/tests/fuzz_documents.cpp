@@ -1,5 +1,5 @@
 // Coverage-guided fuzzing of the animation documents a mod's Build can hold:
-// clips, graphs, masks, skeletons, and variants. Each reader takes the
+// clips, graphs, masks, skeletons, springs, and variants. Each reader takes the
 // canonical form only, so what it accepts writes back to the very same
 // text.
 
@@ -7,6 +7,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/animation/variant.h"
 
 #include <cstdlib>
@@ -35,6 +36,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     exact(kText, animation::readGraph, animation::writeGraph);
     exact(kText, animation::readMask, animation::writeMask);
     exact(kText, animation::readSkeleton, animation::writeSkeleton);
+    exact(kText, animation::readSprings, animation::writeSprings);
     exact(kText, animation::readVariant, animation::writeVariant);
     return 0;
 }
