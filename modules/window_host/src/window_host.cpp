@@ -45,14 +45,6 @@ constexpr bool kAlwaysInFront = true;
 constexpr bool kAlwaysInFront = false;
 #endif
 
-/// Whether a full screen that is covered is one the player minimized: Maul Window tells
-/// no more of it on Windows before 0.19.0. Elsewhere it may lie on another desktop.
-#if defined(_WIN32)
-constexpr bool kCoveredFullscreenIsMinimized = true;
-#else
-constexpr bool kCoveredFullscreenIsMinimized = false;
-#endif
-
 /// How the window stands, `played` one with the focus. That another lies over the whole
 /// of it says nothing: a player at a browser still hears their game, and not every system
 /// tells. Nor does a window that is not visible: X11 hides a minimized one, and with some
@@ -61,10 +53,7 @@ composition::Shown shownOf(const window::WindowState& state, bool played) noexce
     if (played) {
         return composition::Shown::InFront;
     }
-    const bool kAway =
-        state.mode == window::Mode::Minimized ||
-        (kCoveredFullscreenIsMinimized && state.mode == window::Mode::BorderlessFullscreen && state.occluded);
-    return kAway ? composition::Shown::Minimized : composition::Shown::Behind;
+    return state.mode == window::Mode::Minimized ? composition::Shown::Minimized : composition::Shown::Behind;
 }
 
 // The most iterations one frame runs to catch up: a window hidden for a

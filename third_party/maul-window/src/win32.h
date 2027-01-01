@@ -84,8 +84,10 @@ struct mwinWin32Window
     uint32_t height;
     int32_t x;
     int32_t y;
-    // Dots per inch of the monitor the window is on.
+    // Dots per inch of the monitor the window is on, and whether they
+    // changed while it was minimized, its size not told since.
     uint32_t dpi;
+    bool rescaled;
     // The monitor slot it is on, or -1.
     int32_t monitor;
     // The size bounds of the client area in logical units, 0 for none,
@@ -98,8 +100,10 @@ struct mwinWin32Window
     // when it was last painted.
     uint32_t background;
     SIZE painted;
-    // Borderless full screen, and the placement to come back to.
+    // Borderless full screen, the monitor it covers then, or nullptr for the
+    // nearest, and the placement to come back to.
     bool fullscreen;
+    HMONITOR fullscreenMonitor;
     WINDOWPLACEMENT restore;
     // Whether a hidden window is to show in another mode than Windows has
     // it in, that mode, and for fullscreen the monitor's slot or -1.
