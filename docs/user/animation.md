@@ -37,6 +37,8 @@ An event is a moment of its clip, or lasts from its `time` to its `until`, as a 
 
 One that lasts is told when it begins and when it ends (`AnimationEvent.edge`), and `Animation.during` says at any step whether an entity is in it. It ends too where its clip is blended out, started again, or left for another graph, so every begin has its one end. No end is told where a saved game or a checkpoint is loaded; `Animation.during` is right there too. In a looping clip its `until` may lie before its `time`: it lasts over the wrap.
 
+A blend space (`rawframe/blend_space_1d@1`, `rawframe/blend_space_2d@1`) follows its parameter as if on a spring: it is nine tenths of the way to another place after `"ease"` seconds, 0.2 unless it says otherwise, and all of it after some two and a half times that. So a game sets the pace it wants in one step, and its figure passes through a walk on the way from standing to a run, its root motion gaining speed with it. A pace that rises by itself, as the speed of a body in physics does, is followed half of those seconds late, 0.1 s: give a smaller `"ease"` where such a pace is smooth already. Only the blend space takes its time: a transition's conditions see what the game set at once. A figure begins where its parameter is, and `"ease": 0` shows every change in the same step, for what is no pace, such as an aim that the game moves by itself.
+
 A `rawframe/state_machine@1` moves by the conditions of its transitions. It may also be sent: its `target` names an `int` parameter, the state to be in.
 
 ```json

@@ -244,6 +244,8 @@ public:
         std::vector<std::array<std::size_t, 3>> triangles;
         std::array<double, 2> position{};
         std::optional<ParameterIndex> positionParameter;
+        /// Seconds for nine tenths of the way to another position.
+        double ease = 0.0;
         /// Whether its pose is a difference (an additive clip, or nodes of
         /// them) rather than a pose; an additive step, whose first input is
         /// its base and the rest its layers.
@@ -442,7 +444,20 @@ private:
         double elapsed = 0.0;
         /// Seconds since each state was last left.
         std::vector<double> sinceLeft;
+        /// What was seen of each state as its clips began anew, and its part of
+        /// `leaving`: none for one whose did not.
+        struct Held {
+            std::shared_ptr<const Pose> pose;
+            double share = 0.0;
+        };
+        std::vector<Held> held;
+        /// How much of what the transition leaves is still seen.
+        double left = 0.0;
     };
+
+    /// Keeps the poses of the states that are left and play a clip of `state` as they
+    /// are seen, for the transition into it to fade from as its clips begin anew.
+    void hold(std::size_t step, std::size_t state);
 
     /// Puts a clip step's playhead at `time`, to play from there: the one way a
     /// playhead is moved that is neither an advance nor its leader's.
@@ -470,6 +485,16 @@ private:
     };
 
     [[nodiscard]] Overlay overlayOf(std::size_t step) const;
+
+    /// Where a blend space is, and how fast it goes.
+    struct Place {
+        std::array<double, 2> at{};
+        std::array<double, 2> speed{};
+    };
+
+    /// Moves every blend space on toward the position the game says; `begins` puts
+    /// it there.
+    void ease(double seconds, bool begins);
     /// How many seconds the clip step `clip` has yet to play.
     [[nodiscard]] double shotLeft(std::size_t clip) const;
     void runShot(std::size_t step, double delta);
@@ -537,6 +562,8 @@ private:
     /// Whether it has advanced: before, each machine with a target is put in it.
     bool begun_ = false;
     std::vector<ShotState> shots_;
+    /// Each blend space's place, by its step.
+    std::vector<Place> places_;
     /// Transition requests for the next advance, oldest first.
     std::vector<std::uint64_t> requests_;
     /// Each synced step's leader in the current advance, and every
@@ -572,6 +599,8 @@ public:
     std::size_t modify(const GraphInstance& instance, Pose& local, bool simulationOnly = false);
 
 private:
+    friend class GraphInstance;
+
     std::vector<Pose> poses_;
     /// The poses one step reads.
     std::vector<const Pose*> taken_;

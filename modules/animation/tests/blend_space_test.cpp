@@ -8,6 +8,7 @@
 #include "rawframe/test/test.h"
 
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -128,6 +129,19 @@ RAWFRAME_TEST(BlendSpacesHaveOneText) {
     std::get<BlendSpace1DNode>(still.nodes[3].node).position = 0.0;
     const auto kStill = writeGraph(still);
     RAWFRAME_EXPECT(kStill.has_value() && !kStill->contains("position") && readGraph(*kStill) == still);
+    // So is how long it takes to another, and what is no such time is refused.
+    for (const Graph& kGraph : {line(), plane()}) {
+        for (const double kSeconds : {0.0, 0.5, -0.1}) {
+            Graph eased = kGraph;
+            auto& node = eased.nodes[eased.nodes.size() - 2].node;
+            (std::holds_alternative<BlendSpace1DNode>(node) ? std::get<BlendSpace1DNode>(node).ease
+                                                            : std::get<BlendSpace2DNode>(node).ease) = kSeconds;
+            const auto kText = writeGraph(eased);
+            RAWFRAME_EXPECT(kSeconds < 0
+                                ? refusedWith(kText, AnimationError::GraphInvalid)
+                                : kText.has_value() && kText->contains("\"ease\"") && readGraph(*kText) == eased);
+        }
+    }
 }
 
 RAWFRAME_TEST(ABlendSpaceOutOfItsRulesIsRefused) {
@@ -168,6 +182,102 @@ RAWFRAME_TEST(ALineSharesBetweenTheTwoAboutThePosition) {
     RAWFRAME_EXPECT(near(posedAt(line(), {2.75, 0})[0], 1.5));
     RAWFRAME_EXPECT(posedAt(line(), {1.5, 0})[0] == 1.0);
     RAWFRAME_EXPECT(posedAt(line(), {-3, 0})[0] == 0.0 && posedAt(line(), {9, 0})[0] == 2.0);
+}
+
+RAWFRAME_TEST(ABlendSpaceTakesItsTimeToAnotherPlaceAtEveryRate) {
+    const std::vector<NamedClip> kClips{holding(1, 0.0, 0.0), holding(2, 1.0, 0.0), holding(3, 2.0, 0.0)};
+    Graph atOnce = line();
+    std::get<BlendSpace1DNode>(atOnce.nodes[3].node).ease = 0.0;
+    // Where it is, by what it shows: standing 0, the walk at 1.5 shows 1 and the run at 4 shows 2.
+    const auto kPlace = [](const GraphInstance& instance) {
+        PoseEvaluator evaluator;
+        Pose pose;
+        evaluator.evaluate(instance, pose);
+        const double kShown = pose.bones[0].translation[0];
+        return kShown < 1 ? kShown * 1.5 : 1.5 + ((kShown - 1) * 2.5);
+    };
+    const auto kGoes = [](GraphInstance& instance, double seconds, int rate, const auto& speedAt) {
+        std::vector<GraphEvent> events;
+        for (int tick = 0; tick < static_cast<int>(std::lround(seconds * rate)); ++tick) {
+            RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, {speedAt(tick), 0}).has_value());
+            RAWFRAME_EXPECT(instance.advance(1.0 / rate, events));
+        }
+    };
+    const auto kStands = [](int) {
+        return 0.0;
+    };
+    for (const int kRate : {20, 30, 60}) {
+        const std::shared_ptr<const CompiledGraph> kLine = *CompiledGraph::compile(line(), rig(), kSkeletonId, kClips);
+        const auto kFastest = [](int) {
+            return 9.0;
+        };
+        // Where it begins is no way to go, and past the last point there is none either.
+        GraphInstance instance{kLine};
+        kGoes(instance, 1.0 / kRate, kRate, kFastest);
+        RAWFRAME_EXPECT(kPlace(instance) == 4.0);
+        // A tenth of the way is left after its time, and after three times that none, to
+        // the last bit.
+        kGoes(instance, 0.2, kRate, kStands);
+        RAWFRAME_EXPECT(near(kPlace(instance), 0.4));
+        kGoes(instance, 0.4, kRate, kStands);
+        RAWFRAME_EXPECT(kPlace(instance) == 0.0);
+        // A little other in every tick, as what physics says is, it goes as soon.
+        GraphInstance uneven{kLine};
+        kGoes(uneven, 1.0 / kRate, kRate, kFastest);
+        kGoes(uneven, 0.2, kRate, [](int tick) {
+            return tick % 2 == 0 ? 0.02 : 0.0;
+        });
+        RAWFRAME_EXPECT(kPlace(uneven) > 0.4 && kPlace(uneven) < 0.42);
+        // One that rises evenly is half its time behind.
+        GraphInstance rising{kLine};
+        kGoes(rising, 1, kRate, [kRate](int tick) {
+            return 4.0 * tick / kRate;
+        });
+        std::printf("at %d ticks a second it is %.0f ms behind a pace that rises evenly\n",
+                    kRate,
+                    (1.0 - (1.0 / kRate) - (kPlace(rising) / 4)) * 1'000);
+        RAWFRAME_EXPECT(kPlace(rising) < 3.7 && kPlace(rising) > 3.3);
+        GraphInstance other{*CompiledGraph::compile(atOnce, rig(), kSkeletonId, kClips)};
+        kGoes(other, 1.0 / kRate, kRate, kFastest);
+        kGoes(other, 1.0 / kRate, kRate, kStands);
+        RAWFRAME_EXPECT(kPlace(other) == 0.0);
+    }
+}
+
+RAWFRAME_TEST(APlaneGoesAsFarAsItsPointsAndArrivesOnEachAxis) {
+    const std::vector<NamedClip> kClips{
+        holding(1, 0.0, 0.0), holding(2, 1.0, 0.0), holding(3, 2.0, 0.0), holding(4, 0.0, 1.0)};
+    const auto kGoes = [](GraphInstance& instance, std::array<double, 2> heading, int ticks) {
+        std::vector<GraphEvent> events;
+        double most = 0;
+        PoseEvaluator evaluator;
+        Pose pose;
+        std::array<double, 3> was{};
+        for (int tick = 0; tick < ticks; ++tick) {
+            RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, heading).has_value());
+            RAWFRAME_EXPECT(instance.advance(1.0 / 60, events));
+            evaluator.evaluate(instance, pose);
+            most = tick > 0 ? std::max(most, std::abs(pose.bones[0].translation[1] - was[1])) : 0;
+            was = pose.bones[0].translation;
+        }
+        return std::pair{was[0], most};
+    };
+    // Told ten times as far as its points lie, it is nine tenths of the way to the last of
+    // them in its time, and so on the way back. On that line it shows 1.5 and half its place.
+    GraphInstance far{*CompiledGraph::compile(plane(), rig(), kSkeletonId, kClips)};
+    static_cast<void>(kGoes(far, {0, 0}, 1));
+    RAWFRAME_EXPECT(near(kGoes(far, {10, 0}, 12).first, 1.95));
+    static_cast<void>(kGoes(far, {10, 0}, 60));
+    RAWFRAME_EXPECT(near(kGoes(far, {0, 0}, 12).first, 1.55));
+    // 180 to each side and one up and down: what is near on the one is not on the other.
+    Graph wide = plane();
+    for (BlendSpacePoint& point : std::get<BlendSpace2DNode>(wide.nodes[4].node).points) {
+        point.at[0] *= 180;
+    }
+    GraphInstance turns{*CompiledGraph::compile(wide, rig(), kSkeletonId, kClips)};
+    static_cast<void>(kGoes(turns, {0, 0}, 1));
+    static_cast<void>(kGoes(turns, {0, 1}, 5));
+    RAWFRAME_EXPECT(kGoes(turns, {0, 1}, 40).second < 0.1);
 }
 
 RAWFRAME_TEST(APlaneSharesWithinItsTriangles) {

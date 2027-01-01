@@ -1,12 +1,16 @@
 // The `rawframe/state_machine@1` node as the graph document holds it.
 
 #include "graph_parts.h"
+#include "rawframe/animation/instance.h"
+#include "rotation.h"
 #include "text.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <tuple>
+#include <utility>
 
 namespace rawframe::animation {
 
@@ -351,6 +355,46 @@ result::Status stateMachineInForm(const Graph& graph, const StateMachineNode& no
         }
     }
     return {};
+}
+
+void GraphInstance::hold(std::size_t step, std::size_t state) {
+    MachineState& machine = machines_[step];
+    const auto& clips = graph_->steps()[step].machine->clips;
+    PoseEvaluator evaluator;
+    Pose whole;
+    for (std::size_t each = 0; each < clips.size(); ++each) {
+        MachineState::Held& held = machine.held[each];
+        const std::size_t kInput = graph_->steps()[step].inputs[each];
+        // Another state may play the same clips, as one that begins a swing again does.
+        if (machine.leaving[each] <= 0.0 || weights_[kInput] <= 0.0 ||
+            std::ranges::find_first_of(*clips[each], *clips[state]) == clips[each]->end()) {
+            continue;
+        }
+        if (whole.bones.empty()) {
+            evaluator.evaluate(*this, whole);
+        }
+        Pose seen = evaluator.poses_[kInput];
+        // Begun anew twice in one fade: what was held then is seen in it yet.
+        const double kOld = held.share / machine.leaving[each];
+        for (std::size_t bone = 0; kOld > 0.0 && bone < seen.bones.size(); ++bone) {
+            Transform& now = seen.bones[bone];
+            const Transform& was = held.pose->bones[bone];
+            double dot = 0.0;
+            for (std::size_t part = 0; part < 4; ++part) {
+                dot += now.rotation[part] * was.rotation[part];
+            }
+            for (std::size_t part = 0; part < 3; ++part) {
+                now.translation[part] += (was.translation[part] - now.translation[part]) * kOld;
+                now.scale[part] += (was.scale[part] - now.scale[part]) * kOld;
+            }
+            for (std::size_t part = 0; part < 4; ++part) {
+                now.rotation[part] =
+                    (now.rotation[part] * (1.0 - kOld)) + (was.rotation[part] * (dot < 0.0 ? -kOld : kOld));
+            }
+            now.rotation = normalized(now.rotation);
+        }
+        held = {.pose = std::make_shared<const Pose>(std::move(seen)), .share = machine.leaving[each]};
+    }
 }
 
 } // namespace rawframe::animation

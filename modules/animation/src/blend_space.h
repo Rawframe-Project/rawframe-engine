@@ -16,8 +16,8 @@ void lineShares(std::span<const std::array<double, 2>> points, double position, 
 
 /// On a plane: the first triangle holding `position`, by its barycentric
 /// weights; when none does, the nearest point of the nearest triangle (the
-/// first of equals), by its weights there.
-void planeShares(std::span<const std::array<double, 2>> points,
+/// first of equals), by its weights there. Whether a triangle holds it.
+bool planeShares(std::span<const std::array<double, 2>> points,
                  std::span<const std::array<std::size_t, 3>> triangles,
                  const std::array<double, 2>& position,
                  std::span<double> shares);

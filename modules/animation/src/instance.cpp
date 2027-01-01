@@ -369,6 +369,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             }
             step.position = {kLiteral(kLine->position), 0.0};
             step.positionParameter = kParameter(kLine->position);
+            step.ease = kLine->ease;
             syncOf(kLine->phaseSync, kLine->points, step);
         } else if (const auto* kPlane = std::get_if<BlendSpace2DNode>(&node->node)) {
             for (const BlendSpacePoint& point : kPlane->points) {
@@ -388,6 +389,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 step.position = *kAt;
             } else {
                 step.positionParameter = kParameter(std::get<ParameterRef>(kPlane->position));
+                step.ease = kPlane->ease;
             }
             syncOf(kPlane->phaseSync, kPlane->points, step);
         } else if (const auto* kMask = std::get_if<MaskNode>(&node->node)) {
@@ -623,8 +625,9 @@ GraphInstance::GraphInstance(std::shared_ptr<const CompiledGraph> graph)
     : graph_{std::move(graph)}, playheads_(graph_->steps().size(), 0.0), weights_(graph_->steps().size(), 0.0),
       beneath_(graph_->steps().size(), 0.0), within_(graph_->steps().size()), fresh_(graph_->steps().size(), 1),
       shares_(graph_->steps().size()), speeds_(graph_->steps().size(), 0.0), machines_(graph_->steps().size()),
-      shots_(graph_->steps().size()), leaders_(graph_->steps().size(), 0), paces_(graph_->steps().size(), 0.0),
-      before_(graph_->steps().size(), 0.0), motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
+      shots_(graph_->steps().size()), places_(graph_->steps().size()), leaders_(graph_->steps().size(), 0),
+      paces_(graph_->steps().size(), 0.0), before_(graph_->steps().size(), 0.0),
+      motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
     for (std::size_t at = 0; at < graph_->parameterCount(); ++at) {
         values_.push_back(graph_->declaration(ParameterIndex{static_cast<std::uint32_t>(at)}).initial);
     }
@@ -639,6 +642,7 @@ GraphInstance::GraphInstance(std::shared_ptr<const CompiledGraph> graph)
         if (machine.has_value()) {
             machines_[at].current = machine->entry;
             machines_[at].leaving.assign(machine->clips.size(), 0.0);
+            machines_[at].held.resize(machine->clips.size());
             // Never left: no cooldown holds a state back at the start.
             machines_[at].sinceLeft.assign(machine->clips.size(), std::numeric_limits<double>::infinity());
         }
@@ -703,10 +707,11 @@ void GraphInstance::weigh() {
         std::vector<double>& shares = shares_[at];
         shares.assign(step.inputs.size(), 0.0);
         if (step.machine.has_value()) {
-            const MachineState& machine = machines_[at];
+            MachineState& machine = machines_[at];
             if (machine.move.has_value()) {
                 const CompiledGraph::Move& move = step.machine->moves[*machine.move];
                 const double kBlended = eased(move.curve, machine.elapsed / move.duration);
+                machine.left = 1.0 - kBlended;
                 for (std::size_t each = 0; each < shares.size(); ++each) {
                     shares[each] = machine.leaving[each] * (1.0 - kBlended);
                 }
@@ -732,8 +737,7 @@ void GraphInstance::weigh() {
                 shares[input] = std::max(0.0, valueOf(values_, step.weights[input], step.weightParameters[input]));
             }
         } else if (!step.points.empty()) {
-            const std::array<double, 2> kPosition =
-                step.positionParameter.has_value() ? values_[step.positionParameter->value] : step.position;
+            const std::array<double, 2>& kPosition = places_[at].at;
             if (step.triangles.empty()) {
                 lineShares(step.points, kPosition[0], shares);
             } else {
@@ -855,6 +859,7 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
             machines_[at].current = *kTarget;
         }
     }
+    ease(std::abs(delta), !begun_);
     begun_ = true;
     weigh();
     lead();
@@ -1195,6 +1200,7 @@ void GraphInstance::runMachine(std::size_t step,
         state.elapsed += std::abs(delta);
         if (state.elapsed >= machine.moves[*state.move].duration) {
             state.move.reset();
+            std::ranges::fill(state.held, MachineState::Held{});
         }
     }
     for (std::size_t hop = 0; hop < graph_->limits().maximumHops; ++hop) {
@@ -1247,10 +1253,14 @@ void GraphInstance::runMachine(std::size_t step,
         for (double& share : state.leaving) {
             share *= 1.0 - kArrived;
         }
+        for (MachineState::Held& each : state.held) {
+            each.share *= 1.0 - kArrived;
+        }
         state.leaving[state.current] += kArrived;
         state.sinceLeft[state.current] = 0.0;
         state.current = move.to;
         if (move.resetPhase) {
+            hold(step, move.to);
             for (const std::size_t kClip : *machine.clips[move.to]) {
                 restart(kClip, 0.0);
             }
@@ -1381,6 +1391,15 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
         // the first, as q and -q are one rotation, then made unit. A mask
         // shares each bone by its weight instead.
         std::vector<double> shares = instance.shares_[at];
+        for (std::size_t each = 0; step.machine.has_value() && each < step.inputs.size(); ++each) {
+            const GraphInstance::MachineState& state = instance.machines_[at];
+            if (state.move.has_value() && state.held[each].share > 0.0) {
+                // Of what it was before it began anew, what was seen then.
+                taken_.push_back(state.held[each].pose.get());
+                shares.push_back(state.held[each].share * state.left);
+                shares[each] = std::max(0.0, shares[each] - shares.back());
+            }
+        }
         for (std::size_t bone = 0; bone < made.bones.size(); ++bone) {
             if (!only.empty() && only[bone] == 0) {
                 continue;

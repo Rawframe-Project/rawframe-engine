@@ -75,6 +75,11 @@
 //                        parameter; default `[0, 0]`) within the first
 //                        triangle holding it, or at the nearest point of
 //                        the nearest triangle when none does
+//                        Either follows its parameter as on a spring without
+//                        overshoot: nine tenths of the way to another place
+//                        in `ease` seconds (default 0.2, 0 for at once), and
+//                        half of them behind one that moves evenly; the first
+//                        is where it begins
 //   `rawframe/additive@1`
 //                        its input `base`, with each other input, a layer
 //                        of differences (an additive clip, or nodes of
@@ -304,9 +309,14 @@ struct BlendSpacePoint {
     friend bool operator==(const BlendSpacePoint&, const BlendSpacePoint&) = default;
 };
 
+/// How long a blend space takes for nine tenths of the way to another position unless
+/// it says, in seconds: a game that sets its pace at once has a figure that does not jump.
+inline constexpr double kEase = 0.2;
+
 /// The `blend_space_1d`: inputs on a line, weighed by `position`.
 struct BlendSpace1DNode {
     Scalar position = 0.0;
+    double ease = kEase;
     /// In name order.
     std::vector<BlendSpacePoint> points;
     std::optional<PhaseSync> phaseSync;
@@ -318,6 +328,7 @@ struct BlendSpace1DNode {
 /// triangulation, weighed by `position`.
 struct BlendSpace2DNode {
     Point position = std::array<double, 2>{};
+    double ease = kEase;
     /// In name order.
     std::vector<BlendSpacePoint> points;
     /// Each three points by name, in name order; the triangles in order.

@@ -4,6 +4,8 @@
 #include "blend_space.h"
 
 #include "graph_parts.h"
+#include "rawframe/animation/instance.h"
+#include "rawframe/base/elementary.h"
 #include "text.h"
 
 #include <algorithm>
@@ -105,6 +107,26 @@ result::Status pointsInForm(std::span<const BlendSpacePoint> points,
     return phaseSyncInForm(sync, names);
 }
 
+void addEase(double ease, Value& params) {
+    if (ease != kEase) {
+        params.add("ease", Value::real(ease));
+    }
+}
+
+/// None for what is no number.
+std::optional<double> easeOf(const Value& params) {
+    const Value* ease = params.find("ease");
+    return ease != nullptr ? numberOf(ease) : std::optional{kEase};
+}
+
+result::Status easeInForm(double ease, bool follows) {
+    if (!std::isfinite(ease) || ease < 0.0 || (!follows && ease != kEase)) {
+        return graphInvalid("a blend space's ease is the seconds, of nought or more, that it takes to another "
+                            "position its parameter names");
+    }
+    return {};
+}
+
 } // namespace
 
 double turn(const Plane& a, const Plane& b, const Plane& c) noexcept {
@@ -113,6 +135,7 @@ double turn(const Plane& a, const Plane& b, const Plane& c) noexcept {
 
 Value blendSpaceParams(const BlendSpace1DNode& node) {
     Value made = Value::object();
+    addEase(node.ease, made);
     addPhaseSync(node.phaseSync, made);
     made.add("points", pointsValue(node.points, false));
     if (node.position != Scalar{0.0}) {
@@ -123,6 +146,7 @@ Value blendSpaceParams(const BlendSpace1DNode& node) {
 
 Value blendSpaceParams(const BlendSpace2DNode& node) {
     Value made = Value::object();
+    addEase(node.ease, made);
     addPhaseSync(node.phaseSync, made);
     made.add("points", pointsValue(node.points, true));
     if (const auto* kLiteral = std::get_if<Plane>(&node.position)) {
@@ -159,12 +183,15 @@ result::Result<BlendSpace1DNode> blendSpace1DOf(const Value& params, const Value
     auto points = pointsOf(params, inputs, false);
     const std::optional<Scalar> kPosition = position != nullptr ? scalarOf(*position) : std::optional{Scalar{0.0}};
     RAWFRAME_TRY_ASSIGN(const auto kSync, phaseSyncOf(params));
-    if (params.names().size() != (position != nullptr ? 2U : 1U) + kSync.second || !points.has_value() ||
-        !kPosition.has_value()) {
+    const std::optional<double> kEased = easeOf(params);
+    if (params.names().size() !=
+            (position != nullptr ? 2U : 1U) + (params.find("ease") != nullptr ? 1U : 0U) + kSync.second ||
+        !points.has_value() || !kPosition.has_value() || !kEased.has_value()) {
         return graphInvalid("a line blend space's params are its points, a number for each input, and optionally "
-                            "its position and phase sync");
+                            "its position, the seconds it takes to another, and phase sync");
     }
-    return BlendSpace1DNode{.position = *kPosition, .points = std::move(*points), .phaseSync = kSync.first};
+    return BlendSpace1DNode{
+        .position = *kPosition, .ease = *kEased, .points = std::move(*points), .phaseSync = kSync.first};
 }
 
 result::Result<BlendSpace2DNode> blendSpace2DOf(const Value& params, const Value& inputs) {
@@ -181,13 +208,19 @@ result::Result<BlendSpace2DNode> blendSpace2DOf(const Value& params, const Value
         kPosition = kId.has_value() ? std::optional{Point{ParameterRef{*kId}}} : std::nullopt;
     }
     RAWFRAME_TRY_ASSIGN(const auto kSync, phaseSyncOf(params));
-    if (params.names().size() != (position != nullptr ? 3U : 2U) + kSync.second || !points.has_value() ||
-        !kPosition.has_value() || triangles == nullptr || triangles->kind() != Value::Kind::Array) {
+    const std::optional<double> kEased = easeOf(params);
+    if (params.names().size() !=
+            (position != nullptr ? 3U : 2U) + (params.find("ease") != nullptr ? 1U : 0U) + kSync.second ||
+        !points.has_value() || !kPosition.has_value() || !kEased.has_value() || triangles == nullptr ||
+        triangles->kind() != Value::Kind::Array) {
         return graphInvalid("a plane blend space's params are its points, a place for each input, its triangles, "
-                            "and optionally its position and phase sync");
+                            "and optionally its position, the seconds it takes to another, and phase sync");
     }
-    BlendSpace2DNode made{
-        .position = *kPosition, .points = std::move(*points), .triangles = {}, .phaseSync = kSync.first};
+    BlendSpace2DNode made{.position = *kPosition,
+                          .ease = *kEased,
+                          .points = std::move(*points),
+                          .triangles = {},
+                          .phaseSync = kSync.first};
     for (const Value& triangle : triangles->items()) {
         if (triangle.kind() != Value::Kind::Array || triangle.items().size() != 3 ||
             !std::ranges::all_of(triangle.items(), [](const Value& name) {
@@ -203,6 +236,7 @@ result::Result<BlendSpace2DNode> blendSpace2DOf(const Value& params, const Value
 
 result::Status blendSpaceInForm(const Graph& graph, const BlendSpace1DNode& node, const GraphLimits& limits) {
     RAWFRAME_TRY(pointsInForm(node.points, node.phaseSync, limits, 1));
+    RAWFRAME_TRY(easeInForm(node.ease, std::holds_alternative<ParameterRef>(node.position)));
     if (!scalarInForm(graph, node.position, true)) {
         return graphInvalid("a line blend space's position is a number or a float parameter");
     }
@@ -211,6 +245,7 @@ result::Status blendSpaceInForm(const Graph& graph, const BlendSpace1DNode& node
 
 result::Status blendSpaceInForm(const Graph& graph, const BlendSpace2DNode& node, const GraphLimits& limits) {
     RAWFRAME_TRY(pointsInForm(node.points, node.phaseSync, limits, 3));
+    RAWFRAME_TRY(easeInForm(node.ease, std::holds_alternative<ParameterRef>(node.position)));
     if (const auto* kRef = std::get_if<ParameterRef>(&node.position)) {
         const Parameter* declared = parameterOf(graph, kRef->parameter);
         if (declared == nullptr || declared->type != ParameterType::Vec2) {
@@ -288,7 +323,7 @@ void lineShares(std::span<const Plane> points, double position, std::span<double
     shares[*above] = kAlong;
 }
 
-void planeShares(std::span<const Plane> points,
+bool planeShares(std::span<const Plane> points,
                  std::span<const std::array<std::size_t, 3>> triangles,
                  const Plane& position,
                  std::span<double> shares) {
@@ -305,7 +340,7 @@ void planeShares(std::span<const Plane> points,
             shares[triangle[0]] = kA;
             shares[triangle[1]] = kB;
             shares[triangle[2]] = kC;
-            return;
+            return true;
         }
     }
     // Outside them all: the nearest point on any triangle's edge.
@@ -335,6 +370,74 @@ void planeShares(std::span<const Plane> points,
     }
     shares[from] = 1.0 - along;
     shares[to] += along;
+    return false;
+}
+
+namespace {
+
+/// What (1 + x) e^-x, a spring's way yet to go, is a tenth at.
+constexpr double kNearlyThere = 3.8897201698674286;
+/// How much of its points' width a blend space may be off and be there: nothing seen.
+constexpr double kThere = 1e-3;
+/// Seconds that are none.
+constexpr double kAtOnce = 1e-9;
+
+} // namespace
+
+void GraphInstance::ease(double seconds, bool begins) {
+    const std::span<const CompiledGraph::Step> kSteps = graph_->steps();
+    for (std::size_t at = 0; at < kSteps.size(); ++at) {
+        const CompiledGraph::Step& step = kSteps[at];
+        if (step.points.empty()) {
+            continue;
+        }
+        Place& place = places_[at];
+        Plane told = step.positionParameter.has_value() ? values_[step.positionParameter->value] : step.position;
+        if (step.ease <= std::max(kAtOnce, kThere * seconds)) {
+            place = {.at = told};
+            continue;
+        }
+        Plane widths{};
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const auto [kLeast, kMost] = std::ranges::minmax(step.points, {}, [axis](const Plane& each) {
+                return each[axis];
+            });
+            widths[axis] = kMost[axis] - kLeast[axis];
+            if (step.triangles.empty() && axis == 0) {
+                told[0] = std::clamp(told[0], kLeast[0], kMost[0]);
+            }
+        }
+        // Past the points nothing is seen of the way, so it goes to the nearest place on them.
+        std::vector<double>& shares = shares_[at];
+        shares.resize(step.points.size());
+        if (!step.triangles.empty() && !planeShares(step.points, step.triangles, told, shares)) {
+            told = {};
+            for (std::size_t point = 0; point < shares.size(); ++point) {
+                told[0] += step.points[point][0] * shares[point];
+                told[1] += step.points[point][1] * shares[point];
+            }
+        }
+        if (begins) {
+            place = {.at = told};
+            continue;
+        }
+        // A spring without overshoot, by its closed form, so it goes alike at every rate.
+        const double kPull = kNearlyThere / step.ease;
+        const double kKept = base::exp(-kPull * seconds);
+        Place next;
+        bool there = true;
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const double kClose = kThere * widths[axis];
+            const double kOff = place.at[axis] - told[axis];
+            const double kTurned = place.speed[axis] + (kPull * kOff);
+            const double kLeft = (kOff + (kTurned * seconds)) * kKept;
+            next.at[axis] = told[axis] + kLeft;
+            next.speed[axis] = (place.speed[axis] - (kTurned * kPull * seconds)) * kKept;
+            there = there && std::abs(kLeft) <= kClose && std::abs(next.speed[axis]) <= kClose * kPull;
+        }
+        // Arrived, it is there to the last bit: a steady pace plays as if it had always been.
+        place = there ? Place{.at = told} : next;
+    }
 }
 
 } // namespace rawframe::animation

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <variant>
@@ -74,6 +75,8 @@ public:
     std::vector<Point> ends;
     std::vector<Point> before;
     std::vector<Point> slid;
+    /// The most any bone turned in the last tick, in degrees.
+    double turnedBy = 0;
 
     void advance(double seconds) {
         std::vector<GraphEvent> events;
@@ -86,6 +89,17 @@ public:
         went = std::hypot(kMove.translation[0], kMove.translation[2]);
         before = std::exchange(ends, {});
         slid.clear();
+        turnedBy = 0;
+        for (std::size_t bone = 0; bone < facing_.size(); ++bone) {
+            const std::array<double, 4>& now = model_.bones[bone].rotation;
+            const std::array<double, 4>& was = facing_[bone];
+            const double kAlike = (now[0] * was[0]) + (now[1] * was[1]) + (now[2] * was[2]) + (now[3] * was[3]);
+            turnedBy = std::max(turnedBy, 360 / std::numbers::pi * std::acos(std::min(1.0, std::abs(kAlike))));
+        }
+        facing_.clear();
+        for (const Transform& bone : model_.bones) {
+            facing_.push_back(bone.rotation);
+        }
         for (const Transform& bone : model_.bones) {
             const Point kDown = turned(bone.rotation, {0, -kLeg, 0});
             ends.push_back(
@@ -109,6 +123,7 @@ public:
     }
 
 private:
+    std::vector<std::array<double, 4>> facing_;
     PoseEvaluator evaluator_;
     Pose model_;
 };
@@ -122,6 +137,36 @@ std::shared_ptr<const CompiledGraph> stroll() {
         clips.push_back(NamedClip{std::get<ClipNode>(kGraph.nodes[next++].node).clip, gait(kName)});
     }
     return *CompiledGraph::compile(kGraph, rig(), *clips[0].clip->skeleton, clips);
+}
+
+/// A machine that stands until its parameter says to run, each in 0.3 s; `anew`, from
+/// the beginning of its clip.
+std::shared_ptr<const CompiledGraph> standsAndRuns(bool anew, bool alike = false) {
+    constexpr std::uint64_t kGait = 8;
+    const auto kGoes = [&anew](std::string from, std::string to, double when) {
+        return Transition{.from = std::move(from),
+                          .to = std::move(to),
+                          .duration = 0.3,
+                          .interruption = Interruption::ByAny,
+                          .resetPhase = anew,
+                          .conditions = {ParameterCondition{.parameter = kGait, .value = when}}};
+    };
+    const Graph kGraph{
+        .parameters = {Parameter{.name = "gait", .id = kGait, .type = ParameterType::Int}},
+        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kIdle}},
+                  GraphNode{.id = 2, .node = ClipNode{.clip = kRun}},
+                  GraphNode{
+                      .id = 3,
+                      .node =
+                          StateMachineNode{.states = {State{.name = "runs", .from = {.node = 2}},
+                                                      State{.name = "stands", .from = {.node = alike ? 2U : 1U}}},
+                                           .entry = "stands",
+                                           .transitions = {kGoes("runs", "stands", 0), kGoes("stands", "runs", 1)}}},
+                  GraphNode{.id = 4, .node = OutputNode{.pose = {.node = 3}}}},
+        .presentation = {}};
+    const std::shared_ptr<const Clip> kStands = gait("idle");
+    return *CompiledGraph::compile(
+        kGraph, rig(), *kStands->skeleton, std::vector<NamedClip>{{kIdle, kStands}, {kRun, gait("run")}});
 }
 
 } // namespace
@@ -173,6 +218,44 @@ RAWFRAME_TEST(AStrollerGoesAsFastAsItIsAsked) {
     RAWFRAME_EXPECT(mostSlid < 0.06);
 }
 
+RAWFRAME_TEST(AStrollerStartsAndStopsWithoutAJump) {
+    const std::shared_ptr<const CompiledGraph> kGraph = stroll();
+    const ParameterIndex kPace = *kGraph->parameter("pace");
+    double worst = 0;
+    for (const int kTicks : {20, 60}) {
+        for (const auto& [kFrom, kTo] :
+             {std::pair{4.0, 0.0}, {0.0, 4.0}, {1.4, 0.0}, {0.0, 1.4}, {4.0, 1.4}, {1.4, 4.0}}) {
+            double steady = 0;
+            double changing = 0;
+            // Wherever its feet are as it is told.
+            for (int place = 0; place < 24; ++place) {
+                Figure figure{kGraph};
+                RAWFRAME_EXPECT(figure.instance.set(kPace, {kFrom, 0}).has_value());
+                for (int tick = 0; tick < kTicks + place; ++tick) {
+                    figure.advance(1.0 / kTicks);
+                    steady = std::max(steady, figure.turnedBy);
+                }
+                RAWFRAME_EXPECT(figure.instance.set(kPace, {kTo, 0}).has_value());
+                for (int tick = 0; tick < 2 * kTicks; ++tick) {
+                    figure.advance(1.0 / kTicks);
+                    (2 * tick < kTicks ? changing : steady) =
+                        std::max(2 * tick < kTicks ? changing : steady, figure.turnedBy);
+                }
+            }
+            std::printf("from %.1f to %.1f m/s at %d ticks: a bone turns %.1f degrees in a tick at the most, "
+                        "%.1f at its pace\n",
+                        kFrom,
+                        kTo,
+                        kTicks,
+                        changing,
+                        steady);
+            worst = std::max(worst, (changing - steady) * kTicks);
+        }
+    }
+    std::printf("the worst is %.0f degrees a second over its pace\n", worst);
+    RAWFRAME_EXPECT(worst < 300);
+}
+
 RAWFRAME_TEST(ALoopGoesRoundWithoutAStep) {
     for (const char* const kName : {"idle", "walk", "run"}) {
         const std::shared_ptr<const Clip> kClip = gait(kName);
@@ -197,29 +280,7 @@ RAWFRAME_TEST(ALoopGoesRoundWithoutAStep) {
 }
 
 RAWFRAME_TEST(ATransitionBrokenOffGoesOnFromWhatIsShown) {
-    constexpr std::uint64_t kGait = 8;
-    const auto kGoes = [](std::string from, std::string to, double when) {
-        return Transition{.from = std::move(from),
-                          .to = std::move(to),
-                          .duration = 0.3,
-                          .interruption = Interruption::ByAny,
-                          .conditions = {ParameterCondition{.parameter = kGait, .value = when}}};
-    };
-    const Graph kGraph{
-        .parameters = {Parameter{.name = "gait", .id = kGait, .type = ParameterType::Int}},
-        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kIdle}},
-                  GraphNode{.id = 2, .node = ClipNode{.clip = kRun}},
-                  GraphNode{.id = 3,
-                            .node = StateMachineNode{.states = {State{.name = "runs", .from = {.node = 2}},
-                                                                State{.name = "stands", .from = {.node = 1}}},
-                                                     .entry = "stands",
-                                                     .transitions = {kGoes("runs", "stands", 0),
-                                                                     kGoes("stands", "runs", 1)}}},
-                  GraphNode{.id = 4, .node = OutputNode{.pose = {.node = 3}}}},
-        .presentation = {}};
-    const std::shared_ptr<const Clip> kStands = gait("idle");
-    const std::shared_ptr<const CompiledGraph> kMachine = *CompiledGraph::compile(
-        kGraph, rig(), *kStands->skeleton, std::vector<NamedClip>{{kIdle, kStands}, {kRun, gait("run")}});
+    const std::shared_ptr<const CompiledGraph> kMachine = standsAndRuns(false);
     // Told to run at the tenth tick, and to stand again `after` ticks later.
     const auto kLargest = [&kMachine](int after) {
         Figure figure{kMachine};
@@ -243,4 +304,39 @@ RAWFRAME_TEST(ATransitionBrokenOffGoesOnFromWhatIsShown) {
         worst = std::max(worst, kBroken);
     }
     RAWFRAME_EXPECT(worst <= kWhole * 1.05);
+}
+
+RAWFRAME_TEST(AStateBegunAnewGoesOnFromWhatIsShown) {
+    // Runs, is told to stand, and to run again `after` ticks later, and that once more:
+    // the run is seen still, and its clip is back at its beginning. `alike` both states
+    // play that one clip, as one that begins a swing again does.
+    const auto kMost = [](bool anew, bool alike, int after, int place) {
+        Figure figure{standsAndRuns(anew, alike)};
+        double most = 0;
+        for (int tick = 0; tick < 120; ++tick) {
+            const int kSince = tick - 40 - place;
+            const bool kStands = kSince >= 0 && kSince < 3 * after && (kSince / after) % 2 == 0;
+            RAWFRAME_EXPECT(figure.instance.set(ParameterIndex{0}, {kStands ? 0.0 : 1.0, 0}).has_value());
+            figure.advance(1.0 / 60);
+            most = tick > 1 ? std::max(most, figure.turnedBy) : 0;
+        }
+        return most;
+    };
+    double worst = 0;
+    for (const auto& [kAlike, kAfter] :
+         {std::pair{false, 2}, {false, 5}, {false, 9}, {false, 14}, {true, 5}, {true, 14}}) {
+        double goesOn = 0;
+        double begins = 0;
+        for (int place = 0; place < 45; place += 3) {
+            goesOn = std::max(goesOn, kMost(false, kAlike, kAfter, place));
+            begins = std::max(begins, kMost(true, kAlike, kAfter, place));
+        }
+        std::printf("%s after %d ticks: a bone turns %.1f degrees in a tick at the most, begun anew %.1f\n",
+                    kAlike ? "the same clip again" : "runs again",
+                    kAfter,
+                    goesOn,
+                    begins);
+        worst = std::max(worst, begins);
+    }
+    RAWFRAME_EXPECT(worst < 12);
 }
