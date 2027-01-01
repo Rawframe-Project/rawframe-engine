@@ -48,7 +48,7 @@ What a mod takes of a tick is bounded too, in steps of its program:
 
 **What a step is worth:** a turn of a loop or a call is one, and so is about as much straight code as a turn of a loop may do. Common code takes some 30 nanoseconds a step on a fast desktop processor, and the dearest 150. So the 16,000 steps are half a millisecond there as a rule. A mod that spends them all on the dearest line there is was measured at 2.5, and on a slower machine we reckon with 4.2, a quarter of a tick at 60 a second. For a number of your own, reckon with 0.26 milliseconds for each 1,000 steps. As an example, `quarry-canyon` shapes the whole land of quarry with 1,031.
 
-Run only mods of people you trust.
+A mod's own code cannot hold up your server, and it reaches no file and no network. It can still spoil the game it is for, or make it slow, by what the game lets it write and by the scenes it adds: run mods of people you trust.
 
 The log names each handler (`system_failed`) and service (`mod_service_failed`) that was refused, with the steps the mod had, and a mod put aside (`mod_put_aside`). Run your mod on a server of your own before players do.
 
