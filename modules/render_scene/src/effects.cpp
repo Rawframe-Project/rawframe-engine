@@ -190,10 +190,11 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
     const float kTimes = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F);
     const float kUp = std::isfinite(lights.toSun[1]) ? std::clamp(lights.toSun[1], -1.0F, 1.0F) : 0.0F;
     const auto kSunAt = [&](double height) {
-        std::array<float, 3> light = lights.sunAbove > 0 ? sunArriving(height, lights.toSun) : lights.sun;
-        const float kSeen = lights.sunAbove > 0 ? lights.sunAbove : seenFrom(height, kUp, lights.sunWidth);
-        for (float& channel : light) {
-            channel *= kTimes * kSeen;
+        const bool kKnown = lights.sunAbove != std::array<float, 3>{};
+        std::array<float, 3> light = kKnown ? sunArriving(height, lights.toSun) : lights.sun;
+        const float kSeen = kKnown ? 1.0F : seenFrom(height, kUp, lights.sunWidth);
+        for (std::size_t channel = 0; channel < light.size(); ++channel) {
+            light[channel] *= kTimes * kSeen * (kKnown ? lights.sunAbove[channel] : 1.0F);
         }
         return light;
     };

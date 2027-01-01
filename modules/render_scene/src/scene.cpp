@@ -131,14 +131,20 @@ void Scene::State::lights() {
     const Vector kToSun = normalized({-kSun.directionX, -kSun.directionY, -kSun.directionZ});
     const Vector kSunColor = colorOf(kSun.color);
     const Vector kSkyColor = colorOf(kSky.color);
-    const float kIlluminance = std::isfinite(kSun.illuminance) ? std::max(kSun.illuminance, 0.0F) : 0.0F;
+    // Named above the air, it comes to the ground as the air and the ground let it.
+    const float kAboveAir = std::isfinite(kSun.above) ? std::clamp(kSun.above, 0.0F, 1e6F) : 0.0F;
+    const Vector kArrives = kAboveAir > 0 ? sunArriving(0, kToSun) : Vector{1, 1, 1};
+    const float kNamed = kAboveAir > 0 ? kAboveAir : kSun.illuminance;
+    const float kIlluminance = std::isfinite(kNamed) ? std::max(kNamed, 0.0F) : 0.0F;
     const float kLuminance = std::isfinite(kSky.luminance) ? std::max(kSky.luminance, 0.0F) : 0.0F;
     frame.lights = SceneLights{
         .toSun = kToSun,
-        .sun = {kSunColor[0] * kIlluminance, kSunColor[1] * kIlluminance, kSunColor[2] * kIlluminance},
+        .sun = {kSunColor[0] * kIlluminance * kArrives[0],
+                kSunColor[1] * kIlluminance * kArrives[1],
+                kSunColor[2] * kIlluminance * kArrives[2]},
         .sky = {kSkyColor[0] * kLuminance, kSkyColor[1] * kLuminance, kSkyColor[2] * kLuminance},
         .sunWidth = 2 * std::tan(std::clamp(std::isfinite(kSun.angle) ? kSun.angle : 0.0F, 0.0F, kMostSunAngle) / 2),
-        .sunAbove = std::isfinite(kSun.above) ? std::clamp(kSun.above, 0.0F, 1e6F) : 0.0F,
+        .sunAbove = {kSunColor[0] * kAboveAir, kSunColor[1] * kAboveAir, kSunColor[2] * kAboveAir},
         .environment = kSky.environment,
         .graded = gradedSky};
     // The ground, level and unshadowed: what reaches it, the sun's at
