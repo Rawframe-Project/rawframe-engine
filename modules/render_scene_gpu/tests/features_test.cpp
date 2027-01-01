@@ -446,6 +446,36 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
     }
     std::printf("the strips under the water: %d and %d rows\n", rows[0], rows[1]);
     RAWFRAME_EXPECT(rows[1] >= 4 && rows[1] <= 14 && rows[0] * 2 >= rows[1] * 3);
+    // A stone that shines and rises out of the water toward the eye. In the picture its
+    // sunk end begins once. A way that goes into the water beyond it and ends on it, as
+    // though the stone did not stand before the end, draws it again and again over that,
+    // in a comb.
+    constexpr std::array<float, 2> kSunk{1.8171F, -1.5745F};
+    constexpr std::array<float, 2> kOut{1.0765F, -0.9592F};
+    const std::array<float, 2> kAlong{(kSunk[0] - kOut[0]) / 2, (kSunk[1] - kOut[1]) / 2};
+    const float kLong = std::hypot(kAlong[0], kAlong[1]);
+    SceneDraw stone = box((kSunk[0] + kOut[0]) / 2, 40, {1, 1, 1, 1});
+    stone.model[5] = 0.01F * kAlong[0] / kLong;
+    stone.model[6] = 0.01F * kAlong[1] / kLong;
+    stone.model[9] = -kAlong[1];
+    stone.model[10] = kAlong[0];
+    stone.model[13] = ((kSunk[1] + kOut[1]) / 2) - 0.01F;
+    stone.material = 1;
+    SceneDraw front = kLying(kOut[1] - 0.02F, kOut[0], kOut[0] + 0.02F, 0);
+    front.model[5] = 3;
+    front.model[13] = kOut[1] - 3.02F;
+    frame.draws = {kLying(-4.9F, -8, 80, 0), stone, front, kLying(-1, -8, 80, 2)};
+    const auto kStone = drawn(**framer, **made, frame, kMeshes, {}, kFine);
+    RAWFRAME_EXPECT(kStone.has_value());
+    int begins = 0;
+    bool before = false;
+    for (std::size_t row = kFine / 2; row < kFine && kStone.has_value(); ++row) {
+        const bool kShines = std::to_integer<int>((*kStone)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100;
+        begins += kShines && !before ? 1 : 0;
+        before = kShines;
+    }
+    std::printf("the stone begins %d times\n", begins);
+    RAWFRAME_EXPECT(begins == 1);
 }
 
 RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {
