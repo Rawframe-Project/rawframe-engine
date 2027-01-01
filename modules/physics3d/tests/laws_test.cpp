@@ -88,29 +88,44 @@ struct Place : Scene {
                                   way,
                                   kEveryClass);
     }
-    /// Whether it has something to stand on: ground that is flat enough, under it or
-    /// under the edge of a step it is on, or no way down at all. A way down is two
-    /// centimeters wider than it, and begins up to thirty centimeters beside it.
+    /// Whether `hit` lies on an edge: a thinner capsule meets that elsewhere, and a
+    /// side everywhere alike.
+    bool onEdge(const RayHit3D& hit) {
+        const RayHit3D kThinner = swept(size.radius * 0.8F, walker().stanceHeight, {}, {0, -0.2F, 0});
+        return !kThinner.hit || kThinner.entity != hit.entity || std::abs(kThinner.normalY - hit.normalY) > 0.02F;
+    }
+    /// Whether it has something to stand on within ten centimeters: ground that is
+    /// flat enough, or the edge of a step with such ground up to 32 cm below its feet,
+    /// or no way down at all. A way down is two centimeters wider than it, and begins
+    /// up to thirty centimeters beside it. An edge and a steep side look alike from
+    /// below, so flat ground that near under a steep side counts too.
     bool overSomething() {
         const float kHalf = walker().stanceHeight;
-        // Thinner than it is, which may lie a little in what it presses against, this
-        // meets an edge that it stands on further out.
-        const float kThin = size.radius - 0.01F;
-        const float kOut = 0.7142F * (size.radius + 0.012F) / kThin;
-        const float kLeast = std::sqrt(1 - (kOut * kOut));
-        const auto kFlat = [&](const RayHit3D& hit) {
-            return hit.hit && !hit.inside && hit.normalY >= kLeast;
+        if (!swept(size.radius + 0.01F, kHalf, {}, {0, -0.1F, 0}).hit) {
+            return false;
+        }
+        const auto kFlat = [](const RayHit3D& hit) {
+            return hit.hit && !hit.inside && hit.normalY >= 0.7F;
         };
-        std::vector<RayHit3D> met;
-        physics->castShapeEach(
-            Probe3D{
-                .shape = static_cast<std::uint8_t>(Shape::Capsule), .width = kThin, .height = kHalf, .without = who},
-            pose(who),
-            {0, -0.1F, 0},
-            kEveryClass,
-            met);
-        if (std::any_of(met.begin(), met.end(), kFlat)) {
-            return true;
+        // Nearly as wide as it is, or thinner where it lies a little in something. The
+        // thinner meets an edge that it stands on further out, where that looks steeper.
+        for (const float less : {0.001F, 0.004F, 0.01F}) {
+            const float kOut = 0.7142F * (size.radius + 0.012F) / (size.radius - less);
+            const float kLeast = std::sqrt(1 - (kOut * kOut));
+            std::vector<RayHit3D> met;
+            physics->castShapeEach(Probe3D{.shape = static_cast<std::uint8_t>(Shape::Capsule),
+                                           .width = size.radius - less,
+                                           .height = kHalf,
+                                           .without = who},
+                                   pose(who),
+                                   {0, -0.1F, 0},
+                                   kEveryClass,
+                                   met);
+            if (std::any_of(met.begin(), met.end(), [&](const RayHit3D& hit) {
+                    return kFlat(hit) || (hit.hit && !hit.inside && hit.normalY >= kLeast && onEdge(hit));
+                })) {
+                return true;
+            }
         }
         const int kWays = 8;
         for (int way = 0; way < kWays; ++way) {
@@ -569,7 +584,11 @@ struct Room {
                 return "caught";
             }
             // Not where it is only on its way up a step, or pushed off one.
-            hovers = place.stands() && at.y < kWas.y + 1.0e-4 && !place.overSomething() ? hovers + 1 : 0;
+            if (!place.stands() || place.overSomething()) {
+                hovers = 0;
+            } else if (at.y < kWas.y + 1.0e-4) {
+                ++hovers;
+            }
             if (hovers > place.ticksOf(0.25)) {
                 return "stands on nothing";
             }
