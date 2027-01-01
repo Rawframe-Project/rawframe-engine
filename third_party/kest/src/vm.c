@@ -38,6 +38,19 @@
 #define IN_MEMORY_FOR_GCC
 #endif
 
+// And where the loop is in the code, which every instruction reads and writes.
+// gcc on x86-64 is told which register to hold it in: six are kept over a call,
+// and whether the loop's place was among them hung on a few lines anywhere in
+// the loop. In memory it cost the machine 6 percent of its time. Other machines
+// have the registers, and clang does not heed the name. `tools/place.py` reads
+// what was built.
+#if KEST_THREADED && defined(__x86_64__) && !defined(_WIN32) &&                \
+    defined(__GNUC__) && !defined(__clang__)
+#define THE_PLACE register const uint8_t *ip __asm__("r14")
+#else
+#define THE_PLACE const uint8_t *ip
+#endif
+
 // What a host gets when it says nothing.
 // The two a host gets by saying nothing, which `kest.h` names so that a host
 // can say the same thing on purpose.
@@ -4775,9 +4788,7 @@ static bool stopped_here(Vm *vmp, KestRuntime *rt, Frame *frame,
 // two more instructions of the bytes put together, at every operand there is.
 // Not in the checking build: the sanitiser sets up a frame for a variable whose
 // address is taken, here at every operand, and it ran half as fast on arm64.
-static uint16_t read_u16(const uint8_t **ip) {
-    const uint8_t *at = *ip;
-    *ip = at + 2;
+static uint16_t read_u16(const uint8_t *at) {
 #if KEST_CHECKED ||                                                            \
     (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
     return (uint16_t)(at[0] | ((uint16_t)at[1] << 8));
@@ -4981,7 +4992,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
     // the position out of. A local is a register, and the frame is written back
     // at the three places anything else looks at it -- under a call, before a
     // host runs, and on the way back out of one.
-    const uint8_t *ip = frame->ip;
+    THE_PLACE = frame->ip;
     // And where this body's slots are, held for the same reason. `load`,
     // `store` and the instruction a walk turns on all read it, which is three
     // of the four instructions a hop of a `for` is made of. Nothing writes it
@@ -5124,7 +5135,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
 // subscript is a thing one of the two compilers this is built with warns
 // about wherever it appears -- and `module->layout_types[READ_U16()]` is
 // exactly that. What it does is the same either way.
-#define READ_U16() read_u16(&ip)
+#define READ_U16() read_u16((ip += 2) - 2)
 
     // One macro per storage class rather than thirty near-identical cases.
     // The operands are already the right kind: the compiler chose which
