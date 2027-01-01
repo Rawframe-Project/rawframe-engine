@@ -704,17 +704,19 @@ RAWFRAME_TEST(APlayerFindsTheirNewestSaveAndOneRefusedIsKeptAgain) {
     kSettled();
     // One write for the three.
     RAWFRAME_EXPECT(kSaid("save_kept") == 1);
-    // With the directory away they are not let in, which is said once, and as it
-    // is back they are.
-    const std::filesystem::path kAway = kDirectory.string() + "_away";
-    std::filesystem::rename(kDirectory, kAway);
+    // With a folder where their save was, which cannot be read, they are not let
+    // in, which is said once, and as the save is back they are. Not with the
+    // whole directory away: Windows moves none that a server holds a file in.
+    const std::filesystem::path kFile = kDirectory / "p-00000000000000070000000000000009.rfsave";
+    std::filesystem::rename(kFile, kDirectory / "aside");
+    std::filesystem::create_directory(kFile);
     RAWFRAME_EXPECT(!presence->admits(kWho) && !presence->admits(kWho) && kSaid("player_save_unread") == 1);
-    std::filesystem::rename(kAway, kDirectory);
+    std::filesystem::remove(kFile);
+    std::filesystem::rename(kDirectory / "aside", kFile);
     RAWFRAME_EXPECT(presence->admits(kWho));
     iterate(composition, 0, clock.now());
     // Their file damaged, they play without it, and it is not written over;
     // that is said. The good one back, they are kept as before.
-    const std::filesystem::path kFile = kDirectory / "p-00000000000000070000000000000009.rfsave";
     std::filesystem::copy_file(kFile, kDirectory / "good");
     std::ofstream{kFile} << "damaged";
     RAWFRAME_EXPECT(kVisit(8) == 0);

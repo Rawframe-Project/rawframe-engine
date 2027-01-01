@@ -92,11 +92,19 @@ read -r b0 b1 <<<"$second"
 [ "$b0" -ge "$a0" ]
 [ "$b1" -ge "$a1" ]
 
-# One's save there and not to be opened, as a link to itself: they are turned
-# away, ask again each second, and come in with it as soon as it can be read.
+# One's save there and not to be opened, by its rights on Windows and elsewhere,
+# where root reads anything, as a link to itself: they are turned away, ask
+# again each second, and come in with it as soon as it can be read. Neither way
+# is it gone for a moment, or they would begin anew.
 one=$(ls "$work"/saves/p-*.rfsave | head -1)
-mv "$one" "$work/aside"
-ln -s "$(basename "$one")" "$one"
+if command -v icacls >/dev/null 2>&1; then
+    shut() { icacls "$one" //deny '*S-1-1-0:(RD)' >/dev/null; }
+    opened() { icacls "$one" //remove:d '*S-1-1-0' >/dev/null; }
+else
+    shut() { mv "$one" "$work/aside" && ln -s "$(basename "$one")" "$one"; }
+    opened() { mv -f "$work/aside" "$one"; }
+fi
+shut
 sed 's/^host.maximum_iterations = .*/host.maximum_iterations = 600/' "$work/arena.conf" >"$work/longer.conf"
 "$arena" --config "$work/longer.conf" >"$work/third.log" &
 arena_runs=$!
@@ -104,7 +112,7 @@ for _ in $(seq 200); do
     grep -q '"code":"player_save_unread"' "$work/third.log" && break
     sleep 0.02
 done
-mv -f "$work/aside" "$one"
+opened
 wait "$arena_runs"
 [ "$(grep -c '"code":"player_save_unread"' "$work/third.log")" -eq 1 ]
 [ "$(grep -c '"code":"player_save_loaded"' "$work/third.log")" -eq 2 ]
