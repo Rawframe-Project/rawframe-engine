@@ -344,6 +344,12 @@ jobs:
           export RAWFRAME_NODE_MODULES="$HOME/webtest/node_modules" PUPPETEER_CACHE_DIR="$HOME/webtest/cache"
           [ "$PART" = rules ] || ccache --zero-stats >/dev/null
           tools/check.sh "$TIER" "$PART"
+      # The machines all have AVX2: one that lacks it is played.
+      - name: Start the server on an old processor
+        if: needs.plan.outputs.tier == 'nightly' && matrix.part == 'clang-development' && matrix.shard != '2/2'
+        run: |
+          sudo apt-get install -y -q qemu-user
+          hosts/dedicated_server/tests/old_processor.sh out/clang-development/hosts/dedicated_server/rawframe-server
       - name: Compiler cache
         if: always() && matrix.part != 'rules'
         run: ccache --show-stats
