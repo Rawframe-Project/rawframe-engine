@@ -245,16 +245,7 @@ public:
             return {};
         }
 
-        // A system a mod replaces runs the mod's function instead, on the
-        // mod's machine.
-        std::vector<std::string> replaced;
-        for (const GameModProgram& modProgram : files.modPrograms()) {
-            for (const ModReplacement& replacement : modProgram.replacements) {
-                const auto kPoint = std::ranges::find(game_.mods.points, replacement.point, &GameExtensionPoint::name);
-                replaced.push_back(kPoint->accepts);
-            }
-        }
-        planned_.plan(game_, *program_, layouts_, replaced);
+        planned_.plan(game_, *program_, layouts_);
         std::vector<std::size_t> sizes;
         for (const kest::TypeLayout& layout : layouts_) {
             sizes.push_back(layout.size);
@@ -377,7 +368,14 @@ public:
             RAWFRAME_TRY(simulation_->addCheckpointPart(modFuel_));
         }
         RAWFRAME_TRY(modServices_->bind(files.modPrograms(), modHandlers_));
-        for (const GameModProgram& modProgram : files.modPrograms()) {
+        for (std::size_t at = 0; at < files.modPrograms().size(); ++at) {
+            const GameModProgram& modProgram = files.modPrograms()[at];
+            // A system a mod replaces runs the mod's function instead, on the
+            // mod's machine, and its own again once the mod is put aside.
+            for (const ModReplacement& replacement : modProgram.replacements) {
+                const auto kPoint = std::ranges::find(game_.mods.points, replacement.point, &GameExtensionPoint::name);
+                systems_->replacedBy(kPoint->accepts, *modHandlers_[at]);
+            }
             modHandlerCount_ += modProgram.handlers.size();
             modProviderCount_ += modProgram.providers.size();
             modReplacementCount_ += modProgram.replacements.size();

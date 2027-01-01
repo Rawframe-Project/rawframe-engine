@@ -40,12 +40,9 @@ public:
     ServerSystems(const ServerSystems&) = delete;
     ServerSystems& operator=(const ServerSystems&) = delete;
 
-    /// Plans every system of `game` but those `replaced` names, whose
-    /// function is a mod's; `layouts` are its components', in their order.
-    void plan(const GameDescription& game,
-              const kest::Program& program,
-              std::span<const kest::TypeLayout> layouts,
-              std::span<const std::string> replaced);
+    /// Plans every system of `game`; `layouts` are its components', in their
+    /// order.
+    void plan(const GameDescription& game, const kest::Program& program, std::span<const kest::TypeLayout> layouts);
 
     [[nodiscard]] std::span<const KestSystemDeclaration> systems() const noexcept {
         return systems_;

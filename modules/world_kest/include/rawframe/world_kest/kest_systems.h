@@ -112,6 +112,9 @@ struct KestSystemDeclaration {
     /// run, and read only when the run succeeds; a system's first run is
     /// given every holder as added. A removal's component is plain data.
     std::span<const KestLifecycleTerm> lifecycle;
+    /// Made and not scheduled: the system of this identity in another set
+    /// runs it in its own place (`KestSystems::replacedBy`).
+    bool replaces = false;
 };
 
 /// A scene a program spawns whole with `Scene.spawn(prefab: u64)`:
@@ -231,6 +234,12 @@ public:
     /// did would hang on its screen.
     void keepToColumns(bool kept) noexcept;
 
+    /// Runs `by`'s system of `identity`, which was declared with `replaces`,
+    /// wherever this set's would run, until the steps `by` shares put it
+    /// aside: then this set's own runs again. Before the World starts, with
+    /// `by` contributed first and outliving this set.
+    void replacedBy(std::string identity, KestSystems& by);
+
     /// What its systems share, or none.
     [[nodiscard]] SharedFuel* sharedFuel() noexcept;
 
@@ -264,6 +273,7 @@ private:
     std::unique_ptr<kest::Machine> machine_;
     std::vector<Declared> declared_;
     std::vector<std::unique_ptr<KestSystem>> systems_;
+    std::vector<std::pair<std::string, KestSystems*>> replacements_;
 };
 
 } // namespace rawframe::world_kest

@@ -19,8 +19,7 @@ namespace rawframe::world_kest {
 
 void ServerSystems::plan(const GameDescription& game,
                          const kest::Program& program,
-                         std::span<const kest::TypeLayout> layouts,
-                         std::span<const std::string> replaced) {
+                         std::span<const kest::TypeLayout> layouts) {
     // The parser made sure that each name is a component's.
     const auto kNamed = [&game](std::string_view name) -> const GameComponent& {
         return *std::ranges::find(game.components, name, &GameComponent::name);
@@ -62,9 +61,6 @@ void ServerSystems::plan(const GameDescription& game,
     }
     for (std::size_t index = 0; index < game.systems.size(); ++index) {
         const GameSystem& system = game.systems[index];
-        if (std::ranges::contains(replaced, system.identity)) {
-            continue;
-        }
         systems_.push_back(KestSystemDeclaration{.identity = system.identity,
                                                  .phase = system.phase,
                                                  .entry = system.entry,
@@ -151,7 +147,7 @@ result::Status checkProgram(const GameDescription& game, std::shared_ptr<const k
                                             .queues = *kQueues,
                                             .log = log}));
     ServerSystems systems;
-    systems.plan(game, *program, layouts, {});
+    systems.plan(game, *program, layouts);
     RAWFRAME_TRY_ASSIGN(
         const auto kMade,
         KestSystems::create(KestSystemsSettings{.program = program,
