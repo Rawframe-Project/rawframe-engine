@@ -239,6 +239,10 @@ result::Result<TickReport> Schedule::runTick(World& world,
                 entry.commands->clear();
                 report.failures.push_back(TickReport::Failure{entry.identity, std::move(ran).error()});
             }
+            entry.unproven = !ran.has_value() || (entry.unproven && context.idle);
+            if (entry.unproven) {
+                report.unproven.push_back(entry.identity);
+            }
             if (context.retired) {
                 report.retired.push_back(entry.identity);
             }

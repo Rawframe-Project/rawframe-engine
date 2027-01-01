@@ -50,6 +50,9 @@ struct SystemContext {
     /// Set by a system that does not run any more, as of a mod put aside: a
     /// tick without a failure then says nothing of it.
     bool retired = false;
+    /// Set by a system that found nothing to run over this tick: that it did
+    /// not fail says nothing of one that failed before.
+    bool idle = false;
 
     /// A random stream this system declared, owned by the World and derived
     /// from the system's identity and the stream's name. `not_found` for a
@@ -107,6 +110,9 @@ struct TickReport {
     std::vector<Failure> failures;
     /// Systems that said they do not run any more (`SystemContext::retired`).
     std::vector<std::string_view> retired;
+    /// Systems that have not run well since they failed: every tick since, they
+    /// failed again or were idle (`SystemContext::idle`).
+    std::vector<std::string_view> unproven;
     /// How long each system ran, in execution order, where the tick was
     /// timed: what a profiler shows, never what a system sees.
     struct SystemTime {
@@ -163,6 +169,7 @@ private:
         bool exclusive = false;
         std::vector<std::string> randomStreams;
         bool editing = false;
+        bool unproven = false;
         System* system = nullptr;
         std::unique_ptr<CommandBuffer> commands;
         execution::SpanName name;
