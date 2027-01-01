@@ -422,18 +422,20 @@ RAWFRAME_TEST(ACharacterSunkBetweenTwoBoxesIsNotThrownOut) {
 }
 
 RAWFRAME_TEST(ACharacterStaysInAClosedRoomAndIsNeverCaughtInIt) {
-    // Always the same room, which caught many before they stood where they were
-    // held, and each night many that no run had before.
+    // Always the same two rooms: one that caught many before they stood where they
+    // were held, and one that held one on a slope it was not said to stand on. And each night many that no run had
+    // before.
     const std::uint64_t kFirst = numberOf("RAWFRAME_FIRST_ROOM", 4);
-    const std::uint64_t kRooms = numberOf("RAWFRAME_ROOMS", 1);
-    for (std::uint64_t seed = kFirst; seed < kFirst + kRooms; ++seed) {
+    const std::uint64_t kRooms = numberOf("RAWFRAME_ROOMS", 0);
+    for (std::uint64_t room = 0; room < (kRooms == 0 ? 2 : kRooms); ++room) {
+        const std::uint64_t seed = kRooms == 0 && room == 1 ? 80436 : kFirst + room;
         for (const float most : {6.0F, 25.0F, 80.0F}) {
             for (const Size& size : {kSizes[0], kSizes[1]}) {
                 for (const std::uint32_t rate : {20U, 60U}) {
                     for (const bool moving : {false, true}) {
-                        Room room{seed, rate, size, most, moving};
-                        if (const char* const kWrong = room.play(); kWrong != nullptr) {
-                            const Pose2D& at = room.place.pose(room.place.who);
+                        Room played{seed, rate, size, most, moving};
+                        if (const char* const kWrong = played.play(); kWrong != nullptr) {
+                            const Pose2D& at = played.place.pose(played.place.who);
                             std::printf("room %llu%s at %.3f %.3f: ",
                                         static_cast<unsigned long long>(seed),
                                         moving ? " with platforms" : "",

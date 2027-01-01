@@ -55,6 +55,8 @@ constexpr float kTogether = 0.05F;
 constexpr float kCore = 0.25F;
 /// How far short of what stops it the core ends.
 constexpr float kCoreShort = 2 * kSkin;
+/// A way goes into a plane that it leads toward by more than this part of itself.
+constexpr float kInward = 1.0e-3F;
 /// The nearest shapes looked at along a sweep that begins inside some.
 constexpr std::int32_t kMet = 32;
 /// A surface whose normal is less upward than this is a wall or a ceiling,
@@ -344,20 +346,48 @@ partToEdge(const Planes& planes, const Tops& tops, std::int32_t count, float gro
                              m3Pos3 at,
                              m3Vec3 translation,
                              m3BodyId carried = {}) noexcept {
+    const auto kBars = [&](const m3MoverPlane& plane) {
+        return plane.separation <= -shape.radius * (1 - kCore) + kCoreShort &&
+               !goesAlong(world, plane.shapeId, at, carried);
+    };
     // Twice, since what one takes off may lead into another.
     for (int pass = 0; pass < 2; ++pass) {
         for (std::int32_t index = 0; index < count; ++index) {
             const m3MoverPlane& plane = planes[static_cast<std::size_t>(index)];
             const float kInto = dot(translation, plane.normal);
-            if (plane.separation <= -shape.radius * (1 - kCore) + kCoreShort && kInto < 0 &&
-                !goesAlong(world, plane.shapeId, at, carried)) {
+            if (kInto < 0 && kBars(plane)) {
                 translation = m3Vec3{translation.x - (plane.normal.x * kInto),
                                      translation.y - (plane.normal.y * kInto),
                                      translation.z - (plane.normal.z * kInto)};
             }
         }
     }
-    return translation;
+    // Two that still lead into each other, as a floor and a box that leans over it,
+    // leave the way along the edge they meet at, and a third leaves none.
+    const auto kLeads = [&](m3Vec3 way, const m3MoverPlane& plane) {
+        return dot(way, plane.normal) < -kInward * lengthOf(way) && kBars(plane);
+    };
+    const auto kEnd = planes.begin() + count;
+    const auto kInto = std::find_if(planes.begin(), kEnd, [&](const m3MoverPlane& plane) {
+        return kLeads(translation, plane);
+    });
+    if (kInto == kEnd) {
+        return translation;
+    }
+    for (auto other = planes.begin(); other != kEnd; ++other) {
+        const m3Vec3 kEdge = m3Cross3(kInto->normal, other->normal);
+        const float kLong = dot(kEdge, kEdge);
+        if (!(kLong > kInward * kInward) || !kBars(*other)) {
+            continue;
+        }
+        const m3Vec3 kWay = scaled(kEdge, dot(translation, kEdge) / kLong);
+        if (std::none_of(planes.begin(), kEnd, [&](const m3MoverPlane& plane) {
+                return kLeads(kWay, plane);
+            })) {
+            return kWay;
+        }
+    }
+    return m3Vec3{0, 0, 0};
 }
 
 /// `left` as those of `planes` that `pressed` it and are too steep to stand on
@@ -893,7 +923,7 @@ CharacterMove moveCharacter(const m3World* world,
     }
     // Between two walls it touches nothing that faces up, but gets no further down.
     const bool kStopped = on.ground == physics::Ground::Airborne && count > 0 && moved.y > wish.y / 2;
-    const bool kStuck = kStopped && wish.y < 0 && lengthOf(moved) < kStill;
+    const bool kStuck = (kStopped || on.ground == physics::Ground::Sliding) && wish.y < 0 && lengthOf(moved) < kStill;
     if (kStuck ||
         ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 && held(world, shape, character, at))) {
         on.ground = physics::Ground::Grounded;

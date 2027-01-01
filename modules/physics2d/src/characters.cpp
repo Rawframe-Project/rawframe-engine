@@ -52,6 +52,8 @@ constexpr float kTogether = 0.05F;
 constexpr float kCore = 0.25F;
 /// How far short of what stops it the core ends.
 constexpr float kCoreShort = 2 * kSkin;
+/// A way goes into a plane that it leads toward by more than this part of itself.
+constexpr float kInward = 1.0e-3F;
 /// The nearest shapes looked at along a sweep that begins inside some.
 constexpr std::int32_t kMet = 32;
 /// A surface whose normal is less upward than this is a wall or a ceiling,
@@ -302,19 +304,28 @@ partToEdge(const Planes& planes, const Tops& tops, std::int32_t count, float gro
                              const CharacterShape& shape,
                              m2Vec2 translation,
                              m2BodyId carried = {}) noexcept {
+    const auto kBars = [&](const m2MoverPlane& plane) {
+        return plane.separation <= -shape.radius * (1 - kCore) + kCoreShort &&
+               !goesAlong(world, plane.shapeId, plane.point, carried);
+    };
     // Twice, since what one takes off may lead into another.
     for (int pass = 0; pass < 2; ++pass) {
         for (std::int32_t index = 0; index < count; ++index) {
             const m2MoverPlane& plane = planes[static_cast<std::size_t>(index)];
             const float kInto = (translation.x * plane.normal.x) + (translation.y * plane.normal.y);
-            if (plane.separation <= -shape.radius * (1 - kCore) + kCoreShort && kInto < 0 &&
-                !goesAlong(world, plane.shapeId, plane.point, carried)) {
+            if (kInto < 0 && kBars(plane)) {
                 translation =
                     m2Vec2{translation.x - (plane.normal.x * kInto), translation.y - (plane.normal.y * kInto)};
             }
         }
     }
-    return translation;
+    // Two that still lead into each other, as a floor and a box that leans over it,
+    // leave no way between them.
+    const bool kLeads = std::any_of(planes.begin(), planes.begin() + count, [&](const m2MoverPlane& plane) {
+        return (translation.x * plane.normal.x) + (translation.y * plane.normal.y) < -kInward * lengthOf(translation) &&
+               kBars(plane);
+    });
+    return kLeads ? m2Vec2{0, 0} : translation;
 }
 
 /// `left` as those of `planes` that `pressed` it and are too steep to stand on
@@ -819,7 +830,7 @@ CharacterMove moveCharacter(const m2World* world,
     }
     // Between two walls it touches nothing that faces up, but gets no further down.
     const bool kStopped = on.ground == physics::Ground::Airborne && count > 0 && moved.y > wish.y / 2;
-    const bool kStuck = kStopped && wish.y < 0 && lengthOf(moved) < kStill;
+    const bool kStuck = (kStopped || on.ground == physics::Ground::Sliding) && wish.y < 0 && lengthOf(moved) < kStill;
     if (kStuck ||
         ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 && held(world, shape, character, at))) {
         on.ground = physics::Ground::Grounded;
