@@ -71,6 +71,8 @@ Each tree's compiler cache is saved by the runs on `main`, a native tree's befor
 
 `extended.yml` is the extended nightly run, which is not a required check: macOS, Linux on arm64, Android in its emulator, Windows with Direct3D 12 (with the sample games exported, played and read through UI Automation, and Studio packaged), and every fuzz target for five minutes. `ios.yml` builds for the iOS simulator and plays there, on request only. `windows-programs.yml` builds a branch's Windows programs for `tools/remote_build.sh`, on request only ([Windows](platforms.md#windows)). A red night opens an issue, `The nightly run is red`, which names the jobs and is kept to the last night's; a green night closes it.
 
+At night its Arm job tries a character in 300 closed rooms that no run had before. A run by hand, a release's too, judges a commit and plays the fixed ones, unless `rooms` is set. A room that ever failed joins the fixed ones, in `laws_test.cpp` of the physics modules.
+
 ## Tests
 
 Each module's tests are one executable registered under the module's name; scenarios across modules are in `tests/scenarios`, and each host program's tests beside it. The harness (`tests/harness`) registers named test functions with one failure macro, `RAWFRAME_EXPECT`, which reports and continues, and runs the fatal path in a child process.
