@@ -2,8 +2,8 @@
 // up in a table that swaps red and green, shows green; the plain grade
 // without a table keeps it red; and a table named but not a volume is
 // passed over. A camera's grade brightens, warms, and greys the picture as
-// asked; its tonemapper keeps middle grey where AgX puts it, and AgX stays
-// within its distance of Blender's.
+// asked; its tonemapper keeps middle grey where AgX puts it, AgX stays
+// within its distance of Blender's, and the default keeps a bright light's color.
 
 #include "fixture.h"
 #include "rawframe/base/half.h"
@@ -185,6 +185,7 @@ RAWFRAME_TEST(EveryTonemapperKeepsMiddleGrey) {
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     const int kAgx = kSky(render_scene::Tonemapper::Agx);
+    const int kNatural = kSky(render_scene::Tonemapper::Natural);
     const int kNeutral = kSky(render_scene::Tonemapper::PbrNeutral);
     const int kLinear = kSky(render_scene::Tonemapper::Linear);
     const int kAces = kSky(render_scene::Tonemapper::Aces);
@@ -200,11 +201,11 @@ RAWFRAME_TEST(EveryTonemapperKeepsMiddleGrey) {
                 kBrightLinear);
     // 0.1865 linear is 120 in sRGB.
     RAWFRAME_EXPECT(std::abs(kAgx - 120) <= 2 && std::abs(kNeutral - kAgx) <= 2 && std::abs(kLinear - kAgx) <= 2);
-    RAWFRAME_EXPECT(std::abs(kAces - kAgx) <= 2);
+    RAWFRAME_EXPECT(std::abs(kAces - kAgx) <= 2 && std::abs(kNatural - kAgx) <= 1);
     RAWFRAME_EXPECT(kBrightLinear == 255 && kBrightAgx < 250 && kBrightAgx > kAgx);
 }
 
-RAWFRAME_TEST(AcesMeetsItsFit) {
+RAWFRAME_TEST(AcesAndTheDefaultMeetWhatIsWorkedOut) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
@@ -222,14 +223,34 @@ RAWFRAME_TEST(AcesMeetsItsFit) {
     frame.lights.sun = {0, 0, 0};
     frame.lights.ground = {0, 0, 0};
     frame.shadows.count = 0;
-    frame.tonemapper = render_scene::Tonemapper::Aces;
+    using render_scene::Tonemapper;
     struct Vector {
+        Tonemapper tonemapper;
         std::array<float, 3> light;
         std::array<int, 3> shown;
+        /// What its grade takes from every channel.
+        float taken = 0;
     };
-    for (const Vector& kVector : {Vector{.light = {0.62F, 0.33F, 0.09F}, .shown = {205, 166, 92}},
-                                  Vector{.light = {0.035F, 0.04F, 0.02F}, .shown = {33, 37, 20}},
-                                  Vector{.light = {8, 6, 3}, .shown = {253, 252, 247}}}) {
+    // The default's, worked out apart as well: a low sun as light as white paper, which
+    // stays orange (AgX alone gives 229 191 139), a clear sky, a blue lamp, a red one far
+    // past white, grey, which has no color to give back, and a shadow, darker than AgX's
+    // 42 28 13; and a dark grey of which a grade leaves next to nothing, which is black all
+    // but a little: with the grade in the volume of colors it came out as 13.
+    for (const Vector& kVector :
+         {Vector{.tonemapper = Tonemapper::Aces, .light = {0.62F, 0.33F, 0.09F}, .shown = {205, 166, 92}},
+          Vector{.tonemapper = Tonemapper::Aces, .light = {0.035F, 0.04F, 0.02F}, .shown = {33, 37, 20}},
+          Vector{.tonemapper = Tonemapper::Aces, .light = {8, 6, 3}, .shown = {253, 252, 247}},
+          Vector{.tonemapper = Tonemapper::Natural, .light = {2.1F, 0.85F, 0.09F}, .shown = {251, 197, 124}},
+          Vector{.tonemapper = Tonemapper::Natural, .light = {0.75F, 1, 1.5F}, .shown = {193, 209, 233}},
+          Vector{.tonemapper = Tonemapper::Natural, .light = {0.02F, 0.05F, 1.2F}, .shown = {48, 110, 255}},
+          Vector{.tonemapper = Tonemapper::Natural, .light = {8, 0.08F, 0.04F}, .shown = {255, 204, 184}},
+          Vector{.tonemapper = Tonemapper::Natural, .light = {4, 4, 4}, .shown = {242, 242, 242}},
+          Vector{.tonemapper = Tonemapper::Natural, .light = {0.03F, 0.02F, 0.01F}, .shown = {29, 21, 11}},
+          Vector{
+              .tonemapper = Tonemapper::Natural, .light = {0.11F, 0.11F, 0.11F}, .shown = {6, 6, 6}, .taken = 0.1F}}) {
+        frame.tonemapper = kVector.tonemapper;
+        frame.grading = render_scene::gradingOf(
+            render_scene::Grading{.offsetR = -kVector.taken, .offsetG = -kVector.taken, .offsetB = -kVector.taken});
         for (std::size_t channel = 0; channel < 3; ++channel) {
             frame.lights.sky[channel] = kVector.light[channel] * 1.2F * 32768;
         }
@@ -241,7 +262,7 @@ RAWFRAME_TEST(AcesMeetsItsFit) {
             return;
         }
         const std::array<int, 3> kSeen = at(*kPixels, 32, 32);
-        std::printf("aces %d %d %d\n", kSeen[0], kSeen[1], kSeen[2]);
+        std::printf("%d: %d %d %d\n", static_cast<int>(kVector.tonemapper), kSeen[0], kSeen[1], kSeen[2]);
         for (std::size_t channel = 0; channel < 3; ++channel) {
             RAWFRAME_EXPECT(std::abs(kSeen[channel] - kVector.shown[channel]) <= 1);
         }

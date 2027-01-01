@@ -37,12 +37,15 @@ inline constexpr std::uint32_t kSide = 64;
 
 /// A view from the origin along -Z, a square field a quarter turn high, as
 /// the queue stage would make it, with the engine's default light; not
-/// antialiased over time unless asked, so a frame is drawn alone.
+/// antialiased over time unless asked, so a frame is drawn alone. Mapped by
+/// AgX, not by the default: how far apart two lights are shown is a number of
+/// the curve, and these cases ask about the light.
 inline render_scene::SceneFrame looking(bool temporal = false) {
     const auto kSchema = *schema::RegistryBuilder{}.freeze();
     auto scene = *render_scene::Scene::create(*kSchema, {});
     render_scene::SceneFrame made = scene->queue({.fovY = 1.5707964F, .near = 0.1F, .exposure = 15, .aspect = 1});
     made.temporal.enabled = temporal;
+    made.tonemapper = render_scene::Tonemapper::Agx;
     return made;
 }
 

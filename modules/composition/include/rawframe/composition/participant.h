@@ -36,6 +36,17 @@ inline constexpr std::size_t kHostPhaseCount = 9;
 /// Its name in a log, as `run_worlds`.
 [[nodiscard]] std::string_view describe(HostPhase phase) noexcept;
 
+/// How a program's window stands before the person at it.
+enum class Shown : std::uint8_t {
+    /// It has the focus, or there is no window to ask.
+    InFront,
+    /// Another has the focus; it may be seen beside that one, or lie under it, which not
+    /// every system tells.
+    Behind,
+    /// It is minimized.
+    Minimized,
+};
+
 /// One Host iteration, as each phase sees it.
 struct HostFrame {
     std::uint64_t iteration = 0;
@@ -46,6 +57,7 @@ struct HostFrame {
     /// nothing: it runs on, but nothing reaches a person, neither
     /// pictures nor sound.
     bool suspended = false;
+    Shown shown = Shown::InFront;
     /// The participants that do not start ahead are still being constructed:
     /// only those that do run.
     bool loading = false;

@@ -133,10 +133,12 @@ const GRID: u64 = 0x69141af91800441e
 // Hor+), and `near` the nearest distance drawn, in meters; the far one is
 // unbounded. `roll` leans its head that many radians to its right. `exposure` is the camera's EV100: 15 for a sunny
 // day, lower for dimmer scenes. `tonemapper` maps its light for display:
-// AGX (nought, the default), PBR_NEUTRAL for
+// NATURAL (nought, the default), which bends bright light down and keeps its
+// color, so a sunset stays orange and a noon's sky blue; AGX, softer, and paler
+// the lighter it is, as Blender shows it; PBR_NEUTRAL for
 // colours reproduced as authored, ACES for a film's stronger contrast and
 // color, as many games are graded for, or LINEAR for measuring; each keeps
-// middle grey where AgX puts it, and another value is AgX. A camera with a
+// middle grey at the same place, and another value is NATURAL. A camera with a
 // field of view not above nought draws nothing. Without one, a client's
 // view looks at its player from behind and above.
 struct Camera {
@@ -196,7 +198,8 @@ struct View {
 }
 
 // The tonemappers a camera may map its light with.
-const AGX: u32 = 0
+const NATURAL: u32 = 0
+const AGX: u32 = 4
 const PBR_NEUTRAL: u32 = 1
 const LINEAR: u32 = 2
 const ACES: u32 = 3
@@ -520,6 +523,22 @@ struct SkyLight {
 struct SkyChange {
     environment: u64
     share: f32
+}
+
+// A clear sky worked out from where the Sun stands, on any entity, in place of a
+// picture: blue at noon, gold and red round a low sun, and the last light of a
+// dusk, all from the Sun's light `above` the air and its `color`. It is seen,
+// lights the surfaces, is reflected by them and colors the air, as a picture
+// does. `haze` is how deep the haze over the ground is straight up: 0.1 on a
+// clear day, 0.3 on a hazy one, whiter round the sun, and at most 2; the Sun's
+// light on the ground goes by it too. The `Sky`'s `luminance` in its `color` is
+// then what the sky has of its own, as by night, and is added all over it, and
+// its `ground` the albedo under the horizon; a Sky that names an `environment`
+// has that picture, and a Sun with no light `above` the air gives this none. The
+// sun's place is the World's, and each client works its own sky out from it, so
+// a rule of the game never goes by the sky's light. A game declares at most one.
+struct ClearSky {
+    haze: f32
 }
 
 // How far the sun's shadows reach, on any entity: `distance` meters ahead of

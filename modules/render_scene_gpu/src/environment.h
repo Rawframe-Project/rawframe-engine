@@ -7,6 +7,7 @@
 // probes' pictures, cooked environments too, are the probes' atlas's.
 
 #include "blocks.h"
+#include "rawframe/render_scene/clear_sky.h"
 #include "rawframe/texture/texture.h"
 
 #include <array>
@@ -27,6 +28,10 @@ inline constexpr std::uint64_t kNoEnvironment = 0x9d3c5a0e71b2f486ULL;
 /// it by the relative error. Where the sun stands too high for the horizon
 /// to tell its light apart, all of it is the same every way.
 [[nodiscard]] Horizon horizonOf(const texture::Texture& cube, const std::array<float, 3>& toSun, float glow) noexcept;
+
+/// The same of a clear sky, and the irradiance a surface facing each way takes from it.
+[[nodiscard]] Horizon horizonOf(const render_scene::SceneSky& sky, float glow) noexcept;
+[[nodiscard]] texture::Irradiance irradianceOf(const render_scene::SceneSky& sky) noexcept;
 
 /// A sky's picture, its irradiance taken once, and which reading it is.
 struct SkyPicture {

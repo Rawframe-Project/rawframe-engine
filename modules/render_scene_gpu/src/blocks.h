@@ -185,7 +185,8 @@ struct PictureBlock {
     /// The bloom's share, and one over its chain's levels.
     std::array<float, 4> bloom{};
     /// One where the picture is dithered; one where its colors are
-    /// looked up in the grading table.
+    /// looked up in the grading table; one where it is graded only; one where
+    /// table and tonemapper are read from the volume of colors.
     std::array<float, 4> display{};
     /// One where each place is lifted or lowered by the local exposure.
     std::array<float, 4> local{};
@@ -228,7 +229,8 @@ struct SkyBlock {
     /// of the target looks, the jittered view's inverse; and the view
     /// unjittered and the frame before's, for the picture's motion.
     std::array<float, 4> environment{};
-    /// The ground's light, below the horizon of a sky with no picture.
+    /// The ground's light, below the horizon of a sky with no picture; with one, by what
+    /// the picture's own ground is darkened under clouds.
     std::array<float, 4> ground{};
     Matrix4 toDirection{};
     Matrix4 unjittered{};

@@ -2,6 +2,7 @@
 
 #include "blocks.h"
 #include "bloom.h"
+#include "clear.h"
 #include "contact.h"
 #include "decals.h"
 #include "focus.h"
@@ -56,6 +57,7 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     std::uint64_t bytes = written(instances, kInstanceBytes);
     // The view's own blocks and tables.
     bytes += written(1, sizeof(FrameBlock)) + written(1, sizeof(SkyBlock));
+    bytes += frame.lights.clear.has_value() ? written(1, sizeof(DomeBlock)) : 0;
     bytes += written(frame.lights3d.size(), sizeof(LightBlock));
     bytes += materialBytesOf(frame);
     bytes += written(std::max<std::size_t>(frame.clusters.ranges.size(), 4), sizeof(std::uint32_t));

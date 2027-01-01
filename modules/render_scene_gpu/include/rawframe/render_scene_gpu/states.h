@@ -14,9 +14,9 @@
 // (`effects` alone for none): surfaces, occlusion, reflections,
 // motion_blur, depth_of_field, bloom, fxaa, contact_shadows, decals,
 // probes, multisampled, post_process, skinning, overlay, skies, places,
-// multisampled_mirror, local_exposure. The samples are 0, 2, 4
-// or 8, and multisampled is named exactly when they are not 0. Read from a
-// file, so refused unless whole and at most `kMostPipelineStatesBytes`.
+// multisampled_mirror, local_exposure, land, lamp_shades, mirror_sight,
+// kept_shadows, clear_sky. The samples are 0, 2, 4 or 8, and multisampled is named exactly when they are not 0. Read
+// from a file, so refused unless whole and at most `kMostPipelineStatesBytes`.
 
 #include "rawframe/result/result.h"
 

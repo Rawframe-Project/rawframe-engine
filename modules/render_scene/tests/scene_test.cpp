@@ -423,6 +423,90 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(rig.frame({}).lights.sunWidth == 0);
 }
 
+RAWFRAME_TEST(AClearSkyIsAsBrightAsOneIsMeasured) {
+    Rig rig;
+    const world::EntityHandle kLight = *rig.world.create();
+    ClearSky clear{.haze = 0.1F};
+    Sky sky{.luminance = 0, .ground = 0x7C7C7CFF};
+    Sun sun{.above = 127500};
+    const auto kUnder = [&](float degrees) -> const SceneLights& {
+        const float kTurn = degrees * 0.0174533F;
+        sun.directionX = -std::cos(kTurn);
+        sun.directionY = -std::sin(kTurn);
+        RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value() &&
+                        rig.world.insertErased(kLight, *rig.schema->find(kSkyId), &sky).has_value() &&
+                        rig.world.insertErased(kLight, *rig.schema->find(kClearSkyId), &clear).has_value());
+        return rig.frame({}).lights;
+    };
+    // What level ground has of a clear sky, as daylight engineers give it on the mean of
+    // many (the IESNA's method): 800 lux and 15,500 by the root of the sine of its height.
+    for (const float kDegrees : {60.0F, 30.0F, 10.0F, 0.0F}) {
+        const SceneLights& kLights = kUnder(kDegrees);
+        const float kLux = std::numbers::pi_v<float> *
+                           ((0.2126F * kLights.sky[0]) + (0.7152F * kLights.sky[1]) + (0.0722F * kLights.sky[2]));
+        const float kGiven = 800 + (15500 * std::sqrt(std::sin(kDegrees * 0.0174533F)));
+        std::printf("%.0f degrees: %.0f lux of sky, by the rule %.0f\n", kDegrees, kLux, kGiven);
+        RAWFRAME_EXPECT(kLights.clear.has_value() && std::abs((kLux / kGiven) - 1) < 0.16F);
+        // Blue overhead, and red low toward a sun on the horizon.
+        const std::array<float, 3> kOver = seenIn(*kLights.clear, {0, 1, 0});
+        const std::array<float, 3> kLow = seenIn(*kLights.clear, {0.9998F, 0.02F, 0});
+        RAWFRAME_EXPECT(kOver[2] * kLights.sky[2] > 1.5F * kOver[0] * kLights.sky[0]);
+        RAWFRAME_EXPECT(kDegrees > 0 || kLow[0] * kLights.sky[0] > 3 * kLow[2] * kLights.sky[2]);
+    }
+    // Night: what the sky has of its own, all over it, and next to nothing of the sun.
+    sky.luminance = 2;
+    const SceneLights& kNight = kUnder(-25);
+    RAWFRAME_EXPECT(kNight.clear.has_value() && near(kNight.sky[1], 2, 0.01F) &&
+                    near(seenIn(*kNight.clear, {0, 1, 0})[1], 1, 0.01F));
+    // From one frame to the next a dusk of ten minutes a day has no step, and an
+    // hour's jump is there at once.
+    float before = 0;
+    for (float degrees = 1; degrees > -6; degrees -= 0.01F) {
+        const float kNow = kUnder(degrees).sky[1];
+        RAWFRAME_EXPECT(before == 0 || (kNow < before && kNow > 0.97F * before));
+        before = kNow;
+    }
+    const float kThere = kUnder(40).sky[1];
+    RAWFRAME_EXPECT(kThere == kUnder(40).sky[1] && kThere > 2000);
+    // A haze that is asked for and given up again is let go of: the next one comes by itself.
+    SkyKeeper keeper;
+    const std::array<float, 3> kUp{0.8F, 0.6F, 0};
+    for (const float kHaze : {0.1F, 0.3F, 0.1F, 0.6F}) {
+        float last = 0;
+        for (int frame = 0; frame < (kHaze == 0.3F ? 1 : 2000) && last != kHaze; ++frame) {
+            last = keeper.about(kHaze, kUp).haze;
+            RAWFRAME_EXPECT(last != 0.3F);
+        }
+        RAWFRAME_EXPECT(last == kHaze || kHaze == 0.3F);
+    }
+    // Under a closed cover the ground is its albedo of what comes through, and the picture
+    // has it beside that, for the surfaces that take its light. With no Sky the sky has
+    // no light of its own, and a usual ground.
+    Clouds clouds{.cover = 1, .size = 500, .height = 1000, .sunlight = 1};
+    sky.luminance = 0;
+    const SceneLights kOpen = kUnder(60);
+    RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kCloudsId), &clouds).has_value() &&
+                    rig.world.removeErased(kLight, *rig.schema->find(kSkyId)).has_value());
+    const SceneLights kClosed = rig.frame({}).lights;
+    RAWFRAME_EXPECT(kClosed.clear.has_value() && kClosed.sunThrough == 0 && kClosed.sky == kOpen.sky);
+    const float kLeft = (kClosed.sky[1] * kClosed.skyThrough) + kClosed.clouds[1];
+    std::printf("land of %.3f beside the sky, under clouds %.3f\n", kOpen.clear->ground[1], kClosed.clear->ground[1]);
+    RAWFRAME_EXPECT(near(kClosed.clear->ground[1], 0.2016F, 0.001F) &&
+                    near(kClosed.ground[1], 0.2016F * kLeft, 0.001F * kLeft));
+    RAWFRAME_EXPECT(rig.world.removeErased(kLight, *rig.schema->find(kCloudsId)).has_value());
+    // A picture that is named has the sky, and a sun without light above the air none.
+    sky.environment = 0xe7e;
+    RAWFRAME_EXPECT(!kUnder(40).clear.has_value());
+    sky.environment = 0;
+    sun.above = 0;
+    RAWFRAME_EXPECT(!kUnder(40).clear.has_value());
+    sun.above = 127500;
+    clear.haze = std::numeric_limits<float>::quiet_NaN();
+    for (int frame = 0; frame < 200; ++frame) {
+        RAWFRAME_EXPECT(std::isfinite(kUnder(40).sky[0]));
+    }
+}
+
 RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {
     Rig rig;
     // Without them, all of the sky's light, nothing besides, and no disc.

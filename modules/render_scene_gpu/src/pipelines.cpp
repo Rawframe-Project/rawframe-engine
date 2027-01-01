@@ -2,6 +2,8 @@
 
 #include "blocks.h"
 #include "generated/bloom_container.h"
+#include "generated/clear_container.h"
+#include "generated/colors_container.h"
 #include "generated/contact_container.h"
 #include "generated/decal_container.h"
 #include "generated/focus_container.h"
@@ -89,6 +91,7 @@ Pipelines::~Pipelines() {
                          &glassDecaled,
                          &probeFill,
                          &skyBlend,
+                         &skyClear,
                          &landSeed,
                          &landBegin,
                          &landReach,
@@ -132,7 +135,7 @@ Pipelines::~Pipelines() {
                          &multisampled.resolveDepth}) {
         static_cast<void>(mrhiDestroyGraphicsPipeline(native, asked->pipeline));
     }
-    for (Asked* asked : {&histogram, &adapt, &skin, &places, &mirrorLook}) {
+    for (Asked* asked : {&histogram, &adapt, &colors, &skin, &places, &mirrorLook}) {
         static_cast<void>(mrhiDestroyComputePipeline(native, asked->compute));
     }
     static_cast<void>(mrhiDestroySampler(native, shadowSampler));
@@ -141,11 +144,11 @@ Pipelines::~Pipelines() {
         static_cast<void>(mrhiDestroySampler(native, kSampler));
     }
     for (const mrhiShaderId kShader :
-         {sceneShader,    tonemapShader, shadowShader,    temporalShader, skyShader,      meterShader,
-          skinShader,     fxaaShader,    occlusionShader, bloomShader,    gatherShader,   reflectShader,
-          motionShader,   focusShader,   contactShader,   shadesShader,   decalShader,    probeShader,
-          skiesShader,    resolveShader, postShader,      overlayShader,  overlaidShader, placesShader,
-          reexposeShader, localShader,   landShader,      sightShader,    keptShader}) {
+         {sceneShader,   tonemapShader, colorsShader,  shadowShader,    temporalShader, skyShader,      clearShader,
+          meterShader,   skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader,   reflectShader,
+          motionShader,  focusShader,   contactShader, shadesShader,    decalShader,    probeShader,    skiesShader,
+          resolveShader, postShader,    overlayShader, overlaidShader,  placesShader,   reexposeShader, localShader,
+          landShader,    sightShader,   keptShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     const auto kDestroy = [this](const ProgramShading& shading) {
@@ -207,6 +210,7 @@ result::Status Pipelines::ask(const mrhiComputePipelineDef& def, Asked& asked) {
 result::Status Pipelines::make() {
     RAWFRAME_TRY(makeShader(kSceneContainer, sceneShader));
     RAWFRAME_TRY(makeShader(kTonemapContainer, tonemapShader));
+    RAWFRAME_TRY(makeShader(kColorsContainer, colorsShader));
     RAWFRAME_TRY(makeShader(kShadowContainer, shadowShader));
     RAWFRAME_TRY(makeShader(kTemporalContainer, temporalShader));
     RAWFRAME_TRY(makeShader(kSkyContainer, skyShader));
@@ -385,6 +389,12 @@ result::Status Pipelines::make() {
         metering.entryLength = kEntry.size();
         RAWFRAME_TRY(ask(metering, *kAsked));
     }
+    mrhiComputePipelineDef coloring = mrhiDefaultComputePipelineDef();
+    constexpr std::string_view kColorsEntry = "colors";
+    coloring.shader = colorsShader;
+    coloring.entry = kColorsEntry.data();
+    coloring.entryLength = kColorsEntry.size();
+    RAWFRAME_TRY(ask(coloring, colors));
     mrhiGraphicsPipelineDef exposing = mrhiDefaultGraphicsPipelineDef();
     constexpr std::string_view kExposeLabel = "rawframe.scene.reexpose";
     exposing.label = kExposeLabel.data();
@@ -841,6 +851,22 @@ result::Status Pipelines::askFor(Effect effect) {
         def.colorTargets[0].format = kProbeFormat;
         return ask(def, skyBlend);
     }
+    case Effect::ClearSky: {
+        // A clear sky from its dome, one face of a level at a time.
+        RAWFRAME_TRY(makeShader(kClearContainer, clearShader));
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        constexpr std::string_view kLabel = "rawframe.scene.skies.clear";
+        def.label = kLabel.data();
+        def.labelLength = kLabel.size();
+        def.shader = clearShader;
+        def.vertexEntry = "vs";
+        def.vertexEntryLength = 2;
+        def.fragmentEntry = "draw";
+        def.fragmentEntryLength = 4;
+        def.colorTargetCount = 1;
+        def.colorTargets[0].format = kProbeFormat;
+        return ask(def, skyClear);
+    }
     case Effect::Land: {
         // The land's shadow: a map of heights, and the ways toward the sun
         // looked along over it.
@@ -984,6 +1010,7 @@ result::Result<bool> Pipelines::ready() {
                      &adapt,
                      &reexpose,
                      &temporal,
+                     &colors,
                      &tonemap});
 }
 
@@ -1040,6 +1067,8 @@ result::Result<bool> Pipelines::asked(Effect effect) {
         return answered({&probeFill});
     case Effect::Skies:
         return answered({&skyBlend});
+    case Effect::ClearSky:
+        return answered({&skyClear});
     case Effect::MultisampledMirror:
         return answered({&multisampled.bentSurfaces, &multisampled.cutBentSurfaces});
     case Effect::MirrorSight:

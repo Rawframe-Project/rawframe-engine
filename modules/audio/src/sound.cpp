@@ -393,11 +393,16 @@ float attenuate(const Attenuation& attenuation, float distance) noexcept {
     if (distance >= kMaximum) {
         return 0;
     }
+    // The laws of the open air have no end of their own: over the last quarter of the
+    // way they are let down to nought, without a corner at either end.
+    const float kLetDown = std::max(kMinimum, kMaximum * 0.75F);
+    const float kLeft = std::min((kMaximum - distance) / (kMaximum - kLetDown), 1.0F);
+    const float kOpen = kLeft * kLeft * (3.0F - (2.0F * kLeft));
     switch (attenuation.falloff) {
     case Falloff::Inverse:
-        return kMinimum / distance;
+        return kMinimum / distance * kOpen;
     case Falloff::InverseSquare:
-        return (kMinimum * kMinimum) / (distance * distance);
+        return (kMinimum * kMinimum) / (distance * distance) * kOpen;
     case Falloff::Linear:
         return 1.0F - ((distance - kMinimum) / (kMaximum - kMinimum));
     case Falloff::Logarithmic:

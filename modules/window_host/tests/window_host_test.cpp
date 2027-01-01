@@ -34,6 +34,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #if RAWFRAME_THREADS
 #include <thread>
 #endif
@@ -387,6 +391,8 @@ const std::array<composition::RegistrarEntry, 1> kShowing = {composition::Regist
 std::vector<std::array<float, 2>> pressedAt;
 /// How often the game below ran.
 int iterationsRun = 0;
+/// How the window stood, each time that changed.
+std::vector<composition::Shown> stood;
 /// What its player's stick and triggers read then.
 std::array<float, 4> held{};
 /// Whether a headset shows it.
@@ -428,8 +434,11 @@ public:
     void stop() noexcept override {
         pointing_->onPress({});
     }
-    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& frame) noexcept override {
         covering_->tell(++iterationsRun < 6, 0);
+        if (stood.empty() || stood.back() != frame.shown) {
+            stood.push_back(frame.shown);
+        }
         feed_->deliver(*mapper_, input::PlayerSlot{0});
         mapper_->update();
         const input::ActionState& kStick = mapper_->current(input::PlayerSlot{0}, 0);
@@ -587,6 +596,43 @@ struct Behind final : window::Program {
                                     .has_value());
             }
             ++step;
+        }
+        return host.frame(windows);
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
+/// The window host, its window left, covered by another, minimized, brought back and
+/// then given the focus while something still lies over it.
+struct Leaving final : window::Program {
+    window_host::WindowHost& host;
+    std::size_t told = 0;
+    int frames = 0;
+
+    explicit Leaving(window_host::WindowHost& player) : host(player) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return startedInFront(host, windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        constexpr std::array kTold = {std::pair{window::EventKind::FocusLost, window::Mode::Windowed},
+                                      std::pair{window::EventKind::Occluded, window::Mode::Windowed},
+                                      std::pair{window::EventKind::ModeChanged, window::Mode::Minimized},
+                                      std::pair{window::EventKind::ModeChanged, window::Mode::Windowed},
+                                      std::pair{window::EventKind::FocusGained, window::Mode::Windowed}};
+        if (++frames % 4 == 0 && told < kTold.size()) {
+            const auto& [kKind, kMode] = kTold[told++];
+            if (kKind == window::EventKind::ModeChanged) {
+                // X11 takes a minimized window off the screen, and says so first.
+                const auto kTaken =
+                    kMode == window::Mode::Minimized ? window::EventKind::Hidden : window::EventKind::Shown;
+                RAWFRAME_EXPECT(window::testing::post(windows, {.kind = kTaken, .window = host.window()}).has_value());
+            }
+            RAWFRAME_EXPECT(
+                window::testing::post(windows, {.kind = kKind, .window = host.window(), .mode = kMode}).has_value());
         }
         return host.frame(windows);
     }
@@ -868,12 +914,44 @@ RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
         RAWFRAME_EXPECT(window::testing::run(behind, window::RunSettings{}).has_value());
         headset = false;
         // Once its window has lost the focus, nothing, but where a setting has it
-        // play on or a headset shows the game.
-        const std::vector<float> kExpected =
-            kWithout == Without::Nothing ? std::vector<float>{0.5F, 0, 0, 1} : std::vector<float>{0.5F, 0.5F, 1, 1};
+        // play on, a headset shows the game, or the system tells of no focus.
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        constexpr bool kTellsFocus = false;
+#else
+        constexpr bool kTellsFocus = true;
+#endif
+        const std::vector<float> kExpected = kTellsFocus && kWithout == Without::Nothing
+                                                 ? std::vector<float>{0.5F, 0, 0, 1}
+                                                 : std::vector<float>{0.5F, 0.5F, 1, 1};
         RAWFRAME_EXPECT(std::ranges::equal(behind.read, kExpected, [](float one, float other) {
             return std::abs(one - other) < 0.001F;
         }));
+    }
+}
+
+RAWFRAME_TEST(a_window_left_is_behind_under_another_too_until_it_is_minimized) {
+    const auto kConfiguration =
+        composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 30\n");
+    RAWFRAME_EXPECT(kConfiguration.has_value());
+    if (!kConfiguration.has_value()) {
+        return;
+    }
+    using composition::Shown;
+    for (const bool kHeadset : {false, true}) {
+        stood.clear();
+        headset = kHeadset;
+        window_host::WindowHost player{host::HostRequest{
+            .role = composition::TargetRole::Client, .registrars = kCovering, .configuration = &*kConfiguration}};
+        Leaving leaving{player};
+        RAWFRAME_EXPECT(window::testing::run(leaving, window::RunSettings{}).has_value());
+        headset = false;
+        // The platform's word of the focus comes after the first frame. A player in a
+        // headset is at the game however its window stands.
+        stood.erase(stood.begin(), std::ranges::find(stood, Shown::InFront));
+        RAWFRAME_EXPECT((
+            stood == (kHeadset ? std::vector<Shown>{Shown::InFront}
+                               : std::vector<Shown>{
+                                     Shown::InFront, Shown::Behind, Shown::Minimized, Shown::Behind, Shown::InFront})));
     }
 }
 

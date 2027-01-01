@@ -1,0 +1,18 @@
+{
+  "root_block_bytes": 0,
+  "math": "free",
+  "d3d12_math": "free",
+  "entries": [
+    {"name": "vs", "stage": "vertex",
+     "variables": [{"location": 0, "type": "float32", "components": 2},
+                   {"location": 1, "type": "uint32", "components": 1}]},
+    {"name": "draw", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2},
+                   {"location": 1, "type": "uint32", "components": 1}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16}
+  ],
+  "constants": []
+}

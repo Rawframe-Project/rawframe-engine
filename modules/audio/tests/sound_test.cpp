@@ -275,8 +275,12 @@ RAWFRAME_TEST(FalloffsAreTheCurvesTheyName) {
             RAWFRAME_EXPECT(kGain < last && kGain > 0);
             last = kGain;
         }
+        // And it ends there without a step, however few decibels its law has come down.
+        RAWFRAME_EXPECT(kAt(kFalloff, 31.99F) < 0.001F);
     }
     RAWFRAME_EXPECT(kAt(Falloff::Inverse, 8) == 0.25F && kAt(Falloff::InverseSquare, 8) == 0.0625F);
+    // To three quarters of the way by the law, to the bit.
+    RAWFRAME_EXPECT(kAt(Falloff::Inverse, 24) == 2.0F / 24.0F);
     RAWFRAME_EXPECT(kAt(Falloff::Linear, 17) == 0.5F && std::abs(kAt(Falloff::Logarithmic, 8) - 0.5F) < 1e-6F);
 }
 

@@ -22,6 +22,7 @@
 #include "rawframe/particles/particles.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/camera.h"
+#include "rawframe/render_scene/clear_sky.h"
 #include "rawframe/render_scene/components.h"
 #include "rawframe/render_scene/draw.h"
 #include "rawframe/render_scene/lens.h"
@@ -244,6 +245,10 @@ struct SceneLights {
     /// gone, from nought to one.
     std::uint64_t nextEnvironment = 0;
     float nextShare = 0;
+    /// A clear sky in place of a picture, which `sky` scales as it does one.
+    std::optional<SceneSky> clear;
+    /// How deep the haze over the ground is that the sun comes through.
+    float haze = 0.1F;
     /// Whether a sky with no picture is drawn as a clear day's, deeper
     /// overhead and paler at the horizon, as an editor's view shows it;
     /// a game's own view draws its light flat.
@@ -347,7 +352,8 @@ void lightUnder(SceneLights& lights, const SceneClouds& clouds) noexcept;
 /// meters over the sea toward the way `toSun`: less and redder the lower it stands,
 /// and none once the Earth is before all of it. The clear air of the Earth with a
 /// thin haze, and a way that nothing bends.
-[[nodiscard]] std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSun) noexcept;
+[[nodiscard]] std::array<float, 3>
+sunArriving(double height, const std::array<float, 3>& toSun, float haze = 0.1F) noexcept;
 
 /// A punctual light as the extract stage copies it out of the World, where
 /// its entity's pose puts it: a point's or a spot's.
@@ -951,7 +957,7 @@ struct SceneFrame {
     SceneMotionBlur motionBlur;
     SceneDepthOfField depthOfField;
     SceneContactShadows contactShadows;
-    Tonemapper tonemapper = Tonemapper::Agx;
+    Tonemapper tonemapper = Tonemapper::Natural;
     /// Whether the tonemapped picture is antialiased by FXAA: never
     /// with the temporal inputs, which are then off.
     bool fxaa = false;
@@ -1245,6 +1251,7 @@ struct SceneSettings {
     std::optional<schema::ComponentTypeId> sky;
     std::optional<schema::ComponentTypeId> skyLight;
     std::optional<schema::ComponentTypeId> skyChange;
+    std::optional<schema::ComponentTypeId> clearSky;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> sunShadows;
     std::optional<schema::ComponentTypeId> stars;
