@@ -72,7 +72,7 @@ cp "$repository/games/plaza/stroll/rig.rfanim" "$repository/games/plaza/stroll/w
     echo '{"kind":"authoring.hello","id":1,"surfaceGeneration":1}'
     echo '{"kind":"authoring.read","id":2,"scene":"stroll/rig.rfanim","queries":'"$read_data"'}'
     echo '{"kind":"authoring.apply","id":3,"scene":"stroll/rig.rfanim","request":'"$(request "$(set_value "bones[1].translation" '[0,0.55,0]')")"'}'
-    echo '{"kind":"authoring.apply","id":4,"scene":"stroll/walk.rfanim","request":'"$(request "$(set_value "tracks[0].keys[1].time" '0.25')")"'}'
+    echo '{"kind":"authoring.apply","id":4,"scene":"stroll/walk.rfanim","request":'"$(request "$(set_value "tracks[0].keys[1].time" '0.3')")"'}'
     echo '{"kind":"authoring.apply","id":5,"scene":"stroll/walk.rfanim","request":'"$(request "$(set_value "tracks[0].keys[0]" 'null')")"'}'
     echo '{"kind":"authoring.apply","id":6,"scene":"stroll/walk.rfanim","request":'"$(request "$(set_value "tracks[9].channel" '"rotation"')")"'}'
 } | "$author" session "$game" "$work/root" >"$work/replies" || true
@@ -80,7 +80,7 @@ reply 2 | grep -q '"answer":{"data":{"formatVersion":1,"kind":"animation.skeleto
 reply 3 | grep -q '"written":true,'
 python3 -c 'import json,sys; b=json.load(open(sys.argv[1]))["bones"][1]; assert b["name"]=="spine" and b["translation"]==[0,0.55,0]' "$work/root/stroll/rig.rfanim"
 reply 4 | grep -q '"written":true,'
-python3 -c 'import json,sys; k=json.load(open(sys.argv[1]))["tracks"][0]["keys"]; assert [e["time"] for e in k]==[0,0.25]' "$work/root/stroll/walk.rfanim"
+python3 -c 'import json,sys; k=json.load(open(sys.argv[1]))["tracks"][0]["keys"]; assert [e["time"] for e in k]==[0,0.3,0.5,0.75]' "$work/root/stroll/walk.rfanim"
 reply 5 | grep -q '"code":"validation_failed",.*"message":"an item named by its place is set, never taken away'
 reply 6 | grep -q '"code":"target_not_found"'
 echo "authored plaza's action map, a skeleton, and a clip in a session"
