@@ -185,8 +185,9 @@ void Scene::State::lights() {
         const float kShare = kDisc > 0 ? std::min(kSound(sunDiscNow->share) / kDisc, kMostDisc) : 0;
         for (std::size_t channel = 0; channel < 3; ++channel) {
             frame.lights.disc[channel] = frame.lights.sun[channel] * kShare;
-            // A glow no wider than nought is none.
-            frame.lights.halo[channel] = kSpread > 0 ? kSunColor[channel] * kSound(sunDiscNow->halo) : 0;
+            // A glow no wider than nought is none. It comes through the air as the sun does.
+            frame.lights.halo[channel] =
+                kSpread > 0 ? kSunColor[channel] * kArrives[channel] * kSound(sunDiscNow->halo) : 0;
         }
         frame.lights.haloSpread = kSpread;
     }

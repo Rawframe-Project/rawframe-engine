@@ -389,16 +389,22 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     // illuminance says: within a tenth of what the daylight engineers of North America
     // measured, 127,500 lux times e to the -0.21 for each air mass (Kasten and Young's),
     // and the redder the lower. Its color is the color above. None is left once it is down.
+    SunDisc disc{.share = 1, .halo = 500, .spread = 0.02F};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunDiscId), &disc).has_value());
     for (const auto& [kDegrees, kMass] :
          {std::pair{60.0F, 1.154F}, {30.0F, 1.994F}, {15.0F, 3.813F}, {5.0F, 10.31F}, {1.2F, 24.65F}}) {
         const float kTurn = kDegrees * 0.0174533F;
         sun = Sun{.directionX = -std::cos(kTurn), .directionY = -std::sin(kTurn), .illuminance = 7, .above = 127500};
         RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value());
-        const std::array<float, 3> kGround = rig.frame({}).lights.sun;
+        const SceneLights kLights = rig.frame({}).lights;
+        const std::array<float, 3> kGround = kLights.sun;
         const float kLux = (0.2126F * kGround[0]) + (0.7152F * kGround[1]) + (0.0722F * kGround[2]);
         std::printf("%.1f degrees: %.0f lux\n", kDegrees, kLux);
         RAWFRAME_EXPECT(std::abs((kLux / (127500 * std::exp(-0.21F * kMass))) - 1) < 0.1F && kGround[0] > kGround[1] &&
                         kGround[1] > kGround[2]);
+        // The game's glow round the disc comes through the same air.
+        RAWFRAME_EXPECT(near(kLights.halo[0] / 500, kGround[0] / 127500, 0.0001F) &&
+                        near(kLights.halo[2] / 500, kGround[2] / 127500, 0.0001F));
     }
     sun.color = 0x00FF00FF;
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value());
@@ -406,7 +412,8 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(kGreen.sun[0] == 0 && kGreen.sun[1] > 0 && kGreen.sunAbove == (std::array<float, 3>{0, 127500, 0}));
     sun.directionY = 0.0873F;
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value());
-    RAWFRAME_EXPECT(rig.frame({}).lights.sun == (std::array<float, 3>{}));
+    const SceneLights kSet = rig.frame({}).lights;
+    RAWFRAME_EXPECT(kSet.sun == (std::array<float, 3>{}) && kSet.halo == (std::array<float, 3>{}));
     // A sun's angle is held to twenty degrees, and one not finite is a point.
     broken = Sun{.illuminance = 1, .angle = 3};
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &broken).has_value());
