@@ -170,9 +170,9 @@ struct Character3D {
     stepHeight: f32
     mass: f32
     pushRatio: f32
-    pushForce: f32
     stance: f32
     stanceHeight: f32
+    pushForce: f32
     keeps: u8
     groundSpeedX: f32
     groundSpeedY: f32

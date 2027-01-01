@@ -214,12 +214,11 @@ struct Character2D {
     /// What it weighs, in kilograms, when it pushes: walking into a dynamic
     /// body that weighs at most `pushRatio` times as much, it brings the body
     /// up to its own speed (slower, as the body is heavier than it), with no
-    /// more than `pushForce` newtons, nought being the 500 a person can.
+    /// more than `pushForce` newtons. Both go by the ground that carries it.
     /// Heavier bodies, ground it stands on, and every body while its mass or the
     /// ratio is nought, only stop it.
     float mass = 0;
     float pushRatio = 0;
-    float pushForce = 0;
     /// The half length of the capsule's segment it wants, below its Body2D's
     /// height to crouch; nought, or more than the height, stands. It changes
     /// with its feet where they are. Shrinking always happens; growing waits,
@@ -228,6 +227,8 @@ struct Character2D {
     float stance = 0;
     /// Written by every step: the half length its capsule has now.
     float stanceHeight = 0;
+    /// The most newtons it pushes a body with; nought is the 500 a person can.
+    float pushForce = 0;
     /// What it keeps in the air of the speed of the ground it left, a
     /// physics::Keeps: all, what of it is level, or nothing.
     std::uint8_t keeps = 0;
@@ -243,9 +244,9 @@ struct Character2D {
 /// step on an entity that also has a Character2D. `depth` is how deep, in
 /// meters, what it touches is in its capsule after it moved, nought while it has
 /// room, and `by` the entity whose body that is, the deepest that moves before
-/// any that stands. It is never pushed through what it is pressed against; the
-/// game says what the pressing does. The server's alone to ask, since it names
-/// an entity.
+/// any that stands. It is not pushed through what it is pressed against, as long
+/// as that goes no further in a tick than about its radius; the game says what
+/// the pressing does. The server's alone to ask, since it names an entity.
 struct Pressed2D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("4935885f-bb00-4d98-9db8-a30c8a25308a");
