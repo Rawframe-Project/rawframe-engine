@@ -414,8 +414,6 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
         lying.material = material;
         return lying;
     };
-    // Both go on behind the eye, as in a game. Were their edge in its very plane,
-    // SwiftShader, which Android's emulator draws with, would draw the water black.
     frame.draws = {kLying(-5, -8, 80, 0), kLying(-4.99F, 6, 7, 1), kLying(-4.99F, 8, 9, 1), kLying(-1, -8, 80, 2)};
     render_scene::MaterialBlob shining = render_scene::noMaterial();
     shining[render_scene::kFlagsAt] = 1;
@@ -432,20 +430,25 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
     RAWFRAME_EXPECT(
         drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn)
             .has_value());
-    const auto kSeen = drawn(**framer, **made, frame, kMeshes, {}, kFine);
-    RAWFRAME_EXPECT(kSeen.has_value());
-    // The rows of each, from the lower edge up.
-    std::array<int, 2> rows{};
-    std::size_t strip = 0;
-    for (std::size_t row = kFine; row-- > kFine / 2 && strip < rows.size() && kSeen.has_value();) {
-        const bool kShines = std::to_integer<int>((*kSeen)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100;
-        strip += !kShines && rows[strip] > 0 ? 1 : 0;
-        if (kShines) {
-            ++rows[strip];
+    // The water goes on behind the eye, as in a game; and begins in its very plane,
+    // where SwiftShader, which a browser without a card has, drew it black.
+    for (const float kBegins : {-8.0F, 0.0F}) {
+        frame.draws[3] = kLying(-1, kBegins, 80, 2);
+        const auto kSeen = drawn(**framer, **made, frame, kMeshes, {}, kFine);
+        RAWFRAME_EXPECT(kSeen.has_value());
+        // The rows of each, from the lower edge up.
+        std::array<int, 2> rows{};
+        std::size_t strip = 0;
+        for (std::size_t row = kFine; row-- > kFine / 2 && strip < rows.size() && kSeen.has_value();) {
+            const bool kShines = std::to_integer<int>((*kSeen)[(((row * kFine) + (kFine / 2)) * 4) + 1]) > 100;
+            strip += !kShines && rows[strip] > 0 ? 1 : 0;
+            if (kShines) {
+                ++rows[strip];
+            }
         }
+        std::printf("the strips under the water: %d and %d rows\n", rows[0], rows[1]);
+        RAWFRAME_EXPECT(rows[1] >= 4 && rows[1] <= 14 && rows[0] * 2 >= rows[1] * 3);
     }
-    std::printf("the strips under the water: %d and %d rows\n", rows[0], rows[1]);
-    RAWFRAME_EXPECT(rows[1] >= 4 && rows[1] <= 14 && rows[0] * 2 >= rows[1] * 3);
 }
 
 RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {

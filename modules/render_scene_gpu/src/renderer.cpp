@@ -337,6 +337,12 @@ struct SceneRenderer::State {
                  statistics.modelsLeftOut,
                  shadows->anew(),
                  frame->samples <= 1 ? &panes : nullptr);
+        if (device->adapter().has_value() && device->adapter()->software) {
+            // SwiftShader hands the pixels of a triangle wrong values where one of its
+            // corners lies in the eye's very plane (#1710): the plane is put a
+            // millionth of a meter beside it, which none of the picture shows.
+            now.block.viewProjection[15] += 1e-6F;
+        }
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.block, open.width, open.height, now.placed));
