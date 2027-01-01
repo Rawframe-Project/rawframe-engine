@@ -58,9 +58,8 @@ animation::Skeleton rig() {
 }
 
 /// Idle at the origin; the walk two meters along x turned a quarter about
-/// z, a step at each half second.
-
-std::shared_ptr<const animation::CompiledGraph> locomotion() {
+/// z, a step at each half second. The two by their weights, or on a `line` by `move`.
+std::shared_ptr<const animation::CompiledGraph> locomotion(bool line = false) {
     using namespace animation;
     const double kHalf = std::sqrt(0.5);
     const auto kIdle = std::make_shared<const Clip>(
@@ -76,21 +75,26 @@ std::shared_ptr<const animation::CompiledGraph> locomotion() {
                    Track{.bone = kRoot, .channel = Channel::Rotation, .keys = {Key{.value = {0, 0, kHalf, kHalf}}}}},
         .events = {ClipEvent{.event = kFootstep, .name = "footstep", .time = 0.0},
                    ClipEvent{.event = kFootstep, .name = "footstep", .time = 0.5}}});
-    const Graph kGraph{
-        .parameters = {Parameter{.name = "aim", .id = 1, .type = ParameterType::Vec2},
-                       Parameter{.name = "armed", .id = 2, .type = ParameterType::Bool},
-                       Parameter{.name = "move", .id = 3, .minimum = 0.0, .maximum = 1.0}},
-        .nodes = {GraphNode{.id = 0x11, .node = ClipNode{.clip = kIdleId}},
-                  GraphNode{.id = 0x12, .node = ClipNode{.clip = kWalkId}},
-                  GraphNode{.id = 0x20,
-                            .node = BlendNode{.inputs = {BlendInput{.name = "idle", .from = {.node = 0x11}},
-                                                         BlendInput{.name = "walk",
-                                                                    .from = {.node = 0x12},
-                                                                    .weight = ParameterRef{3}}}}},
-                  GraphNode{.id = 0x30, .node = OutputNode{.pose = {.node = 0x20}}}},
-        .presentation = {}};
+    Graph graph{.parameters = {Parameter{.name = "aim", .id = 1, .type = ParameterType::Vec2},
+                               Parameter{.name = "armed", .id = 2, .type = ParameterType::Bool},
+                               Parameter{.name = "move", .id = 3, .minimum = 0.0, .maximum = 1.0}},
+                .nodes = {GraphNode{.id = 0x11, .node = ClipNode{.clip = kIdleId}},
+                          GraphNode{.id = 0x12, .node = ClipNode{.clip = kWalkId}},
+                          GraphNode{.id = 0x20,
+                                    .node = BlendNode{.inputs = {BlendInput{.name = "idle", .from = {.node = 0x11}},
+                                                                 BlendInput{.name = "walk",
+                                                                            .from = {.node = 0x12},
+                                                                            .weight = ParameterRef{3}}}}},
+                          GraphNode{.id = 0x30, .node = OutputNode{.pose = {.node = 0x20}}}},
+                .presentation = {}};
+    if (line) {
+        graph.nodes[2].node =
+            BlendSpace1DNode{.position = ParameterRef{3},
+                             .points = {BlendSpacePoint{.name = "idle", .from = {.node = 0x11}, .at = {0, 0}},
+                                        BlendSpacePoint{.name = "walk", .from = {.node = 0x12}, .at = {1, 0}}}};
+    }
     const std::vector<NamedClip> kClips{{kIdleId, kIdle}, {kWalkId, kWalk}};
-    return *CompiledGraph::compile(kGraph, rig(), kSkeletonId, kClips);
+    return *CompiledGraph::compile(graph, rig(), kSkeletonId, kClips);
 }
 
 AnimationSettings settings(bool simulationOnly = false) {
@@ -190,6 +194,26 @@ RAWFRAME_TEST(APoseFollowsTheGamesParameters) {
     stage.stride(kWalker).move = 0.0F;
     stage.run(1);
     RAWFRAME_EXPECT(stage.animation->pose(kWalker)->bones[0].translation[0] == 0.0);
+}
+
+RAWFRAME_TEST(AWorldLoadedWhileAFigureChangesPaceHasItAtItsPace) {
+    AnimationSettings paced = settings();
+    paced.animators[0].graph = locomotion(true);
+    Stage stage{paced};
+    const world::EntityHandle kWalker = stage.walker(0.0F);
+    stage.run(2);
+    stage.stride(kWalker).move = 1.0F;
+    stage.run(6);
+    const double kUnderWay = stage.animation->pose(kWalker)->bones[0].translation[0];
+    RAWFRAME_EXPECT(kUnderWay > 0.5 && kUnderWay < 1.5);
+    // A save holds what the game set and nothing of the way there, and is loaded into
+    // a World that has not stepped.
+    Stage loaded{paced};
+    const world::EntityHandle kLoaded = loaded.walker(stage.stride(kWalker).move);
+    for (int tick = 0; tick < 20; ++tick) {
+        loaded.run(1);
+        RAWFRAME_EXPECT(loaded.animation->pose(kLoaded)->bones[0].translation[0] == 2.0);
+    }
 }
 
 RAWFRAME_TEST(AFigureGoesOnEvenlyBetweenItsSteps) {
