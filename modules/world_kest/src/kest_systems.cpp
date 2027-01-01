@@ -330,6 +330,7 @@ private:
                           "an archetype holds more rows than a Kest count can say");
         }
         if (chunks_.empty()) {
+            context.idle = true;
             return {};
         }
         // What it scans, copied once for the run's calls: World memory is

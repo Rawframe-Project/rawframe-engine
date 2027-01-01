@@ -140,7 +140,6 @@ std::uint64_t ModServices::failures() const noexcept {
 
 void ModServices::tellFailures(diagnostics::Emitter& emitter) {
     world::TickReport report;
-    std::vector<std::string_view> unproven;
     for (const std::unique_ptr<Service>& service : services_) {
         if (std::optional<result::Error> failed = std::exchange(service->failed, std::nullopt); failed.has_value()) {
             report.failures.push_back({.system = service->provider, .error = std::move(*failed)});
@@ -149,10 +148,10 @@ void ModServices::tellFailures(diagnostics::Emitter& emitter) {
             report.retired.push_back(service->provider);
         }
         if (service->failing) {
-            unproven.push_back(service->provider);
+            report.unproven.push_back(service->provider);
         }
     }
-    told_.report(report, tick_, rate_, emitter, unproven);
+    told_.report(report, tick_, rate_, emitter);
 }
 
 } // namespace rawframe::world_kest

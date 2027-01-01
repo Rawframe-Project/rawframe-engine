@@ -238,6 +238,20 @@ RAWFRAME_TEST(ARefusedSystemChangesNothing) {
     report = ticks.runTick(world, tick, *world::TickRate::of(60));
     RAWFRAME_EXPECT(report.has_value() && report->failures.size() == 1);
     RAWFRAME_EXPECT(world.get(kMovers.plain[1], kPosition)->x == 1);
+    // A tick with no row to run over does not show that it runs again, and
+    // the first that runs does.
+    for (const auto& kEach : {kMovers.plain, kMovers.marked}) {
+        for (const world::EntityHandle kEntity : kEach) {
+            RAWFRAME_EXPECT(world.destroy(kEntity).has_value());
+        }
+    }
+    const auto kUnproven = [&] {
+        report = ticks.runTick(world, tick, *world::TickRate::of(60));
+        return report.has_value() && report->failures.empty() && report->unproven.size() == 1;
+    };
+    RAWFRAME_EXPECT(kUnproven());
+    static_cast<void>(spawn(world));
+    RAWFRAME_EXPECT(!kUnproven() && report.has_value() && report->failures.empty());
 }
 
 RAWFRAME_TEST(ATicksJournalIsBoundedAcrossItsSystems) {

@@ -8,8 +8,7 @@ namespace rawframe::world_runtime {
 void SystemFailures::report(const world::TickReport& report,
                             std::uint64_t tick,
                             world::TickRate rate,
-                            diagnostics::Emitter& emitter,
-                            std::span<const std::string_view> unproven) {
+                            diagnostics::Emitter& emitter) {
     if (tick < last_) {
         failing_.clear();
     }
@@ -51,7 +50,7 @@ void SystemFailures::report(const world::TickReport& report,
         if (std::ranges::contains(report.retired, kSystem)) {
             return true;
         }
-        if (tick - kFailing.failedAt < kSecond || std::ranges::contains(unproven, kSystem)) {
+        if (tick - kFailing.failedAt < kSecond || std::ranges::contains(report.unproven, kSystem)) {
             return false;
         }
         emitter.log(diagnostics::Severity::Info,
