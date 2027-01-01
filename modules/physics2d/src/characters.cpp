@@ -268,7 +268,8 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
 /// surface too steep to stand on is a wall: sliding along it never turns a
 /// wish that does not rise into one that does, or a character would walk
 /// up a cliff. One that `walks` keeps its speed across on ground, up a slope
-/// as on the level.
+/// as on the level. One that falls goes on across where ground stops it, along
+/// that ground: its fall never carries it down a slope it can stand on.
 [[nodiscard]] m2Vec2 slide(const m2World* world,
                            const CharacterShape& shape,
                            float groundNormal,
@@ -282,6 +283,15 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
     for (int pass = 0; pass < kPasses; ++pass) {
         const std::int32_t kCount = collide(world, shape, at, planes);
         m2Vec2 left{wish.x - moved.x, wish.y + risen - moved.y};
+        if (!walks && left.y < 0) {
+            const auto kPlane = std::find_if(planes.begin(), planes.begin() + kCount, [&](const m2MoverPlane& plane) {
+                return plane.separation <= kSkin && plane.normal.y >= groundNormal &&
+                       (left.x * plane.normal.x) + (left.y * plane.normal.y) < 0;
+            });
+            if (kPlane != planes.begin() + kCount) {
+                left.y = -(left.x * kPlane->normal.x) / kPlane->normal.y;
+            }
+        }
         if (walks) {
             const float kRise = riseOf(planes, kCount, groundNormal, left.x);
             risen += std::max(0.0F, kRise - left.y);

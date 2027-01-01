@@ -160,6 +160,20 @@ RAWFRAME_TEST(ACharacterGoesDownStairsOnItsFeet) {
     }
 }
 
+RAWFRAME_TEST(ACharacterLandsOnASlopeWhereItFalls) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 60U}) {
+            for (const float slope : {10.0F, 44.0F}) {
+                Place place{rate, size};
+                place.box(Motion::Static, 0, -0.5, 60, 0.5F, slope);
+                place.enter(0, 3);
+                place.wait(2);
+                hold(place.stands() && std::abs(place.pose(place.who).x) < 0.001, "landing", size, rate, slope);
+            }
+        }
+    }
+}
+
 RAWFRAME_TEST(ACharacterStaysOnALiftOfAnySpeed) {
     for (const Size& size : kSizes) {
         for (const std::uint32_t rate : {20U, 60U}) {
