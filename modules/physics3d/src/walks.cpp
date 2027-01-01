@@ -24,6 +24,7 @@ m3ShapeId walk(const Walks& walks, Character3D& controlled, Mapped& entry, float
     controlled.groundSpeedZ = 0;
     entry.riding = {};
     entry.drift = {0, 0, 0};
+    entry.own.reset();
     const Body3D& body = entry.made;
     if (entry.refused || body.motion != static_cast<std::uint8_t>(physics::Motion::Kinematic) ||
         body.shape != static_cast<std::uint8_t>(Shape::Capsule) || body.sensor || !finite(controlled.groundNormal) ||
@@ -62,12 +63,22 @@ m3ShapeId walk(const Walks& walks, Character3D& controlled, Mapped& entry, float
     controlled.stanceHeight = entry.halfHeight;
 
     const m3Vec3 kWish = m3Body_GetLinearVelocity(physics, entry.body);
+    // As it leaves the ground it keeps of that speed what it is to.
+    m3Vec3 carried = kGoes;
+    if (!kWasGrounded || kWish.y > 0) {
+        if (controlled.keeps == static_cast<std::uint8_t>(physics::Keeps::Nothing)) {
+            carried = m3Vec3{0, 0, 0};
+        } else if (controlled.keeps == static_cast<std::uint8_t>(physics::Keeps::Level)) {
+            carried.y = 0;
+        }
+    }
     const CharacterMove kMove = moveCharacter(physics,
                                               shape,
                                               from,
                                               m3Vec3{kWish.x * seconds, kWish.y * seconds, kWish.z * seconds},
                                               controlled,
                                               kWasGrounded,
+                                              carried,
                                               seconds);
     // A step's climb is made at once, so no rise is left in the velocity
     // gameplay reads back.
@@ -99,6 +110,7 @@ m3ShapeId walk(const Walks& walks, Character3D& controlled, Mapped& entry, float
                      from.y + static_cast<double>(kMove.translation.y),
                      from.z + static_cast<double>(kMove.translation.z)};
     m3Vec3 speed{0, 0, 0};
+    entry.ridden = kAt;
     // Held between two walls it stands on no shape.
     if (kMove.ground == physics::Ground::Grounded && kMove.groundShape.index1 != 0) {
         const m3BodyId kUnder = m3Shape_GetBody(physics, kMove.groundShape);
@@ -106,7 +118,6 @@ m3ShapeId walk(const Walks& walks, Character3D& controlled, Mapped& entry, float
             return kMove.presses;
         }
         entry.riding = kUnder;
-        entry.ridden = kAt;
         entry.ridingAt = m3Body_GetLocalPoint(physics, kUnder, kAt);
         speed = m3Body_GetWorldPointVelocity(
             physics,
@@ -119,6 +130,16 @@ m3ShapeId walk(const Walks& walks, Character3D& controlled, Mapped& entry, float
         }
         entry.drift = driftCharacter(physics, shape, kAt, speed, seconds);
     }
+    // The step has it go with what carries it, or a crate beside it in a coach
+    // would meet it at the coach's speed.
+    const m3Vec3 kWith = entry.riding.index1 != 0
+                             ? speed
+                             : m3Vec3{entry.drift.x / seconds, entry.drift.y / seconds, entry.drift.z / seconds};
+    if (kWith.x != 0 || kWith.y != 0 || kWith.z != 0) {
+        const m3Vec3 kOwn = m3Body_GetLinearVelocity(physics, entry.body);
+        entry.own = kOwn;
+        m3Body_SetLinearVelocity(physics, entry.body, m3Vec3{kOwn.x + kWith.x, kOwn.y + kWith.y, kOwn.z + kWith.z});
+    }
     controlled.groundSpeedX = speed.x;
     controlled.groundSpeedY = speed.y;
     controlled.groundSpeedZ = speed.z;
@@ -130,7 +151,9 @@ void carry(const Walks& walks, Mapped& entry) {
     if (entry.refused) {
         return;
     }
-    const m3Pos3 kAt = m3Body_GetPosition(physics, entry.body);
+    if (entry.own.has_value()) {
+        m3Body_SetLinearVelocity(physics, entry.body, *entry.own);
+    }
     m3Vec3 by = entry.drift;
     if (entry.riding.index1 != 0 && m3Body_IsValid(physics, entry.riding)) {
         const m3Pos3 kNow = m3Body_GetWorldPoint(physics, entry.riding, entry.ridingAt);
@@ -140,18 +163,19 @@ void carry(const Walks& walks, Mapped& entry) {
         if (by.x != 0 || by.y != 0 || by.z != 0) {
             const CharacterShape kShape{
                 .radius = entry.made.width, .halfHeight = entry.halfHeight, .filter = walks.filter};
-            by = sweepCharacter(physics, kShape, kAt, by, entry.riding);
+            by = sweepCharacter(physics, kShape, entry.ridden, by, entry.riding);
             ++walks.statistics->charactersCarried;
         }
     }
-    if (by.x == 0 && by.y == 0 && by.z == 0) {
+    if (!entry.own.has_value() && by.x == 0 && by.y == 0 && by.z == 0) {
         return;
     }
-    m3Body_SetTransform(
-        physics,
-        entry.body,
-        m3Pos3{kAt.x + static_cast<double>(by.x), kAt.y + static_cast<double>(by.y), kAt.z + static_cast<double>(by.z)},
-        m3Body_GetRotation(physics, entry.body));
+    m3Body_SetTransform(physics,
+                        entry.body,
+                        m3Pos3{entry.ridden.x + static_cast<double>(by.x),
+                               entry.ridden.y + static_cast<double>(by.y),
+                               entry.ridden.z + static_cast<double>(by.z)},
+                        m3Body_GetRotation(physics, entry.body));
 }
 
 } // namespace rawframe::physics3d

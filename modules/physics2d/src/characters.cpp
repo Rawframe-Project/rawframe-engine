@@ -641,12 +641,13 @@ void push(const m2World* world,
             const auto kReach = static_cast<double>(shape.halfHeight + shape.radius);
             point.y = std::clamp(m2Body_GetWorldCenterOfMass(world, kBody).y, at.p.y - kReach, at.p.y + kReach);
         }
-        // A body no heavier than the character takes the speed it lacks to go
-        // as fast as the character means to; a heavier one, as much less as it
-        // is heavier, and neither more than its force gives in a tick.
-        const m2Vec2 kGoes = m2Body_GetWorldPointVelocity(world, kBody, point);
-        const float kSpeed =
-            ((kGoes.x - (wish.x / seconds)) * plane.normal.x) + ((kGoes.y - (wish.y / seconds)) * plane.normal.y);
+        // A body no heavier than the character takes the speed it lacks to go as
+        // fast as the character means to on what carries it; a heavier one, as
+        // much less as it is heavier, and neither more than its force gives in a
+        // tick.
+        const m2Vec2 kBodyGoes = m2Body_GetWorldPointVelocity(world, kBody, point);
+        const float kSpeed = ((kBodyGoes.x - goes.x - (wish.x / seconds)) * plane.normal.x) +
+                             ((kBodyGoes.y - goes.y - (wish.y / seconds)) * plane.normal.y);
         if (!(kSpeed > 0)) {
             continue;
         }
@@ -677,6 +678,7 @@ CharacterMove moveCharacter(const m2World* world,
 
     // Grounded, not rising, and stopped short across: a step it may climb.
     bool climbed = false;
+          m2Vec2 goes,
     m2CastHit tread{};
     const bool kMayClimb = kWalks && character.stepHeight > 0;
     if (kMayClimb) {
@@ -744,6 +746,7 @@ CharacterMove moveCharacter(const m2World* world,
     const bool kStuck = kStopped && wish.y < 0 && lengthOf(moved) < kStill;
     if (kStuck ||
         ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 && held(world, shape, character, at))) {
+                            m2Vec2 goes,
         on.ground = physics::Ground::Grounded;
         on.normal = kStopped ? m2Vec2{0, 1} : on.normal;
     }
@@ -756,7 +759,17 @@ CharacterMove moveCharacter(const m2World* world,
     on.climbed = climbed;
     press(world, planes, count, on);
     if (!climbed) {
-        push(world, shape, character, at, wish, m2Vec2{wish.x - moved.x, wish.y - moved.y}, seconds, planes, count, on);
+        push(world,
+             shape,
+             character,
+             at,
+             wish,
+             m2Vec2{wish.x - moved.x, wish.y - moved.y},
+             goes,
+             seconds,
+             planes,
+             count,
+             on);
     }
     return on;
 }

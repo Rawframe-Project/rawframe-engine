@@ -709,11 +709,12 @@ void push(const m3World* world,
         if (slot < move.pushCount && !(kInto > stopped[static_cast<std::size_t>(slot)])) {
             continue;
         }
-        // A body no heavier than the character takes the speed it lacks to go
-        // as fast as the character means to; a heavier one, as much less as it
-        // is heavier, and neither more than its force gives in a tick.
-        const float kSpeed =
-            dot(m3Body_GetWorldPointVelocity(world, kBody, point), plane.normal) - (dot(wish, plane.normal) / seconds);
+        // A body no heavier than the character takes the speed it lacks to go as
+        // fast as the character means to on what carries it; a heavier one, as
+        // much less as it is heavier, and neither more than its force gives in a
+        // tick.
+        const float kSpeed = dot(m3Body_GetWorldPointVelocity(world, kBody, point), plane.normal) -
+                             dot(goes, plane.normal) - (dot(wish, plane.normal) / seconds);
         if (!(kSpeed > 0)) {
             continue;
         }
@@ -736,6 +737,7 @@ CharacterMove moveCharacter(const m3World* world,
                             m3Vec3 wish,
                             const Character3D& character,
                             bool wasGrounded,
+          m3Vec3 goes,
                             float seconds) noexcept {
     m3Pos3 at = from;
     const float kAcross = std::sqrt((wish.x * wish.x) + (wish.z * wish.z));
@@ -807,6 +809,7 @@ CharacterMove moveCharacter(const m3World* world,
         }
     }
     // Come to ground near enough to count as on it: the rest of the way too.
+                            m3Vec3 goes,
     if (on.ground == physics::Ground::Grounded && !tread.hit && wish.y <= 0 && apart > kSkin + kStill) {
         const CastResult kHit = cast(world, shape, at, m3Vec3{0, -kSettle, 0});
         if (kHit.hit && kHit.normal.y > 0) {
@@ -910,6 +913,7 @@ driftCharacter(const m3World* world, const CharacterShape& shape, m3Pos3 from, m
             const m3CastHit& kHit = hits[static_cast<std::size_t>(index)];
             const m3Vec3 kIts = m3Body_GetWorldPointVelocity(world, m3Shape_GetBody(world, kHit.shapeId), kHit.point);
             const float kToward = -dot(speed, kHit.normal);
+             goes,
             const float kCloses = kToward + dot(kIts, kHit.normal);
             if (!(kToward > 0) || !(kCloses > 0)) {
                 continue;

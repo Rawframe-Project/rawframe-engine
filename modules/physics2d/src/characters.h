@@ -51,14 +51,16 @@ struct CharacterShape {
 /// solids allow, sliding along what it meets, and says what it stands on
 /// after. `wasGrounded` and the character's `snap` step it down to ground it
 /// walked off, and its `stepHeight` up onto a step it walked into;
-/// `seconds` is the tick's length, which a push's impulse is over. Reads the
-/// world only.
+/// `goes` is how fast what carries it goes, which a push adds to its own speed,
+/// and `seconds` the tick's length, which that push's impulse is over. Reads
+/// the world only.
 [[nodiscard]] CharacterMove moveCharacter(const m2World* world,
                                           const CharacterShape& shape,
                                           m2Transform from,
                                           m2Vec2 wish,
                                           const Character2D& character,
                                           bool wasGrounded,
+                                          m2Vec2 goes,
                                           float seconds) noexcept;
 
 /// Whether the capsule has room at `at`: nothing it would overlap there,

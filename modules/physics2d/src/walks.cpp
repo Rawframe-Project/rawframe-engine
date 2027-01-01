@@ -21,6 +21,7 @@ m2ShapeId walk(const Walks& walks, Character2D& controlled, Mapped& entry, float
     controlled.groundSpeedY = 0;
     entry.riding = {};
     entry.drift = {0, 0};
+    entry.own.reset();
     const Body2D& body = entry.made;
     if (entry.refused || body.motion != static_cast<std::uint8_t>(physics::Motion::Kinematic) ||
         body.shape != static_cast<std::uint8_t>(Shape::Capsule) || body.sensor || !finite(controlled.groundNormal) ||
@@ -57,8 +58,17 @@ m2ShapeId walk(const Walks& walks, Character2D& controlled, Mapped& entry, float
     controlled.stanceHeight = entry.halfHeight;
 
     const m2Vec2 kWish = m2Body_GetLinearVelocity(physics, entry.body);
+    // As it leaves the ground it keeps of that speed what it is to.
+    m2Vec2 carried = kGoes;
+    if (!kWasGrounded || kWish.y > 0) {
+        if (controlled.keeps == static_cast<std::uint8_t>(physics::Keeps::Nothing)) {
+            carried = m2Vec2{0, 0};
+        } else if (controlled.keeps == static_cast<std::uint8_t>(physics::Keeps::Level)) {
+            carried.y = 0;
+        }
+    }
     const CharacterMove kMove = moveCharacter(
-        physics, shape, from, m2Vec2{kWish.x * seconds, kWish.y * seconds}, controlled, kWasGrounded, seconds);
+        physics, shape, from, m2Vec2{kWish.x * seconds, kWish.y * seconds}, controlled, kWasGrounded, carried, seconds);
     // A step's climb is made at once, so no rise is left in the velocity
     // gameplay reads back.
     if (kMove.lift != 0) {
@@ -82,6 +92,7 @@ m2ShapeId walk(const Walks& walks, Character2D& controlled, Mapped& entry, float
     at.p.x += static_cast<double>(kMove.translation.x);
     at.p.y += static_cast<double>(kMove.translation.y);
     m2Vec2 speed{0, 0};
+    entry.ridden = at.p;
     // Held between two walls it stands on no shape.
     if (kMove.ground == physics::Ground::Grounded && kMove.groundShape.index1 != 0) {
         const m2BodyId kUnder = m2Shape_GetBody(physics, kMove.groundShape);
@@ -89,7 +100,6 @@ m2ShapeId walk(const Walks& walks, Character2D& controlled, Mapped& entry, float
             return kMove.presses;
         }
         entry.riding = kUnder;
-        entry.ridden = at.p;
         entry.ridingAt = m2Body_GetLocalPoint(physics, kUnder, at.p);
         speed = m2Body_GetWorldPointVelocity(
             physics,
@@ -102,6 +112,14 @@ m2ShapeId walk(const Walks& walks, Character2D& controlled, Mapped& entry, float
         }
         entry.drift = driftCharacter(physics, shape, at, speed, seconds);
     }
+    // The step has it go with what carries it, or a crate beside it in a coach
+    // would meet it at the coach's speed.
+    const m2Vec2 kWith = entry.riding.index1 != 0 ? speed : m2Vec2{entry.drift.x / seconds, entry.drift.y / seconds};
+    if (kWith.x != 0 || kWith.y != 0) {
+        const m2Vec2 kOwn = m2Body_GetLinearVelocity(physics, entry.body);
+        entry.own = kOwn;
+        m2Body_SetLinearVelocity(physics, entry.body, m2Vec2{kOwn.x + kWith.x, kOwn.y + kWith.y});
+    }
     controlled.groundSpeedX = speed.x;
     controlled.groundSpeedY = speed.y;
     return kMove.presses;
@@ -112,7 +130,9 @@ void carry(const Walks& walks, Mapped& entry) {
     if (entry.refused) {
         return;
     }
-    const m2Transform kAt = m2Body_GetTransform(physics, entry.body);
+    if (entry.own.has_value()) {
+        m2Body_SetLinearVelocity(physics, entry.body, *entry.own);
+    }
     m2Vec2 by = entry.drift;
     if (entry.riding.index1 != 0 && m2Body_IsValid(physics, entry.riding)) {
         const m2Pos2 kNow = m2Body_GetWorldPoint(physics, entry.riding, entry.ridingAt);
@@ -120,15 +140,21 @@ void carry(const Walks& walks, Mapped& entry) {
         if (by.x != 0 || by.y != 0) {
             const CharacterShape kShape{
                 .radius = entry.made.width, .halfHeight = entry.halfHeight, .filter = walks.filter};
-            by = sweepCharacter(physics, kShape, kAt, by, entry.riding);
+            by = sweepCharacter(physics,
+                                kShape,
+                                m2Transform{.p = entry.ridden, .q = m2Body_GetTransform(physics, entry.body).q},
+                                by,
+                                entry.riding);
             ++walks.statistics->charactersCarried;
         }
     }
-    if (by.x == 0 && by.y == 0) {
+    if (!entry.own.has_value() && by.x == 0 && by.y == 0) {
         return;
     }
-    m2Body_SetTransform(
-        physics, entry.body, m2Pos2{kAt.p.x + static_cast<double>(by.x), kAt.p.y + static_cast<double>(by.y)}, kAt.q);
+    m2Body_SetTransform(physics,
+                        entry.body,
+                        m2Pos2{entry.ridden.x + static_cast<double>(by.x), entry.ridden.y + static_cast<double>(by.y)},
+                        m2Body_GetTransform(physics, entry.body).q);
 }
 
 } // namespace rawframe::physics2d

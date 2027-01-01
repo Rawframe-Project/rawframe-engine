@@ -93,12 +93,14 @@ struct Mapped {
     /// character's stance.
     float halfHeight = 0;
     /// What a character stands on as it moves this tick, and the point it
-    /// will stand at in that body's frame and in the world.
+    /// comes to by its own move, in that body's frame and in the world.
     m2BodyId riding{};
     m2Vec2 ridingAt{0, 0};
     m2Pos2 ridden{0, 0};
     /// How far it goes in this step by the speed it keeps of ground it left.
     m2Vec2 drift{0, 0};
+    /// Its own velocity, where the step sees it go with what carries it too.
+    std::optional<m2Vec2> own;
     Body2D made;
     Pose2D pose;
     Velocity2D velocity;

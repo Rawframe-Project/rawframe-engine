@@ -205,14 +205,15 @@ struct Mapped {
     /// A capsule's half length as made: its Body3D's height, or a
     /// character's stance.
     float halfHeight = 0;
-    /// What a character stands on as it moves this tick, the point it will
-    /// stand at in that body's frame and in the world, and how far the step
-    /// carried it with that body.
+    /// What a character stands on as it moves this tick, and the point it
+    /// comes to by its own move, in that body's frame and in the world.
     m3BodyId riding{};
     m3Vec3 ridingAt{0, 0, 0};
     m3Pos3 ridden{0, 0, 0};
     /// How far it goes in this step by the speed it keeps of ground it left.
     m3Vec3 drift{0, 0, 0};
+    /// Its own velocity, where the step sees it go with what carries it too.
+    std::optional<m3Vec3> own;
     Body3D made;
     Pose3D pose;
     Velocity3D velocity;
