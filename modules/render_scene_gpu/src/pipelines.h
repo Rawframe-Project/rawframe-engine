@@ -255,6 +255,7 @@ struct Pipelines {
     mrhiShaderId fxaaShader{};
     mrhiShaderId occlusionShader{};
     mrhiShaderId bloomShader{};
+    mrhiShaderId glareShader{};
     mrhiShaderId gatherShader{};
     mrhiShaderId localShader{};
     mrhiShaderId reflectShader{};
@@ -378,6 +379,8 @@ struct Pipelines {
     Asked bloomDown;
     Asked mirrorDown;
     Asked bloomUp;
+    /// The glare of a sun outside the picture, added to the finest level.
+    Asked bloomGlare;
     /// The local exposure's pyramid laid out and built up again, and the
     /// stops told along the light's edges.
     Asked localFirst;

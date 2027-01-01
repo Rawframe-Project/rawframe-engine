@@ -65,20 +65,13 @@ result::Status MistPass::declare(const render_scene::SceneFrame& frame,
     }
     block.air.shade = shadeOf(frame, block);
     block_ = MistBlock{.toPoint = inverseOf(block.viewProjection),
-                       .cascades = block.cascades,
-                       .cascadeFar = block.cascadeFar,
-                       .shadow = block.shadow,
-                       .forward = block.forward,
+                       .sun = sunMapsOf(frame, block, land),
                        .before = block.previous,
                        .asked = {frame.temporal.jitter[0] + 0.5F,
                                  frame.temporal.jitter[1] + 0.5F,
                                  frame.temporal.jitter[0] + 0.5F,
                                  reused && ready_ ? 1.0F : 0.0F},
                        .air = block.air};
-    if (land.enabled()) {
-        block_.eye = land.placeOf(frame.eye);
-        block_.land = {frame.lights.sunWidth, land.cell(), 0, 0};
-    }
     writing_ = ready_ ? 1 - last_ : 0;
     for (mrhiTextureId& volume : volumes_) {
         if (volume.index1 != 0) {

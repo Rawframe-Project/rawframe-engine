@@ -10,6 +10,15 @@
 
 namespace rawframe::render_scene_gpu {
 
+namespace {
+
+/// Where a view asks whether its eye sees the sun, in meters toward it, and how far
+/// about there (`glare.slang`).
+constexpr float kPastHead = 0.35F;
+constexpr float kEyeAsks = 0.12F;
+
+} // namespace
+
 result::Result<Stood> Stood::create(render::Device& device) {
     Stood made;
     RAWFRAME_TRY_ASSIGN(made.stands_, cover_gpu::Stands::create(device));
@@ -123,6 +132,15 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
                 .height = height};
         for (const render_scene::ShadowAsking& kBox : kShadows.beside) {
             boxes.push_back({.map = kBox.cascade, .least = kBox.least, .most = kBox.most});
+        }
+        // Whether a plant stands between the eye and the sun, whose glare it takes.
+        if (frame.bloom.enabled && frame.lights.sunWidth > 0) {
+            cover_gpu::AskingBox eye;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                eye.least.at(axis) = (frame.lights.toSun.at(axis) * kPastHead) - kEyeAsks;
+                eye.most.at(axis) = (frame.lights.toSun.at(axis) * kPastHead) + kEyeAsks;
+            }
+            boxes.push_back(eye);
         }
     }
     RAWFRAME_TRY(asked_->declare(view, boxes));

@@ -144,7 +144,9 @@ Written fs(Corner corner)
     {
         const float3 behind = written.color.rgb / max(exposure[0].value.y, 1e-12);
         float straight;
-        written.color.rgb = throughClouds(sky.clouds, toward, sky.toSun.xyz, behind, straight) * exposure[0].value.y;
+        const float3 through =
+            throughClouds(sky.clouds, toward, sky.toSun.xyz, behind, cloudsWide(toward), straight);
+        written.color.rgb = through * exposure[0].value.y;
         disc *= straight;
     }
     // Past what the target holds until what lies before it has dimmed it: the
