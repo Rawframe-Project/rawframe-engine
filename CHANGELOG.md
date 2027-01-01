@@ -2,6 +2,23 @@
 
 All notable changes to this project are recorded here, grouped as Added, Changed, Fixed, Removed and Security. The project uses [Semantic Versioning](https://semver.org/). Before 1.0.0, any release may change the API, the file formats and the wire protocol.
 
+## [0.17.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.16.0...v0.17.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **render:** `AutoExposure` has a last field `flat`, which a game that makes one by all its fields has to give: `false` for the new brightness by the hour, `true` for the meter's gray as before. A `compensation` without `dark` and `bright` is now counted from the hour's own brightness: for a noon of before, take a stop and a half off it.
+
+### Added
+
+* **render:** choose a stand's levels by the lines drawn ([#1810](https://github.com/Rawframe-Project/rawframe-engine/issues/1810)) ([bc2f0b4](https://github.com/Rawframe-Project/rawframe-engine/commit/bc2f0b403645e3e6bb8c4b5808f41eff527a2c2f)), refs [#1774](https://github.com/Rawframe-Project/rawframe-engine/issues/1774)
+* **render:** meter each hour as bright as it looks ([#1780](https://github.com/Rawframe-Project/rawframe-engine/issues/1780)) ([4cd1ba5](https://github.com/Rawframe-Project/rawframe-engine/commit/4cd1ba54bd66fe846a78f75167dfd925bd69664e))
+
+
+### Changed
+
+* **render:** keep the colors of a grading table that stays ([#1811](https://github.com/Rawframe-Project/rawframe-engine/issues/1811)) ([0c4f7ea](https://github.com/Rawframe-Project/rawframe-engine/commit/0c4f7eaf739265690f8b0a5acb13f063e69829c9))
+
 ## [0.16.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.15.0...v0.16.0) (2027-01-02)
 
 This release is about light and footing. A low sun reddens what it lights, as the air makes it, and keeps its color where it glares. Characters keep the speed of the train they jump from, walk down stairs on their feet and no longer hang between slopes. A player whose save cannot be read just now is never started anew.
