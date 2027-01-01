@@ -2,6 +2,75 @@
 
 All notable changes to this project are recorded here, grouped as Added, Changed, Fixed, Removed and Security. The project uses [Semantic Versioning](https://semver.org/). Before 1.0.0, any release may change the API, the file formats and the wire protocol.
 
+## [0.16.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.15.0...v0.16.0) (2027-01-02)
+
+This release is about light and footing. A low sun reddens what it lights, as the air makes it, and keeps its color where it glares. Characters keep the speed of the train they jump from, walk down stairs on their feet and no longer hang between slopes. A player whose save cannot be read just now is never started anew.
+
+**Updating a game from 0.15.0:**
+
+1. **Cook it again with this version's tools.** The cook takes textures, meshes and the description once more by itself. A game with material programs of its own needs it: until then its models are drawn without them ([#1720](https://github.com/Rawframe-Project/rawframe-engine/pull/1720), [#1761](https://github.com/Rawframe-Project/rawframe-engine/pull/1761)).
+2. **Look at it again,** in this order:
+   - The tonemapper: `NATURAL` is the default. A camera that names nought, or `model.AGX` by its number, gets it; for the picture as it was, name `model.AGX`, which is 4 now ([#1740](https://github.com/Rawframe-Project/rawframe-engine/pull/1740)).
+   - A `Sun` that names `above`: its light on the ground is worked out from that, and `illuminance` counts for nothing. If you reddened a low sun by hand, it reddens twice: give it the color it has above the air, or an `above` of `0.0` to keep your own light ([#1726](https://github.com/Rawframe-Project/rawframe-engine/pull/1726)).
+   - Probes and light volumes baked with such a low sun: bake them again ([#1726](https://github.com/Rawframe-Project/rawframe-engine/pull/1726)).
+3. **Programs that make a `Character2D` or `Character3D`:** name the new fields at its end, `0.0, KEEPS_ALL, 0.0, 0.0` in 2D and one `0.0` more in 3D ([#1725](https://github.com/Rawframe-Project/rawframe-engine/pull/1725)).
+4. **Figures:** look at blend spaces that follow a parameter. A new pace now takes 0.2 seconds for most of the way; `"ease": 0` keeps it at once ([#1757](https://github.com/Rawframe-Project/rawframe-engine/pull/1757)). Look at graphs with `phaseSync` as well. A synced node that mixes clips that play once with clips that go round is refused where both have markers ([#1729](https://github.com/Rawframe-Project/rawframe-engine/pull/1729)).
+5. **Your mods' budget** (who runs a server with mods): all of them have 16,000 steps of a tick together, fewer than before. If yours need more, raise `kest.all_mods_fuel_per_tick`, and look at `kest_summary` in the server's log for the time it takes. A mod's heap goes by its steps now; `kest.mod_heap_bytes` sets another ([#1770](https://github.com/Rawframe-Project/rawframe-engine/pull/1770)).
+6. **Export it again and release it with this version's `rawframe-build`.** Update server and players together.
+
+Saves of 0.15.0 open. A checkpoint of 0.15.0 is not restored by 0.16.0 if the game uses physics' characters ([#1725](https://github.com/Rawframe-Project/rawframe-engine/pull/1725)).
+
+### Added
+
+- **A clear sky that follows the sun:** `rawframe.model.ClearSky` works the sky out from where the `Sun` stands, from noon through dusk to night. It lights the surfaces and colors the air as a sky's picture does ([#1746](https://github.com/Rawframe-Project/rawframe-engine/pull/1746)).
+- **The levels of a game in the background:** `background` in the mixer document says how loud a game is without the focus and when minimized, and `"playsInBackground": true` keeps a bus as ever ([#1730](https://github.com/Rawframe-Project/rawframe-engine/pull/1730)).
+- **States and shots by name:** a field that names a machine's state or a one-shot's shot may be an enum of the game's own. The cook refuses a case that names none ([#1729](https://github.com/Rawframe-Project/rawframe-engine/pull/1729)).
+- **Breaking, Kest 0.30.1:** straight code is charged as well as loops and calls. Programs answer the same and take more steps, The Golden Line 1.5 times as many. Nobody has to do anything who left the budgets as they are; whoever set `kest.fuel_per_system` or another of them close to what a program takes raises it ([#1769](https://github.com/Rawframe-Project/rawframe-engine/pull/1769), [#1798](https://github.com/Rawframe-Project/rawframe-engine/pull/1798)).
+- **`rawframe-author component`** writes a component's line with an identity of its own, so nobody has to make a UUID by hand ([#1775](https://github.com/Rawframe-Project/rawframe-engine/pull/1775)).
+
+### Changed
+
+- **Breaking:** a `Sun` that names `above` no longer has its `illuminance` on the ground, but what a clear air lets through of `above` at its height. Its disc, glow and path, the land and the clouds agree from one line, and none of it is left once it has set (step 2) ([#1726](https://github.com/Rawframe-Project/rawframe-engine/pull/1726)).
+- **Breaking:** material programs cooked before are refused (step 1) ([#1720](https://github.com/Rawframe-Project/rawframe-engine/pull/1720)).
+- **Breaking:** a chorus, flanger, phaser or tremolo that comes back from a bypass is at another point of its sweep. Nothing has to be written anew ([#1731](https://github.com/Rawframe-Project/rawframe-engine/pull/1731)).
+- **Breaking:** the default tonemapper keeps more of the color of bright light and has more contrast (step 2) ([#1740](https://github.com/Rawframe-Project/rawframe-engine/pull/1740)).
+- **Breaking:** characters move otherwise in many places, each nearer to the plain laws of motion (step 3) ([#1725](https://github.com/Rawframe-Project/rawframe-engine/pull/1725)).
+- **Breaking:** a figure goes over into a new pace in 0.2 seconds, where it jumped (step 4) ([#1757](https://github.com/Rawframe-Project/rawframe-engine/pull/1757)).
+- **Breaking:** a system without a column, `with`, `without` or `entities` runs once a tick, with a count of nought. It ran once for each group of entities, so a spawner that wanted 8 coins made 48 ([#1759](https://github.com/Rawframe-Project/rawframe-engine/pull/1759)).
+- **Breaking:** a pitch that a game moves many times a second climbs without steps, a twentieth of a second later ([#1758](https://github.com/Rawframe-Project/rawframe-engine/pull/1758)).
+- **Breaking:** blended gaits go at the weighed speed and step together ([#1729](https://github.com/Rawframe-Project/rawframe-engine/pull/1729)).
+- **Breaking:** a minimized game is silent, and sounds with the falloffs `inverse` and `inverse_square` fade out over the last quarter of their range ([#1730](https://github.com/Rawframe-Project/rawframe-engine/pull/1730)).
+- **Breaking:** all mods together have 16,000 steps of a tick, and what the engine does to call a mod counts too (step 5) ([#1770](https://github.com/Rawframe-Project/rawframe-engine/pull/1770)).
+- **Breaking, X11:** `window.x` and `window.y` are the place of the window's content, no longer of its frame ([#1777](https://github.com/Rawframe-Project/rawframe-engine/pull/1777)).
+
+- **What a game may come to is bounded as it is loaded:** 512 MiB for all it starts with (its scenes, scatters, prefabs and the values of its spawns), 262,144 fields and cases in the types of its components, and 1,048,576 entities of all its spawn lines together. Our largest game comes to a nineteenth of the first. One past a bound is refused with what it came to ([#1795](https://github.com/Rawframe-Project/rawframe-engine/pull/1795)).
+
+### Fixed
+
+- **The color of what is brighter than a picture holds:** a low sun's disc, its glare and its mirror images keep their color, where they turned yellow or white ([#1720](https://github.com/Rawframe-Project/rawframe-engine/pull/1720)). So does the sun in a sky's picture ([#1724](https://github.com/Rawframe-Project/rawframe-engine/pull/1724)).
+- **A server that stands still,** as one that loads, keeps its players and their commands: who sends more than it has room for waits ([#1709](https://github.com/Rawframe-Project/rawframe-engine/pull/1709)).
+- **A player's save that is there and cannot be read** no longer starts that player anew: they are turned away until it can be, and the guide says what to do if it stays so. A server whose save directory is empty says so ([#1733](https://github.com/Rawframe-Project/rawframe-engine/pull/1733)).
+- **A game's own system runs again** once the mod in its place is put aside ([#1739](https://github.com/Rawframe-Project/rawframe-engine/pull/1739)).
+- **The on-screen keyboard** comes back at a finger on the field that has the focus, and no longer at a mouse or a pen ([#1734](https://github.com/Rawframe-Project/rawframe-engine/pull/1734)).
+- **A stick pushed before its controls were on** moves at once, and a button held through a text field no longer counts twice ([#1732](https://github.com/Rawframe-Project/rawframe-engine/pull/1732)).
+- **A wrong path in a server's settings** is refused with its name, and a folder given for a file no longer ends the server ([#1776](https://github.com/Rawframe-Project/rawframe-engine/pull/1776)).
+- **Full screen on Windows** follows the screen when its resolution changes, and a game that is minimized comes back full screen. On Android 16 the on-screen keyboard comes each time it is asked for ([#1777](https://github.com/Rawframe-Project/rawframe-engine/pull/1777)). Not tried: a locked session, a display that is off.
+- **Water beside a stone** no longer shows teeth of the stone's color ([#1761](https://github.com/Rawframe-Project/rawframe-engine/pull/1761)).
+- **Errors in a game's description** name the word they stumbled over, and the nearest one that is known ([#1763](https://github.com/Rawframe-Project/rawframe-engine/pull/1763)). All of them are told at once, and no longer one for each start ([#1778](https://github.com/Rawframe-Project/rawframe-engine/pull/1778)). Reading a description takes a time that goes by its length. It may hold 8 MiB, 4,096 components and as many server systems, at least sixteen times what our largest game has ([#1783](https://github.com/Rawframe-Project/rawframe-engine/pull/1783)).
+- **The log of a system that fails** no longer calls it mended by a tick in which it had nothing to do ([#1768](https://github.com/Rawframe-Project/rawframe-engine/pull/1768)).
+- **A processor that cannot run the physics** is told so in words: on x86-64 it needs AVX2 and FMA. The README and the page on exporting say it as well ([#1785](https://github.com/Rawframe-Project/rawframe-engine/pull/1785)).
+- **Exporting a web game** ends with an error where its files cannot all be listed. It left the rest out of the page and said that all was well. And `rawframe-build` releases nothing past a channel's pointer that it cannot read ([#1812](https://github.com/Rawframe-Project/rawframe-engine/pull/1812)).
+- **A file that a disk's error cuts short** is no longer read as whole on macOS, iOS and Android ([#1812](https://github.com/Rawframe-Project/rawframe-engine/pull/1812)).
+
+### Faster
+
+- **A server takes less time for its players' inputs** each tick ([#1735](https://github.com/Rawframe-Project/rawframe-engine/pull/1735)).
+- **A scene with many terrains** asks fewer of them for the height of its skyline, 0.13 to 0.15 ms of a picture in The Golden Line ([#1792](https://github.com/Rawframe-Project/rawframe-engine/pull/1792)).
+
+### Documentation
+
+- What share of a glare a good lens and an eye spread, for `Bloom` ([#1736](https://github.com/Rawframe-Project/rawframe-engine/pull/1736)).
+
 ## [0.15.0](https://github.com/Rawframe-Project/rawframe-engine/compare/v0.14.0...v0.15.0) (2027-01-01)
 
 This release is about figures that move. A clip plays once over whatever a figure does, a program sends a state machine to a state, and an event of a clip can last. Figures cost a third of what they did, and on a server nearly nothing until somebody asks for a bone. A game can act on the beat of its music. Sensors tell of every body that came and went.
