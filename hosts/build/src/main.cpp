@@ -254,7 +254,10 @@ bool lastPointer(const std::filesystem::path& mirror,
     const std::filesystem::path kEngines =
         (mirror / rawframe::content::enginePointerPathOf(subject, channel, "0")).parent_path();
     for (std::filesystem::directory_iterator each{kEngines, error}, end; !error && each != end; each.increment(error)) {
-        if (!each->path().filename().string().ends_with(rawframe::content::kSignatureSuffix)) {
+        // An engine's version alone names a pointer, and a signature's name may
+        // read as one. What a system or a web server leaves there is neither.
+        const std::string kName = each->path().filename().string();
+        if (rawframe::content::validVersion(kName) && !kName.ends_with(rawframe::content::kSignatureSuffix)) {
             paths.push_back(each->path());
         }
     }
