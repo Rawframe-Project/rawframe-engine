@@ -468,6 +468,32 @@ RAWFRAME_TEST(AClearSkyIsAsBrightAsOneIsMeasured) {
     }
     const float kThere = kUnder(40).sky[1];
     RAWFRAME_EXPECT(kThere == kUnder(40).sky[1] && kThere > 2000);
+    // A haze that is asked for and given up again is let go of: the next one comes by itself.
+    SkyKeeper keeper;
+    const std::array<float, 3> kUp{0.8F, 0.6F, 0};
+    for (const float kHaze : {0.1F, 0.3F, 0.1F, 0.6F}) {
+        float last = 0;
+        for (int frame = 0; frame < (kHaze == 0.3F ? 1 : 2000) && last != kHaze; ++frame) {
+            last = keeper.about(kHaze, kUp).haze;
+            RAWFRAME_EXPECT(last != 0.3F);
+        }
+        RAWFRAME_EXPECT(last == kHaze || kHaze == 0.3F);
+    }
+    // Under a closed cover the ground is its albedo of what comes through, and the picture
+    // has it beside that, for the surfaces that take its light. With no Sky the sky has
+    // no light of its own, and a usual ground.
+    Clouds clouds{.cover = 1, .size = 500, .height = 1000, .sunlight = 1};
+    sky.luminance = 0;
+    const SceneLights kOpen = kUnder(60);
+    RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kCloudsId), &clouds).has_value() &&
+                    rig.world.removeErased(kLight, *rig.schema->find(kSkyId)).has_value());
+    const SceneLights kClosed = rig.frame({}).lights;
+    RAWFRAME_EXPECT(kClosed.clear.has_value() && kClosed.sunThrough == 0 && kClosed.sky == kOpen.sky);
+    const float kLeft = (kClosed.sky[1] * kClosed.skyThrough) + kClosed.clouds[1];
+    std::printf("land of %.3f beside the sky, under clouds %.3f\n", kOpen.clear->ground[1], kClosed.clear->ground[1]);
+    RAWFRAME_EXPECT(near(kClosed.clear->ground[1], 0.2016F, 0.001F) &&
+                    near(kClosed.ground[1], 0.2016F * kLeft, 0.001F * kLeft));
+    RAWFRAME_EXPECT(rig.world.removeErased(kLight, *rig.schema->find(kCloudsId)).has_value());
     // A picture that is named has the sky, and a sun without light above the air none.
     sky.environment = 0xe7e;
     RAWFRAME_EXPECT(!kUnder(40).clear.has_value());

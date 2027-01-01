@@ -246,9 +246,13 @@ void lightUnder(SceneLights& lights, const SceneClouds& clouds) noexcept {
         lights.clouds[channel] = clouds.albedo[channel] * clouds.heapsSun[channel] * kGives / std::numbers::pi_v<float>;
         lights.sun[channel] *= lights.sunThrough;
         lights.halo[channel] *= lights.sunThrough;
-        const float kLeft =
-            (lights.sun[channel] * kOnGround) + (lights.sky[channel] * lights.skyThrough) + lights.clouds[channel];
+        const float kAbove = (lights.sky[channel] * lights.skyThrough) + lights.clouds[channel];
+        const float kLeft = (lights.sun[channel] * kOnGround) + kAbove;
         lights.ground[channel] *= kClear > 0 ? kLeft / kClear : 1.0F;
+        if (lights.clear.has_value()) {
+            // What the surfaces take of the clear sky's picture goes by this light now.
+            lights.clear->ground[channel] = lights.ground[channel] / kAbove;
+        }
     }
 }
 

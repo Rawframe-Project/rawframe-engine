@@ -39,9 +39,8 @@ bool near(const std::array<float, 3>& first, const std::array<float, 3>& second)
 bool shows(const render_scene::SceneSky& held, const render_scene::SceneSky& asked) noexcept {
     const float kApart =
         std::hypot(held.toSun[0] - asked.toSun[0], held.toSun[1] - asked.toSun[1], held.toSun[2] - asked.toSun[2]);
-    // A sun that stands has other domes where the haze is another, and none else.
-    const bool kSame = held.domes == asked.domes || kApart > 0;
-    return kSame && kApart <= kTurn && near(held.night, asked.night) && near(held.ground, asked.ground);
+    return held.haze == asked.haze && kApart <= kTurn && near(held.night, asked.night) &&
+           near(held.ground, asked.ground);
 }
 
 DomeBlock blockOf(const render_scene::SceneSky& sky) {

@@ -75,10 +75,13 @@ private:
 /// A frame's clear sky: the domes of the two heights that the sun's lies between, how
 /// far it has gone from the first to the second, and by what their light is multiplied
 /// for the sun's color and strength and for the sky's mean to be one. What the sky has of
-/// its own, as by night, is added all over it, and under the horizon is the ground's light.
+/// its own, as by night, is added all over it, and under the horizon is the ground's light,
+/// beside what the sky's light comes to under the clouds.
 struct SceneSky {
     std::array<std::shared_ptr<const SkyDome>, 2> domes;
     float share = 0;
+    /// The haze the domes were worked out for, which may lag behind the one asked for.
+    float haze = 0;
     std::array<float, 3> by{};
     std::array<float, 3> night{};
     std::array<float, 3> ground{};
@@ -117,7 +120,8 @@ private:
     /// Which step is being worked out, if any is.
     std::optional<int> making_;
     double last_ = 0;
-    /// The air of another haze on its way, and its domes as far as they are done.
+    /// The air of another haze on its way, and its domes as far as they are done: let go
+    /// of when the haze goes back before they are.
     std::optional<ClearAir> coming_;
     std::array<Held, 2> comingHeld_;
 };

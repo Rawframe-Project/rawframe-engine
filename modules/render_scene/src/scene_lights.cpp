@@ -35,15 +35,18 @@ void Scene::State::lights() {
                                          .illuminance = 100000,
                                          .color = 0xFFFFFFFF,
                                          .angle = kSunAngle});
-    // A clear day's sky: its light, and its blue.
-    const Sky kSky = skyNow.value_or(Sky{.luminance = 5000, .color = kClearSky, .ground = kGround});
     const Vector kToSun = normalized({-kSun.directionX, -kSun.directionY, -kSun.directionZ});
     const Vector kSunColor = colorOf(kSun.color);
-    const Vector kSkyColor = colorOf(kSky.color);
     const float kHaze = clearSkyNow.has_value() ? clearSkyNow->haze : SceneLights{}.haze;
     // Named above the air, it comes to the ground as the air and the ground let it.
     const float kAboveAir = std::isfinite(kSun.above) ? std::clamp(kSun.above, 0.0F, 1e6F) : 0.0F;
     const Vector kArrives = kAboveAir > 0 ? sunArriving(0, kToSun, kHaze) : Vector{1, 1, 1};
+    // A clear day's sky: its light, and its blue. One worked out from the sun has no light
+    // of its own unless the game gives it some.
+    const bool kWorkedOut = clearSkyNow.has_value() && kAboveAir > 0 && skyNow.value_or(Sky{}).environment == 0;
+    const Sky kSky =
+        skyNow.value_or(Sky{.luminance = kWorkedOut ? 0.0F : 5000.0F, .color = kClearSky, .ground = kGround});
+    const Vector kSkyColor = colorOf(kSky.color);
     const float kNamed = kAboveAir > 0 ? kAboveAir : kSun.illuminance;
     const float kIlluminance = std::isfinite(kNamed) ? std::max(kNamed, 0.0F) : 0.0F;
     const float kLuminance = std::isfinite(kSky.luminance) ? std::max(kSky.luminance, 0.0F) : 0.0F;
@@ -58,7 +61,7 @@ void Scene::State::lights() {
         .environment = kSky.environment,
         .haze = kHaze,
         .graded = gradedSky};
-    if (clearSkyNow.has_value() && kAboveAir > 0 && kSky.environment == 0) {
+    if (kWorkedOut) {
         takeClearSky();
     }
     // The ground, level and unshadowed: what reaches it, the sun's at

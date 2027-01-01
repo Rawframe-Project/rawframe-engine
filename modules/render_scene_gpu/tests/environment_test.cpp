@@ -857,12 +857,16 @@ RAWFRAME_TEST(AClearSkyIsDrawnAsItsDomesHaveIt) {
     if (!made.has_value() || !framer.has_value()) {
         return;
     }
-    // The sun to the west of north, and lower the second time, which draws the sky anew.
+    // The sun to the west of north, and lower the second time, which draws the sky anew; and
+    // so does another haze, though the sun has all but stood. Clouds then leave half of the
+    // sky's light to the land, which is drawn so, and the sky behind them as it was.
     render_scene::SkyKeeper keeper;
     constexpr float kUnit = 1.03614F * 20000 / (1.2F * 32768);
-    for (const float kHigh : {0.35F, 0.05F}) {
-        render_scene::SceneSky sky =
-            keeper.about(0.1F, {-0.6F * std::cos(kHigh), std::sin(kHigh), -0.8F * std::cos(kHigh)});
+    for (const auto& [kHigh, kHaze] : {std::pair{0.35F, 0.1F}, std::pair{0.05F, 0.1F}, std::pair{0.0504F, 0.3F}}) {
+        render_scene::SceneSky sky;
+        for (int frame = 0; frame < 2000 && sky.haze != kHaze; ++frame) {
+            sky = keeper.about(kHaze, {-0.6F * std::cos(kHigh), std::sin(kHigh), -0.8F * std::cos(kHigh)});
+        }
         const std::array<float, 3> kMean = meanOf(sky);
         sky.by = {0.3F / kMean[0], 0.3F / kMean[1], 0.3F / kMean[2]};
         sky.night = {0, 0, 0.1F};
@@ -873,6 +877,7 @@ RAWFRAME_TEST(AClearSkyIsDrawnAsItsDomesHaveIt) {
             frame.dither = false;
             frame.lights.environment = 0;
             frame.lights.clear = sky;
+            frame.lights.skyThrough = kHaze == 0.3F ? 0.5F : 1.0F;
             auto pixels = drawn(**framer, **made, frame, {}, {});
             for (int tries = 0; tries < 1000 && !(*made)->settled(); ++tries) {
                 pixels = drawn(**framer, **made, frame, {}, {});
@@ -908,8 +913,9 @@ RAWFRAME_TEST(AClearSkyIsDrawnAsItsDomesHaveIt) {
                         kGiven[0] * kUnit,
                         kGiven[1] * kUnit,
                         kGiven[2] * kUnit);
+            const float kLeft = kHaze == 0.3F && kPitch < 0 ? 0.5F : 1.0F;
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                const float kLight = std::min(kGiven[channel] * kUnit, 1.0F);
+                const float kLight = std::min(kGiven[channel] * kLeft * kUnit, 1.0F);
                 RAWFRAME_EXPECT(std::abs(kShown[channel] - kLight) < 0.01F + (0.03F * kLight));
             }
         }

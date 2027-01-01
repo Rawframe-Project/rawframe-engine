@@ -228,7 +228,8 @@ struct SkyBlock {
     /// of the target looks, the jittered view's inverse; and the view
     /// unjittered and the frame before's, for the picture's motion.
     std::array<float, 4> environment{};
-    /// The ground's light, below the horizon of a sky with no picture.
+    /// The ground's light, below the horizon of a sky with no picture; with one, by what
+    /// the picture's own ground is darkened under clouds.
     std::array<float, 4> ground{};
     Matrix4 toDirection{};
     Matrix4 unjittered{};

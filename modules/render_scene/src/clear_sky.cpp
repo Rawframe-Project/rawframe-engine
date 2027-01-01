@@ -756,7 +756,9 @@ SceneSky SkyKeeper::about(float asked, const std::array<float, 3>& toSun) {
         air_.emplace(kHaze);
     }
     // Another haze: both its domes for where the sun is now, and then in the other's place.
-    if (std::abs(air_->haze() - kHaze) > kOtherHaze) {
+    if (std::abs(air_->haze() - kHaze) <= kOtherHaze) {
+        coming_.reset();
+    } else {
         if (!coming_.has_value()) {
             coming_.emplace(kHaze);
             comingHeld_ = {Held{.step = kFirst}, Held{.step = kFirst + 1}};
@@ -775,7 +777,7 @@ SceneSky SkyKeeper::about(float asked, const std::array<float, 3>& toSun) {
             }
         }
     }
-    SceneSky made{.domes = {domeOf(kFirst), domeOf(kFirst + 1)}, .toSun = toSun};
+    SceneSky made{.domes = {domeOf(kFirst), domeOf(kFirst + 1)}, .haze = air_->haze(), .toSun = toSun};
     // The one after them on the sun's way, if it goes one.
     const int kNext = kHigh < last_ ? kFirst - 1 : kFirst + 2;
     const bool kGoes = kHigh != last_;
