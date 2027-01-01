@@ -29,11 +29,11 @@ std::pair<std::uint32_t, std::uint32_t> mortonOf(std::uint64_t index) noexcept {
     return {x, y};
 }
 
-/// The models within a square's view and the light's reach, in draw order, and
-/// into `ranges` what of each is.
+/// Those of `candidates`, which the light reaches, within a square's view, in draw
+/// order, and into `ranges` what of each is.
 std::vector<SlotCaster> castersOf(const ShadowSlot& slot,
                                   float range,
-                                  std::span<const ShadowCandidate> candidates,
+                                  std::span<const ShadowCandidate* const> candidates,
                                   std::vector<Range>& ranges) {
     std::vector<SlotCaster> casters;
     // The four sides of its view, each way out, through the light.
@@ -65,20 +65,18 @@ std::vector<SlotCaster> castersOf(const ShadowSlot& slot,
         return std::max(std::sqrt(dotOf(kFrom, kFrom)) - radius, slot.near) * slot.tangent /
                static_cast<float>(std::max(slot.side, 1U));
     };
-    for (const ShadowCandidate& kCandidate : candidates) {
+    for (const ShadowCandidate* const candidate : candidates) {
+        const ShadowCandidate& kCandidate = *candidate;
         const Vector kFrom = {kCandidate.center[0] - slot.position[0],
                               kCandidate.center[1] - slot.position[1],
                               kCandidate.center[2] - slot.position[2]};
         const auto kDot = [&kFrom](const Vector& axis) {
             return (axis[0] * kFrom[0]) + (axis[1] * kFrom[1]) + (axis[2] * kFrom[2]);
         };
-        const float kAway = std::sqrt((kFrom[0] * kFrom[0]) + (kFrom[1] * kFrom[1]) + (kFrom[2] * kFrom[2]));
-        if (kAway - kCandidate.radius > range || kDot(slot.forward) + kCandidate.along(slot.forward) < slot.near ||
-            std::ranges::any_of(sides,
-                                [&](const Vector& side) {
-                                    return kDot(side) > kCandidate.along(side);
-                                }) ||
-            !kCandidate.within(slot.position, range)) {
+        if (kDot(slot.forward) + kCandidate.along(slot.forward) < slot.near ||
+            std::ranges::any_of(sides, [&](const Vector& side) {
+                return kDot(side) > kCandidate.along(side);
+            })) {
             continue;
         }
         SlotCaster caster{.of = &kCandidate, .firstRange = ranges.size()};
@@ -91,6 +89,23 @@ std::vector<SlotCaster> castersOf(const ShadowSlot& slot,
         }
     }
     return casters;
+}
+
+/// The models that `light` reaches, in draw order, into `reached`: asked once for its
+/// six squares.
+void reachedBy(const SceneLight& light,
+               std::span<const ShadowCandidate> candidates,
+               std::vector<const ShadowCandidate*>& reached) {
+    reached.clear();
+    for (const ShadowCandidate& candidate : candidates) {
+        const Vector kFrom = {candidate.center[0] - light.position[0],
+                              candidate.center[1] - light.position[1],
+                              candidate.center[2] - light.position[2]};
+        if (std::sqrt(dotOf(kFrom, kFrom)) - candidate.radius <= light.range &&
+            candidate.within(light.position, light.range)) {
+            reached.push_back(&candidate);
+        }
+    }
 }
 
 } // namespace
@@ -338,6 +353,7 @@ void shadowLights(SceneFrame& frame,
         return side;
     };
     std::vector<Range> ranges;
+    std::vector<const ShadowCandidate*> reached;
     std::vector<Sharer> asking;
     for (std::uint32_t at = 0; at < frame.lights3d.size(); ++at) {
         const std::uint32_t kHad = std::exchange(shadowed[at].side, 0);
@@ -399,6 +415,7 @@ void shadowLights(SceneFrame& frame,
         SceneLight& light = frame.lights3d[sharer.at];
         light.shadowSlot = static_cast<std::uint32_t>(out.slots.size());
         light.shadowSlots = light.spot ? 1 : 6;
+        reachedBy(light, candidates, reached);
         for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
             const auto [kX, kY] = mortonOf(cursor);
             cursor += std::uint64_t{sharer.side / atlas.smallest} * (sharer.side / atlas.smallest);
@@ -407,7 +424,7 @@ void shadowLights(SceneFrame& frame,
             slot.y = kY * atlas.smallest;
             slot.side = sharer.side;
             ranges.clear();
-            std::vector<SlotCaster> casters = castersOf(slot, light.range, candidates, ranges);
+            std::vector<SlotCaster> casters = castersOf(slot, light.range, reached, ranges);
             const std::size_t kRoom = limits.maximumModels - out.casters.size();
             while (!casters.empty() && casters.back().firstRange + casters.back().rangeCount > kRoom) {
                 out.overLimit += casters.back().rangeCount;
