@@ -1,9 +1,9 @@
 #pragma once
 
 // The animation documents as content (the `.rfanim` family): a
-// resource type for each kind, each with one representation, the
+// resource type for each kind, each with one representation: the
 // document's text in its one form, which the runtime reads as it would the
-// source.
+// source, and for a clip its samples with it (`packed.h`).
 
 #include "rawframe/base/bits128.h"
 

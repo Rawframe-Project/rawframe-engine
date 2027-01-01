@@ -4,6 +4,7 @@
 #include "rawframe/base/elementary.h"
 #include "rig.h"
 #include "rotation.h"
+#include "samples.h"
 
 #include <algorithm>
 #include <cmath>
@@ -273,11 +274,6 @@ double rateOf(const Clip& clip, std::size_t bones) {
 
 } // namespace
 
-struct BoundClip::Built {
-    Bytes file{0};
-    maniClip clip{};
-};
-
 Transform composed(const Transform& a, const Transform& b) noexcept {
     const std::array<double, 3> kMoved = rotated(a.rotation, b.translation);
     return Transform{
@@ -285,11 +281,8 @@ Transform composed(const Transform& a, const Transform& b) noexcept {
         .rotation = normalized(multiplied(a.rotation, b.rotation))};
 }
 
-result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
-                                          const Skeleton& skeleton,
-                                          base::Bits128 skeletonId,
-                                          const Pose& rest) {
-    if (clip->skeleton.has_value() && *clip->skeleton != skeletonId) {
+result::Result<std::vector<BoneIndex>> bonesOf(const Clip& clip, const Skeleton& skeleton, base::Bits128 skeletonId) {
+    if (clip.skeleton.has_value() && *clip.skeleton != skeletonId) {
         return unbound("a clip binds to the skeleton it names");
     }
     std::vector<std::tuple<base::Bits128, std::uint32_t>> targets;
@@ -298,8 +291,8 @@ result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
     }
     std::ranges::sort(targets);
     std::vector<BoneIndex> bones;
-    bones.reserve(clip->tracks.size());
-    for (const Track& track : clip->tracks) {
+    bones.reserve(clip.tracks.size());
+    for (const Track& track : clip.tracks) {
         if (track.property.has_value()) {
             // Not a bone's: no bone of any skeleton.
             bones.push_back(BoneIndex{UINT32_MAX});
@@ -314,52 +307,46 @@ result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
         if (track.drift.has_value() && std::get<1>(*kFound) != 0) {
             return unbound("only the skeleton's root drifts");
         }
-        if (steps(track) && !single(track, clip->duration)) {
+        if (steps(track) && !single(track, clip.duration)) {
             return pastSingle();
         }
         bones.push_back(BoneIndex{std::get<1>(*kFound)});
     }
-    // What is played from keys: the fields it animates, what steps, and the way its root
-    // goes, which is taken in doubles.
-    Clip kept{.skeleton = clip->skeleton,
-              .duration = clip->duration,
-              .loop = clip->loop,
-              .additive = clip->additive,
+    return bones;
+}
+
+Clip playedFromKeys(const Clip& clip, std::vector<BoneIndex>& bones) {
+    Clip kept{.skeleton = clip.skeleton,
+              .duration = clip.duration,
+              .loop = clip.loop,
+              .additive = clip.additive,
               .tracks = {},
-              .events = clip->events,
-              .syncMarkers = clip->syncMarkers};
+              .events = clip.events,
+              .syncMarkers = clip.syncMarkers};
     std::vector<BoneIndex> keptBones;
-    std::vector<std::size_t> stepped;
-    for (std::size_t at = 0; at < clip->tracks.size(); ++at) {
-        if (!sampled(clip->tracks[at]) || bones[at].value == 0) {
-            if (steps(clip->tracks[at])) {
-                stepped.push_back(kept.tracks.size());
-            }
-            kept.tracks.push_back(clip->tracks[at]);
+    for (std::size_t at = 0; at < clip.tracks.size(); ++at) {
+        if (!sampled(clip.tracks[at]) || bones[at].value == 0) {
+            kept.tracks.push_back(clip.tracks[at]);
             keptBones.push_back(bones[at]);
         }
     }
-    BoundClip made;
-    made.bones_ = std::make_shared<const std::vector<BoneIndex>>(std::move(keptBones));
-    made.clip_ = std::make_shared<const Clip>(std::move(kept));
-    if (!stepped.empty()) {
-        made.steps_ = std::make_shared<const std::vector<std::size_t>>(std::move(stepped));
-    }
-    if (rest.size() == 0) {
-        // Nothing of it but properties and events.
-        return made;
-    }
-    const double kRate = rateOf(*clip, skeleton.bones.size());
-    const std::vector<double> kTimes = sampleTimes(*clip, kRate);
+    bones = std::move(keptBones);
+    return kept;
+}
+
+result::Result<std::shared_ptr<const ClipSamples>>
+samplesOf(const Clip& clip, std::span<const BoneIndex> bones, const Pose& rest) {
+    const double kRate = rateOf(clip, rest.size());
+    const std::vector<double> kTimes = sampleTimes(clip, kRate);
     std::vector<float> times;
     for (const double kTime : kTimes) {
         times.push_back(static_cast<float>(kTime));
     }
-    std::vector<std::vector<float>> values(clip->tracks.size());
+    std::vector<std::vector<float>> values(clip.tracks.size());
     std::vector<maniBoneTrackSource> tracks;
-    std::vector<std::optional<std::size_t>> tracked(skeleton.bones.size());
-    for (std::size_t at = 0; at < clip->tracks.size(); ++at) {
-        const Track& track = clip->tracks[at];
+    std::vector<std::optional<std::size_t>> tracked(rest.size());
+    for (std::size_t at = 0; at < clip.tracks.size(); ++at) {
+        const Track& track = clip.tracks[at];
         if (!sampled(track)) {
             continue;
         }
@@ -370,8 +357,8 @@ result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
                 {.bone = Posing::rig(rest)->places[kBone], .translation = {}, .rotation = {}, .scale = {}});
         }
         const Transform kRest = rest.bone(kBone);
-        for (std::array<double, 4> value : valuesAt(*clip, track, kTimes)) {
-            if (clip->additive.has_value()) {
+        for (std::array<double, 4> value : valuesAt(clip, track, kTimes)) {
+            if (clip.additive.has_value()) {
                 // Its values are differences. The library takes poses, and the rest out of
                 // them.
                 if (track.channel == Channel::Rotation) {
@@ -400,10 +387,10 @@ result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
     source.skeleton = &Posing::rig(rest)->skeleton;
     source.boneTracks = tracks.data();
     source.boneTrackCount = static_cast<std::uint32_t>(tracks.size());
-    source.loop = clip->loop == Loop::Loop ? maniLoopRepeat : maniLoopClamp;
+    source.loop = clip.loop == Loop::Loop ? maniLoopRepeat : maniLoopClamp;
     source.sampleRate = static_cast<float>(kRate);
-    source.duration = static_cast<float>(clip->duration);
-    source.additive = clip->additive.has_value() ? maniAdditiveRest : maniAdditiveNone;
+    source.duration = static_cast<float>(clip.duration);
+    source.additive = clip.additive.has_value() ? maniAdditiveRest : maniAdditiveNone;
     if (kBuilder == nullptr || maniBuildClip(kBuilder.get(), &source).result != mani_success) {
         return pastSingle();
     }
@@ -418,7 +405,7 @@ result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
     if (maniCompressClip(kBuilder.get(), &whole, source.skeleton, &options, nullptr) != mani_success) {
         return pastSingle();
     }
-    auto samples = std::make_shared<Built>();
+    auto samples = std::make_shared<ClipSamples>();
     std::optional<Bytes> file = built(kBuilder);
     if (!file.has_value()) {
         return pastSingle();
@@ -427,12 +414,54 @@ result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
     if (maniOpenClip(samples->file.data(), samples->file.size(), &samples->clip).result != mani_success) {
         return pastSingle();
     }
-    made.built_ = std::move(samples);
+    return std::shared_ptr<const ClipSamples>{std::move(samples)};
+}
+
+bool matches(const ClipSamples& samples, const Clip& clip) noexcept {
+    return maniClip_GetDuration(&samples.clip) == static_cast<float>(clip.duration) &&
+           maniClip_GetLoopPolicy(&samples.clip) == (clip.loop == Loop::Loop ? maniLoopRepeat : maniLoopClamp) &&
+           maniClip_GetAdditiveBasis(&samples.clip) ==
+               (clip.additive.has_value() ? maniAdditiveRest : maniAdditiveNone);
+}
+
+result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
+                                          const Skeleton& skeleton,
+                                          base::Bits128 skeletonId,
+                                          const Pose& rest,
+                                          std::shared_ptr<const ClipSamples> samples) {
+    RAWFRAME_TRY_ASSIGN(std::vector<BoneIndex> bones, bonesOf(*clip, skeleton, skeletonId));
+    BoundClip made;
+    // None for a clip of nothing but properties and events.
+    if (rest.size() != 0) {
+        if (samples == nullptr) {
+            RAWFRAME_TRY_ASSIGN(samples, samplesOf(*clip, bones, rest));
+        } else if (maniClip_GetSkeletonIdentity(&samples->clip) !=
+                       maniSkeleton_GetIdentity(&Posing::rig(rest)->skeleton) ||
+                   !matches(*samples, *clip)) {
+            return unbound("a cooked clip was made for another skeleton, or for this one before it changed: cook the "
+                           "game again");
+        } else if (samples->clip.skeletonBoneCount != rest.size()) {
+            // The file says it beside the identity, and no cook writes two that disagree.
+            return unbound("a cooked clip's samples are of as many bones as its skeleton");
+        }
+        made.samples_ = std::move(samples);
+    }
+    made.clip_ = std::make_shared<const Clip>(playedFromKeys(*clip, bones));
+    made.bones_ = std::make_shared<const std::vector<BoneIndex>>(std::move(bones));
+    std::vector<std::size_t> stepped;
+    for (std::size_t at = 0; at < made.clip_->tracks.size(); ++at) {
+        if (steps(made.clip_->tracks[at])) {
+            stepped.push_back(at);
+        }
+    }
+    if (!stepped.empty()) {
+        made.steps_ = std::make_shared<const std::vector<std::size_t>>(std::move(stepped));
+    }
     return made;
 }
 
 void BoundClip::sample(double time, Pose& pose, std::span<const std::uint32_t> only) const {
-    if (built_ == nullptr) {
+    if (samples_ == nullptr) {
         return;
     }
     const maniSkeleton* const kSkeleton = &Posing::rig(pose)->skeleton;
@@ -444,11 +473,11 @@ void BoundClip::sample(double time, Pose& pose, std::span<const std::uint32_t> o
     }
     const bool kAll = only.empty() || clip_->additive.has_value();
     if (kAll) {
-        must(maniClip_Sample(&built_->clip, kSkeleton, at, kPose));
+        must(maniClip_Sample(&samples_->clip, kSkeleton, at, kPose));
     } else {
         must(maniPose_SetRest(kPose, kSkeleton));
         must(maniClip_SampleBones(
-            &built_->clip, kSkeleton, at, only.data(), static_cast<std::uint32_t>(only.size()), kPose));
+            &samples_->clip, kSkeleton, at, only.data(), static_cast<std::uint32_t>(only.size()), kPose));
     }
     if (steps_ == nullptr) {
         return;

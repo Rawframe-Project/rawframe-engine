@@ -292,6 +292,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 return unbound("a graph plays only clips it is given");
             }
             std::shared_ptr<const Clip> clip = kNamed->clip;
+            std::shared_ptr<const ClipSamples> samples = kNamed->samples;
             if (kClip->loop.has_value() && *kClip->loop != clip->loop) {
                 // A node's loop is the clip's as it plays there, and must be
                 // one the clip could have had.
@@ -303,11 +304,15 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                     RAWFRAME_TRY_ASSIGN(other, otherLoop(*clip));
                 }
                 clip = other;
+                if (samples != nullptr && kNamed->otherSamples == nullptr) {
+                    return unbound("a clip looped by its node has nothing at its duration");
+                }
+                samples = kNamed->otherSamples;
             }
             const std::pair<base::Bits128, const Clip*> kBind{skeletonId, clip.get()};
             auto known = binds.find(kBind);
             if (known == binds.end()) {
-                RAWFRAME_TRY_ASSIGN(BoundClip fresh, BoundClip::bind(clip, skeleton, skeletonId, made->bind_));
+                RAWFRAME_TRY_ASSIGN(BoundClip fresh, BoundClip::bind(clip, skeleton, skeletonId, made->bind_, samples));
                 known = binds.emplace(kBind, std::move(fresh)).first;
             }
             const BoundClip& played = known->second;

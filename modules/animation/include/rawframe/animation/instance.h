@@ -55,6 +55,10 @@ struct NamedClip {
     /// The clip by its other loop, as `otherLoop` makes it, where it is shared
     /// among graphs; one a graph needs and is not given it makes for itself.
     std::shared_ptr<const Clip> other;
+    /// The samples of a cooked clip, and those of it by its other loop, none where it
+    /// cannot have that.
+    std::shared_ptr<const ClipSamples> samples;
+    std::shared_ptr<const ClipSamples> otherSamples;
     /// Where it was read from, for a refusal to say; empty where nobody knows.
     std::string path;
 };
