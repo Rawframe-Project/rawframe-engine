@@ -85,10 +85,7 @@ void Scene::State::hangOn(const ModelInstance& instance, float radius) {
         return;
     }
     const std::array<float, 2> kWind = windAt(blowing, instance.position[0], instance.position[2]);
-    const std::array<float, 3> kMoved = airAt(frame.moved[0],
-                                              {instance.position[0] - frame.eye[0],
-                                               instance.position[1] - frame.eye[1],
-                                               instance.position[2] - frame.eye[2]});
+    const std::array<float, 3> kMoved = airAt(frame.moved[0], instance.position);
     poses->hang(
         instance.entity,
         {.position = instance.position,
