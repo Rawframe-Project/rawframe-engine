@@ -25,14 +25,14 @@ using render_scene::SceneFrame;
 
 namespace {
 
-/// A table of side two whose entry for each corner swaps red and green.
-std::shared_ptr<const texture::Texture> swapping() {
+/// A table of side two whose entry for each corner swaps red and green, or keeps them.
+std::shared_ptr<const texture::Texture> tableOf(bool swaps) {
     texture::Texture made{.format = texture::Format::Rgba16Float, .depth = 2};
     texture::Level level{.width = 2, .height = 2};
     for (std::uint32_t blue = 0; blue < 2; ++blue) {
         for (std::uint32_t green = 0; green < 2; ++green) {
             for (std::uint32_t red = 0; red < 2; ++red) {
-                for (const std::uint32_t kChannel : {green, red, blue, 1U}) {
+                for (const std::uint32_t kChannel : {swaps ? green : red, swaps ? red : green, blue, 1U}) {
                     const std::uint16_t kHalf = base::halfOf(static_cast<float>(kChannel));
                     level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                     level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
@@ -60,13 +60,13 @@ RAWFRAME_TEST(AGradingTableLooksUpTheGradedColor) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    const auto kSwap = swapping();
+    auto table = tableOf(true);
     texture::Texture flat{.format = texture::Format::Rgba8};
     flat.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0xFF})});
     const auto kFlat = std::make_shared<const texture::Texture>(std::move(flat));
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
         if (id == 0x7a) {
-            return kSwap;
+            return table;
         }
         return id == 0x7b ? kFlat : nullptr;
     };
@@ -89,6 +89,11 @@ RAWFRAME_TEST(AGradingTableLooksUpTheGradedColor) {
     const auto kPlain = kCenter(frame);
     frame.grading.table = 0x7a;
     const auto kSwapped = kCenter(frame);
+    // A table that stays is worked in once, and another under its name is seen at once.
+    const std::uint64_t kWorkedOut = (*made)->statistics().colorsWorkedOut;
+    RAWFRAME_EXPECT(kCenter(frame) == kSwapped && (*made)->statistics().colorsWorkedOut == kWorkedOut);
+    table = tableOf(false);
+    RAWFRAME_EXPECT(kCenter(frame) == kPlain && (*made)->statistics().colorsWorkedOut == kWorkedOut + 1);
     frame.grading.table = 0x7b;
     const auto kNotAVolume = kCenter(frame);
     std::printf("plain %d %d %d, swapped %d %d %d, not a volume %d %d %d\n",

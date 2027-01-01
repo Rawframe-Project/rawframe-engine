@@ -621,7 +621,7 @@ struct SceneRenderer::State {
                                       open.height,
                                       bloom->enabled(),
                                       resourceOf(textures->resource(kTabled ? kTable : kNoTable)),
-                                      kTabled,
+                                      kTabled ? textures->image(kTable) : nullptr,
                                       post->at(material::Insertion::BeforeTonemap) > 0,
                                       kExposing,
                                       writes));
@@ -1005,6 +1005,7 @@ struct SceneRenderer::State {
             statistics.framesGrounded += overlay->grounded() ? 1 : 0;
             statistics.framesOccluded += occlusion->enabled() ? 1 : 0;
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
+            statistics.colorsWorkedOut += picture->fillsColors() ? 1 : 0;
             statistics.framesSoftlyLit += shades->enabled() ? 1 : 0;
             statistics.framesLocallyExposed += local->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;
