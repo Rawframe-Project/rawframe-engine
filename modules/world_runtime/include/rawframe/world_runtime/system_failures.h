@@ -6,7 +6,9 @@
 
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace rawframe::world_runtime {
 
@@ -30,9 +32,14 @@ public:
     }
 
     /// Takes one tick's report, `tick` being what its records call it. Ticks
-    /// are given in order; one before the last starts afresh.
-    void
-    report(const world::TickReport& report, std::uint64_t tick, world::TickRate rate, diagnostics::Emitter& emitter);
+    /// are given in order; one before the last starts afresh. Those in
+    /// `unproven` have not run well since they failed, as what is run only
+    /// when it is asked may not: none of them is said to run again.
+    void report(const world::TickReport& report,
+                std::uint64_t tick,
+                world::TickRate rate,
+                diagnostics::Emitter& emitter,
+                std::span<const std::string_view> unproven = {});
 
 private:
     struct Failing {
