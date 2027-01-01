@@ -40,10 +40,11 @@ inline constexpr std::size_t kHostPhaseCount = 9;
 enum class Shown : std::uint8_t {
     /// It has the focus, or there is no window to ask.
     InFront,
-    /// Another has the focus; it may be seen beside that one.
+    /// Another has the focus; it may be seen beside that one, or lie under it, which not
+    /// every system tells.
     Behind,
-    /// Another has the focus, and it is minimized or wholly covered.
-    Unseen,
+    /// It is minimized.
+    Minimized,
 };
 
 /// One Host iteration, as each phase sees it.

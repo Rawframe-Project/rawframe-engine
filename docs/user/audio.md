@@ -282,19 +282,19 @@ The cook keeps the document with the game and refuses one that does not read.
 A player who goes to another window leaves the game playing. `background` in the mixer document says how loud, in decibels on top of everything else, from 0 to -80, which is silence. These are what a game has that says nothing:
 
 ```json
-"background": { "unfocused": 0, "unseen": -80 }
+"background": { "unfocused": 0, "minimized": -80 }
 ```
 
-- **`unfocused`**: another window has the focus, and the game may be seen beside it, as on a second screen. It goes on.
-- **`unseen`**: another window has the focus, and the game's is minimized or wholly covered. It is silent.
+- **`unfocused`**: another window has the focus. The game goes on, seen beside that one or wholly under it: music behind a browser plays on alike on every system.
+- **`minimized`**: the player has put the game away. It is silent.
 
-A field at its default is left out, as everywhere. The level changes by a fade of 0.3 s, down once the window has stood so for half a second and up at once. The sounds and the music play on unheard, so they come back where they would be. A window with the focus is never turned down, whatever lies over it.
+A field at its default is left out, as everywhere. The level changes by a fade of 0.3 s, down once the window has stood so for half a second and up at once. The sounds and the music play on unheard, so they come back where they would be. A game that is shown in a headset is never turned down, however its window stands.
 
-A bus with `"playsInBackground": true` is heard as ever, with every bus under it: a call that a match is ready, or a voice chat.
+A bus with `"playsInBackground": true` is heard as ever, with every bus under it: a call that a match is ready, or a voice chat. What it sends to a bus that is turned down, such as an echo they share, is not.
 
-`audio.unfocused` and `audio.unseen` in the client's configuration are the player's own choice, in whole decibels, and go before the game's.
+`audio.unfocused` and `audio.minimized` in the client's configuration are the player's own choice, in whole decibels, and go before the game's.
 
-What a system tells differs. A minimized window is told on Windows, macOS and X11, and on Wayland where the compositor says that it is out of sight. One wholly covered by another is told on macOS, on Wayland by the same word, and on X11 where no compositor draws the windows. Windows tells it of a window on another desktop, a locked session and a screen that is off, and not of one that lies under another: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too.
+Windows, macOS and X11 tell of a minimized window. Wayland tells of one that its own button minimized, and of none that the desktop did: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too.
 
 ## The player's device
 

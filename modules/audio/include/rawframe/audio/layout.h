@@ -254,10 +254,10 @@ inline constexpr float kSilentBackground = -80;
 /// How loud a game is that its player has left for another window, in decibels on top of
 /// everything else.
 struct Background {
-    /// While its window may still be seen.
+    /// While its window may still be seen, whatever lies over it.
     float unfocused = 0;
-    /// While it is minimized or wholly covered.
-    float unseen = kSilentBackground;
+    /// While it is minimized.
+    float minimized = kSilentBackground;
 };
 
 /// Who yields when a concurrency set is full.

@@ -45,15 +45,15 @@ constexpr bool kAlwaysInFront = true;
 constexpr bool kAlwaysInFront = false;
 #endif
 
-/// A window with the focus is being played, whatever the platform says covers it: an
-/// overlay may lie over the whole of it. One that is hidden is shown elsewhere, as an
-/// editor's viewport is.
-composition::Shown shownOf(const window::WindowState& state, bool inFront) noexcept {
-    if (inFront || !state.visible) {
+/// A window with the focus is being played, and so is one whose game a headset shows,
+/// however the window stands. One that is hidden is shown elsewhere, as an editor's
+/// viewport is. That another lies over the whole of it says nothing: a player at a
+/// browser still hears their game, and not every system tells.
+composition::Shown shownOf(const window::WindowState& state, bool played) noexcept {
+    if (played || !state.visible) {
         return composition::Shown::InFront;
     }
-    return state.occluded || state.mode == window::Mode::Minimized ? composition::Shown::Unseen
-                                                                   : composition::Shown::Behind;
+    return state.mode == window::Mode::Minimized ? composition::Shown::Minimized : composition::Shown::Behind;
 }
 
 // The most iterations one frame runs to catch up: a window hidden for a
@@ -708,7 +708,7 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     // The touch screen's halves split the window as it is now.
     if (const auto kState = windows.state(window_); kState.has_value()) {
         bridge_->resize(kState->size.width);
-        shown_.store(shownOf(*kState, inFront_), std::memory_order_release);
+        shown_.store(shownOf(*kState, inFront_ || away_.shown()), std::memory_order_release);
     }
     // Not until the players' input has read the key that ended the last
     // reading: a frame may come before the host is due, and an iteration

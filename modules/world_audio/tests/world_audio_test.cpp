@@ -830,25 +830,25 @@ audioOf(std::string_view source, std::string_view components, std::string_view c
 RAWFRAME_TEST(AClientIsQuietOnceItsWindowHasStoodInTheBackgroundForHalfASecond) {
     using composition::Shown;
     const auto kConfigured = [](std::string_view text) {
-        return backgroundOf({.unfocused = -6, .unseen = -80}, *composition::Configuration::parse(text));
+        return backgroundOf({.unfocused = -6, .minimized = -80}, *composition::Configuration::parse(text));
     };
     // The game's, and the player's before it.
     const auto kGames = kConfigured("");
-    const auto kPlayers = kConfigured("audio.unfocused = -12\naudio.unseen = 0\n");
-    RAWFRAME_EXPECT(kGames.has_value() && kGames->unfocused == -6 && kGames->unseen == -80);
-    RAWFRAME_EXPECT(kPlayers.has_value() && kPlayers->unfocused == -12 && kPlayers->unseen == 0);
+    const auto kPlayers = kConfigured("audio.unfocused = -12\naudio.minimized = 0\n");
+    RAWFRAME_EXPECT(kGames.has_value() && kGames->unfocused == -6 && kGames->minimized == -80);
+    RAWFRAME_EXPECT(kPlayers.has_value() && kPlayers->unfocused == -12 && kPlayers->minimized == 0);
     for (const std::string_view kWrong : {"silent", "3", "-81", "-6.5", "--6"}) {
-        RAWFRAME_EXPECT(!kConfigured("audio.unseen = " + std::string{kWrong} + "\n").has_value());
+        RAWFRAME_EXPECT(!kConfigured("audio.minimized = " + std::string{kWrong} + "\n").has_value());
     }
     BackgroundWatch watch{*kGames};
     const auto kAt = [&watch](Shown shown, std::int64_t milliseconds) {
         return watch.heed(shown, execution::MonotonicInstant{milliseconds * 1'000'000});
     };
-    // Covered on its way across another: nothing. Then left, minimized, and come back to.
-    RAWFRAME_EXPECT(kAt(Shown::InFront, 0) == 0 && kAt(Shown::Unseen, 100) == 0 && kAt(Shown::Unseen, 590) == 0 &&
-                    kAt(Shown::InFront, 595) == 0 && kAt(Shown::Unseen, 700) == 0 && kAt(Shown::Behind, 1'100) == 0);
-    RAWFRAME_EXPECT(kAt(Shown::Behind, 1'200) == -6 && kAt(Shown::Unseen, 1'300) == -6 &&
-                    kAt(Shown::Unseen, 1'800) == -80 && kAt(Shown::Behind, 1'810) == -6 &&
+    // A quick look elsewhere: nothing. Then left, minimized, and come back to.
+    RAWFRAME_EXPECT(kAt(Shown::InFront, 0) == 0 && kAt(Shown::Minimized, 100) == 0 && kAt(Shown::Minimized, 590) == 0 &&
+                    kAt(Shown::InFront, 595) == 0 && kAt(Shown::Minimized, 700) == 0 && kAt(Shown::Behind, 1'100) == 0);
+    RAWFRAME_EXPECT(kAt(Shown::Behind, 1'200) == -6 && kAt(Shown::Minimized, 1'300) == -6 &&
+                    kAt(Shown::Minimized, 1'800) == -80 && kAt(Shown::Behind, 1'810) == -6 &&
                     kAt(Shown::InFront, 1'820) == 0);
 }
 

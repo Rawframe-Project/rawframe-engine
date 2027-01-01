@@ -13,13 +13,13 @@
 namespace rawframe::world_audio {
 
 /// A game's levels with the player's own before them: `audio.unfocused` and
-/// `audio.unseen`, in whole decibels, -80 to 0. Refuses (`bad_configuration`) any other.
+/// `audio.minimized`, in whole decibels, -80 to 0. Refuses (`bad_configuration`) any other.
 [[nodiscard]] result::Result<audio::Background> backgroundOf(const audio::Background& game,
                                                              const composition::Configuration& configuration);
 
 /// The level a client's mix is at. It goes down only once its window has stood so for
-/// half a second, since one dragged across another is told as covered on its way, and
-/// up at once.
+/// half a second, so that a quick look at another is no hole in the sound, and up at
+/// once.
 class BackgroundWatch {
 public:
     explicit BackgroundWatch(const audio::Background& levels = {}) noexcept : levels_(levels) {

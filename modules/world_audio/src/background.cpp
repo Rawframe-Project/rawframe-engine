@@ -20,7 +20,7 @@ result::Result<audio::Background> backgroundOf(const audio::Background& game,
                                                const composition::Configuration& configuration) {
     audio::Background made = game;
     for (const auto& [kKey, kLevel] : {std::pair{std::string_view{"audio.unfocused"}, &audio::Background::unfocused},
-                                       std::pair{std::string_view{"audio.unseen"}, &audio::Background::unseen}}) {
+                                       std::pair{std::string_view{"audio.minimized"}, &audio::Background::minimized}}) {
         const auto kText = configuration.text(kKey);
         if (!kText.has_value()) {
             continue;
@@ -44,9 +44,9 @@ result::Result<audio::Background> backgroundOf(const audio::Background& game,
 }
 
 float BackgroundWatch::heed(composition::Shown shown, execution::MonotonicInstant now) noexcept {
-    const float kAsked = shown == composition::Shown::Unseen   ? levels_.unseen
-                         : shown == composition::Shown::Behind ? levels_.unfocused
-                                                               : 0;
+    const float kAsked = shown == composition::Shown::Minimized ? levels_.minimized
+                         : shown == composition::Shown::Behind  ? levels_.unfocused
+                                                                : 0;
     if (kAsked >= level_) {
         level_ = kAsked;
         lowerSince_.reset();

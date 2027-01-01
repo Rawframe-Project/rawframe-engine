@@ -578,13 +578,13 @@ RAWFRAME_TEST(HowLoudAGameIsInTheBackgroundIsRead) {
         return readLayout(text);
     };
     const auto kSet =
-        kRead("{\n    \"unfocused\": -12,\n    \"unseen\": 0\n  }", "        \"playsInBackground\": true,\n");
-    RAWFRAME_EXPECT(kSet.has_value() && kSet->background.unfocused == -12 && kSet->background.unseen == 0 &&
+        kRead("{\n    \"unfocused\": -12,\n    \"minimized\": 0\n  }", "        \"playsInBackground\": true,\n");
+    RAWFRAME_EXPECT(kSet.has_value() && kSet->background.unfocused == -12 && kSet->background.minimized == 0 &&
                     kSet->buses[4].playsInBackground && !kSet->buses[0].playsInBackground);
     const auto kUnsaid = readLayout(kLayout);
-    RAWFRAME_EXPECT(kUnsaid.has_value() && kUnsaid->background.unfocused == 0 && kUnsaid->background.unseen == -80);
+    RAWFRAME_EXPECT(kUnsaid.has_value() && kUnsaid->background.unfocused == 0 && kUnsaid->background.minimized == -80);
     for (const std::string_view kWrong :
-         {"{\n    \"unfocused\": 3\n  }", "{\n    \"unseen\": -81\n  }", "{\n    \"unseen\": -80\n  }", "{}"}) {
+         {"{\n    \"unfocused\": 3\n  }", "{\n    \"minimized\": -81\n  }", "{\n    \"minimized\": -80\n  }", "{}"}) {
         RAWFRAME_EXPECT(!kRead(kWrong, "").has_value());
     }
 }

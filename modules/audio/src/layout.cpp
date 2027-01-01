@@ -27,7 +27,7 @@ using document::Value;
 
 constexpr std::array<std::string_view, 8> kDocumentFields = {
     "kind", "formatVersion", "master", "concurrency", "snapshots", "controls", "headphones", "background"};
-constexpr std::array<std::string_view, 2> kBackgroundFields = {"unfocused", "unseen"};
+constexpr std::array<std::string_view, 2> kBackgroundFields = {"unfocused", "minimized"};
 constexpr std::array<std::string_view, 4> kSnapshotFields = {"snapshotId", "name", "buses", "effects"};
 constexpr std::array<std::string_view, 2> kSnapshotBusFields = {"bus", "volume"};
 constexpr std::array<std::string_view, 5> kSnapshotEffectFields = {"bus", "effect", "band", "parameter", "value"};
@@ -701,7 +701,7 @@ result::Result<Layout> readLayout(std::string_view text, const LayoutLimits& lim
             return document::notCanonical(kRecord.pathOf("background"), "a field at its default is omitted");
         }
         for (const auto& [kField, kLevel] :
-             {std::pair{"unfocused", &Background::unfocused}, std::pair{"unseen", &Background::unseen}}) {
+             {std::pair{"unfocused", &Background::unfocused}, std::pair{"minimized", &Background::minimized}}) {
             float& level = reader.layout.background.*kLevel;
             RAWFRAME_TRY_ASSIGN(const double kRead, kLevels.real(kField, level));
             if (!(kRead >= kSilentBackground && kRead <= 0)) {

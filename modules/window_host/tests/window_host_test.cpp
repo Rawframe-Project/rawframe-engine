@@ -600,8 +600,8 @@ struct Behind final : window::Program {
     }
 };
 
-/// The window host, its window left, covered, seen again, covered and then given the
-/// focus while something still lies over it.
+/// The window host, its window left, covered by another, minimized, brought back and
+/// then given the focus while something still lies over it.
 struct Leaving final : window::Program {
     window_host::WindowHost& host;
     std::size_t told = 0;
@@ -614,14 +614,15 @@ struct Leaving final : window::Program {
         return startedInFront(host, windows);
     }
     window::FrameOutcome frame(window::Windows& windows) override {
-        constexpr std::array kTold = {window::EventKind::FocusLost,
-                                      window::EventKind::Occluded,
-                                      window::EventKind::Revealed,
-                                      window::EventKind::Occluded,
-                                      window::EventKind::FocusGained};
+        constexpr std::array kTold = {std::pair{window::EventKind::FocusLost, window::Mode::Windowed},
+                                      std::pair{window::EventKind::Occluded, window::Mode::Windowed},
+                                      std::pair{window::EventKind::ModeChanged, window::Mode::Minimized},
+                                      std::pair{window::EventKind::ModeChanged, window::Mode::Windowed},
+                                      std::pair{window::EventKind::FocusGained, window::Mode::Windowed}};
         if (++frames % 4 == 0 && told < kTold.size()) {
+            const auto& [kKind, kMode] = kTold[told++];
             RAWFRAME_EXPECT(
-                window::testing::post(windows, {.kind = kTold[told++], .window = host.window()}).has_value());
+                window::testing::post(windows, {.kind = kKind, .window = host.window(), .mode = kMode}).has_value());
         }
         return host.frame(windows);
     }
@@ -912,24 +913,30 @@ RAWFRAME_TEST(a_gamepad_plays_the_game_its_player_is_at) {
     }
 }
 
-RAWFRAME_TEST(a_window_with_the_focus_is_in_front_whatever_covers_it) {
+RAWFRAME_TEST(a_window_left_is_behind_under_another_too_until_it_is_minimized) {
     const auto kConfiguration =
         composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 30\n");
     RAWFRAME_EXPECT(kConfiguration.has_value());
     if (!kConfiguration.has_value()) {
         return;
     }
-    stood.clear();
-    window_host::WindowHost player{host::HostRequest{
-        .role = composition::TargetRole::Client, .registrars = kCovering, .configuration = &*kConfiguration}};
-    Leaving leaving{player};
-    RAWFRAME_EXPECT(window::testing::run(leaving, window::RunSettings{}).has_value());
-    // The platform's word of the focus comes after the first frame.
-    stood.erase(stood.begin(), std::ranges::find(stood, composition::Shown::InFront));
     using composition::Shown;
-    RAWFRAME_EXPECT(
-        (stood == std::vector<Shown>{
-                      Shown::InFront, Shown::Behind, Shown::Unseen, Shown::Behind, Shown::Unseen, Shown::InFront}));
+    for (const bool kHeadset : {false, true}) {
+        stood.clear();
+        headset = kHeadset;
+        window_host::WindowHost player{host::HostRequest{
+            .role = composition::TargetRole::Client, .registrars = kCovering, .configuration = &*kConfiguration}};
+        Leaving leaving{player};
+        RAWFRAME_EXPECT(window::testing::run(leaving, window::RunSettings{}).has_value());
+        headset = false;
+        // The platform's word of the focus comes after the first frame. A player in a
+        // headset is at the game however its window stands.
+        stood.erase(stood.begin(), std::ranges::find(stood, Shown::InFront));
+        RAWFRAME_EXPECT((
+            stood == (kHeadset ? std::vector<Shown>{Shown::InFront}
+                               : std::vector<Shown>{
+                                     Shown::InFront, Shown::Behind, Shown::Minimized, Shown::Behind, Shown::InFront})));
+    }
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {
