@@ -668,6 +668,13 @@ struct Stride {
     return floor;
 }
 
+/// How far over the surface that `tread` lies in a character at `at` is.
+[[nodiscard]] double overTread(const CharacterShape& shape, m3Pos3 at, const CastResult& tread) noexcept {
+    return ((at.x - tread.point.x) * static_cast<double>(tread.normal.x)) +
+           ((at.y - static_cast<double>(shape.halfHeight) - tread.point.y) * static_cast<double>(tread.normal.y)) +
+           ((at.z - tread.point.z) * static_cast<double>(tread.normal.z)) - static_cast<double>(shape.radius);
+}
+
 /// Walked into something with its `stepHeight` to climb: up, along the
 /// horizontal wish, and back down onto ground. Where it lands, if it lands
 /// on such a tread and gets further than `progress` did. A slow walk that
@@ -710,6 +717,11 @@ struct Stride {
     // crate meets the floor under it.
     if (!tread.hit ||
         !(tread.point.y > from.y - static_cast<double>(shape.halfHeight + shape.radius) + static_cast<double>(kSkin))) {
+        return false;
+    }
+    // On the tread or its edge, it is nowhere over it: held up over a slope by a wall
+    // that leans back, it climbed nothing.
+    if (overTread(shape, at, tread) > static_cast<double>(kTouching)) {
         return false;
     }
     landed = at;

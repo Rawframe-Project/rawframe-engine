@@ -539,6 +539,35 @@ struct Dice {
     }
 };
 
+/// A box of a room, turned by so many radians in the plane of the room and then about
+/// the vertical.
+struct Turned {
+    double x = 0;
+    double y = 0;
+    double z = 0;
+    double wide = 0;
+    double high = 0;
+    double deep = 20;
+    double turn = 0;
+    double about = 0;
+
+    /// Whether one of `size` with its feet there is in it, asked every few centimeters.
+    [[nodiscard]] bool meets(Size size, double atX, double feet) const {
+        for (int step = 0; step <= 32; ++step) {
+            const double kX = ((atX - x) * std::cos(about)) + (z * std::sin(about));
+            const double kZ = ((atX - x) * std::sin(about)) - (z * std::cos(about));
+            const double kY =
+                feet + static_cast<double>(size.radius + (size.halfHeight * 2 * static_cast<float>(step) / 32)) - y;
+            const double kAlong = std::max(std::abs((kX * std::cos(turn)) + (kY * std::sin(turn))) - wide, 0.0);
+            const double kAcross = std::max(std::abs((kY * std::cos(turn)) - (kX * std::sin(turn))) - high, 0.0);
+            if (std::hypot(kAlong, kAcross, std::max(std::abs(kZ) - deep, 0.0)) < static_cast<double>(size.radius)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 /// A closed room of 20 by 10 m with walls 0.2 m thick, twelve turned boxes and
 /// maybe three platforms that come and go, and one who runs at up to `most`,
 /// jumps and crouches in it for half a minute.
@@ -563,19 +592,50 @@ struct Room {
             wall.depth = 0.1F;
             place.body(wall, {.y = 5, .z = z, .qw = 1});
         }
-        for (int left = 12; left > 0; --left) {
+        std::array<Turned, 12> boxes{};
+        for (Turned& made : boxes) {
             const double kX = dice.roll(-9, 9);
             const double kY = dice.roll(0, 8);
             const float kWide = 0.1F + (dice.roll() * 1.5F);
             const float kHigh = 0.05F + (dice.roll() * 0.5F);
-            place.box(Motion::Static, kX, kY, kWide, kHigh, dice.roll() * 180);
+            const float kDegrees = dice.roll() * 180;
+            made = {.x = kX, .y = kY, .wide = kWide, .high = kHigh, .turn = kDegrees * 3.14159265 / 180};
+            Body3D box = Place::boxOf(Motion::Static, kWide, kHigh);
+            Pose3D stands = Place::turned(kX, kY, kDegrees);
+            // In every fourth room they are shorter and turned about the vertical too, half
+            // of them by a few degrees: then a wall goes up a slope as it follows it.
+            if (seed % 4 == 2) {
+                box.depth = 0.5F + (dice.roll() * 3);
+                const float kMost = dice.roll() < 0.5F ? 0.1F : 1.57F;
+                const float kAbout = (dice.roll() - 0.5F) * 2 * kMost;
+                made.z = stands.z = dice.roll(-2.5, 2.5);
+                made.deep = box.depth;
+                made.about = kAbout;
+                const float kSine = std::sin(kAbout / 2);
+                const float kCosine = std::cos(kAbout / 2);
+                stands.qx = kSine * stands.qz;
+                stands.qy = kSine * stands.qw;
+                stands.qz *= kCosine;
+                stands.qw *= kCosine;
+            }
+            place.body(box, stands);
         }
         for (std::size_t index = 0; moving && index < platforms.size(); ++index) {
             speeds[index] = 1 + (dice.roll() * 4);
             platforms[index] =
                 place.box(Motion::Kinematic, -6 + (static_cast<double>(index) * 6), dice.roll(2, 6), 1, 0.15F);
         }
-        place.enter(dice.roll(-9, 9), 9.7 - static_cast<double>(size.tall()));
+        // Where there is room for it: who begins inside a box may never come out.
+        const double kFeet = 9.7 - static_cast<double>(size.tall());
+        double x = dice.roll(-9, 9);
+        for (int again = 50; again > 0 && std::ranges::any_of(boxes,
+                                                              [&](const Turned& box) {
+                                                                  return box.meets(size, x, kFeet);
+                                                              });
+             --again) {
+            x = dice.roll(-9, 9);
+        }
+        place.enter(x, kFeet);
     }
 
     void movePlatforms(int tick) {
@@ -640,6 +700,42 @@ std::uint64_t numberOf(const char* name, std::uint64_t otherwise) {
 }
 
 } // namespace
+
+RAWFRAME_TEST(ACharacterAtAWallComesDownToTheSlopeItGoesAlong) {
+    // It walks along a wall that leans away from it, over a steep slope that goes on into
+    // the wall. The wall follows the slope's level line, or leads a little up or down it.
+    const Size& size = kSizes[1];
+    const double kTilt = 39.3 * 3.14159265 / 180;
+    for (const std::uint32_t rate : {20U, 60U, 120U}) {
+        for (const float off : {-5.0F, -2.0F, 0.0F, 2.0F, 5.0F}) {
+            Place place{rate, size};
+            place.box(Motion::Static, 0, 0, 3, 0.1F, -39.3F);
+            const float kHalfOff = off * 3.14159265F / 360;
+            Pose3D wall = Place::turned(-0.6, 1.2, 2.8F);
+            wall.qx = std::sin(kHalfOff) * wall.qz;
+            wall.qy = std::sin(kHalfOff) * wall.qw;
+            wall.qz *= std::cos(kHalfOff);
+            wall.qw *= std::cos(kHalfOff);
+            place.body(Place::boxOf(Motion::Static, 0.25F, 1.25F), wall);
+            place.enter(0.03, 0.55);
+            place.walker().ground = static_cast<std::uint8_t>(Ground::Grounded);
+            int glides = 0;
+            const int kTicks = place.ticksOf(2);
+            for (int tick = 0; tick < kTicks; ++tick) {
+                Velocity3D& wish = place.velocity(place.who);
+                wish = Velocity3D{
+                    .x = -2, .y = place.stands() ? 0 : wish.y - (kGravity / static_cast<float>(rate)), .z = -1.4F};
+                place.step();
+                const Pose3D& at = place.pose(place.who);
+                const double kOver =
+                    ((at.x * std::sin(kTilt)) + ((at.y - static_cast<double>(size.halfHeight)) * std::cos(kTilt))) -
+                    0.1 - static_cast<double>(size.radius);
+                glides += place.stands() && kOver > 0.03 ? 1 : 0;
+            }
+            hold(glides == 0, "glides", size, rate, off);
+        }
+    }
+}
 
 RAWFRAME_TEST(ACharacterSunkBetweenTwoBoxesIsNotThrownOut) {
     for (const Size& size : kSizes) {
@@ -710,7 +806,7 @@ RAWFRAME_TEST(ACharacterStaysInAClosedRoomAndIsNeverCaughtInIt) {
     // At night many that no run had before.
     const std::uint64_t kFirst = numberOf("RAWFRAME_FIRST_ROOM", 4);
     const std::uint64_t kRooms = numberOf("RAWFRAME_ROOMS", 0);
-    std::vector<std::uint64_t> rooms = {4, 83568, 183103, 183257};
+    std::vector<std::uint64_t> rooms = {4, 83568, 183103, 183257, 1035473};
     if (kRooms != 0) {
         rooms.resize(kRooms);
         std::iota(rooms.begin(), rooms.end(), kFirst);
