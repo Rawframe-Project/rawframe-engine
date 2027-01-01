@@ -378,6 +378,36 @@ std::uint64_t numberOf(const char* name, std::uint64_t otherwise) {
 
 } // namespace
 
+RAWFRAME_TEST(ACharacterSunkBetweenTwoBoxesIsNotThrownOut) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 60U}) {
+            // Sunk as deep as it is tall into a floor of two boxes, 4 mm apart. Their
+            // sides lean by a hair, so that the planes of both leave room only many
+            // meters above, or below the floor.
+            for (const float lean : {-1.0F, 1.0F}) {
+                Place place{rate, size};
+                const float kHalf = size.tall();
+                const auto kFar = static_cast<double>(kHalf);
+                place.box(Motion::Static, -kFar - 0.002, -kFar, kHalf, kHalf, lean * 0.01F);
+                place.box(Motion::Static, kFar + 0.002, -kFar, kHalf, kHalf, lean * 0.02F);
+                place.enter(0, -kFar);
+                double farthest = 0;
+                for (int tick = place.ticksOf(0.5); tick > 0; --tick) {
+                    const double kWas = place.feet();
+                    place.go(0);
+                    farthest = std::max(farthest, std::abs(place.feet() - kWas));
+                }
+                hold(farthest < 5 * static_cast<double>(size.radius) && place.feet() > -1.2 * kFar &&
+                         place.feet() < 0.1,
+                     "sunk",
+                     size,
+                     rate,
+                     lean);
+            }
+        }
+    }
+}
+
 RAWFRAME_TEST(ACharacterStaysInAClosedRoomAndIsNeverCaughtInIt) {
     // Always the same room, which caught many before they stood where they were
     // held, and each night many that no run had before.

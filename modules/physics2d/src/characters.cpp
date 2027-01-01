@@ -33,6 +33,8 @@ constexpr float kPush = 500;
 /// this much thinner, so the next pass starts clear rather than touching.
 /// Maul2D's linear slop.
 constexpr float kSkin = 0.005F;
+/// How many times as far as it lies in something it may be pushed out of it.
+constexpr float kFurthest = 4;
 /// A pass that moves less than this ends the move.
 constexpr float kStill = 1.0e-4F;
 /// A plane this near after the move is one the character is on.
@@ -329,6 +331,40 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
     return left;
 }
 
+/// Whether two upright walls among `planes` leave less than half of its width
+/// between them: one sunk in a floor of boxes where two of them meet, which no
+/// plane holds up, or squeezed from both sides.
+[[nodiscard]] bool pinched(const Planes& planes, std::int32_t count, float radius) noexcept {
+    const auto kEnd = planes.begin() + count;
+    const auto kStands = [](const m2MoverPlane& plane) {
+        return std::abs(plane.normal.y) < kSlope;
+    };
+    return std::any_of(planes.begin(), kEnd, [&](const m2MoverPlane& one) {
+        return kStands(one) && std::any_of(planes.begin(), kEnd, [&](const m2MoverPlane& other) {
+                   return kStands(other) &&
+                          (one.normal.x * other.normal.x) + (one.normal.y * other.normal.y) < -0.95F &&
+                          one.separation + other.separation < -radius;
+               });
+    });
+}
+
+/// The move nearest to `left` that `planes` leave. Those that all but contradict
+/// each other, as the sides of two boxes of a floor it is sunk in, meet far away,
+/// maybe under that floor: a way out many times as long as the deepest of them lies
+/// in it is none. It goes where it means to then, and no further down.
+[[nodiscard]] m2MoverMove solve(const Planes& planes, std::int32_t count, m2Vec2 left) noexcept {
+    m2MoverMove solved = m2SolveMover(left, planes.data(), count);
+    float deepest = 0;
+    for (std::int32_t index = 0; index < count; ++index) {
+        deepest = std::max(deepest, -planes[static_cast<std::size_t>(index)].separation);
+    }
+    const m2Vec2 kOut{solved.translation.x - left.x, solved.translation.y - left.y};
+    if (lengthOf(kOut) > lengthOf(left) + (kFurthest * deepest) + kTouching) {
+        solved.translation = m2Vec2{left.x, std::max(left.y, 0.0F)};
+    }
+    return solved;
+}
+
 /// Trace and slide from `at` along `wish`: moves `at`, and says how far. A
 /// surface too steep to stand on is a wall: sliding along it never turns a
 /// wish that does not rise into one that does, or a character would walk
@@ -357,6 +393,9 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
                 left.y = -(left.x * kPlane->normal.x) / kPlane->normal.y;
             }
         }
+        if (left.y < 0 && pinched(planes, kCount, shape.radius)) {
+            left.y = 0;
+        }
         Tops tops{};
         float toEdge = 1;
         if (walks) {
@@ -367,7 +406,7 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
             risen += std::max(0.0F, kRise - left.y);
             left.y = std::max(left.y, kRise);
         }
-        m2MoverMove solved = m2SolveMover(left, planes.data(), kCount);
+        m2MoverMove solved = solve(planes, kCount, left);
         if (walks) {
             // No higher than the ground is where it gets to: a wall on a slope
             // stops the walk, and does not turn it into a climb.
@@ -380,7 +419,7 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
             });
             if (kSteep) {
                 left = alongWalls(planes, kCount, solved.pressed, groundNormal, left);
-                solved = m2SolveMover(left, planes.data(), kCount);
+                solved = solve(planes, kCount, left);
                 solved.translation.y = std::min(solved.translation.y, 0.0F);
             }
         }
@@ -712,7 +751,8 @@ CharacterMove moveCharacter(const m2World* world,
         on.groundShape = {};
     }
     on.translation = moved;
-    on.lift = kLift;
+    // What pushes it out of something on its way is no speed of its own either.
+    on.lift = on.ground == physics::Ground::Grounded ? kLift : std::max(kLift, moved.y - std::max(wish.y, 0.0F));
     on.climbed = climbed;
     press(world, planes, count, on);
     if (!climbed) {
