@@ -36,6 +36,17 @@ if [ -n "$(comm -12 <(minted "$work/first") <(minted "$work/second"))" ] ||
     echo "an identity is shared"
     exit 1
 fi
+# A component added with a line the tool wrote: each has an identity of its
+# own, and the game below is played with both. Two words are no name, and the refusal
+# stays out of what may go to a description.
+for each in starter.coin starter.crown; do
+    "$author" component "$each" Mover >>"$work/first/first.game"
+done
+if [ -n "$(grep -o '^component [0-9a-f-]*' "$work/first/first.game" | sort | uniq -d)" ] ||
+    "$author" component "starter coin" Mover >"$work/refused" 2>/dev/null || [ -s "$work/refused" ]; then
+    echo "a component's line is not its own"
+    exit 1
+fi
 echo "identities: none shared"
 if "$author" new "$here/templates/starter-3d" "$work/first" >"$work/again" ||
     ! grep -q '"conflict"\|AlreadyExists\|where nothing is' "$work/again"; then

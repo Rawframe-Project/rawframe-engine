@@ -5,6 +5,7 @@
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
+#include "rawframe/world_kest/game.h"
 
 #include <algorithm>
 #include <array>
@@ -30,13 +31,6 @@ std::string hexOf(const base::Bits128& value) {
     std::array<char, base::kBits128HexDigits> digits{};
     base::formatBits128Hex(value, digits);
     return {digits.begin(), digits.end()};
-}
-
-/// A component's identity as a description writes it: 8-4-4-4-12 digits.
-std::string uuidOf(const base::Bits128& value) {
-    const std::string kHex = hexOf(value);
-    return kHex.substr(0, 8) + "-" + kHex.substr(8, 4) + "-" + kHex.substr(12, 4) + "-" + kHex.substr(16, 4) + "-" +
-           kHex.substr(20);
 }
 
 /// Whether `text` is a component identity as a description writes it.
@@ -74,6 +68,43 @@ bool writeNew(const std::filesystem::path& path, std::string_view bytes) {
 }
 
 } // namespace
+
+std::string mintedIdentity() {
+    std::array<std::uint8_t, 16> bytes{};
+    for (std::size_t each = 0; each < bytes.size(); each += 8) {
+        const std::uint64_t kWord = base::secureRandomWord();
+        for (std::size_t part = 0; part < 8; ++part) {
+            bytes[each + part] = static_cast<std::uint8_t>(kWord >> (8U * part));
+        }
+    }
+    // Version 4, variant 1 (RFC 9562).
+    bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0FU) | 0x40U);
+    bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3FU) | 0x80U);
+    constexpr std::string_view kDigits = "0123456789abcdef";
+    std::string text;
+    for (std::size_t each = 0; each < bytes.size(); ++each) {
+        if (each == 4 || each == 6 || each == 8 || each == 10) {
+            text += '-';
+        }
+        text += kDigits[bytes[each] >> 4U];
+        text += kDigits[bytes[each] & 0x0FU];
+    }
+    return text;
+}
+
+result::Result<std::string> componentLine(std::string_view name, std::string_view kestType) {
+    std::string line = "component " + mintedIdentity() + " " + std::string{name} + " " + std::string{kestType};
+    // Read as a game reads it, for a word that would be two, or none.
+    const auto kRead = world_kest::parseGame("program new.kest\n" + line + "\n");
+    if (!kRead.has_value() || kRead->components[0].name != name || kRead->components[0].kestType != kestType) {
+        return std::unexpected{failure(authoring::AuthoringError::ValidationFailed,
+                                       result::ErrorClass::InvalidArgument,
+                                       "a component has a name and a Kest type, each one word")
+                                   .withContext("name", name)
+                                   .withContext("type", kestType)};
+    }
+    return line;
+}
 
 bool isGameName(std::string_view name) noexcept {
     if (name.empty() || name.size() > 64 || name.front() < 'a' || name.front() > 'z') {
@@ -181,7 +212,7 @@ result::Result<NewGame> newGame(const std::filesystem::path& from, const std::fi
                 const std::size_t kEnd = std::min(text->find('\n', start), text->size());
                 const std::string_view kLine = std::string_view{*text}.substr(start, kEnd - start);
                 if (kLine.starts_with("component ") && isUuid(kLine.substr(10, 36))) {
-                    fresh.try_emplace(std::string{kLine.substr(10, 36)}, uuidOf(kFresh()));
+                    fresh.try_emplace(std::string{kLine.substr(10, 36)}, mintedIdentity());
                 }
                 start = kEnd + 1;
             }

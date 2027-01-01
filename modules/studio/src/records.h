@@ -5,6 +5,7 @@
 // reads them. Studio keeps no document of its own: a panel shows what an
 // answer says.
 
+#include "rawframe/authoring_session/new_game.h"
 #include "rawframe/document/json.h"
 
 #include <array>
@@ -475,10 +476,8 @@ editorCommand(std::string_view command, const std::string& file, std::int64_t li
 /// Where a scene view looks (`target`), on the half meter across the
 /// ground: where a part made or a mesh dropped stands.
 [[nodiscard]] std::array<double, 3> viewTarget(const Value* view);
-/// A new identity, a random version 4 UUID in its text form: a new entity's
-/// is the client's to choose, and an identity is data, not
-/// simulation, so nothing needs it repeated.
-[[nodiscard]] std::string mintedIdentity();
+/// A new identity, as a new entity's is the client's to choose.
+using authoring_session::mintedIdentity;
 /// A fresh 16 hex digit identity, a style class's or a material
 /// graph node's, from the system's random device, never all nought.
 [[nodiscard]] std::string mintedHexIdentity();
