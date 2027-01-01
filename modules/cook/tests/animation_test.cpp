@@ -53,7 +53,7 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
     writeText(kRig / "hair.rfanim",
               *animation::writeSprings(animation::Springs{
                   .skeleton = kSkeletonId, .chains = {animation::SpringChain{.bones = {{1, 1}, {1, 2}}}}}));
-    writeText(kRig / "hair.rfanim.rfmeta", sidecar("000000000000000000000000000000b5", "", "rawframe.animation"));
+    writeText(kRig / "hair.rfanim.rfmeta", sidecar("000000000000000000000000000000b7", "", "rawframe.animation"));
     static const std::array<Importer, 2> kImporters = {animationImporter(), audioImporter()};
     const auto kCook = [&kProject] {
         auto report = cookSources(CookRequest{
