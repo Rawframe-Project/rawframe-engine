@@ -24,6 +24,8 @@ MWIN_NODISCARD bool mwinWin32HandleInput(mwinWin32Window* window, UINT message, 
 
 // Carries out a cursor mode or shape request of the window in a slot.
 mwinOutcome mwinWin32SetCursorMode(mwinWin32Window* window, mwinCursorMode mode);
+// Gives the mouse's raw input back once no window captures the cursor.
+void mwinWin32EndCapture(mwinWin32Platform* platform);
 mwinOutcome mwinWin32SetCursorShape(mwinWin32Window* window, mwinCursorShape shape);
 mwinOutcome mwinWin32SetCursorImage(mwinWin32Window* window, mwinCursorId cursor);
 

@@ -6,6 +6,7 @@
 #include "wayland_window.h"
 
 #include "wayland_activation.h"
+#include "wayland_ask.h"
 #include "wayland_clipboard.h"
 #include "wayland_cursor.h"
 #include "wayland_drop.h"
@@ -331,6 +332,11 @@ static void Establish(mwinWaylandWindow* window)
     {
         mwinComplete(context, window->slot, (uint32_t)request, mwin_outcomeDone);
     }
+    if (window->visibleRequest >= 0)
+    {
+        mwinComplete(context, window->slot, (uint32_t)window->visibleRequest, mwin_outcomeDone);
+        window->visibleRequest = -1;
+    }
     // One asked for before the window was made; no other configure may come.
     AnswerMode(window);
 }
@@ -347,7 +353,7 @@ static void Reconfigure(mwinWaylandWindow* window, bool resized)
         ApplySurfaceSize(window);
         PostSize(window);
     }
-    if (window->minimized && window->proposedActivated)
+    if (window->minimized && window->proposedActivated && window->minimizeRead == nullptr)
     {
         window->minimized = false;
     }
@@ -371,12 +377,14 @@ static void OnSurfaceConfigure(void* data, struct xdg_surface* surface, uint32_t
                      mwinWaylandCaptionOf(window->platform, window, window->proposedMode);
     bool fits = window->proposedWidth > 0 && window->proposedWidth <= MWIN_WAYLAND_MAX_SIZE &&
                 height > 0 && height <= MWIN_WAYLAND_MAX_SIZE;
-    bool resized = fits && ((float)window->proposedWidth != window->size.width ||
-                            (float)height != window->size.height);
-    if (resized)
-    {
-        window->size = (mwinSize){(float)window->proposedWidth, (float)height};
-    }
+    bool windowed = window->popup == nullptr && window->proposedMode == mwin_modeWindowed;
+    // Left to the window, a windowed one has its own size: some compositors
+    // say no more to one that filled the screen.
+    mwinSize size = fits ? (mwinSize){(float)window->proposedWidth, (float)height}
+                         : (windowed ? window->ownSize : window->size);
+    bool resized = size.width != window->size.width || size.height != window->size.height;
+    window->size = size;
+    window->ownSize = windowed ? size : window->ownSize;
     if (!window->configured)
     {
         Establish(window);
@@ -467,7 +475,7 @@ static void RequestMode(mwinWaylandWindow* window, mwinWindowMode mode, int32_t 
         (void)mwinWlRequest(api, toplevel, XDG_TOPLEVEL_SET_MAXIMIZED, nullptr, 0);
         break;
     case mwin_modeMinimized:
-        (void)mwinWlRequest(api, toplevel, XDG_TOPLEVEL_SET_MINIMIZED, nullptr, 0);
+        mwinWaylandMinimize(window);
         break;
     default:
         (void)mwinWlRequest(api, toplevel, XDG_TOPLEVEL_UNSET_FULLSCREEN, nullptr, 0);
@@ -546,7 +554,9 @@ void mwinWaylandCreateWindow(mwinContext* context, uint32_t slot)
     *window = (mwinWaylandWindow){.platform = platform,
                                   .slot = slot,
                                   .size = core->def.size,
+                                  .ownSize = core->def.size,
                                   .bufferScale = 1,
+                                  .visibleRequest = -1,
                                   .modeRequest = -1,
                                   .shown = core->def.visible,
                                   .frame = {.hover = -1, .pressed = -1}};
@@ -583,6 +593,7 @@ void mwinWaylandDestroyWindow(mwinContext* context, uint32_t slot)
     mwinWaylandDestroyFrame(platform, slot);
     mwinWaylandDropActivation(window);
     ForgetModeRead(window);
+    mwinWaylandForgetMinimize(window);
     if (window->viewport != nullptr)
     {
         (void)mwinWlRequest(api, window->viewport, WP_VIEWPORT_DESTROY, nullptr,
@@ -684,16 +695,6 @@ static int CarryOutPopup(mwinWaylandWindow* window, mwinWindow* core, const mwin
     }
 }
 
-// Minimized at once, as no configure reports it: a mode request still
-// waiting was superseded, and the next configure answers none.
-static mwinOutcome Minimize(mwinWaylandWindow* window)
-{
-    window->modeRequest = -1;
-    window->minimized = true;
-    PostMode(window, mwin_modeMinimized);
-    return mwin_outcomeDone;
-}
-
 // Resizes the window, which a toplevel does itself only while windowed.
 static int RequestSize(mwinWaylandWindow* window, const mwinWindow* core, mwinSize size)
 {
@@ -702,6 +703,7 @@ static int RequestSize(mwinWaylandWindow* window, const mwinWindow* core, mwinSi
         return mwin_outcomeDenied;
     }
     window->size = size;
+    window->ownSize = size;
     if (window->configured)
     {
         ApplySurfaceSize(window);
@@ -728,32 +730,40 @@ static int AskMode(mwinWaylandWindow* window, uint32_t index, const mwinRequest*
     // Asked for even when the window has the mode: the compositor may still be
     // about to give it one it was asked for before.
     RequestMode(window, mode, monitor);
+    if (mode == mwin_modeMinimized)
+    {
+        // Done at once. A mode request still waiting was superseded, and the
+        // next configure answers none.
+        window->modeRequest = -1;
+        return mwin_outcomeDone;
+    }
     if (window->configured && window->modeRequest < 0 && state->mode == mode && monitor < 0)
     {
         // No compositor need say anything to it.
         return mwin_outcomeDone;
     }
-    if (mode == mwin_modeMinimized)
-    {
-        return Minimize(window);
-    }
     window->modeRequest = (int32_t)index;
     ForgetModeRead(window);
-    window->modeRead = mwinWlRequest(&window->platform->api, window->platform->display,
-                                     WL_DISPLAY_SYNC, &wl_callback_interface, 0);
-    mwinWlListen(&window->platform->api, window->modeRead, &s_modeReadListener, window);
+    window->modeRead = mwinWaylandAwaitRead(window, &s_modeReadListener);
     return -1;
 }
 
 // Shows a window made hidden, which is on the screen with its first picture.
-// The protocol has no way to take a shown one away again.
-static int RequestVisible(mwinWaylandWindow* window, bool visible)
+// The protocol has no way to take a shown one away again. One not made yet
+// is made as it was asked for last, and then answers.
+static int RequestVisible(mwinWaylandWindow* window, uint32_t index, bool visible)
 {
+    if (!window->configured)
+    {
+        window->shown = visible;
+        window->visibleRequest = visible ? (int32_t)index : -1;
+        return visible ? -1 : mwin_outcomeDone;
+    }
     if (!visible)
     {
         return window->shown ? mwin_outcomeUnsupported : mwin_outcomeDone;
     }
-    if (!window->shown && window->configured)
+    if (!window->shown)
     {
         TellShown(window);
     }
@@ -784,7 +794,7 @@ static int CarryOut(mwinWaylandWindow* window, mwinWindow* core, uint32_t index)
     case mwin_requestMode:
         return AskMode(window, index, request);
     case mwin_requestVisible:
-        return RequestVisible(window, request->value.visible);
+        return RequestVisible(window, index, request->value.visible);
     case mwin_requestSizeLimits:
         SetLimits(window, request->value.limits.minimum, request->value.limits.maximum);
         return mwin_outcomeDone;

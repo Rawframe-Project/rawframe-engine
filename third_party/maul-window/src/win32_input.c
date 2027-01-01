@@ -493,20 +493,28 @@ void mwinWin32ClipCursor(const mwinWin32Window* window, bool focused)
     ClipCursor(&client);
 }
 
+void mwinWin32EndCapture(mwinWin32Platform* platform)
+{
+    for (uint32_t i = 0; i < platform->context->limits.windows; i++)
+    {
+        if (platform->windows[i].cursorMode == mwin_cursorCaptured)
+        {
+            return;
+        }
+    }
+    mwinWin32GiveRawInputBack(&platform->mouse);
+}
+
 mwinOutcome mwinWin32SetCursorMode(mwinWin32Window* window, mwinCursorMode mode)
 {
     mwinWin32Platform* platform = window->platform;
-    if (mode == mwin_cursorCaptured && !platform->rawInput)
+    if (mode == mwin_cursorCaptured &&
+        !mwinWin32TakeRawInput(&platform->mouse, (RAWINPUTDEVICE){0x01, 0x02, 0, nullptr}))
     {
-        // The mouse's raw input goes to the window with focus.
-        RAWINPUTDEVICE device = {0x01, 0x02, 0, nullptr};
-        platform->rawInput = RegisterRawInputDevices(&device, 1, sizeof(device)) != 0;
-        if (!platform->rawInput)
-        {
-            return mwin_outcomeFailed;
-        }
+        return mwin_outcomeFailed;
     }
     window->cursorMode = mode;
+    mwinWin32EndCapture(platform);
     mwinWin32ClipCursor(window, GetFocus() == window->hwnd);
     // The cursor changes at once when it is over the window.
     POINT point;

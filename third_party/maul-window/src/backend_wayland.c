@@ -17,6 +17,7 @@
 #include "core.h"
 #include "key_reach.h"
 #include "wayland.h"
+#include "wayland_activation.h"
 #include "wayland_api.h"
 #include "wayland_clipboard.h"
 #include "wayland_cursor.h"
@@ -339,10 +340,14 @@ static mwinResult Connect(mwinWaylandPlatform* platform)
             return mwin_errorPlatform;
         }
     }
+    if (platform->compositor == nullptr || platform->wmBase == nullptr)
+    {
+        return mwin_errorUnsupported;
+    }
     mwinWaylandAttachText(platform);
     mwinWaylandAttachClipboard(platform);
-    return platform->compositor != nullptr && platform->wmBase != nullptr ? mwin_success
-                                                                          : mwin_errorUnsupported;
+    mwinWaylandTakeLaunchToken(platform);
+    return mwin_success;
 }
 
 static void Stop(mwinContext* context)

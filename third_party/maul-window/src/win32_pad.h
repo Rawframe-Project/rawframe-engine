@@ -17,6 +17,7 @@
 #include "core.h"
 #include "pad_tracker.h"
 #include "win32_hid.h"
+#include "win32_raw_input.h"
 #include "win32_wgi.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -30,6 +31,10 @@
 #include <xinput.h>
 
 #define MWIN_WIN32_PADS 4
+
+// The kinds of device taken as gamepads: joysticks, gamepads and
+// multi-axis controllers.
+#define MWIN_WIN32_PAD_USAGES 3
 
 typedef struct mwinXInputApi
 {
@@ -61,6 +66,7 @@ typedef struct mwinWin32Pads
     // The generic gamepads, and the window Raw Input brings them to.
     mwinWin32Hid hid;
     HWND listener;
+    mwinWin32RawInput usages[MWIN_WIN32_PAD_USAGES];
     // Windows.Gaming.Input and its pads, while the runtime is there.
     mwinWgi wgi;
     mwinPadTracker xbox;

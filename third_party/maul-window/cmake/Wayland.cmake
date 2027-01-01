@@ -98,6 +98,7 @@ set(MWIN_WAYLAND_SOURCES
     src/backend_wayland.c
     src/wayland_activation.c
     src/wayland_api.c
+    src/wayland_ask.c
     src/wayland_clipboard.c
     src/wayland_clipboard_read.c
     src/wayland_cursor.c
