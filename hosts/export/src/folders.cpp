@@ -32,7 +32,11 @@ std::optional<std::vector<std::string>> filesUnder(const fs::path& directory) {
     std::error_code error;
     for (fs::recursive_directory_iterator walk{directory, error}, end; !error && walk != end; walk.increment(error)) {
         if (walk->is_regular_file(error)) {
-            files.push_back(fs::relative(walk->path(), directory, error).generic_string());
+            files.push_back(walk->path().lexically_relative(directory).generic_string());
+        }
+        // Asked before the step, which says itself how it went.
+        if (error) {
+            break;
         }
     }
     if (error) {
@@ -375,7 +379,9 @@ bool writeApplication(const Exported& exported,
     std::error_code error;
     const fs::path kApplication = exported.output / application;
     fs::copy(client, kApplication, fs::copy_options::recursive, error);
-    fs::copy(exported.output / "ios" / "game", kApplication / "game", fs::copy_options::recursive, error);
+    if (!error) {
+        fs::copy(exported.output / "ios" / "game", kApplication / "game", fs::copy_options::recursive, error);
+    }
     const auto kPlist = readText(kApplication / "Info.plist");
     if (error || !kPlist.has_value()) {
         std::fprintf(stderr, "rawframe-export: %s cannot be copied\n", client.string().c_str());

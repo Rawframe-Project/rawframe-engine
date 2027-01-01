@@ -242,25 +242,45 @@ std::optional<rawframe::release::ChannelPointer> pointerAt(const std::filesystem
 
 /// The pointer that was written last for a channel: its own, an engine's, or
 /// the one to the newest engine's game, of which the last has the highest
-/// sequence.
-std::optional<rawframe::release::ChannelPointer>
-lastPointer(const std::filesystem::path& mirror, std::string_view subject, std::string_view channel) {
+/// sequence; left empty where none was. False, with why, where one is there and
+/// cannot be read: the next would take a number that players have seen.
+bool lastPointer(const std::filesystem::path& mirror,
+                 std::string_view subject,
+                 std::string_view channel,
+                 std::optional<rawframe::release::ChannelPointer>& last) {
     std::vector<std::filesystem::path> paths = {mirror / rawframe::content::channelPathOf(subject, channel),
                                                 mirror / rawframe::content::newestPointerPathOf(subject, channel)};
     std::error_code error;
     const std::filesystem::path kEngines =
         (mirror / rawframe::content::enginePointerPathOf(subject, channel, "0")).parent_path();
     for (std::filesystem::directory_iterator each{kEngines, error}, end; !error && each != end; each.increment(error)) {
-        paths.push_back(each->path());
+        if (!each->path().filename().string().ends_with(rawframe::content::kSignatureSuffix)) {
+            paths.push_back(each->path());
+        }
     }
-    std::optional<rawframe::release::ChannelPointer> last;
+    if (error && error != std::errc::no_such_file_or_directory) {
+        std::fprintf(stderr,
+                     "rawframe-build: the channel's pointers in %s cannot be listed: %s\n",
+                     kEngines.string().c_str(),
+                     error.message().c_str());
+        return false;
+    }
     for (const std::filesystem::path& path : paths) {
+        if (std::filesystem::status(path, error).type() == std::filesystem::file_type::not_found) {
+            continue;
+        }
         auto pointer = pointerAt(path);
-        if (pointer.has_value() && (!last.has_value() || pointer->sequence > last->sequence)) {
+        if (!pointer.has_value()) {
+            std::fprintf(stderr,
+                         "rawframe-build: the channel's pointer %s cannot be read, and the next needs its number\n",
+                         path.string().c_str());
+            return false;
+        }
+        if (!last.has_value() || pointer->sequence > last->sequence) {
             last = std::move(pointer);
         }
     }
-    return last;
+    return true;
 }
 
 /// The version of the engine that built the game of `release` in `mirror`;
@@ -299,11 +319,14 @@ int point(const std::filesystem::path& mirror,
           const rawframe::build::PublisherKey& key,
           bool everyone) {
     const std::string_view kName = rawframe::release::nameOf(channel);
-    const auto kLast = lastPointer(mirror, subject, kName);
+    std::optional<rawframe::release::ChannelPointer> last;
+    if (!lastPointer(mirror, subject, kName, last)) {
+        return 1;
+    }
     rawframe::release::ChannelPointer pointer{.subject = std::string{subject},
                                               .channel = channel,
                                               .release = release,
-                                              .sequence = kLast.has_value() ? kLast->sequence + 1 : 1,
+                                              .sequence = last.has_value() ? last->sequence + 1 : 1,
                                               .updatedAt = unixNow()};
     const std::string kChannelPath = rawframe::content::channelPathOf(subject, kName);
     const std::string kNewestPath = rawframe::content::newestPointerPathOf(subject, kName);
@@ -384,7 +407,10 @@ int release(const std::filesystem::path& mirror,
     std::filesystem::create_directories((mirror / rawframe::content::compositionPathOf(kId)).parent_path(), error);
     std::ofstream{mirror / rawframe::content::compositionPathOf(kId), std::ios::binary} << kRecordText;
     const std::string& kSubject = kRecord->game.subject;
-    const auto kBefore = lastPointer(mirror, kSubject, rawframe::release::nameOf(*kChannel));
+    std::optional<rawframe::release::ChannelPointer> before;
+    if (!lastPointer(mirror, kSubject, rawframe::release::nameOf(*kChannel), before)) {
+        return 1;
+    }
     const rawframe::release::ReleaseRecord kRelease{
         .subject = kSubject,
         .version = std::string{version},
@@ -394,7 +420,7 @@ int release(const std::filesystem::path& mirror,
                                                   .size = kRecordText.size(),
                                                   .digest = kId}},
         .receipts = {},
-        .predecessor = kBefore.has_value() ? std::optional{kBefore->release} : std::nullopt};
+        .predecessor = before.has_value() ? std::optional{before->release} : std::nullopt};
     const auto kText = rawframe::release::writeRelease(kRelease);
     if (!kText.has_value()) {
         print(kText.error());
