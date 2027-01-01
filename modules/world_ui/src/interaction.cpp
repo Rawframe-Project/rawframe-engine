@@ -193,6 +193,7 @@ void WorldUi::State::focusOn(Entry& entry, bool keyboard, bool navigated) {
     }
     if (keyboard && entry.editable && !focus->keyboard) {
         focus->keyboard = true;
+        ++keyboardAsked;
         ++statistics.focused;
     }
     static_cast<void>(giveFocusLook(entry));
@@ -336,6 +337,7 @@ void WorldUi::pressAt(float x, float y) {
     }
     if (entry != nullptr && entry->editable) {
         state.focusOn(*entry, true, false);
+        ++state.keyboardAsked;
         static_cast<void>(state.focus->edit->pointAt(kHit->x, kHit->y, false));
         state.placeCaret();
         return;
@@ -530,6 +532,7 @@ std::optional<std::int64_t> WorldUi::activate() {
     }
     if (entry.editable) {
         state.focusOn(entry, true, state.focus->navigated);
+        ++state.keyboardAsked;
         static_cast<void>(state.focus->edit->press(ui::EditKey::End, {}));
         state.placeCaret();
         return std::nullopt;
@@ -587,6 +590,10 @@ bool WorldUi::navigating() const noexcept {
 
 std::optional<view::UiTyping::Caret> WorldUi::caret() const noexcept {
     return state_->caret.has_value() ? std::optional{scaled(*state_->caret, state_->zoom)} : std::nullopt;
+}
+
+std::uint64_t WorldUi::keyboardAsked() const noexcept {
+    return state_->keyboardAsked;
 }
 
 view::KeyboardKind WorldUi::keyboard() const noexcept {

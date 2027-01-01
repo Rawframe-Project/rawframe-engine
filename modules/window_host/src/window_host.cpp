@@ -1109,15 +1109,17 @@ void WindowHost::followAccess(window::Windows& windows) {
 
 void WindowHost::followTextInput(window::Windows& windows) {
     // A phone's on-screen keyboard while a field edits, laid out for what it
-    // takes, and let go when editing stops; what it covers, each frame, so
-    // the field is kept clear of it. A platform without one answers
+    // takes, and let go when editing stops; asked for again as the player taps
+    // the field again, since one they closed stays closed until then; what it
+    // covers, each frame, so the field is kept clear of it. A platform without one answers
     // Unsupported, and covers nothing.
     const std::optional<view::KeyboardKind> kKeyboard =
         typing_.editing() ? std::optional{typing_.keyboard()} : std::nullopt;
-    if (kKeyboard != keyboard_) {
+    if (kKeyboard != keyboard_ || (kKeyboard.has_value() && typing_.asked() != keyboardAsked_)) {
         static_cast<void>(windows.requestVirtualKeyboard(
             window_, kKeyboard.has_value(), purposeOf(kKeyboard.value_or(view::KeyboardKind::Text))));
         keyboard_ = kKeyboard;
+        keyboardAsked_ = typing_.asked();
     }
     if (const auto kState = windows.state(window_); kState.has_value()) {
         const window::Rect& kCovered = kState->virtualKeyboard;

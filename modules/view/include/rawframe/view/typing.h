@@ -112,10 +112,13 @@ public:
         }
     }
     /// A field holds focus with its caret there, asking for `keyboard`, or
-    /// none does.
-    void focus(std::optional<Caret> caret, KeyboardKind keyboard = KeyboardKind::Text) noexcept {
+    /// none does. `asked` is another number each time the player asks for the
+    /// keyboard, as by a tap on the field that has the focus already.
+    void
+    focus(std::optional<Caret> caret, KeyboardKind keyboard = KeyboardKind::Text, std::uint64_t asked = 0) noexcept {
         caret_ = caret;
         keyboard_ = keyboard;
+        asked_ = asked;
     }
 
     /// The host's and the input's side: whether a field holds focus, and
@@ -129,6 +132,11 @@ public:
     /// The keyboard the field holding focus asks for.
     [[nodiscard]] KeyboardKind keyboard() const noexcept {
         return keyboard_;
+    }
+    /// What `focus` was told last: a keyboard that the player closed comes
+    /// back as this changes.
+    [[nodiscard]] std::uint64_t asked() const noexcept {
+        return asked_;
     }
     /// The host's side: what of the window the on-screen keyboard covers,
     /// logical pixels x, y, width, height, or none while none shows. The
@@ -170,6 +178,7 @@ private:
     std::vector<Submitted> submitted_;
     std::optional<Caret> caret_;
     KeyboardKind keyboard_ = KeyboardKind::Text;
+    std::uint64_t asked_ = 0;
     std::optional<Caret> covered_;
 };
 

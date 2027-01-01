@@ -18,6 +18,7 @@
 #include "rawframe/view/headset.h"
 #include "rawframe/view/locales.h"
 #include "rawframe/view/preview.h"
+#include "rawframe/view/typing.h"
 #include "rawframe/view/view.h"
 #include "rawframe/window/testing.h"
 #include "rawframe/window_host/window_host.h"
@@ -250,6 +251,80 @@ struct Watching final : window::Program {
             const auto kImage = window::testing::cursorImageOf(windows, host.window());
             imaged.push_back(kImage.has_value() && kImage->has_value());
         }
+        return kOutcome;
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
+/// A UI with a field that has the focus from the third frame, is tapped again
+/// in the ninth, and loses it in the fifteenth.
+class Tapping final : public composition::Participant {
+public:
+    result::Status start(composition::ParticipantContext& context) noexcept override {
+        RAWFRAME_TRY_ASSIGN(typing_, context.capability(view::kUiTyping));
+        typing_->answer([](const view::Typing&) {});
+        return {};
+    }
+    void stop() noexcept override {
+        typing_->answer({});
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        ++frames_;
+        typing_->focus(frames_ >= 3 && frames_ < 15 ? std::optional{view::UiTyping::Caret{10, 10, 1, 20}}
+                                                    : std::nullopt,
+                       view::KeyboardKind::Text,
+                       frames_ >= 9 ? 2 : 1);
+    }
+
+private:
+    view::UiTyping* typing_ = nullptr;
+    int frames_ = 0;
+};
+
+result::Result<composition::ParticipantOwner> makeTapping(composition::ParticipantContext&) noexcept {
+    return composition::ParticipantOwner{new Tapping};
+}
+
+constexpr std::array<std::string_view, 1> kTyped = {view::kUiTyping.name};
+
+void registerTapping(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.tapping",
+        .factory = &makeTapping,
+        .scope = composition::LifetimeScope::Runtime,
+        .requiredCapabilities = kTyped,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::RunWorlds),
+    });
+}
+
+const std::array<composition::RegistrarEntry, 1> kTapping = {composition::RegistrarEntry{
+    "window_host_test", &registerTapping, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+
+/// The window host, whose player closes the on-screen keyboard as soon as it
+/// shows; and how often it showed.
+struct Closing final : window::Program {
+    window_host::WindowHost& host;
+    int shown = 0;
+    bool shows = false;
+
+    explicit Closing(window_host::WindowHost& player) : host(player) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return host.start(windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        const window::FrameOutcome kOutcome = host.frame(windows);
+        const auto kState = windows.state(host.window());
+        const bool kShows = kState.has_value() && kState->virtualKeyboard.height > 0;
+        if (kShows && !shows) {
+            ++shown;
+            RAWFRAME_EXPECT(windows.requestVirtualKeyboard(host.window(), false).has_value());
+        }
+        shows = kShows;
         return kOutcome;
     }
     void stop(window::Windows& windows, const result::Status& status) override {
@@ -700,6 +775,21 @@ RAWFRAME_TEST(a_games_cursor_image_is_shown_until_it_asks_for_a_shape) {
     RAWFRAME_EXPECT(kShown != watching.imaged.end() &&
                     std::find(kShown, watching.imaged.end(), false) != watching.imaged.end());
     RAWFRAME_EXPECT(!watching.imaged.empty() && !watching.imaged.back());
+}
+
+RAWFRAME_TEST(a_keyboard_the_player_closed_comes_back_at_a_tap) {
+    auto configuration = composition::Configuration::parse(std::string{kOneAFrame} + "host.maximum_iterations = 20\n");
+    RAWFRAME_EXPECT(configuration.has_value());
+    if (!configuration.has_value()) {
+        return;
+    }
+    window_host::WindowHost player{host::HostRequest{
+        .role = composition::TargetRole::Client, .registrars = kTapping, .configuration = &*configuration}};
+    Closing closing{player};
+    RAWFRAME_EXPECT(window::testing::run(closing, window::RunSettings{}).has_value());
+    // As the field took the focus, and as it was tapped; in between it stayed
+    // closed.
+    RAWFRAME_EXPECT(closing.shown == 2 && !closing.shows);
 }
 
 RAWFRAME_TEST(a_press_is_called_off_when_the_window_loses_focus_or_forgets_it) {

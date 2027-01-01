@@ -530,7 +530,7 @@ public:
         // platform's input method, and what fields gave, for the sample.
         if (typing_ != nullptr) {
             ui_->keepClearOf(typing_->covered());
-            typing_->focus(ui_->caret(), ui_->keyboard());
+            typing_->focus(ui_->caret(), ui_->keyboard(), ui_->keyboardAsked());
             for (view::Submitted& given : ui_->takeSubmitted()) {
                 typing_->submit(std::move(given));
                 // Told each time, as a player submits rarely, so what waits
@@ -664,7 +664,7 @@ public:
     void followCaret() {
         if (typing_ != nullptr) {
             ui_->keepClearOf(typing_->covered());
-            typing_->focus(ui_->caret(), ui_->keyboard());
+            typing_->focus(ui_->caret(), ui_->keyboard(), ui_->keyboardAsked());
         }
     }
 

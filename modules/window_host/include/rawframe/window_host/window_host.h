@@ -209,6 +209,8 @@ private:
     /// The on-screen keyboard last asked for, by the kind the field took;
     /// none while it was let go.
     std::optional<view::KeyboardKind> keyboard_;
+    /// What the UI said it was asked by then (`UiTyping::asked`).
+    std::uint64_t keyboardAsked_ = 0;
     /// The cursor the game asks for, and what of it the window was last
     /// asked: its revision, whether the UI's focus freed it, the mode,
     /// whether the mode's request was refused, and that request.
