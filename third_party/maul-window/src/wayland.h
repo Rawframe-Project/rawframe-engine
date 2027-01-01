@@ -117,6 +117,8 @@ typedef struct mwinWaylandWindow
     // The size the window has, in logical units, and its scale: in 120ths
     // from fractional scaling, or an integer buffer scale.
     mwinSize size;
+    // The size it had last as it was windowed, or is to have.
+    mwinSize ownSize;
     uint32_t scale120;
     int32_t bufferScale;
     // The first configure made the window (mwin_eventWindowCreated).
@@ -127,6 +129,12 @@ typedef struct mwinWaylandWindow
     // Minimized on request. No configure says so, nor that the window
     // came back; its next activation does.
     bool minimized;
+    // Comes once the compositor has read that it is to be minimized: a
+    // configure sent before does not bring it back.
+    struct wl_callback* minimizeRead;
+    // A request to show a window that is not made yet, answered as it is, or
+    // -1.
+    int32_t visibleRequest;
     // A mode request waits for the compositor's next configure, or -1.
     int32_t modeRequest;
     // Comes once the compositor has read the mode request, and the time by
@@ -348,6 +356,10 @@ typedef struct mwinWaylandText
 // The most bytes of MIME types kept of an offer.
 #define MWIN_WAYLAND_TYPE_BYTES 1024
 
+// The room for the launcher's activation token and its NUL. The ones
+// compositors make are far shorter; a longer one is not used.
+#define MWIN_WAYLAND_TOKEN_BYTES 1024
+
 // The MIME types an offer has, each with a NUL after it, as many as fit;
 // those longer than a data read may ask for are left out.
 typedef struct mwinWaylandTypes
@@ -447,6 +459,9 @@ struct mwinWaylandPlatform
     struct zwp_text_input_manager_v3* textInputs;
     // Without it, focus requests are unsupported.
     struct xdg_activation_v1* activation;
+    // The launcher's token, for the first window shown; empty without one
+    // and once used (wayland_activation.c).
+    char launchToken[MWIN_WAYLAND_TOKEN_BYTES];
     mwinWaylandCursorTheme cursorTheme;
     mwinWaylandImageCursor imageCursor;
     // The first seat, its registry name, and its keyboard. libxkbcommon

@@ -57,10 +57,10 @@ static LRESULT CALLBACK Listen(HWND hwnd, UINT message, WPARAM wParam, LPARAM lP
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
-static const RAWINPUTDEVICE s_usages[3] = {
-    {HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_JOYSTICK, 0, nullptr},
-    {HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_GAMEPAD, 0, nullptr},
-    {HID_USAGE_PAGE_GENERIC, MWIN_HID_MULTI_AXIS, 0, nullptr},
+static const USHORT s_usages[MWIN_WIN32_PAD_USAGES] = {
+    HID_USAGE_GENERIC_JOYSTICK,
+    HID_USAGE_GENERIC_GAMEPAD,
+    MWIN_HID_MULTI_AXIS,
 };
 
 // A message-only window that takes the generic gamepads' Raw Input, in
@@ -81,14 +81,13 @@ static void StartListening(mwinWin32Pads* pads)
         return;
     }
     SetWindowLongPtrW(pads->listener, GWLP_USERDATA, (LONG_PTR)&pads->hid);
-    RAWINPUTDEVICE usages[3];
-    for (size_t i = 0; i < 3; i++)
+    for (size_t i = 0; i < MWIN_WIN32_PAD_USAGES; i++)
     {
-        usages[i] = s_usages[i];
-        usages[i].dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
-        usages[i].hwndTarget = pads->listener;
+        RAWINPUTDEVICE device = {HID_USAGE_PAGE_GENERIC, s_usages[i],
+                                 RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, pads->listener};
+        // Refused, that kind of gamepad is missing and nothing else is.
+        (void)!mwinWin32TakeRawInput(&pads->usages[i], device);
     }
-    (void)RegisterRawInputDevices(usages, 3, sizeof(RAWINPUTDEVICE));
 }
 
 static void StopListening(mwinWin32Pads* pads)
@@ -97,13 +96,10 @@ static void StopListening(mwinWin32Pads* pads)
     {
         return;
     }
-    RAWINPUTDEVICE usages[3];
-    for (size_t i = 0; i < 3; i++)
+    for (size_t i = 0; i < MWIN_WIN32_PAD_USAGES; i++)
     {
-        usages[i] = s_usages[i];
-        usages[i].dwFlags = RIDEV_REMOVE;
+        mwinWin32GiveRawInputBack(&pads->usages[i]);
     }
-    (void)RegisterRawInputDevices(usages, 3, sizeof(RAWINPUTDEVICE));
     DestroyWindow(pads->listener);
     pads->listener = nullptr;
 }

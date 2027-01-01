@@ -139,6 +139,7 @@ struct WorldUi::State {
     /// The last frame's time, which wheel steps ease by.
     double seconds = 0;
     std::optional<Focus> focus;
+    std::uint64_t keyboardAsked = 0;
     std::optional<view::UiTyping::Caret> caret;
     std::vector<view::Submitted> submitted;
     /// The game's classes by identity; where the mouse is; and the

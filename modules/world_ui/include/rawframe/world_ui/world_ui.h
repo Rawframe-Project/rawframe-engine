@@ -257,6 +257,10 @@ public:
     [[nodiscard]] std::optional<view::UiTyping::Caret> caret() const noexcept;
     /// The keyboard the field holding it asks for, as its `editInput` says.
     [[nodiscard]] view::KeyboardKind keyboard() const noexcept;
+    /// How often a field was given the keyboard, pressed or chosen again while
+    /// it had it among them: a player who closed the one on the screen asks for
+    /// it so.
+    [[nodiscard]] std::uint64_t keyboardAsked() const noexcept;
     /// What of the window the on-screen keyboard covers, none while none
     /// shows: the field holding the keyboard is scrolled clear of it by the
     /// nearest node around it that scrolls vertically.

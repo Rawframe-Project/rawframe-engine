@@ -653,6 +653,7 @@ void mwinWin32DestroyWindow(mwinContext* context, uint32_t slot)
     mwinWin32Window icons = {.icons = {window->icons[0], window->icons[1]}};
     *window = (mwinWin32Window){.monitor = -1};
     mwinWin32Platform* platform = PlatformOf(context);
+    mwinWin32EndCapture(platform);
     if (hwnd != nullptr && hwnd == platform->sizeMove)
     {
         // The loop's end finds no window of the program's either.

@@ -269,8 +269,12 @@ void mwinX11CreateWindow(mwinContext* context, uint32_t slot)
     const mwinX11Api* api = &platform->api;
     const mwinWindow* core = &context->windows[slot];
     mwinX11Window* window = &platform->windows[slot];
-    *window = (mwinX11Window){
-        .platform = platform, .slot = slot, .monitor = -1, .modeRequest = -1, .askedMode = -1};
+    *window = (mwinX11Window){.platform = platform,
+                              .slot = slot,
+                              .monitor = -1,
+                              .modeRequest = -1,
+                              .visibleRequest = -1,
+                              .askedMode = -1};
     window->width = ToPixels(platform, core->def.size.width);
     window->height = ToPixels(platform, core->def.size.height);
     window->fixedWidth = window->width;
@@ -335,7 +339,8 @@ void mwinX11DestroyWindow(mwinContext* context, uint32_t slot)
     {
         platform->api.destroyWindow(platform->connection, window->window);
     }
-    *window = (mwinX11Window){.monitor = -1, .modeRequest = -1, .askedMode = -1};
+    *window =
+        (mwinX11Window){.monitor = -1, .modeRequest = -1, .visibleRequest = -1, .askedMode = -1};
     mwinX11FollowRawMotion(platform);
     if (platform->keyboard.focus == (int32_t)slot)
     {
@@ -562,7 +567,7 @@ static int CarryOut(mwinX11Platform* platform, mwinX11Window* window, mwinWindow
         return SetMode(platform, window, index);
     case mwin_requestVisible:
         SetVisible(platform, window, request->value.visible);
-        return mwin_outcomeDone;
+        return mwinX11RequestVisible(platform, window, index);
     case mwin_requestFocus:
         if (core->def.kind == mwin_windowTooltip)
         {
@@ -779,10 +784,7 @@ static void OnFocus(mwinX11Platform* platform, const xcb_focus_in_event_t* event
 static void OnMap(mwinX11Platform* platform, uint32_t slot, bool shown)
 {
     PostType(platform, slot, shown ? mwin_eventShown : mwin_eventHidden);
-    if (shown)
-    {
-        mwinX11OnMapped(platform, slot);
-    }
+    mwinX11OnMapped(platform, slot, shown);
     if (shown && platform->context->windows[slot].def.kind == mwin_windowMenu)
     {
         platform->api.setInputFocus(platform->connection, XCB_INPUT_FOCUS_PARENT,

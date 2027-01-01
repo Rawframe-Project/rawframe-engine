@@ -404,6 +404,8 @@ if(MAUL_WINDOW_BUILD_TESTS)
         mwin_add_wayland_server_test(wayland_monitor)
         mwin_add_wayland_server_test(wayland_monitor_facts)
         mwin_add_wayland_server_test(wayland_states)
+        # Requests of two windows in any order, against a late shell.
+        mwin_add_wayland_server_test(wayland_order)
         mwin_add_wayland_server_test(wayland_text)
         mwin_add_wayland_server_test(wayland_seat)
         mwin_add_wayland_server_test(wayland_theme)
@@ -486,6 +488,20 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # hygiene: exit 77 is a missing platform, and CI fails any skipped test
         set_tests_properties(x11_asks PROPERTIES SKIP_RETURN_CODE 77)
         mwin_integration_tests(x11_asks)
+        # Requests of two windows in any order, against a late window manager.
+        maul_add_test(x11_order POSIX)
+        target_compile_definitions(test_x11_order PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_x11_order PRIVATE PkgConfig::MWIN_TEST_XCB)
+        # hygiene: exit 77 is a missing platform, and CI fails any skipped test
+        set_tests_properties(x11_order PROPERTIES SKIP_RETURN_CODE 77)
+        mwin_integration_tests(x11_order)
+        # What a window manager is late with, step by step.
+        maul_add_test(x11_late POSIX)
+        target_compile_definitions(test_x11_late PRIVATE _POSIX_C_SOURCE=200809L)
+        target_link_libraries(test_x11_late PRIVATE PkgConfig::MWIN_TEST_XCB)
+        # hygiene: exit 77 is a missing platform, and CI fails any skipped test
+        set_tests_properties(x11_late PROPERTIES SKIP_RETURN_CODE 77)
+        mwin_integration_tests(x11_late)
         # Occlusion by a window of the test's own connection.
         maul_add_test(x11_visibility POSIX)
         target_compile_definitions(test_x11_visibility PRIVATE _POSIX_C_SOURCE=200809L)
@@ -744,7 +760,7 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # Applications in the emulator, built by tools/build_android_app.sh
         # without Gradle and run by tools/run_android_app.sh.
         set(MWIN_ANDROID_TESTS android android_input android_cursor android_ime android_ime_purpose
-            android_pad android_services android_clipboard android_dialog android_drop
+            android_keyboard android_pad android_services android_clipboard android_dialog android_drop
             android_system android_access android_pad_ds4 android_touch android_config)
         # The one application that declares configChanges, as a program
         # may: a turn, the night mode and the font scale come to the
@@ -912,6 +928,9 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # A dialog whose owner is minimized and comes back.
         maul_add_test(win32_owner_minimized)
         target_link_libraries(test_win32_owner_minimized PRIVATE user32)
+        # A program's own Raw Input registrations, given back.
+        maul_add_test(win32_raw_input)
+        target_link_libraries(test_win32_raw_input PRIVATE user32)
         # A program stopped, and a window destroyed, while Windows sizes it.
         maul_add_test(win32_size_move)
         target_link_libraries(test_win32_size_move PRIVATE user32)
@@ -925,13 +944,14 @@ if(MAUL_WINDOW_BUILD_TESTS)
                              win32_clipboard win32_drop win32_services win32_dialog win32_owned
                              win32_chrome win32_touch_keyboard win32_message_box
                              win32_window_props win32_size_move win32_dialog_prompt
-                             win32_hidden_mode win32_owner_minimized
+                             win32_hidden_mode win32_owner_minimized win32_raw_input
                              PROPERTIES RESOURCE_LOCK desktop)
         mwin_integration_tests(win32 win32_background win32_input win32_pointer win32_ime win32_system
                                win32_clipboard win32_services win32_dialog win32_owned
                                win32_chrome win32_message_box win32_window_props win32_icon
                                win32_class_icon win32_accessibility win32_size_move
-                               win32_dialog_prompt win32_hidden_mode win32_owner_minimized)
+                               win32_dialog_prompt win32_hidden_mode win32_owner_minimized
+                               win32_raw_input)
     endif()
     maul_add_header_tests()
     # The program defines mwinAndroidMain; the library only declares it.

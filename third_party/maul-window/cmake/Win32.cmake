@@ -21,6 +21,7 @@ set(MWIN_WIN32_SOURCES
     src/win32_mode.c
     src/win32_output.c
     src/win32_pointer.c
+    src/win32_raw_input.c
     src/win32_services.c
     src/win32_system.c
     src/win32_window.c)

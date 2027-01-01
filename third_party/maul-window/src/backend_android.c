@@ -499,16 +499,7 @@ static void Attach(mwinAndroidPlatform* platform, ANativeActivity* activity)
     callbacks->onInputQueueDestroyed = OnInputQueueDestroyed;
     callbacks->onConfigurationChanged = OnConfigurationChanged;
     AConfiguration_fromAssetManager(platform->configuration, activity->assetManager);
-    // A window kept awake keeps the joining activity's display awake too,
-    // and its cursor shows over the joining activity's view.
-    if (platform->slot >= 0 && platform->context->windows[platform->slot].state.awake)
-    {
-        mwinAndroidApplyAwake(platform, true);
-    }
-    if (platform->slot >= 0)
-    {
-        mwinAndroidApplyCursor(platform);
-    }
+    mwinAndroidGiveWindow(platform);
 }
 
 __attribute__((visibility("default"))) void

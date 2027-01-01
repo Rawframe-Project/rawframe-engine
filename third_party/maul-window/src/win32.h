@@ -18,6 +18,7 @@
 #include "core.h"
 #include "win32_base.h"
 #include "win32_pad.h"
+#include "win32_raw_input.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -193,8 +194,9 @@ struct mwinWin32Platform
     // The window being moved or sized, or null: Windows runs its own loop
     // then, and frames run from the window's timer.
     HWND sizeMove;
-    // The mouse's raw input goes to the window with focus.
-    bool rawInput;
+    // The mouse's raw input, held while a window captures the cursor: it
+    // goes to the window with focus.
+    mwinWin32RawInput mouse;
     // The time of the latest input record (mwinWin32InputTime).
     uint64_t lastInputNs;
     // OLE started on the thread: drags reach windows through their drop

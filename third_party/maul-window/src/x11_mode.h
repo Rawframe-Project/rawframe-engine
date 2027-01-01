@@ -52,6 +52,12 @@ void mwinX11Show(mwinX11Platform* platform, mwinX11Window* window);
 // window manager. One no window manager took yet is hidden once it has.
 void mwinX11Hide(mwinX11Platform* platform, mwinX11Window* window);
 
+// Answers the request to show or hide a window at an index, which has been
+// sent or waits: its outcome, or -1 while the window is not shown or hidden
+// yet.
+MWIN_NODISCARD int mwinX11RequestVisible(mwinX11Platform* platform, mwinX11Window* window,
+                                         uint32_t index);
+
 // Looks whether an EWMH window manager runs: the root names its check
 // window, which names itself. A window manager that quit leaves the root's
 // property behind, naming a window gone.
@@ -64,9 +70,10 @@ void mwinX11OnState(mwinX11Platform* platform, uint32_t slot);
 // let go of it.
 void mwinX11OnManaged(mwinX11Platform* platform, uint32_t slot);
 
-// Takes note that a window was mapped, the last a window manager does as it
-// takes a window, so its _NET_WM_STATE holds and what is asked is heard.
-void mwinX11OnMapped(mwinX11Platform* platform, uint32_t slot);
+// Takes note that a window was mapped or unmapped. Mapping is the last a
+// window manager does as it takes a window, so its _NET_WM_STATE holds and
+// what is asked is heard.
+void mwinX11OnMapped(mwinX11Platform* platform, uint32_t slot, bool mapped);
 
 // Starts the time of what was sent by now: a frame may take longer than a
 // window manager is given, so it starts once the requests went out.

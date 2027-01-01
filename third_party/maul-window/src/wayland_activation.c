@@ -6,6 +6,7 @@
 #include "wayland_activation.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 static void Activate(mwinWaylandPlatform* platform, const char* token, struct wl_surface* surface)
 {
@@ -74,12 +75,27 @@ int mwinWaylandRequestFocus(mwinWaylandWindow* window, uint32_t request)
     return -1;
 }
 
-void mwinWaylandActivateAtStart(mwinWaylandWindow* window)
+void mwinWaylandTakeLaunchToken(mwinWaylandPlatform* platform)
 {
     const char* token = getenv("XDG_ACTIVATION_TOKEN");
-    if (window->platform->activation != nullptr && token != nullptr && token[0] != '\0')
+    if (platform->activation == nullptr || token == nullptr)
     {
-        Activate(window->platform, token, window->surface);
-        (void)unsetenv("XDG_ACTIVATION_TOKEN");
+        return;
+    }
+    size_t length = strlen(token);
+    if (length < sizeof(platform->launchToken))
+    {
+        memcpy(platform->launchToken, token, length + 1);
+    }
+    (void)unsetenv("XDG_ACTIVATION_TOKEN");
+}
+
+void mwinWaylandActivateAtStart(mwinWaylandWindow* window)
+{
+    mwinWaylandPlatform* platform = window->platform;
+    if (platform->launchToken[0] != '\0')
+    {
+        Activate(platform, platform->launchToken, window->surface);
+        platform->launchToken[0] = '\0';
     }
 }

@@ -219,12 +219,10 @@ static void KeepMode(mwinX11Platform* platform, const mwinX11Window* window, mwi
     }
 }
 
-// Asks the window manager for a mode; _NET_WM_STATE answers.
-static void Ask(const mwinX11Platform* platform, mwinX11Window* window, mwinWindowMode mode)
+// Sends the window manager a request for a mode.
+static void SendMode(const mwinX11Platform* platform, mwinX11Window* window, mwinWindowMode mode)
 {
     const xcb_atom_t* atoms = platform->atoms;
-    window->askedMode = (int32_t)mode;
-    window->modeDeadlineNs = 0;
     if (mode == mwin_modeMinimized)
     {
         // ICCCM's IconicState.
@@ -242,6 +240,15 @@ static void Ask(const mwinX11Platform* platform, mwinX11Window* window, mwinWind
                 atoms[mwin_atomNetWmStateFullscreen], 0);
     ChangeState(platform, window->window, maximized ? stateAdd : stateRemove,
                 atoms[mwin_atomNetWmStateMaximizedVert], atoms[mwin_atomNetWmStateMaximizedHorz]);
+}
+
+// Asks the window manager for a mode; _NET_WM_STATE answers.
+static void Ask(const mwinX11Platform* platform, mwinX11Window* window, mwinWindowMode mode)
+{
+    window->askedMode = (int32_t)mode;
+    window->modeDeadlineNs = 0;
+    window->leaving = false;
+    SendMode(platform, window, mode);
 }
 
 // Waits for a minimized window that was asked to come back in a mode: the
@@ -263,6 +270,37 @@ static void Raise(const mwinX11Platform* platform, mwinX11Window* window, mwinWi
     platform->api.mapWindow(platform->connection, window->window);
 }
 
+// Whether the window manager may have yet to read a request to minimize the
+// window that was answered already.
+MWIN_NODISCARD static bool IsMinimizeSent(const mwinX11Window* window)
+{
+    return mwinMonotonicNow() < window->minimizesUntilNs;
+}
+
+// Whether a window that is not said to be minimized may be about to: it is
+// unmapped, for that or as it is on another desktop, which some window
+// managers unmap it for; or one was asked to minimize it before.
+MWIN_NODISCARD static bool MayBeMinimizing(const mwinX11Platform* platform,
+                                           const mwinX11Window* window)
+{
+    const mwinWindowState* state = &platform->context->windows[window->slot].state;
+    return state->mode != mwin_modeMinimized && (!state->visible || IsMinimizeSent(window));
+}
+
+// Asks for a mode the window has as far as is known: the user may have given
+// it another since, and the window manager says nothing to one it has.
+static void AskAnew(const mwinX11Platform* platform, mwinX11Window* window, mwinWindowMode mode)
+{
+    SendMode(platform, window, mode);
+    if (mode == mwin_modeMinimized)
+    {
+        window->minimizesUntilNs = mwinMonotonicNow() + DEADLINE_NS;
+        return;
+    }
+    // Nothing to one that is mapped, and one minimized since comes back.
+    platform->api.mapWindow(platform->connection, window->window);
+}
+
 // Goes on with the mode asked for last, once the window manager showed the
 // one it was asked for or is late with it: done, denied, or asked for now.
 static void AskNext(mwinX11Platform* platform, mwinX11Window* window, bool late)
@@ -273,11 +311,19 @@ static void AskNext(mwinX11Platform* platform, mwinX11Window* window, bool late)
     // Minimized is so once WM_STATE says it too: before, a window manager is
     // still at it, and would minimize the window whatever it is asked.
     bool shown = (int32_t)mode == asked && (mode != mwin_modeMinimized || window->iconic);
-    if (asked >= 0 && !late && !shown)
+    bool halfway = MayBeMinimizing(platform, window);
+    if (window->leaving && mode == mwin_modeMinimized && window->iconic)
+    {
+        // It was to be minimized before it was asked for: it is to come back.
+        asked = -1;
+        window->minimizesUntilNs = 0;
+    }
+    else if (asked >= 0 && !late && (!shown || (window->leaving && halfway)))
     {
         return;
     }
     window->askedMode = -1;
+    window->leaving = false;
     if (window->modeRequest < 0)
     {
         return;
@@ -296,11 +342,64 @@ static void AskNext(mwinX11Platform* platform, mwinX11Window* window, bool late)
     if (!over)
     {
         Ask(platform, window, wanted);
+        window->leaving = wanted != mwin_modeMinimized && IsMinimizeSent(window);
         return;
+    }
+    if (done && (int32_t)wanted != asked)
+    {
+        if (halfway && !late)
+        {
+            Ask(platform, window, wanted);
+            window->leaving = true;
+            return;
+        }
+        AskAnew(platform, window, wanted);
     }
     window->modeRequest = -1;
     mwinComplete(platform->context, window->slot, request,
                  done ? mwin_outcomeDone : mwin_outcomeDenied);
+}
+
+// Whether the window is shown or hidden as asked: a shown one is mapped, or
+// kept minimized, and no wait is left.
+MWIN_NODISCARD static bool IsAsAsked(const mwinX11Platform* platform, const mwinX11Window* window,
+                                     bool visible)
+{
+    bool mapped = platform->context->windows[window->slot].state.visible;
+    if (window->mapping || window->unmapping || window->unsettled)
+    {
+        return false;
+    }
+    return visible ? !window->withdrawn && (mapped || window->iconic)
+                   : window->withdrawn && !mapped && !Waits(window, mwin_x11AskHide);
+}
+
+// Answers the request to show or hide the window once it is so, or denies it
+// when the window manager is late with it.
+static void AnswerVisible(const mwinX11Platform* platform, mwinX11Window* window, bool late)
+{
+    if (window->window == 0 || window->visibleRequest < 0)
+    {
+        return;
+    }
+    uint32_t request = (uint32_t)window->visibleRequest;
+    const mwinWindow* core = &platform->context->windows[window->slot];
+    bool done = IsAsAsked(platform, window, core->requests[request].value.visible);
+    if (done || late)
+    {
+        window->visibleRequest = -1;
+        mwinComplete(platform->context, window->slot, request,
+                     done ? mwin_outcomeDone : mwin_outcomeDenied);
+    }
+}
+
+int mwinX11RequestVisible(mwinX11Platform* platform, mwinX11Window* window, uint32_t index)
+{
+    const mwinWindow* core = &platform->context->windows[window->slot];
+    bool done = IsAsAsked(platform, window, core->requests[index].value.visible);
+    window->visibleRequest = done ? -1 : (int32_t)index;
+    window->visibleDeadlineNs = 0;
+    return done ? mwin_outcomeDone : -1;
 }
 
 static void Map(mwinX11Platform* platform, mwinX11Window* window)
@@ -322,13 +421,17 @@ static void Map(mwinX11Platform* platform, mwinX11Window* window)
     window->unsettled = true;
     window->held = false;
     window->iconic = false;
+    window->mapping = true;
     window->waitDeadlineNs = 0;
+    window->visibleDeadlineNs = 0;
     platform->api.mapWindow(platform->connection, window->window);
 }
 
 static void Unmap(mwinX11Platform* platform, mwinX11Window* window)
 {
     window->unsettled = false;
+    window->unmapping = window->mapping || platform->context->windows[window->slot].state.visible;
+    window->visibleDeadlineNs = 0;
     window->waitDeadlineNs = 0;
     platform->api.unmapWindow(platform->connection, window->window);
     if (IsPopup(platform, window->slot))
@@ -473,6 +576,11 @@ void mwinX11KeepAbove(mwinX11Platform* platform, mwinX11Window* window, bool abo
 
 void mwinX11FocusWindow(mwinX11Platform* platform, mwinX11Window* window)
 {
+    // One asked for before this one, still waiting, would take it back.
+    for (uint32_t i = 0; i < platform->context->limits.windows; i++)
+    {
+        Drop(&platform->windows[i], mwin_x11AskFocus);
+    }
     SendOrWait(platform, window, mwin_x11AskFocus);
 }
 
@@ -538,6 +646,7 @@ void mwinX11Hide(mwinX11Platform* platform, mwinX11Window* window)
         window->unsettled || window->askedMode >= 0 || core->state.mode != mwin_modeWindowed;
     window->withdrawn = true;
     window->askedMode = -1;
+    window->leaving = false;
     int32_t request = window->modeRequest;
     if (request >= 0)
     {
@@ -597,6 +706,8 @@ static void EndWait(mwinX11Platform* platform, mwinX11Window* window, bool late)
         window->managed = false;
     }
     window->unsettled = false;
+    window->mapping = false;
+    AnswerVisible(platform, window, false);
 }
 
 void mwinX11SendWaiting(mwinX11Platform* platform)
@@ -614,6 +725,7 @@ void mwinX11SendWaiting(mwinX11Platform* platform)
                 Send(platform, window, ask);
             }
         }
+        AnswerVisible(platform, window, false);
     }
 }
 
@@ -623,15 +735,25 @@ void mwinX11SendWaiting(mwinX11Platform* platform)
 static void Take(mwinX11Platform* platform, mwinX11Window* window)
 {
     bool mapped = platform->context->windows[window->slot].state.visible;
-    if (window->unsettled && (window->held || !window->managed) && (mapped || window->iconic))
+    // Of one that is to come back, WM_STATE may say minimized once more before
+    // it does.
+    bool kept = window->iconic && window->hiddenMode == mwin_modeMinimized;
+    if (window->unsettled && (window->held || !window->managed) && (mapped || kept))
     {
         EndWait(platform, window, false);
     }
 }
 
-void mwinX11OnMapped(mwinX11Platform* platform, uint32_t slot)
+void mwinX11OnMapped(mwinX11Platform* platform, uint32_t slot, bool mapped)
 {
-    Take(platform, &platform->windows[slot]);
+    mwinX11Window* window = &platform->windows[slot];
+    window->mapping = window->mapping && !mapped;
+    window->unmapping = window->unmapping && mapped;
+    if (mapped)
+    {
+        Take(platform, window);
+    }
+    AnswerVisible(platform, window, false);
 }
 
 void mwinX11OnManaged(mwinX11Platform* platform, uint32_t slot)
@@ -675,6 +797,8 @@ void mwinX11StartDeadlines(mwinX11Platform* platform, uint64_t now)
         mwinX11Window* window = &platform->windows[i];
         window->waitDeadlineNs =
             window->waitDeadlineNs == 0 ? now + DEADLINE_NS : window->waitDeadlineNs;
+        window->visibleDeadlineNs =
+            window->visibleDeadlineNs == 0 ? now + DEADLINE_NS : window->visibleDeadlineNs;
         window->modeDeadlineNs =
             window->modeDeadlineNs == 0 ? now + DEADLINE_NS : window->modeDeadlineNs;
     }
@@ -700,6 +824,11 @@ void mwinX11CheckDeadlines(mwinX11Platform* platform, uint64_t now)
             // It may have quit, and no later window is to wait for it.
             mwinX11FindManager(platform);
             EndWait(platform, window, true);
+        }
+        bool waits = Waits(window, mwin_x11AskShow) || Waits(window, mwin_x11AskHide);
+        if (!waits && IsLate(window->visibleDeadlineNs, now))
+        {
+            AnswerVisible(platform, window, true);
         }
         if (window->askedMode >= 0 && IsLate(window->modeDeadlineNs, now))
         {

@@ -15,8 +15,13 @@
 // outcome.
 int mwinWaylandRequestFocus(mwinWaylandWindow* window, uint32_t request);
 
-// Activates a window with XDG_ACTIVATION_TOKEN, once for the program,
-// and removes the variable so that programs it starts do not take it.
+// Keeps XDG_ACTIVATION_TOKEN and removes the variable, so that programs
+// this one starts do not take it. Only as the context starts: changing
+// the environment later would race with a getenv on a thread the
+// program has started since.
+void mwinWaylandTakeLaunchToken(mwinWaylandPlatform* platform);
+
+// Activates a window with the token kept, once for the context.
 void mwinWaylandActivateAtStart(mwinWaylandWindow* window);
 
 // Lets go of a token still coming.

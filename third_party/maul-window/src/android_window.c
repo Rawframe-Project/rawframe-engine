@@ -162,10 +162,78 @@ void mwinAndroidDestroyWindow(mwinContext* context, uint32_t slot)
     }
 }
 
+static void ApplyAwake(mwinAndroidPlatform* platform)
+{
+    // Only given: a flag a new activity has is the program's own.
+    if (platform->context->windows[platform->slot].state.awake)
+    {
+        mwinAndroidApplyAwake(platform, true);
+    }
+}
+
+// Every kind of request carried out here, and what gives an activity that
+// joins the program what the one before it was asked for. The text input's
+// state is not among them: a composition ends as the old window loses the
+// focus. A kind that is not in the list is unsupported, so that none can be
+// added and forgotten here.
+typedef struct Carried
+{
+    mwinRequestKind kind;
+    void (*give)(mwinAndroidPlatform* platform);
+} Carried;
+
+static const Carried s_carried[] = {
+    // The activity's, which goes with it.
+    {mwin_requestKeepAwake, ApplyAwake},
+    {mwin_requestCursorShape, mwinAndroidApplyCursor},
+    {mwin_requestVirtualKeyboard, mwinAndroidApplyKeyboard},
+    // Given with the shape.
+    {mwin_requestCursorImage, nullptr},
+    // The library's, which outlives the activity. The accessibility's view
+    // is found once the activity has one, as it starts.
+    {mwin_requestVisible, nullptr},
+    {mwin_requestTextInput, nullptr},
+    {mwin_requestTextInputCaret, nullptr},
+    {mwin_requestDeviceMotion, nullptr},
+    {mwin_requestAccessibilityRoot, nullptr},
+    // Over once answered. A dialog's result comes to the activity that joined.
+    {mwin_requestFileDialog, nullptr},
+    {mwin_requestClipboardWrite, nullptr},
+    {mwin_requestClipboardRead, nullptr},
+    {mwin_requestOpenUrl, nullptr},
+};
+
+#define CARRIED (sizeof(s_carried) / sizeof(s_carried[0]))
+
+MWIN_NODISCARD static bool IsListed(mwinRequestKind kind)
+{
+    bool listed = false;
+    for (size_t i = 0; i < CARRIED; i++)
+    {
+        listed = listed || s_carried[i].kind == kind;
+    }
+    return listed;
+}
+
+void mwinAndroidGiveWindow(mwinAndroidPlatform* platform)
+{
+    for (size_t i = 0; i < CARRIED && platform->slot >= 0; i++)
+    {
+        if (s_carried[i].give != nullptr)
+        {
+            s_carried[i].give(platform);
+        }
+    }
+}
+
 // A request carried out: its outcome, or -1 when it is answered later.
 static int CarryOut(mwinAndroidPlatform* platform, uint32_t slot, uint32_t index)
 {
     const mwinRequest* request = &platform->context->windows[slot].requests[index];
+    if (!IsListed(request->kind))
+    {
+        return mwin_outcomeUnsupported;
+    }
     switch (request->kind)
     {
     case mwin_requestVisible:

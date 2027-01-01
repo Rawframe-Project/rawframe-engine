@@ -7,6 +7,7 @@
 
 #include "caption.h"
 #include "chrome.h"
+#include "wayland_ask.h"
 #include "wayland_cursor.h"
 
 #include <linux/input-event-codes.h>
@@ -650,13 +651,7 @@ static void Click(mwinWaylandPlatform* platform, mwinWaylandWindow* window, int 
         ToggleMaximized(platform, window);
         break;
     default:
-        // No configure tells of it, as with a minimize request.
-        (void)mwinWlRequest(&platform->api, window->toplevel, XDG_TOPLEVEL_SET_MINIMIZED, nullptr,
-                            0);
-        window->minimized = true;
-        event.kind = mwin_eventModeChanged;
-        event.data.mode = mwin_modeMinimized;
-        mwinPost(platform->context, window->slot, &event);
+        mwinWaylandMinimize(window);
         break;
     }
 }

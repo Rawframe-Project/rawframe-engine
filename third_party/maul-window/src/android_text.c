@@ -260,6 +260,19 @@ static void JNICALL Insets(JNIEnv* env, jclass type, jlong program, jint left, j
     }
 }
 
+// The user closed the keyboard asked for, which a later activity then does
+// not show, or it is there again.
+static void JNICALL KeyboardClosed(JNIEnv* env, jclass type, jlong program, jboolean closed)
+{
+    (void)env;
+    (void)type;
+    mwinAndroidPlatform* platform = mwinAndroidProgramOf(program);
+    if (platform != nullptr)
+    {
+        platform->window.keyboard = closed == JNI_FALSE;
+    }
+}
+
 bool mwinAndroidFindText(mwinAndroidPlatform* platform, ANativeActivity* activity)
 {
     static const JNINativeMethod methods[] = {
@@ -267,6 +280,7 @@ bool mwinAndroidFindText(mwinAndroidPlatform* platform, ANativeActivity* activit
         {"nativeCompose", "(JLjava/lang/String;II)V", (void*)Compose},
         {"nativeKey", "(JIIII)V", (void*)Key},
         {"nativeInsets", "(JIIIII)V", (void*)Insets},
+        {"nativeKeyboardClosed", "(JZ)V", (void*)KeyboardClosed},
     };
     JNIEnv* env = activity->env;
     jclass library = mwinAndroidLoadClass(env, activity, "maul.window.Activity");
@@ -313,14 +327,27 @@ mwinOutcome mwinAndroidSetTextCaret(mwinAndroidPlatform* platform, mwinRect care
 mwinOutcome mwinAndroidSetKeyboard(mwinAndroidPlatform* platform, bool visible,
                                    mwinInputPurpose purpose)
 {
+    // Kept first: with no activity the one that joins is asked for it.
+    platform->window.keyboard = visible;
+    platform->window.purpose = purpose;
     if (platform->activity == nullptr)
     {
-        return mwin_outcomeFailed;
+        return mwin_outcomeDone;
     }
     JNIEnv* env = platform->java.env;
     (*env)->CallVoidMethod(env, platform->activity->clazz, platform->java.showKeyboard,
                            (jboolean)visible, (jint)purpose);
     bool thrown = (*env)->ExceptionCheck(env);
     (*env)->ExceptionClear(env);
+    platform->window.keyboard = visible && !thrown;
     return thrown ? mwin_outcomeFailed : mwin_outcomeDone;
+}
+
+void mwinAndroidApplyKeyboard(mwinAndroidPlatform* platform)
+{
+    // A new activity shows none by itself.
+    if (platform->window.keyboard)
+    {
+        (void)mwinAndroidSetKeyboard(platform, true, platform->window.purpose);
+    }
 }
