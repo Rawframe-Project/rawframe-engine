@@ -4,6 +4,7 @@ Every program logs one JSON record a line on standard output, and stops with a r
 
 ## A game does not start
 
+- **The game description is wrong.** `start_failed` has the first fault, and a `game_fault` record before it each of the others, up to twenty in all: the line, the word it read and the nearest name there is. `rawframe-cook` lists the same. What may only follow from another fault is told once that one is mended.
 - **`kest` errors when the program loads.** The program did not compile, or an entry does not take the columns its `system` line lists in that order, or a Kest type does not have its component's size and alignment. The record names the file, line and entry.
 - **A door is refused.** The program asks for a door its machine does not offer: a component's lookup a system did not declare with `lookup`, a stream not declared with `random`, or, for a mod, a door not marked safe for untrusted code. The record names the door.
 - **A setting is refused.** A configuration line is malformed, repeated, or out of range; the server stops before it starts and says which.

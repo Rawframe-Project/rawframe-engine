@@ -71,6 +71,42 @@ RAWFRAME_TEST(ARefusedLineNamesWhatItReadAndWhatIsNearest) {
     RAWFRAME_EXPECT(refusalSays(std::string(100'000, 's') + "\n", "nearest", ""));
 }
 
+RAWFRAME_TEST(ADescriptionsFaultsAreToldTogether) {
+    constexpr std::string_view kText = "program p.kest\n"
+                                       "component my-coin a.coin Coin\n"
+                                       "component 0d3f8a3e-7c55-4b8e-9d0e-2a61f3c4b5a1 a.position Position\n"
+                                       "sytem a.take simulation take read a.coin\n"
+                                       "navigation nowhere\n"
+                                       "system a.move simulation move write a.positon\n"
+                                       "system a.rest simulation rest write a.positon read a.coin\n"
+                                       "system a.walk simulation walk read rawframe.navigation.agent\n"
+                                       "spawn 1 a.chest\n"
+                                       "spawn 1 a.cion\n";
+    std::vector<result::Error> more;
+    const auto kGame = parseGame(kText, &more);
+    const auto kLine = [](const result::Error& error) {
+        const auto kAt = std::ranges::find(error.context(), "line", &result::ContextField::key);
+        return kAt == error.context().end() ? std::string{} : std::string{kAt->value} + " ";
+    };
+    std::string lines = kGame.has_value() ? std::string{} : kLine(kGame.error());
+    for (const result::Error& each : more) {
+        lines += kLine(each);
+    }
+    // By themselves wrong are 2, 4 and 5. Of the names, one is told once, and not at all where a refused line may
+    // have brought it: `a.coin`, and the component that navigation brings.
+    RAWFRAME_EXPECT(lines == "2 4 5 6 9 10 ");
+    // The near name may stand on a refused line.
+    RAWFRAME_EXPECT(!more.empty() && more.back().context().back().value == "a.coin");
+    // Twenty at the most, and for who does not ask the first alone.
+    std::string many;
+    for (int each = 0; each < 50; ++each) {
+        many += "sytem\n";
+    }
+    more.clear();
+    RAWFRAME_EXPECT(!parseGame(many, &more).has_value() && more.size() == 19);
+    RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "2"));
+}
+
 RAWFRAME_TEST(AGameDescriptionParses) {
     auto game = parseGame("# movers\n"
                           "program movers.kest\n"

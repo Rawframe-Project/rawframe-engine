@@ -5,6 +5,7 @@
 
 #include "rawframe/result/result.h"
 #include "rawframe/world_kest/errors.h"
+#include "rawframe/world_kest/game.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -83,6 +84,33 @@ template <typename Names, typename Name>
     }
     return nearest;
 }
+
+/// What is wrong with a description: the first fault, by which it is refused,
+/// and up to `kMaximumGameFaults` in all for who asked for the others.
+class Faults {
+public:
+    /// The others go to `more`; without it the first is all there is.
+    explicit Faults(std::vector<result::Error>* more) : more_(more) {
+    }
+
+    void take(result::Error fault);
+
+    [[nodiscard]] bool empty() const noexcept {
+        return !first_.has_value();
+    }
+    /// Whether nothing more is to be looked for.
+    [[nodiscard]] bool full() const noexcept {
+        return !empty() && (more_ == nullptr || more_->size() + 1 >= kMaximumGameFaults);
+    }
+    /// The first, of some.
+    [[nodiscard]] std::unexpected<result::Error> first() {
+        return std::unexpected{std::move(*first_)};
+    }
+
+private:
+    std::vector<result::Error>* more_;
+    std::optional<result::Error> first_;
+};
 
 /// Line `line`, which starts with no word a description has.
 [[nodiscard]] std::unexpected<result::Error> unknownLine(std::size_t line, std::string_view word);

@@ -240,11 +240,13 @@ public:
     /// runtime decodes no source format, so a game with meshes needs its
     /// sources cooked. Each animator's graph is read beside it too, and the
     /// clips and masks it names and their skeletons by the sidecars under
-    /// the description's directory that name them.
+    /// the description's directory that name them. `more` is as `parseGame`
+    /// has it.
     [[nodiscard]] static result::Result<GameFiles> fromDirectory(const std::filesystem::path& path,
                                                                  game_content::GameContent* content = nullptr,
                                                                  MeshReading meshes = MeshReading::Cooked,
-                                                                 const execution::Helpers& helpers = {});
+                                                                 const execution::Helpers& helpers = {},
+                                                                 std::vector<result::Error>* more = nullptr);
 #endif
     /// The same game from its files held in memory, by their paths relative
     /// to the description's directory: `description` is the description's
@@ -255,7 +257,8 @@ public:
                                                             std::vector<std::pair<std::string, std::string>> files,
                                                             game_content::GameContent* content = nullptr,
                                                             const execution::Helpers& helpers = {},
-                                                            MeshReading meshes = MeshReading::Cooked);
+                                                            MeshReading meshes = MeshReading::Cooked,
+                                                            std::vector<result::Error>* more = nullptr);
     /// The game whose cooked description is `description` in `content`:
     /// its documents from the description's record, each scene from
     /// the scene resource it names, each mesh from the mesh resource
@@ -477,7 +480,8 @@ private:
                                                               const Reader& reader,
                                                               game_content::GameContent* content,
                                                               MeshReading reading,
-                                                              const execution::Helpers& helpers);
+                                                              const execution::Helpers& helpers,
+                                                              std::vector<result::Error>* more);
     struct Named {
         std::string name;
         std::string text;

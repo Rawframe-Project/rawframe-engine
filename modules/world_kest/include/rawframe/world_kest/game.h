@@ -905,8 +905,15 @@ struct GameDescription {
 /// Parses a description. Refuses (`invalid_argument`, with the line number as
 /// context) an unknown keyword, a malformed ID or phase, a missing or second
 /// `program`, a column or spawn naming a component the text does not declare,
-/// and more than kMaximumGameLines lines.
-[[nodiscard]] result::Result<GameDescription> parseGame(std::string_view text);
+/// and more than kMaximumGameLines lines. The Error is the first fault's;
+/// `more`, if given, gets the others, `kMaximumGameFaults` in all: the lines
+/// wrong by themselves, and then the names nobody declares. What may follow
+/// from a fault is not told beside it.
+[[nodiscard]] result::Result<GameDescription> parseGame(std::string_view text,
+                                                        std::vector<result::Error>* more = nullptr);
+
+/// The faults one reading of a description tells at the most.
+inline constexpr std::size_t kMaximumGameFaults = 20;
 
 /// What authors are told of `component`'s fields: the engine's hints
 /// for the engine type it is of, then the game's `field` lines for it, a

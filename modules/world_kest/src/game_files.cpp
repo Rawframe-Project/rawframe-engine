@@ -593,11 +593,12 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                                 const Reader& reader,
                                                 game_content::GameContent* content,
                                                 MeshReading reading,
-                                                const execution::Helpers& helpers) {
+                                                const execution::Helpers& helpers,
+                                                std::vector<result::Error>* more) {
     GameFiles game;
     game.named_ = true;
     RAWFRAME_TRY_ASSIGN(game.text_, reader.read(description));
-    RAWFRAME_TRY_ASSIGN(game.description_, parseGame(game.text_));
+    RAWFRAME_TRY_ASSIGN(game.description_, parseGame(game.text_, more));
     for (std::string& name : documentNames(game.description_)) {
         RAWFRAME_TRY_ASSIGN(std::string text, reader.read(name));
         game.documents_.push_back(Named{.name = std::move(name), .text = std::move(text)});
@@ -887,7 +888,8 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
 result::Result<GameFiles> GameFiles::fromDirectory(const std::filesystem::path& path,
                                                    game_content::GameContent* content,
                                                    MeshReading meshes,
-                                                   const execution::Helpers& helpers) {
+                                                   const execution::Helpers& helpers,
+                                                   std::vector<result::Error>* more) {
     const std::filesystem::path kDirectory = path.parent_path().empty() ? "." : path.parent_path();
     const std::string kDescription = path.filename().string();
     const Reader kReader{.bytes =
@@ -907,7 +909,7 @@ result::Result<GameFiles> GameFiles::fromDirectory(const std::filesystem::path& 
                              [&kDirectory] {
                                  return filesUnder(kDirectory);
                              }};
-    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes, helpers));
+    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes, helpers, more));
     game.directory_ = kDirectory;
     return game;
 }
@@ -917,7 +919,8 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                                               std::vector<std::pair<std::string, std::string>> files,
                                               game_content::GameContent* content,
                                               const execution::Helpers& helpers,
-                                              MeshReading meshes) {
+                                              MeshReading meshes,
+                                              std::vector<result::Error>* more) {
     std::ranges::sort(files, {}, &std::pair<std::string, std::string>::first);
     const auto kFind = [&files](std::string_view path) {
         const auto kAt = std::ranges::lower_bound(files, path, {}, &std::pair<std::string, std::string>::first);
@@ -942,7 +945,7 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                              }
                              return paths;
                          }};
-    return fromReader(description, kReader, content, meshes, helpers);
+    return fromReader(description, kReader, content, meshes, helpers, more);
 }
 
 namespace {

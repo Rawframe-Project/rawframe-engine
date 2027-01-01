@@ -1,5 +1,6 @@
 #include "rawframe/world_kest/game.h"
 
+#include "description_lines.h"
 #include "description_words.h"
 #include "field_hints.h"
 #include "game_plans.h"
@@ -30,69 +31,6 @@
 namespace rawframe::world_kest {
 
 namespace {
-
-/// A whole number from 1 to 65536 in its canonical spelling, or nothing.
-std::optional<std::uint32_t> queueCount(std::string_view word) {
-    std::uint32_t count = 0;
-    const auto kRead = std::from_chars(word.data(), word.data() + word.size(), count);
-    if (kRead.ec != std::errc{} || kRead.ptr != word.data() + word.size() || count == 0 || count > 65'536 ||
-        word.front() == '0') {
-        return std::nullopt;
-    }
-    return count;
-}
-
-/// A `queue <name> <Kest type> lasts <ticks> [holds <count>]` line's words,
-/// or nothing when they are not that.
-std::optional<GameQueue> queueOf(const std::vector<std::string_view>& words) {
-    if ((words.size() != 5 && words.size() != 7) || !lowerSnake(words[1]) || words[3] != "lasts" ||
-        (words.size() == 7 && words[5] != "holds")) {
-        return std::nullopt;
-    }
-    const std::optional<std::uint32_t> kLasts = queueCount(words[4]);
-    const std::optional<std::uint32_t> kHolds = words.size() == 7 ? queueCount(words[6]) : 1024U;
-    if (!kLasts.has_value() || !kHolds.has_value()) {
-        return std::nullopt;
-    }
-    return GameQueue{
-        .name = std::string{words[1]}, .kestType = std::string{words[2]}, .lasts = *kLasts, .holds = *kHolds};
-}
-
-/// An `effect <name> predicted|confirmed_only [sound <16 hex digits>]
-/// [felt <haptic> <amplitude> <hertz> <milliseconds>]` line's words, or
-/// nothing when they are not that.
-std::optional<GameEffect> parseEffect(const std::vector<std::string_view>& words) {
-    if (words.size() < 3 || !lowerSnake(words[1]) || (words[2] != "predicted" && words[2] != "confirmed_only")) {
-        return std::nullopt;
-    }
-    GameEffect effect{.name = std::string{words[1]},
-                      .effectClass = words[2] == "predicted" ? world_replication::EffectClass::Predicted
-                                                             : world_replication::EffectClass::ConfirmedOnly};
-    std::size_t at = 3;
-    if (at + 1 < words.size() && words[at] == "sound") {
-        const auto kSound = base::parseHex64(words[at + 1]);
-        if (!kSound.has_value() || *kSound == 0) {
-            return std::nullopt;
-        }
-        effect.sound = *kSound;
-        at += 2;
-    }
-    if (at + 5 == words.size() && words[at] == "felt") {
-        const auto kAmplitude = parseReal(words[at + 2], 0, 1);
-        const auto kFrequency = parseReal(words[at + 3], 0, 1000);
-        const auto kMilliseconds = parseReal(words[at + 4], 1, 5000);
-        if (!lowerSnake(words[at + 1]) || !kAmplitude.has_value() || *kAmplitude == 0 || !kFrequency.has_value() ||
-            !kMilliseconds.has_value() || *kMilliseconds != std::floor(*kMilliseconds)) {
-            return std::nullopt;
-        }
-        effect.felt = GameFelt{.haptic = std::string{words[at + 1]},
-                               .amplitude = static_cast<float>(*kAmplitude),
-                               .frequency = static_cast<float>(*kFrequency),
-                               .milliseconds = static_cast<std::uint32_t>(*kMilliseconds)};
-        at += 5;
-    }
-    return at == words.size() ? std::optional{std::move(effect)} : std::nullopt;
-}
 
 std::optional<world::Phase> phaseNamed(std::string_view name) noexcept {
     for (std::size_t index = 0; index < world::kPhaseCount; ++index) {
@@ -154,7 +92,7 @@ bool declared(const GameDescription& game, std::string_view component) {
 
 } // namespace
 
-result::Result<GameDescription> parseGame(std::string_view text) {
+result::Result<GameDescription> parseGame(std::string_view text, std::vector<result::Error>* more) {
     GameDescription game;
     bool haveProgram = false;
     std::size_t actionsLine = 0;
@@ -187,23 +125,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         Taken animators, fonts, labels, materials, meshes, prefabs, scatters, scenes, sequences, sounds, texts,
             textures, tilemaps;
     } taken;
-    while (!text.empty()) {
-        const std::size_t kEnd = text.find('\n');
-        std::string_view line = text.substr(0, kEnd);
-        text = kEnd == std::string_view::npos ? std::string_view{} : text.substr(kEnd + 1);
-        if (++number > kMaximumGameLines) {
-            return badLine(number, WorldKestError::BadGameLine, "a game description has too many lines");
-        }
-        if (const std::size_t kComment = line.find('#'); kComment != std::string_view::npos) {
-            line = line.substr(0, kComment);
-        }
-        if (!line.empty() && line.back() == '\r') {
-            line.remove_suffix(1);
-        }
-        const std::vector<std::string_view> kWords = words(line);
-        if (kWords.empty()) {
-            continue;
-        }
+    const auto kReadLine = [&](const std::vector<std::string_view>& kWords) -> result::Status {
         const std::string_view kKeyword = kWords[0];
         if (modKeyword(kKeyword)) {
             RAWFRAME_TRY(readModLine(kWords, number, game, modLines));
@@ -1086,8 +1008,47 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         } else {
             return unknownLine(number, kKeyword);
         }
+        return {};
+    };
+    Faults faults{more};
+    // Every word of a line that was refused, since what it would have declared
+    // is not told as undeclared, and every name told so once.
+    std::set<std::string_view> refused;
+    // Those of component lines: one of them is the name a near one means.
+    std::set<std::string_view> meant;
+    while (!text.empty()) {
+        const std::size_t kEnd = text.find('\n');
+        std::string_view line = text.substr(0, kEnd);
+        text = kEnd == std::string_view::npos ? std::string_view{} : text.substr(kEnd + 1);
+        if (++number > kMaximumGameLines) {
+            faults.take(badLine(number, "a game description has too many lines").error());
+            return faults.first();
+        }
+        if (const std::size_t kComment = line.find('#'); kComment != std::string_view::npos) {
+            line = line.substr(0, kComment);
+        }
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        const std::vector<std::string_view> kWords = words(line);
+        if (kWords.empty()) {
+            continue;
+        }
+        if (result::Status read = kReadLine(kWords); !read.has_value()) {
+            faults.take(std::move(read).error());
+            if (faults.full()) {
+                return faults.first();
+            }
+            refused.insert(kWords.begin(), kWords.end());
+            if (kWords[0] == "component") {
+                meant.insert(kWords.begin() + 1, kWords.end());
+            }
+        }
     }
-    if (!haveProgram) {
+    // What the lines are asked together, if each reads by itself: most of it
+    // would follow from the one that did not.
+    const bool kAllRead = faults.empty();
+    if (kAllRead && !haveProgram) {
         return badLine(number, WorldKestError::BadGameLine, "a game names exactly one program");
     }
     // Any entity may carry a persistent identity, from a scene,
@@ -1107,19 +1068,20 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         // ticks later, so everybody starts anew too early.
         const bool kPoses = std::ranges::contains(game.interpolated, std::string{physics2d::Pose2D::kComponentName}) ||
                             std::ranges::contains(game.interpolated, std::string{physics3d::Pose3D::kComponentName});
-        if (kPoses && !std::ranges::contains(game.interpolated, std::string{world::Jumps::kComponentName})) {
+        if (kAllRead && kPoses &&
+            !std::ranges::contains(game.interpolated, std::string{world::Jumps::kComponentName})) {
             return badLine(number,
                            WorldKestError::BadGameLine,
                            "a game that interpolates its poses interpolates `rawframe.world.jumps` with them");
         }
     }
     for (std::size_t at = 0; at < game.groundTextures.size(); ++at) {
-        if (!taken.meshes.hasFile(game.groundTextures[at].path)) {
+        if (kAllRead && !taken.meshes.hasFile(game.groundTextures[at].path)) {
             return badLine(
                 groundLines[at], WorldKestError::UnknownName, "a ground texture's terrain is a file a mesh line names");
         }
     }
-    if (areaLine != 0 && !game.navigation.has_value()) {
+    if (kAllRead && areaLine != 0 && !game.navigation.has_value()) {
         return badLine(areaLine, WorldKestError::BadGameLine, "an area line needs a navigation line");
     }
     if (game.navigation.has_value()) {
@@ -1160,9 +1122,20 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         }
     }
     for (const auto& [line, name] : uses) {
-        if (!declared(game, name)) {
-            return nearestOf(name, game.components, &GameComponent::name)
-                .refuse(line, WorldKestError::UnknownName, "a line names a component the game does not declare");
+        // The engine's own come with a line that may be the one refused.
+        if (declared(game, name) || refused.contains(name) || (!kAllRead && name.starts_with("rawframe."))) {
+            continue;
+        }
+        Nearest nearest = nearestOf(name, game.components, &GameComponent::name);
+        std::ranges::for_each(meant, [&nearest](std::string_view each) {
+            nearest.show(each);
+        });
+        faults.take(
+            nearest.refuse(line, WorldKestError::UnknownName, "a line names a component the game does not declare")
+                .error());
+        refused.insert(name);
+        if (faults.full()) {
+            return faults.first();
         }
     }
     // Every player holds the moment its client saw.
@@ -1170,11 +1143,20 @@ result::Result<GameDescription> parseGame(std::string_view text) {
         game.player.emplace_back(world_replication::Perception::kComponentName);
     }
     for (const auto& [line, name] : collisionUses) {
-        if (std::ranges::find(game.collision.classes, name, &GameCollisionClass::name) ==
-            game.collision.classes.end()) {
-            return nearestOf(name, game.collision.classes, &GameCollisionClass::name)
-                .refuse(line, WorldKestError::UnknownName, "a collision rule names a class the game does not declare");
+        if (std::ranges::contains(game.collision.classes, name, &GameCollisionClass::name) || refused.contains(name)) {
+            continue;
         }
+        faults.take(
+            nearestOf(name, game.collision.classes, &GameCollisionClass::name)
+                .refuse(line, WorldKestError::UnknownName, "a collision rule names a class the game does not declare")
+                .error());
+        refused.insert(name);
+        if (faults.full()) {
+            return faults.first();
+        }
+    }
+    if (!faults.empty()) {
+        return faults.first();
     }
     if ((!game.collision.classes.empty() || haveDefault) && !game.physics.has_value()) {
         return badLine(number, WorldKestError::BadGameLine, "collision lines need a physics line");

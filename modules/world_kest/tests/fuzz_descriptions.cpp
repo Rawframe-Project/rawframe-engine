@@ -12,7 +12,8 @@ using namespace rawframe;
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     const std::string_view kText{reinterpret_cast<const char*>(data), size};
-    static_cast<void>(world_kest::parseGame(kText));
+    std::vector<result::Error> more;
+    static_cast<void>(world_kest::parseGame(kText, &more));
     static_cast<void>(world_kest::parseMod(kText));
     return 0;
 }
