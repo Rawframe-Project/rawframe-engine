@@ -16,9 +16,9 @@ namespace rawframe::render_scene_gpu {
 
 /// A decal as the lit pass reads it (std430): the
 /// eye-relative World into its box, its tint with how much it covers, and
-/// its layer of the colors' atlas, below nought for none this frame; its
-/// layer of the normals' atlas, below nought for none; and the roughness
-/// it lays, nought for the surface's.
+/// its texture's layer of the atlas, below nought for none this frame; its
+/// normal texture's, below nought for none; and the roughness it lays,
+/// nought for the surface's.
 struct DecalBlock {
     Matrix4 toBox{};
     std::array<float, 4> color{};
@@ -27,9 +27,11 @@ struct DecalBlock {
 static_assert(sizeof(DecalBlock) == 96, "the scene's shaders read a decal as 96 bytes");
 
 /// The decals' textures as the lit pass samples them:
-/// two array textures kept from frame to frame, their layers square
-/// with every mip, one of the decals' colors (sRGB) and one of their
-/// normal textures (linear). A texture is drawn into a layer the first
+/// one array texture kept from frame to frame, its layers square with
+/// every mip, for the decals' colors and their normal textures alike: a
+/// pass has room for one. It is sRGB, which the colors need to be filtered
+/// as light; a normal texture's layer holds how far it leans each way, which
+/// that suits (`lean`, `decal.slang`). A texture is drawn into a layer the first
 /// frame it is drawn and held, each mip from the texture's own nearest
 /// that size, a few textures a frame; it keeps its layer while it is
 /// drawn, and the layer least lately drawn is taken for another. A decal
@@ -37,22 +39,22 @@ static_assert(sizeof(DecalBlock) == 96, "the scene's shaders read a decal as 96 
 /// texture has none leaves the normals as they are.
 class DecalAtlas {
 public:
-    /// A layer's side in texels, its mips, and the layers of each atlas.
+    /// A layer's side in texels, its mips, and the layers it has.
     static constexpr std::uint32_t kSide = 256;
     static constexpr std::uint32_t kLevels = 9;
-    static constexpr std::uint32_t kLayers = 32;
-    /// The textures drawn into each atlas's layers in one frame, at most.
-    static constexpr std::size_t kMostFills = 4;
+    static constexpr std::uint32_t kLayers = 64;
+    /// The textures drawn into its layers in one frame, at most.
+    static constexpr std::size_t kMostFills = 8;
 
     explicit DecalAtlas(mrhiDevice* native) noexcept;
     DecalAtlas(const DecalAtlas&) = delete;
     DecalAtlas& operator=(const DecalAtlas&) = delete;
     ~DecalAtlas();
 
-    /// The array textures made.
+    /// The array texture made.
     result::Status make();
 
-    /// Joins the open frame: the atlases imported; each of `frame`'s
+    /// Joins the open frame: the atlas imported; each of `frame`'s
     /// decals given its textures' layers when `made`, its pipelines are
     /// made, the new ones to be drawn from `textures`; its blocks declared,
     /// and what the upload pass writes added to `writes`.
@@ -61,16 +63,12 @@ public:
                            const render::DeviceTextures& textures,
                            std::vector<mrhiAccess>& writes);
 
-    /// The colors' atlas joined to the open frame, none for a frame
-    /// without decals, and the normals', none for a frame whose decals
-    /// have none; its decals' blocks, how many it draws, and how many of
-    /// those bend the normals.
-    [[nodiscard]] mrhiResourceId colors() const noexcept;
-    [[nodiscard]] mrhiResourceId normals() const noexcept;
+    /// The atlas joined to the open frame, none for a frame without decals;
+    /// its decals' blocks, and how many it draws.
+    [[nodiscard]] mrhiResourceId atlas() const noexcept;
     [[nodiscard]] mrhiResourceId blocks() const noexcept;
     [[nodiscard]] std::uint64_t blockBytes() const noexcept;
     [[nodiscard]] std::size_t drawn() const noexcept;
-    [[nodiscard]] std::size_t bent() const noexcept;
 
     /// Its passes: each new texture drawn into its layer's mips.
     result::Status addPasses();
@@ -88,38 +86,30 @@ public:
 private:
     struct Layer {
         std::uint64_t texture = 0;
+        /// Drawn as a normal texture.
+        bool bends = false;
         /// The frame it was last drawn in.
         std::uint64_t used = 0;
     };
     struct Fill {
         std::uint32_t layer = 0;
+        bool bends = false;
         mrhiResourceId source{};
         std::array<mrhiPassId, kLevels> passes{};
     };
-    /// One array texture, in `format`, and what its layers hold.
-    struct Layers {
-        mrhiFormat format = kPictureFormat;
-        mrhiTextureId texture{};
-        mrhiResourceId atlas{};
-        std::array<Layer, kLayers> held{};
-        std::vector<Fill> fills;
-    };
 
-    result::Status make(Layers& layers, const char* why);
-    result::Status import(Layers& layers, const char* why);
-    /// `texture`'s layer of `layers` this frame, drawn from the frame's
-    /// textures if it is new; below nought for none.
-    float layerOf(Layers& layers, std::uint64_t texture, const render::DeviceTextures& textures);
-    result::Status addPasses(Layers& layers);
-    result::Status record(const Layers& layers, const Asked& fill, const Pipelines& pipelines);
+    /// `texture`'s layer this frame, as a normal texture where it `bends`,
+    /// drawn from the frame's textures if it is new; below nought for none.
+    float layerOf(std::uint64_t texture, bool bends, const render::DeviceTextures& textures);
 
     mrhiDevice* native_ = nullptr;
-    Layers colors_{.format = kPictureFormat};
-    Layers normals_{.format = kNormalsFormat};
+    mrhiTextureId texture_{};
+    mrhiResourceId atlas_{};
+    std::array<Layer, kLayers> held_{};
+    std::vector<Fill> fills_;
     std::vector<DecalBlock> blocks_;
     mrhiResourceId blocksResource_{};
     std::size_t drawn_ = 0;
-    std::size_t bent_ = 0;
     std::uint64_t frame_ = 0;
 };
 

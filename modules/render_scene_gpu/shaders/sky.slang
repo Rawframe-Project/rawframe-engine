@@ -51,6 +51,8 @@ struct Exposure
 [[vk::binding(1, 0)]] StructuredBuffer<Exposure> exposure;
 [[vk::binding(2, 0)]] TextureCube environmentTexture;
 [[vk::binding(3, 0)]] SamplerState environmentSampler;
+// The shade in the air along the view (`airShaded`), where the frame gathers it.
+[[vk::binding(4, 0)]] Texture3D<float4> shadeTexture;
 
 // Where on the target each point is, in clip space, for the sky's picture.
 struct Corner
@@ -150,7 +152,9 @@ Written fs(Corner corner)
     written.color.rgb += disc;
     if (sky.air.around.w > 0.5)
     {
-        written.color.rgb = airOverSky(sky.air, toward, written.color.rgb, exposure[0].value.y);
+        const float2 seen = corner.seen * float2(0.5, -0.5) + 0.5;
+        const float shaded = airShaded(sky.air, shadeTexture, environmentSampler, seen, 1e7, 0.0);
+        written.color.rgb = airOverSky(sky.air, toward, written.color.rgb, exposure[0].value.y, shaded);
     }
     written.color.rgb = bounded(written.color.rgb);
     const float4 now = mul(sky.unjittered, float4(toward, 0.0));

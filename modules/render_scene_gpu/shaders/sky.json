@@ -11,11 +11,13 @@
                  {"location": 1, "type": "float32", "components": 2}]}
   ],
   "bindings": [
-    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 3376},
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 3392},
     {"table": 0, "slot": 1, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16},
     {"table": 0, "slot": 2, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "cube", "multisampled": false},
-    {"table": 0, "slot": 3, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"}
+    {"table": 0, "slot": 3, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
+    {"table": 0, "slot": 4, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "3d", "multisampled": false}
   ],
   "constants": []
 }

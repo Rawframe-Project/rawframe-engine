@@ -344,6 +344,7 @@ CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& blo
 render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept {
     if (pictured) {
         air.layers[0] = 0;
+        air.shade = {};
     }
     return air;
 }

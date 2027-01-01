@@ -205,12 +205,13 @@ struct Decal
 // reaches behind it, the opaque models' depth.
 [[vk::binding(23, 0)]] Texture2D contactTexture;
 [[vk::binding(24, 0)]] StructuredBuffer<Decal> decals;
+// The decals' textures, and their normal textures as `lean` (`decal.slang`) drew them.
 [[vk::binding(25, 0)]] Texture2DArray decalAtlas;
 // The probes' pictures, each cube's eight mips the light as ever
 // rougher surfaces reflect it.
 [[vk::binding(26, 0)]] TextureCubeArray probeAtlas;
-// The decals' normal textures, linear.
-[[vk::binding(27, 0)]] Texture2DArray decalNormals;
+// The shade in the air along the view (`airShaded`), where the frame gathers it.
+[[vk::binding(27, 0)]] Texture3D<float4> shadeTexture;
 // What the opaque models and the sky made, exposed, which a transmitting
 // model sees through itself; for an opaque one what the soft shades leave of
 // the lamps' light, at half the target's size, each with how far ahead it lies,
@@ -1079,6 +1080,13 @@ float3 punctual(uint4 range,
     return sum + soft * left;
 }
 
+// A decal's normal out of its layer: what it leans right, left, up and down.
+float3 decalNormal(float4 leans)
+{
+    const float2 along = leans.xz - leans.yw;
+    return float3(along, sqrt(saturate(1.0 - dot(along, along))));
+}
+
 // The surface under the decals of its cluster, each in the
 // frame's order over those before: inside a decal's box, its texture at
 // the place's spot of it, tinted, covers the color by its alpha, fading
@@ -1117,10 +1125,8 @@ void decalled(uint4 range,
         color = lerp(color, texel.rgb * decal.color.rgb, covers);
         if (decal.layer.y >= 0.0 && covers > 0.0)
         {
-            const float3 bent =
-                decalNormals.SampleGrad(environmentSampler, float3(spot, decal.layer.y), alongBox, asideBox).xyz *
-                    2.0 -
-                1.0;
+            const float3 bent = decalNormal(
+                decalAtlas.SampleGrad(environmentSampler, float3(spot, decal.layer.y), alongBox, asideBox));
             const float3 right = decal.toBox[0].xyz;
             const float3 across = normalize(right - normal * dot(normal, right));
             const float3 up = cross(normal, across);
@@ -1386,6 +1392,19 @@ struct Lit
     float2 motion : SV_Target1;
 }
 
+// How much of all the light there is comes from air before `placed` that the sun does
+// not reach (`airShaded`).
+float inShade(float3 placed)
+{
+    const float4 clip = mul(frame.viewProjection, float4(placed, 1.0));
+    return airShaded(frame.air,
+                     shadeTexture,
+                     environmentSampler,
+                     clip.xy / max(clip.w, 1e-6) * float2(0.5, -0.5) + 0.5,
+                     clip.w,
+                     airPasses(frame.air, placed));
+}
+
 #if RAWFRAME_BEHIND
 // How much more depth is for each unit of clip space across and up: nothing
 // but in a mirror's picture, whose first plane is the mirror and not one that
@@ -1434,7 +1453,7 @@ float3 airTakenOff(float3 placed, float3 seen)
                           seen,
                           exposure[0].value.y);
     }
-    return airOff(frame.air, placed, seen, exposure[0].value.y);
+    return airOff(frame.air, placed, seen, exposure[0].value.y, inShade(placed));
 }
 
 static const int kInto = 20;
@@ -1734,7 +1753,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
 #if RAWFRAME_BEHIND
             seen = airTakenOff(corner.placed, seen);
 #else
-            seen = airOff(frame.air, corner.placed, seen, exposure[0].value.y);
+            seen = airOff(frame.air, corner.placed, seen, exposure[0].value.y, inShade(corner.placed));
 #endif
         }
         through = evaluated.transmissionDepth > 0.0 && travelled > 0.0
@@ -2046,7 +2065,8 @@ Lit shade(Corner corner, bool decaled, bool front)
         }
         else
         {
-            lit.color.rgb = airOver(frame.air, corner.placed, lit.color.rgb, exposure[0].value.y);
+            lit.color.rgb =
+                airOver(frame.air, corner.placed, lit.color.rgb, exposure[0].value.y, inShade(corner.placed));
         }
     }
     lit.color.rgb = bounded(lit.color.rgb);

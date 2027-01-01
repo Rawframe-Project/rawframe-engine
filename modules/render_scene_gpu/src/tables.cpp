@@ -41,6 +41,12 @@ mrhiBinding arrayAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
     return made;
 }
 
+mrhiBinding volumeAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
+    mrhiBinding made = textureAt(slot, resource);
+    made.viewKind = mrhi_texture3d;
+    return made;
+}
+
 mrhiBinding cubeAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
     mrhiBinding made = textureAt(slot, resource);
     made.viewKind = mrhi_textureCube;

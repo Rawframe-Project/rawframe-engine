@@ -20,6 +20,8 @@ namespace rawframe::render_scene_gpu {
 [[nodiscard]] mrhiBinding depthAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
 /// A cube's six faces and every level, seen as a cube.
 [[nodiscard]] mrhiBinding cubeAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
+/// A volume, every level of it.
+[[nodiscard]] mrhiBinding volumeAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
 /// Every layer and mip of a 2D array.
 [[nodiscard]] mrhiBinding arrayAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
 /// Every cube and mip of a cube array, or a cube's seen as one.

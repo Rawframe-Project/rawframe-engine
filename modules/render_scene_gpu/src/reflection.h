@@ -32,7 +32,7 @@ struct ReflectionBlock {
     std::array<float, 4> turned{};
     render::AirBlock air{};
 };
-static_assert(sizeof(ReflectionBlock) == 3040, "the reflections' shader reads its block as 3040 bytes");
+static_assert(sizeof(ReflectionBlock) == 3056, "the reflections' shader reads its block as 3056 bytes");
 
 /// What smooth points reflect of the scene. On the view's mirror, what its
 /// picture shows there. Elsewhere, when the view asks for screen-space

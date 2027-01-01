@@ -44,8 +44,6 @@ constexpr mrhiFormat kBentFormat = mrhi_formatRg16Float;
 constexpr mrhiFormat kAmbientFormat = mrhi_formatR8Unorm;
 /// What each point reflects of the picture before, and how much.
 constexpr mrhiFormat kReflectionFormat = mrhi_formatRgba16Float;
-/// The decals' normals' atlas: linear, as normal textures are.
-constexpr mrhiFormat kNormalsFormat = mrhi_formatRgba8Unorm;
 /// The reflection probes' atlas, as the pictures it holds are.
 constexpr mrhiFormat kProbeFormat = mrhi_formatRgba16Float;
 /// What of the sun is left on the side seen, and past what stands close by.
@@ -234,9 +232,10 @@ enum class Effect : std::uint8_t {
     LampShades,
     MirrorSight,
     KeptShadows,
-    ClearSky
+    ClearSky,
+    Mist
 };
-inline constexpr std::size_t kEffects = 23;
+inline constexpr std::size_t kEffects = 24;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -262,6 +261,7 @@ struct Pipelines {
     mrhiShaderId motionShader{};
     mrhiShaderId focusShader{};
     mrhiShaderId contactShader{};
+    mrhiShaderId mistShader{};
     mrhiShaderId shadesShader{};
     mrhiShaderId decalShader{};
     mrhiShaderId probeShader{};
@@ -317,15 +317,16 @@ struct Pipelines {
     Asked focusCombine;
     /// The contact shadows.
     Asked contactShade;
+    /// The shade in the air, gathered along the view.
+    Asked mist;
     /// The lamps' soft shades: found, smoothed over like neighbors, joined with
     /// those before, and how far each place went kept for the next.
     Asked shadesFind;
     Asked shadesEven;
     Asked shadesJoin;
     Asked shadesKeep;
-    /// A decal's texture drawn into the colors' atlas, its normal texture
-    /// into the normals', and the lit, masked, and translucent
-    /// models under the frame's decals.
+    /// A decal's texture or its normal texture drawn into the atlas, and the
+    /// lit, masked, and translucent models under the frame's decals.
     Asked decalFill;
     Asked decalNormalFill;
     Asked litDecaled;

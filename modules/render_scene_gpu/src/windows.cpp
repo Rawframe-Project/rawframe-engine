@@ -311,15 +311,34 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
     return made;
 }
 
+namespace {
+
+/// What a level surface takes of the sky's picture's light in `channel`, over π.
+float fromAbove(const FrameBlock& block, std::size_t channel) noexcept {
+    const auto kTerm = [&](std::size_t term) {
+        return block.irradiance[term][channel];
+    };
+    return std::max((kTerm(0) * kEven) + (kTerm(1) * kAlong) - (kTerm(6) * 0.315392F) - (kTerm(8) * 0.546274F), 0.0F);
+}
+
+} // namespace
+
+std::array<float, 3>
+lightInShade(const FrameBlock& block, const std::array<float, 3>& sky, const std::array<float, 3>& ground) noexcept {
+    const bool kPictured = block.environment[3] > 0.5F;
+    std::array<float, 3> made{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const float kAbove = sky[channel] * (kPictured ? fromAbove(block, channel) : 1.0F);
+        made[channel] = 0.5F * (kAbove + (kPictured ? kLand[channel] * kAbove : ground[channel]));
+    }
+    return made;
+}
+
 void landInto(FrameBlock& block) noexcept {
     // Without a picture the ground's light is that of all that lies below.
     const bool kPictured = block.environment[3] > 0.5F;
     for (std::size_t channel = 0; channel < 3; ++channel) {
-        const auto kTerm = [&](std::size_t term) {
-            return block.irradiance[term][channel];
-        };
-        const float kLooks =
-            std::max((kTerm(0) * kEven) + (kTerm(1) * kAlong) - (kTerm(6) * 0.315392F) - (kTerm(8) * 0.546274F), 0.0F);
+        const float kLooks = fromAbove(block, channel);
         block.land[channel] =
             block.below[channel] + (kPictured ? kLand[channel] * ((block.sky[channel] * kLooks) + block.above[channel])
                                               : block.ground[channel]);
