@@ -143,7 +143,9 @@ void gather(uint3 at : SV_DispatchThreadID)
         // nothing that is seen.
         if (passes < 1.0 - kShadeUnseen && arrives > kShadeUnseen)
         {
-            const float4 then = was * (0.5 * (begins + ends)) + from;
+            // At the cell's middle among the steps, which is before the one of the way:
+            // read past it, a view that stands would take a little of the next each time.
+            const float4 then = was * shadeAhead(float(each) + 0.5) + from;
             const float2 seen = float2(then.x, -then.y) / max(then.w, 1e-6) * 0.5 + 0.5;
             if (mist.asked.w > 0.0 && then.w > 0.0 && all(seen > float2(0.0)) && all(seen < float2(1.0)))
             {

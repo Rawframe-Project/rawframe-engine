@@ -567,7 +567,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
         RAWFRAME_TRY_ASSIGN(const bool kMisting, made(MistPass::wanted(*frame), Effect::Mist));
         RAWFRAME_TRY(mist->declare(*frame, kMisting, *land, now.block, temporal->reused(), writes));
-        now.sky.air.shade = now.block.air.shade;
+        // With the shade now, where the sky has the air laid over it at all.
+        now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY_ASSIGN(const bool kShading, made(LampShades::wanted(*frame), Effect::LampShades));
         RAWFRAME_TRY(shades->declare(*frame, kShading && kSurfaces, now.block, open.width, open.height, writes));
         const std::uint32_t kSamples = kSampling ? pipelines->samples : 1;

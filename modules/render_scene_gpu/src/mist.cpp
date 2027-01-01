@@ -25,14 +25,11 @@ constexpr std::array<std::uint32_t, 3> kCells = {128, 72, 32};
 constexpr std::uint32_t kGroup = 8;
 
 /// The light the air scatters where the sun does not reach it, every way alike, and how
-/// much of the sun there is to miss.
+/// much of the sun there is to miss: what clouds leave of it is in the air's light.
 std::array<float, 4> shadeOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
     const std::array<float, 3> kLight = lightInShade(block, underClouds(frame.lights, block).sky, frame.lights.ground);
     const std::array<float, 3>& kAlbedo = frame.air.albedo;
-    return {kAlbedo[0] * kLight[0],
-            kAlbedo[1] * kLight[1],
-            kAlbedo[2] * kLight[2],
-            LandShadow::discOf(frame) * frame.lights.sunThrough};
+    return {kAlbedo[0] * kLight[0], kAlbedo[1] * kLight[1], kAlbedo[2] * kLight[2], LandShadow::discOf(frame)};
 }
 
 } // namespace

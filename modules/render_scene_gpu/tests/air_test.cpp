@@ -210,6 +210,29 @@ RAWFRAME_TEST(UnderAPictureTheAirIsTheColorOfItsHorizon) {
         }
     }
     RAWFRAME_EXPECT(hidden && kSky == kBare);
+    // Nor does a roof over all the way take anything off it: there is no haze before it
+    // whose shade could.
+    frame.draws.clear();
+    frame.lights.toSun = looking().lights.toSun;
+    const std::array<int, 3> kOpen = drawing.pixel(frame, 32, 30, kTextures);
+    frame.shadows = looking().shadows;
+    render_scene::SceneDraw roof = box(50, 60, {0, 0, 0, 1});
+    roof.model[5] = 0.01F;
+    roof.model[13] = 10;
+    frame.shadows.casters = {roof};
+    for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+        frame.shadows.cascades[at].firstCaster = 0;
+        frame.shadows.cascades[at].casterCount = 1;
+    }
+    const std::array<int, 3> kRoofed = drawing.pixel(frame, 32, 30, kTextures);
+    std::printf("the picture low down %d %d %d, under a roof %d %d %d\n",
+                kOpen[0],
+                kOpen[1],
+                kOpen[2],
+                kRoofed[0],
+                kRoofed[1],
+                kRoofed[2]);
+    RAWFRAME_EXPECT(kOpen == kRoofed);
 }
 
 RAWFRAME_TEST(AMistLiesUnderItsHeight) {
@@ -327,10 +350,11 @@ RAWFRAME_TEST(AirInTheShadeHasNoneOfTheSun) {
     // A wall 100 meters off through air the sun lights more than the sky does, and a
     // roof ten meters up over all of the way, or over the nearer half of it. The sun is
     // behind the eye, four meters for each ten that it is up.
-    const auto kSeen = [&](float sun, float roofed) {
+    const auto kSeen = [&](float sun, float roofed, float through = 1, int pictures = 1) {
         SceneFrame frame = greyAir();
         frame.shadows = looking().shadows;
-        frame.lights.sun = {sun, sun / 2, 0};
+        frame.lights.sun = {sun * through, sun * through / 2, 0};
+        frame.lights.sunThrough = through;
         frame.air = render_scene::airOf(render_scene::Fog{.visibility = 500}, 0);
         render_scene::SceneDraw roof = box(roofed / 2, 60, {0, 0, 0, 1});
         roof.model[5] = 0.01F;
@@ -345,9 +369,16 @@ RAWFRAME_TEST(AirInTheShadeHasNoneOfTheSun) {
                 frame.shadows.cascades[at].casterCount = 1;
             }
         }
-        // Level, a row below the middle, on the wall.
-        const std::array<int, 3> kPixel = drawing.pixel(frame, 32, 33);
-        return std::array<float, 2>{lightOf(kPixel[0]), lightOf(kPixel[2])};
+        // Level, a row below the middle, on the wall; at the last of so many pictures of a
+        // view that stands.
+        frame.temporal.enabled = pictures > 1;
+        std::array<int, 3> seen{};
+        for (int index = 0; index < pictures; ++index) {
+            frame.temporal.jitter = render_scene::temporalJitter(static_cast<std::uint64_t>(index));
+            frame.temporal.history = index > 0;
+            seen = drawing.pixel(frame, 32, 33);
+        }
+        return std::array<float, 2>{lightOf(seen[0]), lightOf(seen[2])};
     };
     const std::array<float, 2> kSkyAlone = kSeen(0, 100);
     const std::array<float, 2> kSun = kSeen(60000, 0);
@@ -365,6 +396,12 @@ RAWFRAME_TEST(AirInTheShadeHasNoneOfTheSun) {
     RAWFRAME_EXPECT(kSun[0] > 1.2F * kSkyAlone[0] && std::abs(kSun[1] - kSkyAlone[1]) < 0.01F);
     RAWFRAME_EXPECT(std::abs(kShade[0] - kSkyAlone[0]) < 0.01F && std::abs(kShade[1] - kSkyAlone[1]) < 0.01F);
     RAWFRAME_EXPECT(std::abs(kHalf[0] - kAsked) < 0.02F);
+    // Under clouds that leave half of the sun the air in the shade lacks all of that half;
+    // and a view that stands keeps its shade where it is.
+    const std::array<float, 2> kClouded = kSeen(60000, 100, 0.5F);
+    const std::array<float, 2> kStands = kSeen(60000, 50, 1, 48);
+    std::printf("in the shade under clouds %.3f, half of it in a view that stands %.3f\n", kClouded[0], kStands[0]);
+    RAWFRAME_EXPECT(std::abs(kClouded[0] - kSkyAlone[0]) < 0.01F && std::abs(kStands[0] - kHalf[0]) < 0.004F);
 }
 
 RAWFRAME_TEST(NoAirChangesNothing) {
