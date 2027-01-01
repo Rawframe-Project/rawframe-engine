@@ -11,6 +11,7 @@
 #include "probes.h"
 #include "rawframe/execution/step_workers.h"
 #include "rawframe/physics/attachments.h"
+#include "rawframe/physics/dropped_pairs.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
@@ -48,6 +49,7 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics3DEr
 
 constexpr diagnostics::EventIdentity kBodyRefused{"physics3d", "body_refused"};
 constexpr diagnostics::EventIdentity kJointRefused{"physics3d", "joint_refused"};
+constexpr diagnostics::EventIdentity kPairsDropped{"physics3d", "pairs_dropped"};
 /// The refused bodies the log names; those after are only counted.
 constexpr std::uint64_t kRefusalsTold = 8;
 
@@ -110,6 +112,7 @@ struct Physics3D::State {
     std::optional<Drives> drives;
     std::map<world::EntityHandle, MappedJoint> joints;
     physics::JointRefusals jointRefusals;
+    physics::DroppedPairs droppedPairs;
     std::vector<std::pair<world::EntityHandle, Joint3D*>> jointRows;
     /// Whose each live shape is, by its index; the generation tells a
     /// reused index from the shape an event names.
@@ -289,6 +292,7 @@ struct Physics3D::State {
         }
         untold.clear();
         jointRefusals.tell(emitter, kJointRefused);
+        droppedPairs.tell(emitter, kPairsDropped);
     }
 
     /// A mesh body's shapes, one a height field, one a piece and one a
@@ -682,6 +686,10 @@ struct Physics3D::State {
         }
         static_cast<void>(m3World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps)));
         ++statistics.steps;
+        // Asking goes over every body, and a heap with no room lasts.
+        if (statistics.steps % 32 == 1) {
+            droppedPairs.count(m3World_GetCounters(physics).pairsDropped);
+        }
         // 4b. Characters carried with what they stood on as the step moved it, or
         // by what they keep of its speed, in entity order.
         for (const Row& row : rows) {

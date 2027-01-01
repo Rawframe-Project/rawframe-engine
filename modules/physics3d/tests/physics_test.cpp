@@ -1403,3 +1403,25 @@ RAWFRAME_TEST(TheStaticBodiesAreTheirTrianglesAndTheirRevisionTellsAChange) {
     scene.physics->staticGeometry(geometry);
     RAWFRAME_EXPECT(geometry.shapes.size() == 1 && geometry.indices.size() == 36);
 }
+
+RAWFRAME_TEST(TheLogSaysOnceThatPairsOfBodiesHadNoRoom) {
+    // Twenty in one place make 190 pairs, and there is room for eight for each.
+    Scene scene{{.bodyCapacity = 20, .shapeCapacity = 20}};
+    for (int left = 20; left > 0; --left) {
+        static_cast<void>(scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Dynamic),
+                                            .shape = static_cast<std::uint8_t>(Shape::Sphere),
+                                            .width = 0.5F,
+                                            .height = 0.5F},
+                                     {}));
+    }
+    struct Told final : diagnostics::Sink {
+        int times = 0;
+        void accept(const diagnostics::Record& record) noexcept override {
+            times += record.identity.code == "pairs_dropped" ? 1 : 0;
+        }
+    } told;
+    diagnostics::Sink* const kSinks[] = {&told};
+    diagnostics::Router router{{}, kSinks};
+    scene.run(3, router.emitter());
+    RAWFRAME_EXPECT(told.times == 1);
+}
