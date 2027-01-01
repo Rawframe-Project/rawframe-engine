@@ -21,12 +21,15 @@ inline constexpr base::Bits128 kGraphType = base::parseBits128Hex("f36bb4007f7e6
 inline constexpr std::string_view kGraphRepresentation = "rawframe.animation.graph";
 inline constexpr base::Bits128 kMaskType = base::parseBits128Hex("5d0a7e3c91b24f68a0c3e7d1942b6f85").value;
 inline constexpr std::string_view kMaskRepresentation = "rawframe.animation.mask";
+inline constexpr base::Bits128 kSpringsType = base::parseBits128Hex("e14f08cd0be5130c4f3c65a2e26b0491").value;
+inline constexpr std::string_view kSpringsRepresentation = "rawframe.animation.springs";
 
 enum class DocumentKind : std::uint8_t {
     Skeleton,
     Clip,
     Graph,
     Mask,
+    Springs,
     /// A source alone: it is cooked into the graph it makes.
     Variant,
 };

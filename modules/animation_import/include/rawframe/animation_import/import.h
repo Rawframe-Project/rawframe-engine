@@ -27,11 +27,15 @@
 //   `loop` repeats, the keys at its end dropped, since a glTF loop repeats
 //   its first key there. An animation of one instant lasts a thirtieth of a
 //   second.
-// - Required extensions: KHR_mesh_quantization only. Units and axes are
+// - VRM's spring bones (`VRMC_springBone` 1.0, and its extended colliders), as the
+//   springs of the skeleton. A chain is of joints; its last node may be below them, and
+//   is then the chain's tip. A chain of one joint has nothing to swing and is left out.
+// - Required extensions: KHR_mesh_quantization and those two. Units and axes are
 //   glTF's, which are Rawframe's.
 
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"
 
@@ -74,6 +78,8 @@ struct ImportedAnimation {
     animation::Skeleton skeleton;
     /// In the glTF's order.
     std::vector<ImportedClip> clips;
+    /// None for a glTF with none.
+    std::optional<animation::Springs> springs;
     /// Channels on nodes that are not joints, and morph weights.
     std::size_t channelsSkipped = 0;
     /// Cubic rotation channels turned by slerp instead.

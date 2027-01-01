@@ -10,7 +10,7 @@
 #   tools/update_maul.sh <library> <checkout> <revision>
 #
 # with <library> one of maul2d, maul3d, maul-unicode, maul-window, maul-rhi,
-# maul-ui, maul-tween, maul-nav, maul-audio, maul-vfx.
+# maul-ui, maul-tween, maul-nav, maul-audio, maul-vfx, maul-anim.
 #
 # Files are extracted with the time they are written, not their commit's,
 # so a build that already ran builds everything from them again.
@@ -25,10 +25,10 @@ maul-window) paths=(include src cmake protocols java tools/gen_web_glue.py CMake
 maul-rhi) paths=(include src khronos directx cmake tools/mrhi_container.py tools/mrhi_msl.py tools/mrhi_dxil.py tools/spirv_loads.py tools/shader_names.py tools/shader_pairs.py tools/shader_stages.py tools/shader_capabilities.py tools/shader_words.py tools/shader_tools.py tools/fetch_shader_tools.py tools/gen_web_glue.py contract/mrhi.json CMakeLists.txt LICENSE) ;;
 maul-ui) paths=(include src cmake java tools/gen_web_glue.py CMakeLists.txt LICENSE docs/user/licenses.md) ;;
 maul-tween) paths=(include src cmake CMakeLists.txt LICENSE) ;;
-maul-nav | maul-vfx) paths=(include src cmake CMakeLists.txt LICENSE) ;;
+maul-nav | maul-vfx | maul-anim) paths=(include src cmake CMakeLists.txt LICENSE) ;;
 maul-audio) paths=(include src cmake CMakeLists.txt LICENSE data/hrtf/sadie2-ku100-48k.maudhrtf data/hrtf/sadie2-ku100.notice.txt data/hrtf/apache-2.0) ;;
 *)
-    echo "update_maul.sh: the library is maul2d, maul3d, maul-unicode, maul-window, maul-rhi, maul-ui, maul-tween, maul-nav, maul-audio, or maul-vfx" >&2
+    echo "update_maul.sh: the library is maul2d, maul3d, maul-unicode, maul-window, maul-rhi, maul-ui, maul-tween, maul-nav, maul-audio, maul-vfx, or maul-anim" >&2
     exit 2
     ;;
 esac

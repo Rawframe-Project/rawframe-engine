@@ -3,8 +3,8 @@
 # Import tooling only; no client or server closure may depend on it, and the
 # parser it holds is trusted only with an author's own files.
 rawframe_module(NAME animation_import
-    SOURCES src/import.cpp
-    DEPS animation result base
+    SOURCES src/import.cpp src/springs.cpp
+    DEPS animation document result base
 )
 target_link_libraries(rawframe_animation_import PRIVATE rawframe_cgltf)
 

@@ -378,3 +378,54 @@ RAWFRAME_TEST(ChannelsPastWhatAClipHoldsAreRefusedBeforeTheirKeysAreRead) {
     RAWFRAME_EXPECT(refusedWith(kKeys(5), AnimationError::OverLimit));
     RAWFRAME_EXPECT(kKeys(6).has_value());
 }
+
+RAWFRAME_TEST(AGltfsSpringBonesAreTheSkeletonsSprings) {
+    // The hand below the elbow is no joint of the skin, as a tool often leaves a chain's end.
+    const auto kArm = [](std::string_view chain, std::string_view version = "1.0") {
+        std::string text = arm("",
+                               R"("extensionsUsed": ["VRMC_springBone"], "extensions": {"VRMC_springBone": {
+      "specVersion": ")" + std::string{version} +
+                                   R"(",
+      "colliders": [
+        {"node": 3, "shape": {"sphere": {"offset": [0, 0.5, 0], "radius": 0.25}}},
+        {"node": 1, "shape": {"sphere": {}}, "extensions": {"VRMC_springBone_extended_collider": {
+          "specVersion": "1.0", "shape": {"plane": {"normal": [0, 2, 0]}}}}}],
+      "colliderGroups": [{"colliders": [1, 0]}, {"colliders": [1]}],
+      "springs": [{"joints": [{"node": 2}]}, )" +
+                                   std::string{chain} + "]}},");
+        const std::string kElbow = R"("translation": [1, 0, 0]})";
+        text.replace(text.find(kElbow),
+                     kElbow.size(),
+                     R"("translation": [1, 0, 0], "children": [3]}, {"name": "hand", "translation": [0.5, 0, 0]})");
+        return text;
+    };
+    const auto kMade = imported(kArm(R"({"joints": [
+        {"node": 1, "stiffness": 2, "gravityPower": 0.5, "gravityDir": [0, 0, 1], "hitRadius": 0.1},
+        {"node": 2}, {"node": 3}], "colliderGroups": [0, 1], "center": 1})"));
+    RAWFRAME_EXPECT(kMade.has_value() && kMade->springs.has_value());
+    if (!kMade.has_value() || !kMade->springs.has_value()) {
+        return;
+    }
+    const base::Bits128 kShoulder = kMade->skeleton.bones[0].target;
+    const base::Bits128 kElbow = kMade->skeleton.bones[1].target;
+    using Collider = animation::SpringCollider;
+    const animation::Springs kWanted{
+        .skeleton = kMade->springs->skeleton,
+        .colliders = {Collider{.bone = kElbow, .offset = {0.5, 0.5, 0}, .radius = 0.25},
+                      Collider{.shape = Collider::Shape::Plane, .bone = kShoulder, .tail = {0, 1, 0}}},
+        .chains = {{.bones = {kShoulder, kElbow},
+                    .tip = {{0.5, 0, 0}},
+                    .joint = {.stiffness = 2, .drag = 0.5, .gravity = {0, 0, 0.5}, .radius = 0.1},
+                    .colliders = {0, 1},
+                    .center = kShoulder,
+                    .joints = {{1, {.stiffness = 1, .drag = 0.5}}}}}};
+    RAWFRAME_EXPECT(*kMade->springs == kWanted);
+    // Of another version, a chain that starts at no joint, and one up the arm.
+    const std::string_view kDown = R"({"joints": [{"node": 1}, {"node": 2}]})";
+    RAWFRAME_EXPECT(imported(kArm(kDown)).has_value());
+    RAWFRAME_EXPECT(refusedWith(imported(kArm(kDown, "1.0-beta")), AnimationError::BadSource));
+    RAWFRAME_EXPECT(
+        refusedWith(imported(kArm(R"({"joints": [{"node": 0}, {"node": 1}]})")), AnimationError::BadSource));
+    RAWFRAME_EXPECT(
+        refusedWith(imported(kArm(R"({"joints": [{"node": 2}, {"node": 1}]})")), AnimationError::BindingInvalid));
+}
