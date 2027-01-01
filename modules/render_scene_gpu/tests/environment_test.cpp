@@ -921,6 +921,28 @@ RAWFRAME_TEST(AClearSkyIsDrawnAsItsDomesHaveIt) {
             }
         }
     }
+    // A turn of a hundredth of a degree: the sky of a day is not drawn again for it, nor
+    // that of a night; that of a dusk is. Twice the light beside it tells the two.
+    for (const auto& [kHigh, kAgain] : {std::pair{20.0F, false}, std::pair{-6.0F, true}, std::pair{-19.0F, false}}) {
+        const auto kOverhead = [&](float degrees, float by) {
+            const float kUp = degrees * std::numbers::pi_v<float> / 180;
+            render_scene::SceneSky sky = keeper.about(0.3F, {0, std::sin(kUp), -std::cos(kUp)});
+            const std::array<float, 3> kMean = meanOf(sky);
+            sky.by = {by / kMean[0], by / kMean[1], by / kMean[2]};
+            SceneFrame frame = facing(2.2F, 1.4F);
+            frame.tonemapper = render_scene::Tonemapper::Linear;
+            frame.dither = false;
+            frame.lights.environment = 0;
+            frame.lights.clear = sky;
+            const auto kPixels = drawn(**framer, **made, frame, {}, {});
+            RAWFRAME_EXPECT(kPixels.has_value());
+            return kPixels.has_value() ? lightAt(*kPixels, 32, 32)[2] : 0.0F;
+        };
+        const float kFirst = kOverhead(kHigh, 0.2F);
+        const float kThen = kOverhead(kHigh - 0.01F, 0.4F);
+        std::printf("sun %.0f degrees up: %.3f, and a hundredth lower %.3f\n", kHigh, kFirst, kThen);
+        RAWFRAME_EXPECT(kFirst > 0.02F && std::abs((kThen / kFirst) - (kAgain ? 2.0F : 1.0F)) < 0.1F);
+    }
 }
 
 RAWFRAME_TEST(AChangedPictureOfASkyBetweenTwoIsMixedAgainOnceItIsHeld) {
