@@ -6,7 +6,16 @@
 namespace rawframe::render_scene {
 
 RenderScale::RenderScale(std::uint32_t mostPercent, std::uint32_t leastPercent) noexcept
-    : most_(mostPercent), least_(std::min(leastPercent, mostPercent)), percent_(mostPercent) {
+    : most_(mostPercent), least_(std::min(leastPercent, mostPercent)), percent_(mostPercent), settled_(mostPercent) {
+}
+
+void RenderScale::settle(std::uint32_t was) noexcept {
+    stayed_ = percent_ == settled_ ? 0 : percent_ == was ? stayed_ + 1 : 1;
+    const std::uint32_t kApart = std::max(percent_, settled_) - std::min(percent_, settled_);
+    if (kApart >= kUnsettled || stayed_ >= kSettledWindows) {
+        settled_ = percent_;
+        stayed_ = 0;
+    }
 }
 
 bool RenderScale::paced(execution::MonotonicDuration atLeast,
@@ -61,6 +70,7 @@ bool RenderScale::paced(execution::MonotonicDuration atLeast,
             quietWindows_ = 0;
         }
     }
+    settle(kWas);
     frames_ = 0;
     over_ = 0;
     roomy_ = 0;

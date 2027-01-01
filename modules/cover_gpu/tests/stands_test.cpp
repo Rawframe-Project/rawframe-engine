@@ -306,7 +306,7 @@ std::map<std::uint32_t, Expected> expected(const stand::Packed& packed, const St
                 }
                 return meshes;
             }
-            const auto kShown = stand::shownAt(kKind, static_cast<float>(meters) / view.larger);
+            const auto kShown = stand::shownAt(kindIn(kKind, view), static_cast<float>(meters));
             if (!kShown.has_value()) {
                 return meshes;
             }
@@ -351,10 +351,11 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
         shadows.planes.at(each)[2] = -shadows.planes.at(each)[2];
         shadows.planes.at(each)[3] = 40;
     }
-    // Through a lens a little longer than what the distances are for.
+    // Through a lens a little longer than what the distances are for, and in
+    // more lines.
     // The one map takes the outline, whose shadows fall far off.
     const std::vector<StandView> kViews = {
-        {.view = seen(kEye), .larger = 1.25F},
+        {.view = seen(kEye), .larger = 1.25F, .finer = 1.5F},
         {.view = shadows, .shadow = true, .falls = 300, .toLight = {-0.48F, 0.6F, 0.64F}}};
     // A tenth of the plants' bytes a frame.
     Chooser chooser{*kDevice, kWood, kViews, 32 * 1024};
@@ -363,6 +364,17 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
         return;
     }
     RAWFRAME_EXPECT(chooser.waited >= 9 && chooser.planned.leftOut == 0);
+    // More lines take every level further but the last, where the plant ends, and it
+    // keeps some of the way; a picture of few lines changes sooner.
+    const stand::PackedKind& kAny = kWood->kinds[0];
+    const std::size_t kLast = kAny.levels.size() - 1;
+    for (const float kFiner : {0.5F, 1.5F, 100.0F}) {
+        const stand::PackedKind kSeen = kindIn(kAny, {.view = {}, .larger = 1.25F, .finer = kFiner});
+        const float kBefore = kSeen.levels[kLast - 1].to / (kAny.levels[kLast - 1].to * 1.25F);
+        RAWFRAME_EXPECT(kSeen.levels[kLast].to == kAny.levels[kLast].to * 1.25F &&
+                        kSeen.levels[kLast - 1].to <= kSeen.levels[kLast].to - kSeen.levels[kLast].margin + 0.01F);
+        RAWFRAME_EXPECT(kFiner > 2 ? kBefore > 1 : std::abs(kBefore - kFiner) < 0.001F);
+    }
     const std::vector<float> kInstances = chooser.instances();
     const std::vector<std::uint32_t> kArguments = chooser.arguments();
     // Four levels in the camera's view, whole and changing, and one in the

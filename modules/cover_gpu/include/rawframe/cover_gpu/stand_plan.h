@@ -37,7 +37,15 @@ struct StandView {
     /// does, for which a stand's distances are: each level reaches as many
     /// times as far. A shadow's own distance is as it is.
     float larger = 1;
+    /// How many times as many lines the view draws as those distances are for:
+    /// each level but the last reaches as many times as far as well, since what
+    /// is wrong with the next one is seen so much better. Where a plant ends is
+    /// the last one's, and no matter of lines.
+    float finer = 1;
 };
+
+/// `kind` with its levels as far as `view`, no shadow's, has them.
+[[nodiscard]] stand::PackedKind kindIn(const stand::PackedKind& kind, const StandView& view);
 
 /// One draw of a frame's: a level of a stand's kind in a view, and the
 /// instances its plants are written in.
