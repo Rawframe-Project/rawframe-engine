@@ -28,6 +28,14 @@ struct Run {
     std::span<const mesh::Piece> pieces{};
 };
 
+/// Runs of a model that come to one material, as its place in the frame's materials:
+/// all that is asked of most models, which are neither seen nor near.
+struct JoinedRun {
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+    std::uint32_t material = 0;
+};
+
 /// A chunk of a ground as it is drawn from some distance on, and how far that
 /// is from the whole of it in meters.
 struct DrawnLevel {

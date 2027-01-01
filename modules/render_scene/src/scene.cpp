@@ -373,29 +373,44 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         }
         SceneDraw draw{
             .mesh = kModel.mesh, .castsNothing = instance->casts == Casts::Nothing, .entity = instance->entity};
-        for (std::size_t column = 0; column < 3; ++column) {
-            for (std::size_t row = 0; row < 3; ++row) {
-                draw.model[(column * 4) + row] = kTurn[column][row] * kScale[column];
+        // The rest of it once it is known to be drawn, or to cast: most are neither.
+        bool filled = false;
+        const auto kFill = [&] {
+            if (filled) {
+                return;
             }
-        }
-        draw.model[12] = kPlace[0];
-        draw.model[13] = kPlace[1];
-        draw.model[14] = kPlace[2];
-        draw.model[15] = 1;
-        // Where it was: the frame before's turn and place, relative to
-        // this frame's eye.
-        draw.previous = draw.model;
-        const Placements::Placement* kWas = before.placed.find(instance->entity, instance->component);
-        if (kWas != nullptr) {
+            filled = true;
             for (std::size_t column = 0; column < 3; ++column) {
                 for (std::size_t row = 0; row < 3; ++row) {
-                    draw.previous[(column * 4) + row] = kWas->turned[(column * 3) + row];
+                    draw.model[(column * 4) + row] = kTurn[column][row] * kScale[column];
                 }
-                draw.previous[12 + column] = static_cast<float>(kWas->position[column] - camera.eye[column]);
             }
-        }
-        const Vector kColor = colorOf(kModel.color);
-        draw.color = {kColor[0], kColor[1], kColor[2], static_cast<float>(kModel.color & 0xFFU) / 255.0F};
+            draw.model[12] = kPlace[0];
+            draw.model[13] = kPlace[1];
+            draw.model[14] = kPlace[2];
+            draw.model[15] = 1;
+            // Where it was: the frame before's turn and place, relative to
+            // this frame's eye.
+            draw.previous = draw.model;
+            if (const Placements::Placement* const kWas = before.placed.find(instance->entity, instance->component);
+                kWas != nullptr) {
+                for (std::size_t column = 0; column < 3; ++column) {
+                    for (std::size_t row = 0; row < 3; ++row) {
+                        draw.previous[(column * 4) + row] = kWas->turned[(column * 3) + row];
+                    }
+                    draw.previous[12 + column] = static_cast<float>(kWas->position[column] - camera.eye[column]);
+                }
+            }
+            const Vector kColor = colorOf(kModel.color);
+            draw.color = {kColor[0], kColor[1], kColor[2], static_cast<float>(kModel.color & 0xFFU) / 255.0F};
+        };
+        const auto kDrawOf = [&](const JoinedRun& run) -> const SceneDraw& {
+            kFill();
+            draw.firstIndex = run.firstIndex;
+            draw.indexCount = run.indexCount;
+            draw.material = run.material;
+            return draw;
+        };
         // A draw for each run of parts of one material: the Model's for
         // all when it names one, else each part's own; runs that
         // come to one material are one draw.
@@ -416,13 +431,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         if (instance->joints != 0) {
             draw.joints = instance->joints;
             draw.palette = static_cast<std::uint32_t>(figures.size());
-            figures.push_back({.model = static_cast<std::size_t>(instance - extracted.data()), .was = kWas});
+            figures.push_back({.model = static_cast<std::size_t>(instance - extracted.data()),
+                               .was = before.placed.find(instance->entity, instance->component)});
         }
         seen.clear();
         const std::uint32_t kOwn = kPlaceOf(kModel.material);
         // A draw of each of `runs` into `into`, the next joined to one of the
         // same material, and the pieces that stand for it into `piecesOf`.
-        const auto kJoin = [&](std::span<const Run> runs, std::vector<SceneDraw>& into) {
+        const auto kJoin = [&](std::span<const Run> runs, std::vector<JoinedRun>& into) {
             into.clear();
             piecesOf.clear();
             for (const Run& kRun : runs) {
@@ -435,10 +451,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                     continue;
                 }
                 piecesOf.push_back(kRun.pieces);
-                draw.firstIndex = kRun.firstIndex;
-                draw.indexCount = kRun.indexCount;
-                draw.material = kAt;
-                into.push_back(draw);
+                into.push_back({.firstIndex = kRun.firstIndex, .indexCount = kRun.indexCount, .material = kAt});
             }
         };
         // Whether the material a run is drawn with moves its vertices.
@@ -465,7 +478,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 frame.unknownMaterials = kUnknown;
             }
             kJoin(runs, whole);
-            std::span<const SceneDraw> casters = casts.empty() ? whole : casting;
+            std::span<const JoinedRun> casters = casts.empty() ? whole : casting;
             const auto kPiecesOf = [&](std::size_t at) {
                 return cut && casts.empty() ? piecesOf[at] : std::span<const mesh::Piece>{};
             };
@@ -479,14 +492,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 skyline.stand(center, radius, half, kBounds.fills);
             }
             for (std::size_t at = 0; at < casters.size(); ++at) {
-                const SceneDraw& kRun = casters[at];
+                const JoinedRun& kRun = casters[at];
                 const bool kSunlit = frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance;
                 if (!kLightShadows && !kSunlit) {
                     continue;
                 }
                 const auto* const kProgram =
                     kRun.material < frame.programs.size() ? frame.programs[kRun.material].get() : nullptr;
-                candidateDraws.push_back(kRun);
+                candidateDraws.push_back(kDrawOf(kRun));
                 candidates.push_back({.center = center,
                                       .radius = radius,
                                       .half = half,
@@ -503,11 +516,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 const std::pair<NamedFor, float> kWanted =
                     outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kCastsFrom)
                             : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
-                for (const SceneDraw& kRun : whole) {
-                    name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
+                for (const JoinedRun& kRun : whole) {
+                    name(draw.mesh, kRun.material, kWanted.second, kWanted.first);
                 }
             }
-            if (!outside && frame.shadows.count > 0 && std::ranges::any_of(whole, [this](const SceneDraw& run) {
+            if (!outside && frame.shadows.count > 0 && std::ranges::any_of(whole, [this](const JoinedRun& run) {
                     return run.material < translucent.size() && translucent[run.material];
                 })) {
                 ShadowAsking& box = glass.emplace_back(ShadowAsking{.least = center, .most = center});
@@ -518,8 +531,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 }
             }
             for (std::size_t at = 0; at < whole.size() && !outside; ++at) {
+                const SceneDraw& kRun = kDrawOf(whole[at]);
                 if (!cut || piecesOf[at].empty()) {
-                    seen.push_back(whole[at]);
+                    seen.push_back(kRun);
                     continue;
                 }
                 choosePieces(
@@ -531,7 +545,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                         return shownOff(middle, wide, kHalfLine);
                     },
                     [&](const Range& range) {
-                        SceneDraw& piece = seen.emplace_back(whole[at]);
+                        SceneDraw& piece = seen.emplace_back(kRun);
                         piece.firstIndex = range.firstIndex;
                         piece.indexCount = range.indexCount;
                     });
