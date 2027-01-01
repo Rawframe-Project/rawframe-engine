@@ -113,8 +113,13 @@ m2ShapeId walk(const Walks& walks, Character2D& controlled, Mapped& entry, float
         entry.drift = driftCharacter(physics, shape, at, speed, seconds);
     }
     // The step has it go with what carries it, or a crate beside it in a coach
-    // would meet it at the coach's speed.
-    const m2Vec2 kWith = entry.riding.index1 != 0 ? speed : m2Vec2{entry.drift.x / seconds, entry.drift.y / seconds};
+    // would meet it at the coach's speed. Only as far as nothing is in the way:
+    // the step would push that, whatever it weighs.
+    const m2Vec2 kClear =
+        entry.riding.index1 != 0
+            ? sweepCharacter(physics, shape, at, m2Vec2{speed.x * seconds, speed.y * seconds}, entry.riding)
+            : entry.drift;
+    const m2Vec2 kWith = m2Vec2{kClear.x / seconds, kClear.y / seconds};
     if (kWith.x != 0 || kWith.y != 0) {
         const m2Vec2 kOwn = m2Body_GetLinearVelocity(physics, entry.body);
         entry.own = kOwn;

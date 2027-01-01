@@ -254,6 +254,53 @@ RAWFRAME_TEST(ACharacterPushesACrateNoFasterThanItGoes) {
     }
 }
 
+RAWFRAME_TEST(ACharacterSlidesOffASlopeTooSteepToStandOn) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 120U}) {
+            for (const float degrees : {46.0F, 50.0F, 54.0F}) {
+                const double kRadians = static_cast<double>(degrees) * 3.14159265 / 180;
+                Place place{rate, size};
+                place.box(Motion::Static, std::sin(kRadians) * 0.5, std::cos(kRadians) * -0.5, 60, 0.5F, degrees);
+                // A centimeter over it, from where it comes near slowly.
+                place.enter(0, (static_cast<double>(size.radius) * ((1 / std::cos(kRadians)) - 1)) + 0.01);
+                place.wait(0.3);
+                const double kAt = place.feet();
+                place.wait(1);
+                hold(place.feet() < kAt - 0.05, "steep slope", size, rate, degrees);
+            }
+        }
+    }
+}
+
+RAWFRAME_TEST(ACrateTooHeavyForACharacterOnlyStopsIt) {
+    for (const std::uint32_t rate : {20U, 60U, 120U}) {
+        // It walks against one of two tons, or a platform takes it against one that
+        // stands beside the track, and goes on without it.
+        for (const bool rides : {false, true}) {
+            Place place{rate, kSizes[1]};
+            const world::EntityHandle kFloor = place.box(Motion::Kinematic, 0, -0.1, rides ? 1 : 100, 0.1F);
+            place.box(Motion::Static, 8, 0.05, 5, 0.05F);
+            Body3D crate = Place::boxOf(Motion::Dynamic, 0.5F, 0.5F);
+            crate.depth = 0.5F;
+            crate.density = 2000;
+            const world::EntityHandle kCrateOf = place.body(crate, Place::turned(3.1, 0.6, 0));
+            place.enter(0, 0);
+            place.walker().stepHeight = 0;
+            place.wait(0.5);
+            const double kAt = place.pose(kCrateOf).x;
+            place.velocity(kFloor).x = rides ? 3 : 0;
+            for (int left = place.ticksOf(2); left > 0; --left) {
+                place.go(rides ? 0 : 2);
+            }
+            hold(std::abs(place.pose(kCrateOf).x - kAt) < 0.001 && place.pose(place.who).x > 2.2,
+                 rides ? "rides against two tons" : "walks against two tons",
+                 place.size,
+                 rate,
+                 0);
+        }
+    }
+}
+
 RAWFRAME_TEST(ACrushedCharacterNeverComesOutOnTheOtherSide) {
     for (const Size& size : {kSizes[0], kSizes[1]}) {
         for (const std::uint32_t rate : {20U, 60U}) {

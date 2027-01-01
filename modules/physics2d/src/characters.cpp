@@ -50,6 +50,8 @@ constexpr float kTogether = 0.05F;
 /// The core of a capsule, as a part of its radius: what a sweep that begins
 /// inside something still keeps out of everything else.
 constexpr float kCore = 0.25F;
+/// How far before what it meets a sweep of Maul2D ends.
+constexpr float kSlop = 0.0025F;
 /// How far short of what stops it the core ends.
 constexpr float kCoreShort = 2 * kSkin;
 /// A way goes into a plane that it leads toward by more than this part of itself.
@@ -82,6 +84,12 @@ void shift(m2Transform& at, m2Vec2 by) noexcept {
 /// The thinner capsule the sweeps are made with.
 [[nodiscard]] m2Capsule thinnerOf(const CharacterShape& shape) noexcept {
     return capsuleOf(shape, std::max(shape.radius - kSkin, shape.radius / 2));
+}
+
+/// How far short of what stops it that capsule ends, so that the whole one stays
+/// a skin from it: touched, the step would pass the character's speed on to it.
+[[nodiscard]] float shortOf(const CharacterShape& shape) noexcept {
+    return kSkin - kSlop + shape.radius - thinnerOf(shape).radius;
 }
 
 /// `plane` as it is told, or from the side the character is on. What came past
@@ -163,21 +171,27 @@ cast(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 t
                                 float shortBy,
                                 m2BodyId carried,
                                 bool& began) noexcept {
+    // As much further as it stops short, or it would come to touch what is just
+    // past its way, at full speed, and the step would pass that speed on.
     const float kSpare = shortBy / lengthOf(translation);
+    const m2Vec2 kSweep = m2Vec2{translation.x * (1 + kSpare), translation.y * (1 + kSpare)};
+    const auto kPart = [&](float fraction) {
+        return std::clamp((fraction * (1 + kSpare)) - kSpare, 0.0F, 1.0F);
+    };
     m2CastHit closest{};
-    if (!m2World_CastCapsuleClosest(world, &capsule, at, translation, filter, &closest)) {
+    if (!m2World_CastCapsuleClosest(world, &capsule, at, kSweep, filter, &closest)) {
         return 1;
     }
     if (!passes(world, closest, carried)) {
-        return std::max(0.0F, closest.fraction - kSpare);
+        return kPart(closest.fraction);
     }
     std::array<m2CastHit, kMet> hits{};
-    const std::int32_t kCount = m2World_CastCapsuleAll(world, &capsule, at, translation, filter, hits.data(), kMet);
+    const std::int32_t kCount = m2World_CastCapsuleAll(world, &capsule, at, kSweep, filter, hits.data(), kMet);
     const auto kEnd = hits.begin() + std::min(kCount, kMet);
     for (auto hit = hits.begin(); hit != kEnd; ++hit) {
         began = began || (hit->normal.x == 0 && hit->normal.y == 0);
         if (!passes(world, *hit, carried)) {
-            return std::max(0.0F, hit->fraction - kSpare);
+            return kPart(hit->fraction);
         }
     }
     return 1;
@@ -200,22 +214,16 @@ cast(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 t
         return 0;
     }
     bool began = false;
-    const float kClear = clearPartOf(world, thinnerOf(shape), shape.filter, at, translation, kSkin, carried, began);
+    const float kClear =
+        clearPartOf(world, thinnerOf(shape), shape.filter, at, translation, shortOf(shape), carried, began);
     if (!began) {
         return kClear;
     }
-    // As far on as it stops short, or it would come nearer from tick to tick
-    // unseen; and a skin more than what the library calls touching.
-    const float kFurther = 1 + (kCoreShort / lengthOf(translation));
-    const float kCoreClear = clearPartOf(world,
-                                         capsuleOf(shape, shape.radius * kCore),
-                                         shape.filter,
-                                         at,
-                                         m2Vec2{translation.x * kFurther, translation.y * kFurther},
-                                         kCoreShort,
-                                         carried,
-                                         began);
-    return std::min(kClear, kCoreClear * kFurther);
+    // A skin more than what the library calls touching.
+    return std::min(
+        kClear,
+        clearPartOf(
+            world, capsuleOf(shape, shape.radius * kCore), shape.filter, at, translation, kCoreShort, carried, began));
 }
 
 /// How far up a move across by `x` goes on walkable ground that is no edge, out of
@@ -367,7 +375,16 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
 /// Not where a body that moves is that deep in it: so far Maul2D's way out of
 /// one goes nowhere near, but a wall pushes what is before it by it.
 [[nodiscard]] m2MoverMove solve(const m2World* world, const Planes& planes, std::int32_t count, m2Vec2 left) noexcept {
-    m2MoverMove solved = m2SolveMover(left, planes.data(), count);
+    // One that falls comes as near to a slope as a sweep ends before it, or it would
+    // be led straight at the slope, stopped there by the sweep, and hang.
+    Planes near = planes;
+    for (std::int32_t index = 0; index < count && left.y < 0; ++index) {
+        m2MoverPlane& plane = near[static_cast<std::size_t>(index)];
+        if (plane.normal.y > kSlope && plane.separation > 0) {
+            plane.separation = std::max(0.0F, plane.separation - kSkin);
+        }
+    }
+    m2MoverMove solved = m2SolveMover(left, near.data(), count);
     float deepest = 0;
     bool moves = false;
     for (std::int32_t index = 0; index < count; ++index) {
@@ -905,10 +922,12 @@ m2Vec2 driftCharacter(
         if (!(kLength > kStill)) {
             break;
         }
+        const float kSpare = shortOf(shape) / kLength;
+        const m2Vec2 kSweep = m2Vec2{kBy.x * (1 + kSpare), kBy.y * (1 + kSpare)};
         std::array<m2CastHit, kMet> hits{};
         const m2Capsule kThinner = thinnerOf(shape);
         const std::int32_t kCount =
-            m2World_CastCapsuleAll(world, &kThinner, from, kBy, shape.filter, hits.data(), kMet);
+            m2World_CastCapsuleAll(world, &kThinner, from, kSweep, shape.filter, hits.data(), kMet);
         // Each stands where the last step left it and goes on from there, so
         // the way to it is as much longer as it goes the same way.
         float part = 1;
@@ -921,7 +940,7 @@ m2Vec2 driftCharacter(
             if (!(kToward > 0) || !(kCloses > 0)) {
                 continue;
             }
-            const float kPart = std::max(0.0F, kHit.fraction - (kSkin / kLength)) * (kToward / kCloses);
+            const float kPart = std::max(0.0F, (kHit.fraction * (1 + kSpare)) - kSpare) * (kToward / kCloses);
             if (kPart < part) {
                 part = kPart;
                 stops = m2Vec2{kHit.normal.x * kCloses, kHit.normal.y * kCloses};

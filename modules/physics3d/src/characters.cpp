@@ -53,6 +53,8 @@ constexpr float kTogether = 0.05F;
 /// The core of a capsule, as a part of its radius: what a sweep that begins
 /// inside something still keeps out of everything else.
 constexpr float kCore = 0.25F;
+/// How far into what it meets a sweep of Maul3D ends.
+constexpr float kSlop = 0.005F;
 /// How far short of what stops it the core ends.
 constexpr float kCoreShort = 2 * kSkin;
 /// A way goes into a plane that it leads toward by more than this part of itself.
@@ -145,6 +147,12 @@ std::int32_t collide(const m3World* world, const CharacterShape& shape, m3Pos3 a
     return std::max(shape.radius - kSkin, shape.radius / 2);
 }
 
+/// How far short of what stops it that capsule ends, so that the whole one stays
+/// a skin from it: touched, the step would pass the character's speed on to it.
+[[nodiscard]] float shortOf(const CharacterShape& shape) noexcept {
+    return kSkin + kSlop + shape.radius - thinnerOf(shape);
+}
+
 /// The closest hit of the capsule of `radius` at `at` swept along
 /// `translation`; the thinner one's unless another is given.
 [[nodiscard]] CastResult
@@ -202,13 +210,19 @@ cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 transl
                                 float shortBy,
                                 m3BodyId carried,
                                 bool& began) noexcept {
+    // As much further as it stops short, or it would come to touch what is just
+    // past its way, at full speed, and the step would pass that speed on.
     const float kSpare = shortBy / lengthOf(translation);
-    const CastResult kHit = cast(world, shape, at, translation, radius);
+    const m3Vec3 kSweep = scaled(translation, 1 + kSpare);
+    const auto kPart = [&](float fraction) {
+        return std::clamp((fraction * (1 + kSpare)) - kSpare, 0.0F, 1.0F);
+    };
+    const CastResult kHit = cast(world, shape, at, kSweep, radius);
     if (!kHit.hit) {
         return 1;
     }
     if (!passes(world, kHit, carried)) {
-        return std::max(0.0F, kHit.fraction - kSpare);
+        return kPart(kHit.fraction);
     }
     std::array<m3CastHit, kMet> hits{};
     const std::int32_t kCount = m3World_CastCapsuleAll(world,
@@ -216,7 +230,7 @@ cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 transl
                                                        m3Vec3{0, -shape.halfHeight, 0},
                                                        m3Vec3{0, shape.halfHeight, 0},
                                                        radius,
-                                                       translation,
+                                                       kSweep,
                                                        shape.filter,
                                                        hits.data(),
                                                        kMet);
@@ -225,7 +239,7 @@ cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 transl
         const CastResult kMetHere = castResult(true, *hit);
         began = began || (hit->normal.x == 0 && hit->normal.y == 0 && hit->normal.z == 0);
         if (!passes(world, kMetHere, carried)) {
-            return std::max(0.0F, hit->fraction - kSpare);
+            return kPart(hit->fraction);
         }
     }
     return 1;
@@ -245,16 +259,13 @@ cast(const m3World* world, const CharacterShape& shape, m3Pos3 at, m3Vec3 transl
         return 0;
     }
     bool began = false;
-    const float kClear = clearPartOf(world, shape, thinnerOf(shape), at, translation, kSkin, carried, began);
+    const float kClear = clearPartOf(world, shape, thinnerOf(shape), at, translation, shortOf(shape), carried, began);
     if (!began) {
         return kClear;
     }
-    // As far on as it stops short, or it would come nearer from tick to tick
-    // unseen; and a skin more than what the library calls touching.
-    const float kFurther = 1 + (kCoreShort / lengthOf(translation));
-    const float kCoreClear =
-        clearPartOf(world, shape, shape.radius * kCore, at, scaled(translation, kFurther), kCoreShort, carried, began);
-    return std::min(kClear, kCoreClear * kFurther);
+    // A skin more than what the library calls touching.
+    return std::min(kClear,
+                    clearPartOf(world, shape, shape.radius * kCore, at, translation, kCoreShort, carried, began));
 }
 
 /// How far up a move across by `x` and `z` goes on walkable ground that is no edge, out of
@@ -428,7 +439,16 @@ alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, floa
 /// maybe under that floor: a way out many times as long as the deepest of them lies
 /// in it is none. It goes where it means to then, and no further down.
 [[nodiscard]] m3MoverMove solve(const Planes& planes, std::int32_t count, m3Vec3 left) noexcept {
-    m3MoverMove solved = m3SolveMover(left, planes.data(), count);
+    // One that falls comes as near to a slope as a sweep ends before it, or it would
+    // be led straight at the slope, stopped there by the sweep, and hang.
+    Planes near = planes;
+    for (std::int32_t index = 0; index < count && left.y < 0; ++index) {
+        m3MoverPlane& plane = near[static_cast<std::size_t>(index)];
+        if (plane.normal.y > kSlope && plane.separation > 0) {
+            plane.separation = std::max(0.0F, plane.separation - kSkin);
+        }
+    }
+    m3MoverMove solved = m3SolveMover(left, near.data(), count);
     float deepest = 0;
     for (std::int32_t index = 0; index < count; ++index) {
         deepest = std::max(deepest, -planes[static_cast<std::size_t>(index)].separation);
@@ -998,13 +1018,15 @@ driftCharacter(const m3World* world, const CharacterShape& shape, m3Pos3 from, m
         if (!(kLength > kStill)) {
             break;
         }
+        const float kSpare = shortOf(shape) / kLength;
+        const m3Vec3 kSweep = scaled(kBy, 1 + kSpare);
         std::array<m3CastHit, kMet> hits{};
         const std::int32_t kCount = m3World_CastCapsuleAll(world,
                                                            from,
                                                            m3Vec3{0, -shape.halfHeight, 0},
                                                            m3Vec3{0, shape.halfHeight, 0},
                                                            thinnerOf(shape),
-                                                           kBy,
+                                                           kSweep,
                                                            shape.filter,
                                                            hits.data(),
                                                            kMet);
@@ -1020,7 +1042,7 @@ driftCharacter(const m3World* world, const CharacterShape& shape, m3Pos3 from, m
             if (!(kToward > 0) || !(kCloses > 0)) {
                 continue;
             }
-            const float kPart = std::max(0.0F, kHit.fraction - (kSkin / kLength)) * (kToward / kCloses);
+            const float kPart = std::max(0.0F, (kHit.fraction * (1 + kSpare)) - kSpare) * (kToward / kCloses);
             if (kPart < part) {
                 part = kPart;
                 stops = scaled(kHit.normal, kCloses);
