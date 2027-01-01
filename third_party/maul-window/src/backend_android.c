@@ -375,11 +375,21 @@ static void OnNativeWindowDestroyed(ANativeActivity* activity, ANativeWindow* wi
     }
 }
 
-// While the window accepts text, each event goes to the input method
-// first (it composes from a keyboard's keys too); what it leaves comes to
-// the window, and what the program does not take goes on to Android.
-// Otherwise the input method never sees the keys, which it would take
-// some of (Escape, for one).
+// Whether the input method is to have an event first. While the window
+// accepts text it has each one, since it composes from a keyboard's keys
+// too; while only its keyboard is asked for it has the back key, which
+// closes that. Otherwise it never sees the keys, which it would take some of
+// (Escape, for one).
+MWIN_NODISCARD static bool IsForInputMethod(const mwinAndroidWindow* window,
+                                            const AInputEvent* event)
+{
+    return window->textInput ||
+           (window->keyboard && AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY &&
+            AKeyEvent_getKeyCode(event) == AKEYCODE_BACK);
+}
+
+// What the input method leaves comes to the window, and what the program
+// does not take goes on to Android.
 static int OnInput(int fd, int events, void* data)
 {
     (void)fd;
@@ -388,7 +398,8 @@ static int OnInput(int fd, int events, void* data)
     AInputEvent* event = nullptr;
     while (platform->queue != nullptr && AInputQueue_getEvent(platform->queue, &event) >= 0)
     {
-        if (platform->window.textInput && AInputQueue_preDispatchEvent(platform->queue, event) != 0)
+        if (IsForInputMethod(&platform->window, event) &&
+            AInputQueue_preDispatchEvent(platform->queue, event) != 0)
         {
             continue;
         }

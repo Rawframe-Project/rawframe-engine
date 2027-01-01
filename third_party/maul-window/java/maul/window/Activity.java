@@ -64,6 +64,9 @@ public class Activity extends NativeActivity {
             setClosed(true);
         }
     };
+    // How often the keyboard is asked for once it was: see onControl.
+    private static final int MOST_ASKED = 4;
+    private int asked;
     // The pointer icon asked for, which a view made later takes too.
     private PointerIcon pointer;
     // Counts the input method's starts: a connection from an earlier one
@@ -85,6 +88,8 @@ public class Activity extends NativeActivity {
         setContentView(field);
         field.setOnDragListener(new Drops(this));
         field.requestFocus();
+        window.getInsetsController().addOnControllableInsetsChangedListener(
+                (controller, types) -> onControl((types & WindowInsets.Type.ime()) != 0));
         field.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -168,23 +173,42 @@ public class Activity extends NativeActivity {
         }
         seen = shown && keyboardShows();
         closed = false;
+        asked = 0;
         field.removeCallbacks(close);
         InputMethodManager manager = getSystemService(InputMethodManager.class);
         if (changed) {
             manager.restartInput(field);
         }
         if (shown) {
-            field.requestFocus();
-            // Android 11 can keep a view it no longer serves and refuse the
-            // keyboard for the focused one, until Android 12L; isActive()
-            // makes the manager check the focus first. AndroidX makes the
-            // same call; none of its code is here.
-            manager.isActive();
-            refused = !manager.showSoftInput(field, 0);
+            askKeyboard();
         } else {
             refused = false;
             manager.hideSoftInputFromWindow(field.getWindowToken(), 0);
         }
+    }
+
+    // Whether the window now has the keyboard's place and showing in hand.
+    // Android hides the keyboard itself as a window gains the focus, and
+    // Android 16 drops a request to show it that crosses with that, telling
+    // nothing; the window is given control a moment after. So one asked for
+    // and not seen since is asked for again then.
+    private void onControl(boolean keyboardToo) {
+        if (keyboardToo && keyboard && !seen && !closed && hasWindowFocus()
+                && !keyboardShows() && asked < MOST_ASKED) {
+            askKeyboard();
+        }
+    }
+
+    private void askKeyboard() {
+        InputMethodManager manager = getSystemService(InputMethodManager.class);
+        field.requestFocus();
+        // Android 11 can keep a view it no longer serves and refuse the
+        // keyboard for the focused one, until Android 12L; isActive()
+        // makes the manager check the focus first. AndroidX makes the
+        // same call; none of its code is here.
+        manager.isActive();
+        refused = !manager.showSoftInput(field, 0);
+        asked += 1;
     }
 
     /**

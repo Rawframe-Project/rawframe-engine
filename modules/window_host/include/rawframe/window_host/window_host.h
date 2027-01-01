@@ -16,7 +16,7 @@
 //
 //   window.width, window.height   the window's size, logical pixels
 //                                 (1280 by 720)
-//   window.x, window.y            its place on the screen, either naming it;
+//   window.x, window.y            its content's place on the screen, either naming it;
 //                                 where the system places it otherwise
 
 #include "rawframe/host/host.h"

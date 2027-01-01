@@ -28,9 +28,19 @@ void mwinX11SetStates(const mwinX11Platform* platform, const mwinX11Window* wind
 // Places a window at a point of the root window, in pixels.
 void mwinX11PlaceWindow(mwinX11Platform* platform, mwinX11Window* window, int32_t x, int32_t y);
 
+// Finds where the X server has a window's content on the root window. False
+// when it does not answer.
+MWIN_NODISCARD bool mwinX11FindPlace(const mwinX11Platform* platform, const mwinX11Window* window,
+                                     int32_t place[2]);
+
 // Sizes a window, in pixels.
 void mwinX11SizeWindow(mwinX11Platform* platform, mwinX11Window* window, uint32_t width,
                        uint32_t height);
+
+// Keeps the place and size of a window that is windowed: a window manager may
+// move and size one before it says that it is not any more, so those count
+// that stay.
+void mwinX11KeepOwn(const mwinX11Platform* platform, mwinX11Window* window);
 
 // Keeps a window above the others, or no longer.
 void mwinX11KeepAbove(mwinX11Platform* platform, mwinX11Window* window, bool above);
@@ -65,6 +75,10 @@ void mwinX11FindManager(mwinX11Platform* platform);
 
 // Takes note that a window's _NET_WM_STATE changed.
 void mwinX11OnState(mwinX11Platform* platform, uint32_t slot);
+
+// Takes note that a window was put into the root window: taken out of a
+// window manager's frame, which moves it.
+void mwinX11OnUnframed(mwinX11Platform* platform, uint32_t slot);
 
 // Takes note that a window's WM_STATE changed: a window manager took it, or
 // let go of it.

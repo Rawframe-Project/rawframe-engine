@@ -293,9 +293,11 @@ extern "C"
                                                               mwinWindowId window, mwinSize size,
                                                               mwinRequestId* requestOut);
 
-    /// Asks to move a window. Wayland does not let programs place windows,
-    /// and answers mwin_outcomeUnsupported, except popups. A popup's
-    /// position is from the top left of its owner's client area.
+    /// Asks to move a window. The position is that of its content, as the
+    /// window's state has it, not that of its title bar or border. Wayland
+    /// does not let programs place windows, and answers
+    /// mwin_outcomeUnsupported, except popups. A popup's position is from
+    /// the top left of its owner's client area.
     ///
     /// @param context     The context.
     /// @param window      The window.

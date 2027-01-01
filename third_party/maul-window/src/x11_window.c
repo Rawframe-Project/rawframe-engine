@@ -26,6 +26,7 @@ enum
     hintMinimumSize = 1 << 4,
     hintMaximumSize = 1 << 5,
     hintAspect = 1 << 7,
+    hintGravity = 1 << 9,
     HINT_FIELDS = 18,
 };
 
@@ -131,6 +132,10 @@ static void SetNormalHints(const mwinX11Platform* platform, const mwinX11Window*
         hints[11] = hints[13] = window->aspectWidth;
         hints[12] = hints[14] = window->aspectHeight;
     }
+    // A place is the content's, as the program is told it, not the corner of
+    // the window manager's frame.
+    hints[0] |= hintGravity;
+    hints[17] = XCB_GRAVITY_STATIC;
     SetProperty(platform, window->window, XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_SIZE_HINTS, 32,
                 HINT_FIELDS, hints);
 }
@@ -471,21 +476,6 @@ static void LiftBounds(const mwinX11Platform* platform, mwinX11Window* window, b
     }
 }
 
-// Keeps the size of a window that is windowed: a window manager may size one
-// before it says that it is not any more, so a size counts that stays.
-static void KeepOwnSize(mwinX11Window* window, mwinWindowMode mode)
-{
-    bool settled = !window->withdrawn && !window->unsettled && window->askedMode < 0;
-    if (settled && mode == mwin_modeWindowed && window->width == window->seenWidth &&
-        window->height == window->seenHeight)
-    {
-        window->ownWidth = window->width;
-        window->ownHeight = window->height;
-    }
-    window->seenWidth = window->width;
-    window->seenHeight = window->height;
-}
-
 void mwinX11KeepBounds(mwinX11Platform* platform)
 {
     for (uint32_t i = 0; i < platform->context->limits.windows; i++)
@@ -504,7 +494,7 @@ void mwinX11KeepBounds(mwinX11Platform* platform)
                      window->hiddenMode == mwin_modeBorderlessFullscreen;
         LiftBounds(platform, window,
                    asked || waits || core->state.mode == mwin_modeBorderlessFullscreen);
-        KeepOwnSize(window, core->state.mode);
+        mwinX11KeepOwn(platform, window);
     }
 }
 
@@ -527,6 +517,11 @@ static void SetVisible(mwinX11Platform* platform, mwinX11Window* window, bool vi
 {
     if (visible)
     {
+        // It may be given the place it had before a mode.
+        SetPlaced(platform, window,
+                  window->withdrawn && window->ownPlaced &&
+                      (window->hiddenMode == mwin_modeWindowed ||
+                       window->hiddenMode == mwin_modeMinimized));
         mwinX11Show(platform, window);
         return;
     }
@@ -641,23 +636,16 @@ void mwinX11Submit(mwinContext* context, uint32_t slot, uint32_t request)
 static void Locate(const mwinX11Platform* platform, mwinX11Window* window,
                    const xcb_configure_notify_event_t* event)
 {
-    const mwinX11Api* api = &platform->api;
+    int32_t place[2];
     if ((event->response_type & 0x80) != 0)
     {
         window->x = event->x;
         window->y = event->y;
-        return;
     }
-    xcb_translate_coordinates_reply_t* reply = api->translateCoordinatesReply(
-        platform->connection,
-        api->translateCoordinates(platform->connection, window->window, platform->screen->root, 0,
-                                  0),
-        nullptr);
-    if (reply != nullptr)
+    else if (mwinX11FindPlace(platform, window, place))
     {
-        window->x = reply->dst_x;
-        window->y = reply->dst_y;
-        mwinReleaseSystemMemory(reply);
+        window->x = place[0];
+        window->y = place[1];
     }
 }
 
@@ -819,6 +807,16 @@ bool mwinX11HandleWindowEvent(mwinX11Platform* platform, const xcb_generic_event
     case XCB_CONFIGURE_NOTIFY:
         OnConfigure(platform, (const xcb_configure_notify_event_t*)event);
         return true;
+    case XCB_REPARENT_NOTIFY:
+    {
+        const xcb_reparent_notify_event_t* moved = (const xcb_reparent_notify_event_t*)event;
+        int32_t slot = mwinX11SlotOf(platform, moved->window);
+        if (slot >= 0 && moved->parent == platform->screen->root)
+        {
+            mwinX11OnUnframed(platform, (uint32_t)slot);
+        }
+        return true;
+    }
     case XCB_MAP_NOTIFY:
     case XCB_UNMAP_NOTIFY:
     {

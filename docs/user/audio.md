@@ -294,7 +294,7 @@ A bus with `"playsInBackground": true` is heard as ever, with every bus under it
 
 `audio.unfocused` and `audio.minimized` in the client's configuration are the player's own choice, in whole decibels, and go before the game's.
 
-Windows, macOS and X11 tell of a minimized window. A game that fills the screen counts as minimized on Windows too while the player is on another of its desktops, has locked the session or has let the display go off. Wayland tells of one that its own button minimized, and of none that the desktop did: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too. Studio's viewport plays on however Studio's window stands, so these levels are heard in the game's own window alone.
+Windows, macOS and X11 tell of a minimized window. Wayland tells of one that its own button minimized, and of none that the desktop did: there the game goes on as `unfocused`. A phone suspends a game that is left, and a page's hidden tab runs no frames: both are silent, their calls too. Studio's viewport plays on however Studio's window stands, so these levels are heard in the game's own window alone.
 
 ## The player's device
 

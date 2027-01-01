@@ -49,6 +49,35 @@ static void Show(const mwinWin32Window* window, int show)
     }
 }
 
+// The bounds of the monitor a window is to cover: the one it covers already,
+// which another that changed may have moved from under it, and the nearest
+// one when that is gone.
+static RECT MonitorBounds(mwinWin32Window* window)
+{
+    MONITORINFO info = {.cbSize = sizeof(info)};
+    if (window->fullscreenMonitor == nullptr || !GetMonitorInfoW(window->fullscreenMonitor, &info))
+    {
+        window->fullscreenMonitor = MonitorFromWindow(window->hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(window->fullscreenMonitor, &info);
+    }
+    return info.rcMonitor;
+}
+
+void mwinWin32CoverMonitor(mwinWin32Window* window)
+{
+    RECT rect = {0};
+    if (!window->fullscreen || IsIconic(window->hwnd) || !GetWindowRect(window->hwnd, &rect))
+    {
+        return;
+    }
+    RECT bounds = MonitorBounds(window);
+    if (!IsRectEmpty(&bounds) && !EqualRect(&rect, &bounds))
+    {
+        SetWindowPos(window->hwnd, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                     bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+    }
+}
+
 // A popup covering a monitor, by its slot, or the window's own for -1;
 // the windowed placement is kept from the first time. A fullscreen
 // window asked for another monitor moves to it.
@@ -56,6 +85,7 @@ static void EnterFullscreen(mwinWin32Window* window, int32_t monitor)
 {
     if (window->fullscreen && monitor < 0)
     {
+        mwinWin32CoverMonitor(window);
         return;
     }
     if (!window->fullscreen)
@@ -64,6 +94,7 @@ static void EnterFullscreen(mwinWin32Window* window, int32_t monitor)
         GetWindowPlacement(window->hwnd, &window->restore);
     }
     RECT bounds = {0};
+    window->fullscreenMonitor = nullptr;
     if (monitor >= 0)
     {
         mwinPixelRect area = window->platform->context->monitors[monitor].info.bounds;
@@ -71,9 +102,7 @@ static void EnterFullscreen(mwinWin32Window* window, int32_t monitor)
     }
     else
     {
-        MONITORINFO info = {.cbSize = sizeof(info)};
-        GetMonitorInfoW(MonitorFromWindow(window->hwnd, MONITOR_DEFAULTTONEAREST), &info);
-        bounds = info.rcMonitor;
+        bounds = MonitorBounds(window);
     }
     bool entering = !window->fullscreen;
     window->fullscreen = true;
@@ -108,6 +137,21 @@ static void LeaveFullscreen(mwinWin32Window* window)
     PostMode(window, mwin_modeWindowed);
 }
 
+// Brings back windowed a minimized window that was maximized before, which
+// SW_RESTORE would make that again. SW_SHOWNORMAL does not, as a hidden one
+// shows.
+static void ForgetMaximized(const mwinWin32Window* window)
+{
+    WINDOWPLACEMENT placement = {.length = sizeof(placement)};
+    if (IsIconic(window->hwnd) && GetWindowPlacement(window->hwnd, &placement) &&
+        (placement.flags & WPF_RESTORETOMAXIMIZED) != 0)
+    {
+        placement.flags &= ~(UINT)WPF_RESTORETOMAXIMIZED;
+        placement.showCmd = SW_RESTORE;
+        SetWindowPlacement(window->hwnd, &placement);
+    }
+}
+
 // Gives a hidden window a mode without showing it, as every way Windows
 // has to maximize, minimize or restore a window would: it waits as a normal
 // or a fullscreen window, and is maximized or minimized as it shows. One
@@ -116,6 +160,15 @@ static void SetHiddenMode(mwinWin32Window* window, mwinWindowMode mode, int32_t 
 {
     bool iconic = IsIconic(window->hwnd) != 0;
     window->hiddenAsked = false;
+    if (mode == mwin_modeMinimized && iconic)
+    {
+        // It shows as it is, and comes back in the mode it had.
+        if (CoreOf(window)->state.mode != mode)
+        {
+            PostMode(window, mode);
+        }
+        return;
+    }
     if (IsZoomed(window->hwnd))
     {
         WINDOWPLACEMENT placement = {.length = sizeof(placement)};
@@ -160,7 +213,16 @@ mwinOutcome mwinWin32SetMode(mwinWin32Window* window, mwinWindowMode mode, int32
         EnterFullscreen(window, monitor);
         return mwin_outcomeDone;
     }
+    if (mode == mwin_modeMinimized && IsIconic(window->hwnd))
+    {
+        // Leaving fullscreen would bring it back first.
+        return mwin_outcomeDone;
+    }
     LeaveFullscreen(window);
+    if (mode == mwin_modeWindowed)
+    {
+        ForgetMaximized(window);
+    }
     static const int shows[] = {SW_RESTORE, SW_RESTORE, SW_MINIMIZE, SW_MAXIMIZE};
     ShowWindow(window->hwnd, shows[mode]);
     return mwin_outcomeDone;

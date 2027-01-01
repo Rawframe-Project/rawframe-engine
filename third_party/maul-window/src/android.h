@@ -131,13 +131,14 @@ typedef struct mwinAndroidSensors
 #define MWIN_ANDROID_KEY_CODES 256
 
 // The keys: what each printing key typed when last pressed (0 before),
-// the keys held, the dead key waiting for the next (0 when none); the
-// Java side's key character maps (android.view.KeyCharacterMap, a global
+// the keys held, whether Back is, the dead key waiting for the next (0 when
+// none); the Java side's key character maps (android.view.KeyCharacterMap, a global
 // reference, with its load, get and getDeadChar).
 typedef struct mwinAndroidKeys
 {
     mwinKey meanings[MWIN_ANDROID_KEY_CODES];
     uint8_t held[MWIN_ANDROID_KEY_CODES / 8];
+    bool back;
     int32_t accent;
     jclass maps;
     jmethodID load;

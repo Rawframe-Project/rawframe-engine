@@ -368,13 +368,15 @@ bool mwinAndroidKeyEvent(mwinAndroidPlatform* platform, const mwinAndroidKey* ke
 }
 
 // Back, a key or the gesture Android turns into one, asks the window to
-// close when it is let go, unless Android cancelled it: the program
-// decides, ending (Back at the root leaves the application) or going
-// back within itself.
+// close when it is let go, unless Android cancelled it or no press of it was
+// seen, which the input method had then: the program decides, ending (Back
+// at the root leaves the application) or going back within itself.
 static void Back(mwinAndroidPlatform* platform, const AInputEvent* event)
 {
     bool cancelled = (AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED) != 0;
-    if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP && !cancelled)
+    bool pressed = platform->keys.back;
+    platform->keys.back = AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN;
+    if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP && pressed && !cancelled)
     {
         mwinEvent close = {.kind = mwin_eventCloseRequested,
                            .timeNs = (uint64_t)AKeyEvent_getEventTime(event)};
@@ -438,6 +440,7 @@ mwinKey mwinAndroidMapKeyCode(const mwinAndroidPlatform* platform, mwinKeyCode c
 void mwinAndroidForgetInput(mwinAndroidPlatform* platform)
 {
     memset(platform->keys.held, 0, sizeof(platform->keys.held));
+    platform->keys.back = false;
     platform->keys.accent = 0;
     mwinAndroidForgetPointers(&platform->pointers);
 }
