@@ -717,6 +717,11 @@ std::vector<base::Bits128> masksOf(const Graph& graph) {
     return masks;
 }
 
+std::optional<base::Bits128> springsOf(const Graph& graph) {
+    const auto* kStage = graph.modifiers.empty() ? nullptr : std::get_if<SpringStage>(&graph.modifiers.back().stage);
+    return kStage != nullptr ? std::optional{kStage->springs} : std::nullopt;
+}
+
 std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id) {
     const auto kFound = std::ranges::find_if(graph.nodes, [id](const GraphNode& node) {
         const auto* kClip = std::get_if<ClipNode>(&node.node);

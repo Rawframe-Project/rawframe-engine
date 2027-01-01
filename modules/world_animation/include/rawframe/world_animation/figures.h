@@ -38,6 +38,9 @@ public:
     [[nodiscard]] ShownPose nearly(world::EntityHandle entity, const Nearly& to) const noexcept override;
     [[nodiscard]] std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept override;
 
+    /// What the entity plays, as the last step left it; null for one not played here.
+    [[nodiscard]] const animation::GraphInstance* playing(world::EntityHandle entity) const noexcept;
+
     /// How many poses were made here.
     [[nodiscard]] std::uint64_t posesMade() const noexcept;
 

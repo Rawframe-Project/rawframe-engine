@@ -6,6 +6,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/animation/variant.h"
 #include "rawframe/cook/errors.h"
 
@@ -51,7 +52,7 @@ result::Result<Artifact> cookAnimation(std::span<const std::byte> source, std::s
     const std::string_view kText{reinterpret_cast<const char*>(source.data()), source.size()};
     const std::optional<animation::DocumentKind> kKind = animation::documentKind(kText);
     if (!kKind.has_value()) {
-        return refuse("an animation document is a skeleton, a clip, a graph, a variant of one, or a mask");
+        return refuse("an animation document is a skeleton, a clip, a graph, a variant of one, a mask, or springs");
     }
     base::Bits128 type;
     std::string_view representation;
@@ -77,6 +78,11 @@ result::Result<Artifact> cookAnimation(std::span<const std::byte> source, std::s
         RAWFRAME_TRY(animation::readMask(kText));
         type = animation::kMaskType;
         representation = animation::kMaskRepresentation;
+        break;
+    case animation::DocumentKind::Springs:
+        RAWFRAME_TRY(animation::readSprings(kText));
+        type = animation::kSpringsType;
+        representation = animation::kSpringsRepresentation;
         break;
     case animation::DocumentKind::Variant:
         return cookVariant(kText, reads);

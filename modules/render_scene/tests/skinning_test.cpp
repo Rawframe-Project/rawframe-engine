@@ -14,7 +14,9 @@
 #include "scene_rig.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -67,6 +69,10 @@ public:
     std::vector<base::Bits128> skeleton;
     /// Whose poses were asked for.
     mutable std::set<world::EntityHandle> asked;
+    /// How far up what hangs on a figure takes its hip, and by how much it was asked for
+    /// on each, and where that stood.
+    double lifts = 0;
+    mutable std::map<world::EntityHandle, std::pair<double, world_animation::Standing>> hung;
 
     world_animation::ShownPose shown(world::EntityHandle entity) const noexcept override {
         asked.insert(entity);
@@ -75,6 +81,13 @@ public:
     }
     std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept override {
         return poses.contains(entity) ? std::span<const base::Bits128>{skeleton} : std::span<const base::Bits128>{};
+    }
+    void hang(world::EntityHandle entity,
+              const world_animation::Standing& standing,
+              double weight,
+              animation::Pose& shown) const override {
+        hung[entity] = {weight, standing};
+        shown.bones[1].translation[1] += lifts;
     }
 };
 
@@ -262,6 +275,40 @@ RAWFRAME_TEST(AFigureIsPosedForThePictureThatShowsIt) {
     const SceneFrame& kSeen = kScene->queue(kLooks);
     RAWFRAME_EXPECT(kSeen.mirror.has_value() && !std::ranges::contains(kSeen.draws, kBehind, &SceneDraw::entity) &&
                     kStands(*kSeen.mirror->frame, kSeen.mirror->frame->draws, kBehind));
+}
+
+RAWFRAME_TEST(WhatHangsOnAFigureIsHungWhereAPictureShowsItLarge) {
+    // Large in the picture; half as large as one that has all of it; small; and out of it.
+    Rig rig;
+    const auto kAt = [&rig](double x, double z) {
+        return rig.spawn(Model{.mesh = kLeg, .scaleX = 2, .scaleY = 2, .scaleZ = 2},
+                         physics3d::Pose3D{.x = x, .z = z, .qw = 1});
+    };
+    const world::EntityHandle kLarge = kAt(0, -10);
+    const world::EntityHandle kLess = kAt(2, -74);
+    const world::EntityHandle kSmall = kAt(-8, -150);
+    const world::EntityHandle kOut = kAt(0, 30);
+    Poses poses;
+    poses.lifts = 0.25;
+    for (const world::EntityHandle kEach : {kLarge, kLess, kSmall, kOut}) {
+        pose(poses, kEach);
+        poses.poses[kEach].bones[1].translation[0] = 0;
+    }
+    const auto kScene = sceneOf(rig);
+    kScene->blow({.velocity = {3, 0}});
+    kScene->extract(rig.world, &poses);
+    const SceneFrame& kFrame = kScene->queue({.fovY = 1, .near = 0.1F, .aspect = 1, .lines = 1080});
+    for (const auto& [kEntity, kHung] : poses.hung) {
+        std::printf("figure %u hung by %.2f\n", kEntity.slot, kHung.first);
+    }
+    RAWFRAME_EXPECT(poses.asked.contains(kSmall) && !poses.asked.contains(kOut));
+    RAWFRAME_EXPECT(poses.hung.size() == 2 && poses.hung.contains(kLarge) && poses.hung.contains(kLess));
+    RAWFRAME_EXPECT(poses.hung[kLarge].first == 1 && poses.hung[kLess].first > 0.1 && poses.hung[kLess].first < 0.9);
+    RAWFRAME_EXPECT(poses.hung[kLarge].second.position == (std::array<double, 3>{0, 0, -10}) &&
+                    poses.hung[kLarge].second.scale == 2 && poses.hung[kLarge].second.wind[0] == 3);
+    for (const SceneDraw& kDraw : kFrame.draws) {
+        RAWFRAME_EXPECT(near(kFrame.palette[kDraw.palette][13], kDraw.entity == kSmall ? 0.0F : 0.25F));
+    }
 }
 
 RAWFRAME_TEST(AFrameIsQueuedBesideTheStepsThatFollowIt) {
