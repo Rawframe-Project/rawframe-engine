@@ -1,7 +1,9 @@
 #include "camera.h"
 #include "probes.h"
 #include "rawframe/physics3d/components.h"
+#include "rawframe/render_scene/air.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/render_scene/wind.h"
 #include "rawframe/world/jumps.h"
 #include "rawframe/world/layer.h"
 #include "scene_state.h"
@@ -48,7 +50,7 @@ constexpr double kReach = 0.25;
 
 } // namespace
 
-world_animation::ShownPose Scene::State::shownPoseOf(const ModelInstance& instance, float radius) const {
+Scene::State::Seen Scene::State::seenAs(const ModelInstance& instance, float radius) const {
     // By the eye's way to it and not by whether it is seen, so that one casting its
     // shadow into the view from beside the eye is posed as well as any.
     double square = 0;
@@ -60,13 +62,41 @@ world_animation::ShownPose Scene::State::shownPoseOf(const ModelInstance& instan
         std::max({std::abs(instance.model.scaleX), std::abs(instance.model.scaleY), std::abs(instance.model.scaleZ)});
     const double kTall = 2 * radius * kLargest;
     // A line of the picture, as large as it is there.
-    const double kLine = 2 * static_cast<double>(frame.halfLine) * (std::sqrt(square) - (kTall / 2));
+    return {.tall = kTall,
+            .largest = kLargest,
+            .line = 2 * static_cast<double>(frame.halfLine) * (std::sqrt(square) - (kTall / 2))};
+}
+
+world_animation::ShownPose Scene::State::shownPoseOf(const ModelInstance& instance, float radius) const {
+    const auto [kTall, kLargest, kLine] = seenAs(instance, radius);
     if (!(kLine > 0) || kTall >= kTallest * kLine || !(kLargest > 0)) {
         return poses->shown(instance.entity);
     }
     // Half a line, in the model's own measure.
     return poses->nearly(instance.entity,
                          {.error = kLine / 2 / kLargest, .reach = kReach * radius, .seconds = kLongest});
+}
+
+void Scene::State::hangOn(const ModelInstance& instance, float radius) {
+    const auto [kTall, kLargest, kLine] = seenAs(instance, radius);
+    // None on a figure that is not posed at every picture, and all from twice as tall on.
+    const double kWeight = kLine > 0 ? std::clamp((kTall / (kTallest * kLine)) - 1, 0.0, 1.0) : 1;
+    if (!(kWeight > 0)) {
+        return;
+    }
+    const std::array<float, 2> kWind = windAt(blowing, instance.position[0], instance.position[2]);
+    const std::array<float, 3> kMoved = airAt(frame.moved[0],
+                                              {instance.position[0] - frame.eye[0],
+                                               instance.position[1] - frame.eye[1],
+                                               instance.position[2] - frame.eye[2]});
+    poses->hang(
+        instance.entity,
+        {.position = instance.position,
+         .rotation = {instance.rotation[0], instance.rotation[1], instance.rotation[2], instance.rotation[3]},
+         .scale = kLargest,
+         .wind = {static_cast<double>(kWind[0]) + kMoved[0], kMoved[1], static_cast<double>(kWind[1]) + kMoved[2]}},
+        kWeight,
+        shownPose);
 }
 
 void Scene::State::posePalette(ModelInstance& instance) {
@@ -85,6 +115,7 @@ void Scene::State::posePalette(ModelInstance& instance) {
     for (std::size_t bone = 0; bone < shownPose.bones.size(); ++bone) {
         shownPose.bones[bone] = kShown.bone(bone);
     }
+    hangOn(instance, kMesh->second.radius);
     const std::size_t kFirst = posed.size();
     if (skinning.pose(
             instance.model.mesh, kMesh->second.shared->joints, poses->bones(instance.entity), shownPose, posed)) {

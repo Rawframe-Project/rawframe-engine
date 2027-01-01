@@ -349,6 +349,11 @@ ShownPose Figures::nearly(world::EntityHandle entity, const Nearly& to) const no
     return {.last = &way.end, .before = &way.begin, .share = (kNow - way.from) / (way.to - way.from)};
 }
 
+const animation::GraphInstance* Figures::playing(world::EntityHandle entity) const noexcept {
+    const auto kFound = state_->figures.find(entity);
+    return kFound == state_->figures.end() ? nullptr : &kFound->second.last.instance;
+}
+
 std::uint64_t Figures::posesMade() const noexcept {
     return state_->made;
 }

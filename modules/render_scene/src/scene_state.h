@@ -164,6 +164,17 @@ struct Scene::State {
     /// How many joints of the model's mesh its entity's animation poses; none for
     /// one that is not skinned or was not played.
     [[nodiscard]] std::uint32_t jointsPosed(const ModelInstance& instance);
+    /// How large a model is in the picture: its mesh's height as it is drawn, the largest
+    /// of its scales, and a line of the picture there, which is nought or less where the
+    /// eye is within it.
+    struct Seen {
+        double tall = 0;
+        double largest = 0;
+        double line = 0;
+    };
+    [[nodiscard]] Seen seenAs(const ModelInstance& instance, float radius) const;
+    /// Hangs its springs on `shownPose`, where the model is large enough to show them.
+    void hangOn(const ModelInstance& instance, float radius);
     /// How the frame shows the model's figure: between the steps, or between poses some
     /// ticks apart where it is small in the picture. `radius` is its mesh's.
     [[nodiscard]] world_animation::ShownPose shownPoseOf(const ModelInstance& instance, float radius) const;

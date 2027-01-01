@@ -33,6 +33,7 @@
 #include "rawframe/world_animation/components.h"
 #include "rawframe/world_runtime/simulation.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -141,6 +142,16 @@ struct Nearly {
     double seconds = 0;
 };
 
+/// Where a figure stands in a picture, for what hangs on it.
+struct Standing {
+    std::array<double, 3> position{};
+    std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};
+    /// How large its model is drawn, the largest of its axes.
+    double scale = 1;
+    /// The air's way there, in meters a second.
+    std::array<double, 3> wind{};
+};
+
 /// The figures of a World as a frame shows them: what drawing asks.
 class ShownPoses {
 public:
@@ -162,6 +173,14 @@ public:
     /// order, which a skinned mesh's joints name; none for an entity
     /// not played here.
     [[nodiscard]] virtual std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept = 0;
+    /// Puts what hangs on the figure, its graph's springs, onto `shown`, the pose a
+    /// picture has it in, by `weight` from nought to one. Nothing hangs where nobody
+    /// draws.
+    virtual void hang(world::EntityHandle /*entity*/,
+                      const Standing& /*standing*/,
+                      double /*weight*/,
+                      animation::Pose& /*shown*/) const {
+    }
 
 protected:
     ShownPoses(ShownPoses&&) = default;
