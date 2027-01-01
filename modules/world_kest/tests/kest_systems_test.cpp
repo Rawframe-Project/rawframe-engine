@@ -357,6 +357,12 @@ constexpr std::string_view kKeeper = "module keeper\n"
                                      "        world.destroy(links[i].target)\n"
                                      "        i = i + 1\n"
                                      "    }\n"
+                                     "}\n"
+                                     "\n"
+                                     "fn spawn(count: i32) {\n"
+                                     "    if count == 0 {\n"
+                                     "        world.create()\n"
+                                     "    }\n"
                                      "}\n";
 
 std::string readText(const std::string& path) {
@@ -372,14 +378,43 @@ std::string readText(const std::string& path) {
     return text;
 }
 
-} // namespace
-
-RAWFRAME_TEST(AnEntityMadeInOneRunIsNotTakenInAnother) {
+auto keeper() {
     const std::array<kest::SourceFile, 2> kFiles = {
         kest::SourceFile{.path = "keeper.kest", .text = std::string{kKeeper}},
         kest::SourceFile{.path = "rawframe/world.kest",
                          .text = readText(std::string{RAWFRAME_WORLD_KEST_MODULES} + "rawframe/world.kest")}};
-    auto compiled = kest::Program::compile(kFiles, {});
+    return kest::Program::compile(kFiles, {});
+}
+
+} // namespace
+
+RAWFRAME_TEST(ASystemWithoutColumnsRunsOnceATick) {
+    constexpr auto kTagId = schema::ComponentTypeId::fromText("e4b7c1d9-2a36-4f58-9b0e-5c71d3a8f262");
+    schema::RegistryBuilder builder;
+    builder.add(schema::ComponentDescriptor{
+        .id = kTagId, .name = "test.link", .size = 8, .alignment = 4, .plainData = true, .operations = {}});
+    const auto kRegistry = *builder.freeze();
+    constexpr std::array<KestSystemDeclaration, 1> kSpawn = {
+        KestSystemDeclaration{.identity = "keeper.spawn", .entry = "spawn"}};
+    auto kest = KestSystems::create({.program = *keeper(), .limits = kLimits, .systems = kSpawn});
+    RAWFRAME_EXPECT(kest.has_value());
+    if (!kest.has_value()) {
+        return;
+    }
+    world::Schedule ticks = schedule(**kest, *kRegistry);
+    // In an empty World, and in one of two archetypes.
+    world::World world{kRegistry};
+    world::TickIndex tick;
+    for (const std::size_t kEntities : {1U, 3U}) {
+        const auto kReport = ticks.runTick(world, tick, *world::TickRate::of(60));
+        RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty() && world.entityCount() == kEntities);
+        std::array<std::uint32_t, 2> zero{};
+        RAWFRAME_EXPECT(world.insertErased(*world.create(), *kRegistry->find(kTagId), zero.data()).has_value());
+    }
+}
+
+RAWFRAME_TEST(AnEntityMadeInOneRunIsNotTakenInAnother) {
+    auto compiled = keeper();
     RAWFRAME_EXPECT(compiled.has_value());
     if (!compiled.has_value()) {
         return;

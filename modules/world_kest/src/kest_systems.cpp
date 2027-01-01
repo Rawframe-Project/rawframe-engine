@@ -296,7 +296,7 @@ private:
         lendFrom_.clear();
         std::size_t journalBytes = 0;
         bool tooMany = false;
-        query_.forEachChunk(context.world, [&](const world::ColumnChunk& chunk) {
+        const auto kTake = [&](const world::ColumnChunk& chunk) {
             const std::size_t kRows = chunk.entities.size();
             tooMany = tooMany || kRows > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
             chunks_.push_back(Chunk{.rows = kRows, .firstColumn = lendFrom_.size()});
@@ -316,7 +316,14 @@ private:
                                              .journal = kInPlace});
                 }
             }
-        });
+        };
+        if (query_.terms().empty() && columns_.empty()) {
+            // It asks for no entity: a spawner, a round's clock. Once a tick,
+            // and not once for each archetype.
+            chunks_.push_back(Chunk{.rows = 0, .firstColumn = 0});
+        } else {
+            query_.forEachChunk(context.world, kTake);
+        }
         if (tooMany) {
             return refuse(result::ErrorClass::OutOfRange,
                           WorldKestError::TooManyRows,
