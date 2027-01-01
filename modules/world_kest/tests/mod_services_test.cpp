@@ -11,6 +11,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,12 @@ fn stray(values: [Penalty]) {
     values[0].taken = 99
     values[3].taken = 1
 }
+
+fn choosy(values: [Penalty]) {
+    if values[0].taken < 0 {
+        values[3].taken = 1
+    }
+}
 )";
 
 std::shared_ptr<const kest::Program> compiled(std::string_view path, std::string_view text) {
@@ -93,8 +100,14 @@ struct Said final : diagnostics::Sink {
     }
 };
 
-/// Asked once in each of `ticks`; the mod is put aside after two spent ones.
-Asked ask(std::string_view provider, std::int64_t taken, std::string_view before = {}, std::uint64_t ticks = 1) {
+/// Asked once in each of `ticks`, or in every `every`th; the mod is put aside
+/// after two spent ones. The first tick asks for `first` where that is given.
+Asked ask(std::string_view provider,
+          std::int64_t taken,
+          std::string_view before = {},
+          std::uint64_t ticks = 1,
+          std::uint64_t every = 1,
+          std::optional<std::int64_t> first = {}) {
     const auto kGameDescription = parseGame(kGame);
     RAWFRAME_EXPECT(kGameDescription.has_value());
     if (!kGameDescription.has_value()) {
@@ -159,8 +172,10 @@ Asked ask(std::string_view provider, std::int64_t taken, std::string_view before
                                      .system = "game.ask",
                                      .declaredStreams = {}};
         services.begin(context);
-        frame[0].integer = taken;
-        RAWFRAME_EXPECT((*machine)->call(*kEntry, frame).hasValue());
+        if (tick % every == 0) {
+            frame[0].integer = tick == 0 ? first.value_or(taken) : taken;
+            RAWFRAME_EXPECT((*machine)->call(*kEntry, frame).hasValue());
+        }
         // Told once.
         services.tellFailures(emitter);
         services.tellFailures(emitter);
@@ -195,6 +210,15 @@ RAWFRAME_TEST(AServiceOfAModPutAsideIsNotSaidToRunAgain) {
     const Asked kAsked = ask("spin", 3, {}, 120);
     RAWFRAME_EXPECT(kAsked.answer == 3 && kAsked.failures == 2);
     RAWFRAME_EXPECT(kAsked.said == "mod_service_failed fan/penalty/penalty/spin\n");
+}
+
+RAWFRAME_TEST(AServiceRunsAgainOnceItAnswered) {
+    // Asked every second and a half: between two calls nobody knows.
+    const Asked kFails = ask("choosy", -1, {}, 200, 90);
+    RAWFRAME_EXPECT(kFails.failures == 3 && kFails.said == "mod_service_failed fan/penalty/penalty/choosy\n");
+    const Asked kAnswers = ask("choosy", 3, {}, 200, 90, -1);
+    RAWFRAME_EXPECT(kAnswers.failures == 1 && kAnswers.said == "mod_service_failed fan/penalty/penalty/choosy\n"
+                                                               "mod_service_runs_again fan/penalty/penalty/choosy\n");
 }
 
 RAWFRAME_TEST(AFailingProviderChangesNothing) {

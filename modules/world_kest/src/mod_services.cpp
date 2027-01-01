@@ -17,6 +17,7 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldKestEr
 /// Counts a failure, and keeps why of the first one not told yet.
 void failed(ModServices::Service& service, const auto& why) {
     ++service.failures;
+    service.failing = true;
     if (!service.failed.has_value()) {
         result::Error error = why().error();
         service.failed = service.sharedFuel != nullptr ? service.sharedFuel->told(std::move(error)) : std::move(error);
@@ -59,6 +60,7 @@ void serve(kest::DoorCall& call, void* context) noexcept {
             service.machine->endLend(*lent);
             if (outcome.hasValue()) {
                 service.value = service.lent;
+                service.failing = false;
             } else {
                 failed(service, [&outcome]() -> std::unexpected<result::Error> {
                     return outcome.isError() ? std::unexpected{std::move(outcome).takeError()}
@@ -138,6 +140,7 @@ std::uint64_t ModServices::failures() const noexcept {
 
 void ModServices::tellFailures(diagnostics::Emitter& emitter) {
     world::TickReport report;
+    std::vector<std::string_view> unproven;
     for (const std::unique_ptr<Service>& service : services_) {
         if (std::optional<result::Error> failed = std::exchange(service->failed, std::nullopt); failed.has_value()) {
             report.failures.push_back({.system = service->provider, .error = std::move(*failed)});
@@ -145,8 +148,11 @@ void ModServices::tellFailures(diagnostics::Emitter& emitter) {
         if (service->sharedFuel != nullptr && service->sharedFuel->aside()) {
             report.retired.push_back(service->provider);
         }
+        if (service->failing) {
+            unproven.push_back(service->provider);
+        }
     }
-    told_.report(report, tick_, rate_, emitter);
+    told_.report(report, tick_, rate_, emitter, unproven);
 }
 
 } // namespace rawframe::world_kest
