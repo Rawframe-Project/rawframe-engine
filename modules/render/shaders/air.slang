@@ -123,7 +123,7 @@ public float airPasses(Air air, float3 placed)
 // How much of the light from endlessly far along `toward` arrives: none
 // through a layer that never thins, or from below the level, where the way
 // goes down into the layer without end, however far above it the eye is.
-float airPassesSky(Air air, float3 toward)
+public float airPassesSky(Air air, float3 toward)
 {
     // All of a layer above the eye, in meters of its height's extinction
     // times how fast it thins.

@@ -9,6 +9,7 @@
 #include "generated/focus_container.h"
 #include "generated/fxaa_container.h"
 #include "generated/gather_container.h"
+#include "generated/glare_container.h"
 #include "generated/kept_container.h"
 #include "generated/land_container.h"
 #include "generated/local_container.h"
@@ -114,6 +115,7 @@ Pipelines::~Pipelines() {
                          &bloomDown,
                          &mirrorDown,
                          &bloomUp,
+                         &bloomGlare,
                          &localFirst,
                          &localDown,
                          &localLast,
@@ -150,7 +152,7 @@ Pipelines::~Pipelines() {
           meterShader,  skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader, reflectShader,
           motionShader, focusShader,   contactShader, mistShader,      shadesShader,   decalShader,  probeShader,
           skiesShader,  resolveShader, postShader,    overlayShader,   overlaidShader, placesShader, reexposeShader,
-          localShader,  landShader,    sightShader,   keptShader}) {
+          localShader,  landShader,    sightShader,   keptShader,      glareShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     const auto kDestroy = [this](const ProgramShading& shading) {
@@ -659,24 +661,26 @@ result::Status Pipelines::askFor(Effect effect) {
     case Effect::Bloom: {
         RAWFRAME_TRY(makeShader(kBloomContainer, bloomShader));
         RAWFRAME_TRY(makeShader(kGatherContainer, gatherShader));
+        RAWFRAME_TRY(makeShader(kGlareContainer, glareShader));
         // The bloom's chain: halvings, then doublings added to the
         // level above.
         for (const auto& [kEntry, kLabel, kAsked] :
              {std::tuple{std::string_view{"first"}, std::string_view{"rawframe.scene.bloom.first"}, &bloomFirst},
               std::tuple{std::string_view{"down"}, std::string_view{"rawframe.scene.bloom.down"}, &bloomDown},
               std::tuple{std::string_view{"downSeen"}, std::string_view{"rawframe.scene.mirror.down"}, &mirrorDown},
-              std::tuple{std::string_view{"up"}, std::string_view{"rawframe.scene.bloom.up"}, &bloomUp}}) {
+              std::tuple{std::string_view{"up"}, std::string_view{"rawframe.scene.bloom.up"}, &bloomUp},
+              std::tuple{std::string_view{"fs"}, std::string_view{"rawframe.scene.bloom.glare"}, &bloomGlare}}) {
             mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
             def.label = kLabel.data();
             def.labelLength = kLabel.size();
-            def.shader = kAsked == &bloomFirst ? gatherShader : bloomShader;
+            def.shader = kAsked == &bloomFirst ? gatherShader : kAsked == &bloomGlare ? glareShader : bloomShader;
             def.vertexEntry = "vs";
             def.vertexEntryLength = 2;
             def.fragmentEntry = kEntry.data();
             def.fragmentEntryLength = kEntry.size();
             def.colorTargetCount = 1;
             def.colorTargets[0].format = kSceneFormat;
-            if (kAsked == &bloomUp) {
+            if (kAsked == &bloomUp || kAsked == &bloomGlare) {
                 def.colorTargets[0].blend = true;
                 def.colorTargets[0].color = {
                     .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
@@ -1055,7 +1059,7 @@ result::Result<bool> Pipelines::asked(Effect effect) {
     case Effect::DepthOfField:
         return answered({&focusPrefilter, &focusBokeh, &focusCombine});
     case Effect::Bloom:
-        return answered({&bloomFirst, &bloomDown, &mirrorDown, &bloomUp});
+        return answered({&bloomFirst, &bloomDown, &mirrorDown, &bloomUp, &bloomGlare});
     case Effect::LocalExposure:
         return answered({&localFirst, &localDown, &localLast, &localUp, &localEdges});
     case Effect::Fxaa:
