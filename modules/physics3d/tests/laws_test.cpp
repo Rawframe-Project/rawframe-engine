@@ -101,8 +101,16 @@ struct Place : Scene {
     /// below, so flat ground that near under a steep side counts too.
     bool overSomething() {
         const float kHalf = walker().stanceHeight;
-        if (!swept(size.radius + 0.01F, kHalf, {}, {0, -0.1F, 0}).hit) {
-            return false;
+        // Nothing at all: beside a wall it presses against, this begins in the wall,
+        // so it is asked from two centimeters off too.
+        for (const std::array<double, 2>& beside : {std::array{0.0, 0.0},
+                                                    std::array{0.02, 0.0},
+                                                    std::array{-0.02, 0.0},
+                                                    std::array{0.0, 0.02},
+                                                    std::array{0.0, -0.02}}) {
+            if (!swept(size.radius + 0.01F, kHalf, {beside[0], 0, beside[1]}, {0, -0.1F, 0}).hit) {
+                return false;
+            }
         }
         const auto kFlat = [](const RayHit3D& hit) {
             return hit.hit && !hit.inside && hit.normalY >= 0.7F;
