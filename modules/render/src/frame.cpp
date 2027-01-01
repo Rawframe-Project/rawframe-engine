@@ -125,6 +125,8 @@ struct Framer::State {
         std::size_t notPlaced = 0;
         /// Nothing was drawn in it.
         bool empty = false;
+        /// Never given to the device (`FrameTarget::refused`).
+        bool refused = false;
         mrhiRequestId token{};
         mrhiResult outcome = mrhi_success;
     };
@@ -690,17 +692,23 @@ struct Framer::State {
                         .shown = target.surface.has_value() ? std::optional{displaying.has_value()} : std::nullopt,
                         .placed = placing.size(),
                         .notPlaced = target.images.size() - placing.size(),
-                        .empty = !open.drawn};
+                        .empty = !open.drawn,
+                        .refused = target.refused};
         if (taken && target.images.empty()) {
             device->beside([this, told = std::move(taken)] {
-                handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
+                submit();
                 told();
             });
             return true;
         }
-        handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
+        submit();
         RAWFRAME_TRY(settle());
         return true;
+    }
+
+    /// Gives the frame handed over to the device, unless it is to be refused.
+    void submit() {
+        handed->outcome = handed->refused ? mrhi_errorCapacity : mrhiDevice_SubmitFrame(native, &handed->token);
     }
 
     /// Ends the frame handed over, whether the device took it or not.
@@ -713,7 +721,11 @@ struct Framer::State {
         handed.reset();
         if (ended.outcome != mrhi_success) {
             // Some limits leave it open, and none could begin after it.
-            return drop(ended.recorders, failed("the frame could not be submitted", ended.outcome).error());
+            result::Error error = failed("the frame could not be submitted", ended.outcome).error();
+            if (ended.refused) {
+                error = std::move(error).withContext("limit", "render.refuse_every");
+            }
+            return drop(ended.recorders, std::move(error));
         }
         statistics.mostUnnamedBytes = std::max(statistics.mostUnnamedBytes, uploads.unnamed(measure()));
         device->handedOver(ended.handingOver);

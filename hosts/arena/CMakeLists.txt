@@ -400,7 +400,7 @@ if(RAWFRAME_BUILD_TESTS)
         # render texture, and a picture read back lit in many shades;
         # the bots wander, so the last may be a camera against the ramp;
         # and the strollers' figures skinned as their animators
-        # pose them.
+        # pose them. One frame in three is refused, and nothing is missing for it.
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.tga)
         configure_file(tests/plaza_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.conf @ONLY)
         add_test(NAME plaza_drawn
@@ -412,7 +412,7 @@ if(RAWFRAME_BUILD_TESTS)
                              FIXTURES_REQUIRED plaza_content
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
-                             "\"code\":\"scene_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"models\":[1-9][0-9]+,\"modelsSkinned\":[1-9][0-9]*,\"drawCalls\":[1-9][0-9]+,\"modelsLeftOut\":0,\"meshesUploaded\":([3-9]|1[0-9]),[^\n]*\"emittersDrawn\":[1-9][0-9]*,\"particlesDrawn\":[1-9][0-9]+,\"particlesLeftOut\":0,\"ribbonsDrawn\":[1-9][0-9]+,\"viewFrames\":[1-9][0-9]*.*\"code\":\"scene_effects_summary\"[^\n]*\"framesOccluded\":[1-9][0-9]+,[^\n]*\"postProcessesRun\":[1-9][0-9]+,\"postProcessesLeftOut\":0.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,[^\n]*\"mostColors\":[1-9][0-9][0-9]+,[^\n]*\"captured\":true")
+                             "\"code\":\"scene_drawing_summary\"[^\n]*\"frames\":[1-9][0-9]+,[^\n]*\"models\":[1-9][0-9]+,\"modelsSkinned\":[1-9][0-9]*,\"drawCalls\":[1-9][0-9]+,\"modelsLeftOut\":0,\"meshesUploaded\":([3-9]|1[0-9]),[^\n]*\"emittersDrawn\":[1-9][0-9]*,\"particlesDrawn\":[1-9][0-9]+,\"particlesLeftOut\":0,\"ribbonsDrawn\":[1-9][0-9]+,\"viewFrames\":[1-9][0-9]*.*\"code\":\"scene_effects_summary\"[^\n]*\"framesOccluded\":[1-9][0-9]+,[^\n]*\"postProcessesRun\":[1-9][0-9]+,\"postProcessesLeftOut\":0.*\"code\":\"frame_summary\"[^\n]*\"readBacks\":[1-9][0-9]*,[^\n]*\"mostColors\":[1-9][0-9][0-9]+,[^\n]*\"captured\":true.*\"code\":\"frames_left_out\"[^\n]*\"limits\":\"render.refuse_every\"")
         # The plaza as a player's window has it, its picture made beside the next
         # steps (host.drawing_beside): no picture is kept, which would have all
         # in one row. Its figures walk while they are drawn.
@@ -528,6 +528,17 @@ if(RAWFRAME_BUILD_TESTS)
                              SKIP_REGULAR_EXPRESSION "skip: no device;skip: no shader toolchain"
                              PASS_REGULAR_EXPRESSION
                              "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":5,\"unknownMaterials\":0,")
+        # Shore again, held still: two players side by side who look one way,
+        # its water a mirror to both, against one alone. What a view keeps,
+        # counts or tells for itself is found by the two not being as one.
+        add_test(NAME shore_views
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/views_seen.py
+                         $<TARGET_FILE:rawframe_host_cook_tool> $<TARGET_FILE:rawframe_host_arena>
+                         ${PROJECT_SOURCE_DIR}/games/shore ${CMAKE_CURRENT_BINARY_DIR}/shore_views ${RAWFRAME_SHELL}
+                 WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(shore_views PROPERTIES
+                             SKIP_REGULAR_EXPRESSION "skip: no device;skip: no shader toolchain"
+                             PASS_REGULAR_EXPRESSION "two views are as one")
         add_test(NAME plaza_split
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/plaza_split.conf

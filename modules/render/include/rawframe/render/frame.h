@@ -189,6 +189,9 @@ struct FrameTarget {
     bool timed = false;
     /// The parts the frame is made without (`Frame::without`); outlives it.
     const PartsLeftOut* leftOut = nullptr;
+    /// Made whole and then refused in the device's place, as one of its limits
+    /// would, for a test of what that leaves behind.
+    bool refused = false;
     /// Windows beside the one shown, where an editor shows a panel apart:
     /// each one's prepared surface, its size in pixels, and which
     /// window it is (`window::WindowId`'s value). The UI draws each one's

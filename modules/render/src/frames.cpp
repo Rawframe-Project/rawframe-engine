@@ -171,6 +171,7 @@ public:
                             configuration.truth("render.submitting_beside", execution::effectiveParallelism() >= 3));
         submitsBeside_ = submitsBeside_ && kMaySubmitBeside;
         RAWFRAME_TRY_ASSIGN(leavesPartsOut_, configuration.truth("render.leave_out_parts", false));
+        RAWFRAME_TRY_ASSIGN(refuseEvery_, configuration.unsignedInteger("render.refuse_every", 0));
         RAWFRAME_TRY_ASSIGN(tellFrames_, configuration.unsignedInteger("render.tell_frames", 0));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFrameRate, configuration.unsignedInteger("render.frame_rate", 0));
         if (kFrameRate > 1000) {
@@ -679,6 +680,7 @@ public:
             kDevice->pump();
         }
         const bool kLacked = kDevice != nullptr && kDevice->compiling();
+        target_.refused = refuseEvery_ != 0 && ++wanted_ % refuseEvery_ == 0;
         // What the device idles while this one is made is not counted as the
         // frame's: whether the one before still runs is seen at the last.
         const auto kMade = framer_->make(
@@ -1199,6 +1201,9 @@ private:
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t readEvery_ = 60;
+    /// One of how many frames is refused, nought for none, and how many were made.
+    std::uint64_t refuseEvery_ = 0;
+    std::uint64_t wanted_ = 0;
     /// Of `render.tell_frames`, those still to be made; nought once said.
     std::uint64_t tellFrames_ = 0;
     /// Whether what the frames show is whole, judged from the second iteration
