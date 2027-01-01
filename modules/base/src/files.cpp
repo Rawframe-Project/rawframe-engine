@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -96,8 +95,10 @@ std::optional<std::string> readWholeFile(const std::filesystem::path& path, std:
 }
 #else
 std::optional<std::string> readWholeFile(const std::filesystem::path& path, std::size_t most) {
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
+    // Not through a stream: libc++'s opens a folder too, and takes a read that
+    // failed for the end of the file.
+    std::FILE* const file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
         return std::nullopt;
     }
     constexpr std::size_t kBlock = std::size_t{1} << 20U;
@@ -105,6 +106,7 @@ std::optional<std::string> readWholeFile(const std::filesystem::path& path, std:
     std::error_code error;
     if (const auto kSize = std::filesystem::file_size(path, error); !error) {
         if (kSize > most) {
+            static_cast<void>(std::fclose(file));
             return std::nullopt;
         }
         text.reserve(static_cast<std::size_t>(kSize) + kBlock);
@@ -114,13 +116,15 @@ std::optional<std::string> readWholeFile(const std::filesystem::path& path, std:
     for (;;) {
         const std::size_t kHad = text.size();
         text.resize(kHad + kBlock);
-        file.read(text.data() + kHad, static_cast<std::streamsize>(kBlock));
-        text.resize(kHad + static_cast<std::size_t>(file.gcount()));
-        if (!file || text.size() > most) {
+        const std::size_t kGot = std::fread(text.data() + kHad, 1, kBlock, file);
+        text.resize(kHad + kGot);
+        if (kGot < kBlock || text.size() > most) {
             break;
         }
     }
-    if (file.bad() || text.size() > most) {
+    const bool kFailed = std::ferror(file) != 0;
+    static_cast<void>(std::fclose(file));
+    if (kFailed || text.size() > most) {
         return std::nullopt;
     }
     return text;

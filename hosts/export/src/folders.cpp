@@ -26,14 +26,18 @@ namespace rawframe::export_tool {
 namespace {
 
 /// Every file under `directory`, by its path from there with `/` between
-/// names, in order.
-std::vector<std::string> filesUnder(const fs::path& directory) {
+/// names, in order; none at all where they cannot all be listed.
+std::optional<std::vector<std::string>> filesUnder(const fs::path& directory) {
     std::vector<std::string> files;
     std::error_code error;
     for (fs::recursive_directory_iterator walk{directory, error}, end; !error && walk != end; walk.increment(error)) {
         if (walk->is_regular_file(error)) {
             files.push_back(fs::relative(walk->path(), directory, error).generic_string());
         }
+    }
+    if (error) {
+        std::fprintf(stderr, "rawframe-export: %s cannot be listed\n", directory.string().c_str());
+        return std::nullopt;
     }
     std::ranges::sort(files);
     return files;
@@ -266,7 +270,11 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
     // What the page fetches and hands the client, and what the client plays;
     // the page adds where the server is.
     document::Value files = document::Value::array();
-    for (const std::string& file : filesUnder(exported.output / "web" / "library")) {
+    const std::optional<std::vector<std::string>> kHeld = filesUnder(exported.output / "web" / "library");
+    if (!kHeld.has_value()) {
+        return false;
+    }
+    for (const std::string& file : *kHeld) {
         files.push(document::Value::string(file));
     }
     document::Value play = document::Value::object();
