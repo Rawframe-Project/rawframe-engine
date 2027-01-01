@@ -72,20 +72,81 @@ struct Place : Scene {
     bool stands() {
         return walker().ground == static_cast<std::uint8_t>(Ground::Grounded);
     }
-    /// Whether it finds no way down, here or two centimeters beside: none that is
-    /// two centimeters wider than it. It keeps five millimeters from everything.
+    /// A capsule of this radius as tall as it stands now, swept by that way from
+    /// beside where it stands.
+    RayHit2D swept(float radius, float halfHeight, std::array<double, 2> beside, std::array<float, 2> way) {
+        Pose2D from = pose(who);
+        from.x += beside[0];
+        from.y += beside[1];
+        return physics->castShape(Probe2D{.shape = static_cast<std::uint8_t>(Shape::Capsule),
+                                          .width = radius,
+                                          .height = halfHeight,
+                                          .without = who},
+                                  from,
+                                  way,
+                                  kEveryClass);
+    }
+    /// Whether `hit` lies on an edge: a thinner capsule meets that elsewhere, and a
+    /// side everywhere alike.
+    bool onEdge(const RayHit2D& hit) {
+        const RayHit2D kThinner = swept(size.radius * 0.8F, walker().stanceHeight, {}, {0, -0.2F});
+        return !kThinner.hit || kThinner.entity != hit.entity || std::abs(kThinner.normalY - hit.normalY) > 0.02F;
+    }
+    /// Whether it has something to stand on within ten centimeters: ground that is
+    /// flat enough, or the edge of a step with such ground up to 32 cm below its feet,
+    /// or no way down at all. A way down is two centimeters wider than it, and begins
+    /// up to thirty centimeters beside it. An edge and a steep side look alike from
+    /// below, so flat ground that near under a steep side counts too.
     bool overSomething() {
-        const Probe2D kRoom{.shape = static_cast<std::uint8_t>(Shape::Capsule),
-                            .width = size.radius + 0.01F,
-                            .height = walker().stanceHeight,
-                            .without = who};
+        const float kHalf = walker().stanceHeight;
+        // Nothing at all: beside a wall it presses against, this begins in the wall,
+        // so it is asked from two centimeters off too.
         for (const std::array<double, 2>& beside :
              {std::array{0.0, 0.0}, std::array{0.02, 0.0}, std::array{-0.02, 0.0}}) {
-            Pose2D from = pose(who);
-            from.x += beside[0];
-            from.y += beside[1];
-            if (!physics->castShape(kRoom, from, {0, -0.1F}, kEveryClass).hit) {
+            if (!swept(size.radius + 0.01F, kHalf, {beside[0], beside[1]}, {0, -0.1F}).hit) {
                 return false;
+            }
+        }
+        const auto kFlat = [](const RayHit2D& hit) {
+            return hit.hit && !hit.inside && hit.normalY >= 0.7F;
+        };
+        // Nearly as wide as it is, or thinner where it lies a little in something. The
+        // thinner meets an edge that it stands on further out, where that looks steeper.
+        for (const float less : {0.001F, 0.004F, 0.01F}) {
+            const float kOut = 0.7142F * (size.radius + 0.012F) / (size.radius - less);
+            const float kLeast = std::sqrt(1 - (kOut * kOut));
+            std::vector<RayHit2D> met;
+            physics->castShapeEach(Probe2D{.shape = static_cast<std::uint8_t>(Shape::Capsule),
+                                           .width = size.radius - less,
+                                           .height = kHalf,
+                                           .without = who},
+                                   pose(who),
+                                   {0, -0.1F},
+                                   kEveryClass,
+                                   met);
+            if (std::any_of(met.begin(), met.end(), [&](const RayHit2D& hit) {
+                    return kFlat(hit) || (hit.hit && !hit.inside && hit.normalY >= kLeast && onEdge(hit));
+                })) {
+                return true;
+            }
+        }
+        const int kWays = 2;
+        for (int way = 0; way < kWays; ++way) {
+            const double kTurn = way * 2 * 3.14159265 / kWays;
+            const std::array<double, 2> kToward = {std::cos(kTurn), std::sin(kTurn)};
+            for (const double part : {0.0, 0.5, 1.0}) {
+                const double kAway = part * (static_cast<double>(size.radius) + 0.02);
+                if (kFlat(swept(0.005F, 0.005F, {kToward[0] * kAway, 0}, {0, -(kHalf + size.radius + 0.32F)}))) {
+                    return true;
+                }
+            }
+            for (const float aside : {0.0F, 0.02F, 0.06F, 0.15F, 0.3F}) {
+                const std::array<float, 2> kAside = {static_cast<float>(kToward[0]) * aside,
+                                                     static_cast<float>(kToward[1]) * aside};
+                const bool kGoes = aside == 0 || !swept(size.radius - 0.004F, kHalf, {}, {kAside[0], 0}).hit;
+                if (kGoes && !swept(size.radius + 0.01F, kHalf, {static_cast<double>(kAside[0]), 0}, {0, -0.1F}).hit) {
+                    return false;
+                }
             }
         }
         return true;
@@ -509,7 +570,11 @@ struct Room {
                 return "caught";
             }
             // Not where it is only on its way up a step, or pushed off one.
-            hovers = place.stands() && !place.overSomething() ? hovers + 1 : 0;
+            if (!place.stands() || place.overSomething()) {
+                hovers = 0;
+            } else if (at.y < kWas.y + 1.0e-4) {
+                ++hovers;
+            }
             if (hovers > place.ticksOf(0.25)) {
                 return "stands on nothing";
             }
