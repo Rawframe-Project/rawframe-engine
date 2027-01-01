@@ -29,11 +29,11 @@ struct Field {
     Node node;
 
     explicit Field(std::string_view text, float width = 200, float padding = 0) {
-        static const std::string kAhem = test::readFile(RAWFRAME_UI_FONTS "Ahem.ttf");
-        tree = std::move(*Tree::create(16));
+        static const std::string kAhem = test::neededFile(RAWFRAME_UI_FONTS "Ahem.ttf");
+        tree = test::needed(Tree::create(16), "a tree");
         RAWFRAME_EXPECT(tree->addFont(std::as_bytes(std::span{kAhem.data(), kAhem.size()})).has_value());
-        root = *tree->add(1);
-        node = *tree->addEditable(2);
+        root = test::needed(tree->add(1), "the root");
+        node = test::needed(tree->addEditable(2), "the field");
         RAWFRAME_EXPECT(tree->attach(root, node).has_value());
         RAWFRAME_EXPECT(
             tree->setLayout(root, {.direction = Direction::Column, .alignItems = Align::Start, .padding = {7, 7, 3, 3}})
@@ -235,7 +235,7 @@ RAWFRAME_TEST(AMaskedFieldDrawsBulletsAndKeepsItsText) {
 RAWFRAME_TEST(OnlyANodeAddedEditableIsEditedAndItKeepsItsKey) {
     Field field{"AB"};
     RAWFRAME_EXPECT(field.tree->keyOf(field.node) == 2);
-    const Node kLabel = *field.tree->add(3);
+    const Node kLabel = test::needed(field.tree->add(3), "the label");
     RAWFRAME_EXPECT(field.tree->setText(kLabel, "AB", {.size = 10}).has_value());
     RAWFRAME_EXPECT(!field.tree->textAt(kLabel, 0, 0).has_value() && field.tree->textOf(kLabel) == "AB");
     // Cleared, it shows nothing and is still editable.

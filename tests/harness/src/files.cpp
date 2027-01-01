@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #if defined(__wasi__)
 #include <dirent.h>
@@ -22,6 +23,19 @@ std::string readFile(const std::string& path) {
         text.append(buffer, got);
     }
     std::fclose(file);
+    return text;
+}
+
+void endWithout(std::string_view what) noexcept {
+    std::fprintf(stderr, "the test cannot go on without %.*s\n", static_cast<int>(what.size()), what.data());
+    std::abort();
+}
+
+std::string neededFile(const std::string& path) {
+    std::string text = readFile(path);
+    if (text.empty()) {
+        endWithout(path);
+    }
     return text;
 }
 

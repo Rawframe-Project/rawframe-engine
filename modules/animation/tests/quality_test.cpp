@@ -36,11 +36,16 @@ constexpr std::array<std::size_t, 2> kLegs = {3, 4};
 constexpr double kLeg = 1.0;
 
 std::string plaza(const std::string& name) {
-    return test::readFile(RAWFRAME_PLAZA + name);
+    return test::neededFile(RAWFRAME_PLAZA + name);
 }
 
 std::shared_ptr<const Clip> gait(const std::string& name) {
-    return std::make_shared<const Clip>(*readClip(plaza("stroll/" + name + ".rfanim")));
+    return std::make_shared<const Clip>(
+        test::needed(readClip(plaza("stroll/" + name + ".rfanim")), "the clip " + name));
+}
+
+Skeleton rig() {
+    return test::needed(readSkeleton(plaza("stroll/rig.rfanim")), "the strollers' rig");
 }
 
 double apart(const Point& one, const Point& other) {
@@ -110,13 +115,13 @@ private:
 
 /// The strollers' own graph.
 std::shared_ptr<const CompiledGraph> stroll() {
-    const Graph kGraph = *readGraph(plaza("stroll.rfanim"));
+    const Graph kGraph = test::needed(readGraph(plaza("stroll.rfanim")), "the strollers' graph");
     std::vector<NamedClip> clips;
     std::size_t next = 0;
     for (const char* const kName : {"idle", "walk", "run"}) {
         clips.push_back(NamedClip{std::get<ClipNode>(kGraph.nodes[next++].node).clip, gait(kName)});
     }
-    return *CompiledGraph::compile(kGraph, *readSkeleton(plaza("stroll/rig.rfanim")), *clips[0].clip->skeleton, clips);
+    return *CompiledGraph::compile(kGraph, rig(), *clips[0].clip->skeleton, clips);
 }
 
 } // namespace
@@ -175,10 +180,7 @@ RAWFRAME_TEST(ALoopGoesRoundWithoutAStep) {
                            .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kIdle}},
                                      GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
                            .presentation = {}};
-        Figure figure{*CompiledGraph::compile(kGraph,
-                                              *readSkeleton(plaza("stroll/rig.rfanim")),
-                                              *kClip->skeleton,
-                                              std::vector<NamedClip>{{kIdle, kClip}})};
+        Figure figure{*CompiledGraph::compile(kGraph, rig(), *kClip->skeleton, std::vector<NamedClip>{{kIdle, kClip}})};
         double round = 0;
         double within = 0;
         double playhead = 0;
@@ -216,11 +218,8 @@ RAWFRAME_TEST(ATransitionBrokenOffGoesOnFromWhatIsShown) {
                   GraphNode{.id = 4, .node = OutputNode{.pose = {.node = 3}}}},
         .presentation = {}};
     const std::shared_ptr<const Clip> kStands = gait("idle");
-    const std::shared_ptr<const CompiledGraph> kMachine =
-        *CompiledGraph::compile(kGraph,
-                                *readSkeleton(plaza("stroll/rig.rfanim")),
-                                *kStands->skeleton,
-                                std::vector<NamedClip>{{kIdle, kStands}, {kRun, gait("run")}});
+    const std::shared_ptr<const CompiledGraph> kMachine = *CompiledGraph::compile(
+        kGraph, rig(), *kStands->skeleton, std::vector<NamedClip>{{kIdle, kStands}, {kRun, gait("run")}});
     // Told to run at the tenth tick, and to stand again `after` ticks later.
     const auto kLargest = [&kMachine](int after) {
         Figure figure{kMachine};
