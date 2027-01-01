@@ -633,37 +633,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     }
     skyline.land(frame.grounds);
     skyline.wood(frame.stands);
-    // The translucent after the opaque, farthest first, so each blends
-    // over what is behind it; the opaque keep their order.
-    const auto kTranslucent = std::ranges::stable_partition(frame.draws, [this](const SceneDraw& draw) {
-        return draw.material >= translucent.size() || !translucent[draw.material];
-    });
-    frame.translucent = kTranslucent.size();
-    const auto kAway = [](const SceneDraw& draw) {
-        return (draw.model[12] * draw.model[12]) + (draw.model[13] * draw.model[13]) +
-               (draw.model[14] * draw.model[14]);
-    };
-    std::ranges::stable_sort(kTranslucent, [&kAway](const SceneDraw& left, const SceneDraw& right) {
-        return kAway(left) > kAway(right);
-    });
-    // The opaque by their material's program, so a device sets each
-    // once, then by its texture, so it binds each once;
-    // within one, by mesh as they were.
-    const auto kTextureOf = [this](const SceneDraw& draw) {
-        return draw.material < frame.textures.size() ? frame.textures[draw.material] : SceneTextures{};
-    };
-    // A program is its material's alone, so it is known by the
-    // material's place; the engine's own program, nought, first.
-    const auto kProgramOf = [this](const SceneDraw& draw) {
-        return draw.material < frame.programs.size() && frame.programs[draw.material] != nullptr ? draw.material : 0U;
-    };
-    std::ranges::stable_sort(std::ranges::subrange(frame.draws.begin(), kTranslucent.begin()),
-                             [&kTextureOf, &kProgramOf](const SceneDraw& left, const SceneDraw& right) {
-                                 const std::uint32_t kLeftProgram = kProgramOf(left);
-                                 const std::uint32_t kRightProgram = kProgramOf(right);
-                                 return kLeftProgram != kRightProgram ? kLeftProgram < kRightProgram
-                                                                      : kTextureOf(left) < kTextureOf(right);
-                             });
+    frame.translucent = drawOrder.sort(frame.draws);
     temporal(camera, kSees);
     frame.cut = !continuous;
     frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
@@ -1095,6 +1065,7 @@ void placeMaterials(Scene::State& state, std::span<const SceneMaterial> material
             state.translucent[kAt->second] = blends(kMaterial.blob);
         }
     }
+    state.drawOrder.rank(state.frame, state.translucent);
 }
 
 } // namespace

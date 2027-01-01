@@ -7,6 +7,7 @@
 #include "bounded.h"
 #include "clusters.h"
 #include "covers.h"
+#include "draw_order.h"
 #include "lights.h"
 #include "placements.h"
 #include "probes.h"
@@ -140,6 +141,7 @@ struct Scene::State {
     /// the material at each place is translucent.
     std::map<std::uint64_t, std::uint32_t> materials;
     std::vector<bool> translucent;
+    DrawOrder drawOrder;
     std::vector<ModelInstance> extracted;
     /// The extracted skinned models' palettes, those a frame asked for, and the
     /// joints each mesh's skin names found among its skeleton's bones.

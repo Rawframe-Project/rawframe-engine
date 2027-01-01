@@ -446,6 +446,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
     State& shown = *reflecting;
     shown.materials = materials;
     shown.translucent = translucent;
+    shown.drawOrder.rankAs(drawOrder);
     shown.frame.materials = frame.materials;
     shown.frame.textures = frame.textures;
     shown.frame.programs = frame.programs;
