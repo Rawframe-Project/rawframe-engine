@@ -35,7 +35,7 @@ void serve(kest::DoorCall& call, void* context) noexcept {
     if (service.sharedFuel != nullptr) {
         most = service.sharedFuel->left(*service.tick);
         // The call, its one lend, and the copy of the value.
-        const std::uint64_t kCall = std::min(most, 2 + (service.value.size() / kCopiedBytesAStep));
+        const std::uint64_t kCall = std::min(most, std::uint64_t{2} + (service.value.size() / kCopiedBytesAStep));
         service.sharedFuel->take(kCall);
         most -= kCall;
     }

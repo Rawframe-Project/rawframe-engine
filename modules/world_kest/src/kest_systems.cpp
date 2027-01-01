@@ -418,7 +418,7 @@ private:
             return {};
         }
         // Each call lends every column, and that is work of its own.
-        RAWFRAME_TRY(pay(chunks_.size() * (1 + columns_.size()), fuel));
+        RAWFRAME_TRY(pay(std::uint64_t{chunks_.size()} * (1 + columns_.size()), fuel));
         // What it scans, copied once for the run's calls: World memory is
         // not lent past the chunk it lies in.
         for (Scan& scan : scans_) {

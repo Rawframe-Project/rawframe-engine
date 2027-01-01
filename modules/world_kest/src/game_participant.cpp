@@ -351,18 +351,20 @@ public:
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModFuel,
                             configuration.unsignedInteger("kest.mod_fuel_per_handler", kModTick));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModSpent, configuration.unsignedInteger("kest.mod_spent_ticks", 60));
-        RAWFRAME_TRY_ASSIGN(modHandlers_,
-                            modHandlers(game_,
-                                        layouts_,
-                                        files,
-                                        kest::MachineLimits{.heapBytes = static_cast<std::size_t>(modHeapBytes_),
-                                                            .fuelPerCall = kModFuel},
-                                        ModTickLimits{.fuel = kModTick,
-                                                      .all = kModsTick,
-                                                      .mostSpent = static_cast<std::uint32_t>(std::min<std::uint64_t>(
-                                                          kModSpent, std::numeric_limits<std::uint32_t>::max()))},
-                                        modFuel_,
-                                        timing_.get()));
+        RAWFRAME_TRY_ASSIGN(
+            modHandlers_,
+            modHandlers(game_,
+                        layouts_,
+                        files,
+                        kest::MachineLimits{.heapBytes = static_cast<std::size_t>(std::min<std::uint64_t>(
+                                                modHeapBytes_, std::numeric_limits<std::size_t>::max())),
+                                            .fuelPerCall = kModFuel},
+                        ModTickLimits{.fuel = kModTick,
+                                      .all = kModsTick,
+                                      .mostSpent = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                                          kModSpent, std::numeric_limits<std::uint32_t>::max()))},
+                        modFuel_,
+                        timing_.get()));
         for (const std::unique_ptr<KestSystems>& handlers : modHandlers_) {
             RAWFRAME_TRY(simulation_->addSystems(*handlers));
         }
