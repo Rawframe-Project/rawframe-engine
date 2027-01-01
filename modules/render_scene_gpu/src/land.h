@@ -172,4 +172,21 @@ private:
     std::uint64_t times_ = 0;
 };
 
+/// The sun's shadow maps as a shader asks them for a place nothing is drawn at (std140,
+/// `sun_reach.slang`): its cascades, their far ends, how they are laid out and the eye's
+/// forward; where the eye is on the land's map, and the sun's width with the meters
+/// between the map's texels, nought for no map.
+struct SunMapsBlock {
+    std::array<Matrix4, 4> cascades{};
+    std::array<float, 4> cascadeFar{};
+    std::array<float, 4> shadow{};
+    std::array<float, 4> forward{};
+    std::array<float, 4> eye{};
+    std::array<float, 4> land{};
+};
+static_assert(sizeof(SunMapsBlock) == 336, "the shaders read the sun's maps as 336 bytes");
+
+[[nodiscard]] SunMapsBlock
+sunMapsOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const LandShadow& land) noexcept;
+
 } // namespace rawframe::render_scene_gpu

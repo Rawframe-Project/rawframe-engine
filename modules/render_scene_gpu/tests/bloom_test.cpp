@@ -308,3 +308,80 @@ RAWFRAME_TEST(ALightWithoutEndBlacksOutNothing) {
         }
     }
 }
+
+RAWFRAME_TEST(TheSunsGlareStaysAsItsDiscLeavesThePicture) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const auto kSchema = *schema::RegistryBuilder{}.freeze();
+    auto scene = *render_scene::Scene::create(*kSchema, {});
+    // The light low in the picture, in the dark under a sun so many degrees over its
+    // middle: the picture ends at forty-five. With a roof between the eye and the sun,
+    // or none.
+    const auto kLook = [&](float over, bool roofed, std::array<float, 3> toSun = looking().lights.toSun) {
+        SceneFrame frame = scene->queue({.yaw = std::atan2(-toSun[0], -toSun[2]),
+                                         .pitch = std::asin(toSun[1]) - (over * 0.0174533F),
+                                         .fovY = 1.5707964F,
+                                         .near = 0.1F,
+                                         .exposure = 15,
+                                         .aspect = 1});
+        frame.temporal.enabled = false;
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.dither = false;
+        frame.lights.sun = {0, 0, 0};
+        frame.lights.toSun = toSun;
+        frame.lights.sky = {0, 0, 0};
+        frame.lights.ground = {0, 0, 0};
+        frame.lights.sunWidth = 0.2F;
+        frame.lights.disc = {1e9F, 1e9F, 1e9F};
+        frame.bloom = {.enabled = true, .intensity = 0.02F, .threshold = 1};
+        if (roofed) {
+            SceneDraw roof = box(0, 1, {1, 1, 1, 1});
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                roof.model[12 + axis] = toSun[axis] * 4;
+            }
+            frame.draws = {roof};
+            frame.materials = {render_scene::noMaterial()};
+            frame.shadows.casters = frame.draws;
+            for (std::size_t each = 0; each < frame.shadows.count; ++each) {
+                frame.shadows.cascades[each].firstCaster = 0;
+                frame.shadows.cascades[each].casterCount = 1;
+            }
+        }
+        const auto kPixels = drawnWith(
+            **framer,
+            **made,
+            frame,
+            [](std::uint64_t id) {
+                return render_scene::engineMesh(id);
+            },
+            &render_scene_gpu::RendererStatistics::framesBloomed);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? lightAt(*kPixels, kSide / 2, 48)[1] : -1.0F;
+    };
+    const float kIn = kLook(39, false);
+    const float kLeaving = kLook(45, false);
+    const float kOut = kLook(51, false);
+    const float kFar = kLook(65, false);
+    const float kRoofed = kLook(51, true);
+    // A sun that has set, its whole disc under the horizon.
+    const float kSet = kLook(51, false, {0, -0.28F, -0.96F});
+    std::printf("the sun in the picture %.3f, leaving %.3f, out %.3f, far out %.3f, under a roof %.3f, set %.3f\n",
+                kIn,
+                kLeaving,
+                kOut,
+                kFar,
+                kRoofed,
+                kSet);
+    RAWFRAME_EXPECT(kIn > 0.1F && kIn < 0.9F);
+    // A lens as wide as this draws the disc larger toward the edge, and so its glare.
+    RAWFRAME_EXPECT(std::abs(kLeaving - kIn) < 0.4F * kIn && std::abs(kOut - kLeaving) < 0.4F * kIn);
+    RAWFRAME_EXPECT(kFar < 0.8F * kOut && kFar > 0 && kRoofed < 0.05F * kOut && kSet < 0.05F * kOut);
+}

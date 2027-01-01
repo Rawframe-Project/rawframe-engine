@@ -14,18 +14,11 @@
 namespace rawframe::render_scene_gpu {
 
 /// What the mist's pass reads (std140, `mist.slang`): the jittered view's inverse;
-/// the sun's cascades, their far ends, how they are laid out and the eye's forward;
-/// where the eye is on the land's map, and the sun's width with the meters between the
-/// map's texels; the frame before's view and projection of this frame's places; where in
+/// the sun's maps; the frame before's view and projection of this frame's places; where in
 /// its cell each is asked, with one where that frame's volume holds; and the air.
 struct MistBlock {
     Matrix4 toPoint{};
-    std::array<Matrix4, 4> cascades{};
-    std::array<float, 4> cascadeFar{};
-    std::array<float, 4> shadow{};
-    std::array<float, 4> forward{};
-    std::array<float, 4> eye{};
-    std::array<float, 4> land{};
+    SunMapsBlock sun{};
     Matrix4 before{};
     std::array<float, 4> asked{};
     render::AirBlock air{};
