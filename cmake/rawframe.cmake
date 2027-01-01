@@ -403,14 +403,7 @@ function(rawframe_module_tests)
     else()
         add_test(NAME ${arg_NAME} COMMAND ${target})
     endif()
-    # A thread build's suppressions are every test's (tools/thread.tsan,
-    # the root CMakeLists.txt).
-    if(RAWFRAME_SANITIZE MATCHES "address")
-        # Other libraries' leaks: ALSA's configuration, an OpenXR
-        # runtime's bindings.
-        set_tests_properties(${tests} PROPERTIES ENVIRONMENT
-                             "LSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/tools/libraries.lsan")
-    endif()
+    # A sanitizer's suppressions are every test's (the root CMakeLists.txt).
     # On the web, Maul RHI's page side for Node's run of a test that holds
     # the device (tools/wasi_run.mjs).
     if(TARGET maul-rhi)

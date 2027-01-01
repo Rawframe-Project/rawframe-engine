@@ -233,7 +233,8 @@ endif()
 # Studio, end where a part of the picture fails, as a player's does not
 # (render/parts.h). Every test of a thread build also reads
 # ThreadSanitizer's suppressions for the libraries built without it
-# (tools/thread.tsan).
+# (tools/thread.tsan), and every test of an address build LeakSanitizer's for
+# what other libraries leave (tools/libraries.lsan), before what it asks itself.
 if(RAWFRAME_BUILD_TESTS)
     function(rawframe_mark_tests directory)
         get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
@@ -243,6 +244,9 @@ if(RAWFRAME_BUILD_TESTS)
             if(RAWFRAME_SANITIZE STREQUAL "thread")
                 set_property(TEST ${each} DIRECTORY ${directory} APPEND PROPERTY ENVIRONMENT_MODIFICATION
                              "TSAN_OPTIONS=set:suppressions=${PROJECT_SOURCE_DIR}/tools/thread.tsan")
+            elseif(RAWFRAME_SANITIZE MATCHES "address")
+                set_property(TEST ${each} DIRECTORY ${directory} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+                             "LSAN_OPTIONS=string_prepend:suppressions=${PROJECT_SOURCE_DIR}/tools/libraries.lsan:")
             endif()
         endforeach()
         get_property(below DIRECTORY ${directory} PROPERTY SUBDIRECTORIES)

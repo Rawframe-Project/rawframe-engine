@@ -32,13 +32,6 @@ if(RAWFRAME_MONADO_SERVICE AND NOT WIN32 AND RAWFRAME_BUILD_TESTS)
              COMMAND ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xr_run.sh --hands ${CMAKE_CURRENT_SOURCE_DIR}/tests/hands.py
                      $<TARGET_FILE:rawframe_xr_tests> TrackedHands)
     set_tests_properties(xr_tracked_hands PROPERTIES ENVIRONMENT "RAWFRAME_XR_HANDS=1")
-    # The runtime's leak, as every module test's (tools/libraries.lsan).
-    if(RAWFRAME_SANITIZE MATCHES "address")
-        set_tests_properties(xr PROPERTIES ENVIRONMENT
-                             "LSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/tools/libraries.lsan")
-        set_tests_properties(xr_tracked_hands PROPERTIES ENVIRONMENT
-                             "RAWFRAME_XR_HANDS=1;LSAN_OPTIONS=suppressions=${PROJECT_SOURCE_DIR}/tools/libraries.lsan")
-    endif()
 else()
     rawframe_module_tests(NAME xr SOURCES tests/session_test.cpp)
 endif()

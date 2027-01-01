@@ -18,3 +18,9 @@ leak:xrSuggestInteractionProfileBindings
 # devices as an instance is made (160 bytes); the loader's runtime
 # interface, which makes the instance, is named instead.
 leak:RuntimeInterface::CreateInstance
+# A thread of lavapipe's own may end, or be ending, with what it allocated
+# (65,536 bytes) as LeakSanitizer looks. Its library has no names, so the
+# whole of it is named. That hides none of ours: Maul RHI destroys what a
+# device still holds as the device goes, and a device that is never destroyed
+# leaks Maul RHI's record of it too, which no line here names.
+leak:libvulkan_lvp
