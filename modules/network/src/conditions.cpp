@@ -81,6 +81,10 @@ public:
         return {};
     }
 
+    bool hold(ConnectionId connection, StreamId stream, bool held) noexcept override {
+        return inner_->hold(connection, stream, held);
+    }
+
     void close(ConnectionId connection) noexcept override {
         // After every stream byte already held for it, as a link would.
         out_.push_back(

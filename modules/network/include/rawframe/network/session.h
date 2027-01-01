@@ -197,6 +197,14 @@ public:
     /// keep ends the connection (`QueueExhausted`), never drops the record.
     [[nodiscard]] result::Status
     sendEvent(ConnectionId connection, std::uint64_t lane, std::uint64_t messageType, std::span<const std::byte> body);
+    /// How many more records of a connection's event lane this side's owner takes,
+    /// and how many bytes of them, until it says anew; no bound before it does.
+    /// What is past that, or past half of `kMaximumFramesPerPump`, is left unread, at
+    /// no strike, and waits with its sender, whom the transport holds back. Where it cannot (`Provider::hold`), every
+    /// record is read as if there were no bound.
+    void limitLane(ConnectionId connection, std::uint64_t lane, std::size_t records, std::size_t bytes) noexcept;
+    /// The time its bounds go by.
+    [[nodiscard]] execution::MonotonicInstant now() const noexcept;
     /// The least a client's datagrams must hold to be admitted (server): one that
     /// asks for less is refused as `malformed` with `why`, instead of never
     /// being sent what is larger. `why` is within kMaximumRejectText.

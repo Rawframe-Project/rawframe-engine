@@ -15,7 +15,8 @@ namespace rawframe::world_replication {
 [[nodiscard]] network::SessionProfile sessionProfile(std::size_t sessions);
 
 /// A transport's room for `connections` connections: 256 KiB a connection
-/// holds unread, which a full queue ends.
+/// holds unread. A full queue ends it, but for a game's server, which has the
+/// peer wait (`ProviderProfile::receivingWaits`).
 [[nodiscard]] network::ProviderProfile providerProfile(std::size_t connections);
 
 } // namespace rawframe::world_replication

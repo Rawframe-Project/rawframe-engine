@@ -47,10 +47,26 @@ struct LaneStream {
     StreamId stream;
     /// Incoming: its preface read. Outgoing: written.
     bool prefaced = false;
+    /// Incoming: what has arrived, of which the first `consumed` bytes are read.
     std::vector<std::byte> buffer;
+    std::size_t consumed = 0;
     /// Outgoing: every byte written to it, and its records not yet received.
     std::uint64_t written = 0;
     std::deque<QueuedRecord> queued;
+    /// Incoming: some of it waits, here and with its sender, for the owner to have
+    /// room again.
+    bool held = false;
+};
+
+/// What the owner still takes of a lane (`Sessions::limitLane`).
+struct LaneRoom {
+    std::uint64_t lane = 0;
+    std::size_t records = 0;
+    std::size_t bytes = 0;
+
+    [[nodiscard]] bool fits(std::size_t size) const noexcept {
+        return records > 0 && size <= bytes;
+    }
 };
 
 struct Connection {
@@ -59,6 +75,7 @@ struct Connection {
     std::uint64_t epoch = 0;
     std::vector<LaneStream> incoming;
     std::vector<LaneStream> outgoing;
+    std::vector<LaneRoom> rooms;
     execution::MonotonicInstant deadline;
     /// `Event::from` of one a server accepted.
     std::uint64_t from = 0;
@@ -330,7 +347,7 @@ public:
         std::vector<std::uint64_t> behind;
         for (auto& [id, state] : connections_) {
             state.framesRead = 0;
-            if (std::exchange(state.waiting, false)) {
+            if (std::exchange(state.waiting, false) || std::ranges::any_of(state.incoming, &LaneStream::held)) {
                 behind.push_back(id);
             }
         }
@@ -392,7 +409,7 @@ public:
             return held > (declared != nullptr ? declared->maximumRecord : largest) + 64;
         };
         lane->buffer.insert(lane->buffer.end(), event.bytes.begin(), event.bytes.end());
-        Reader reader{lane->buffer};
+        Reader reader{std::span{lane->buffer}.subspan(lane->consumed)};
         if (!lane->prefaced) {
             auto preface = readPreface(reader);
             if (!preface.has_value()) {
@@ -413,7 +430,18 @@ public:
             lane->lane = preface->eventLaneId;
             lane->prefaced = true;
         }
-        while (reader.remaining() != 0 && mayRead(state)) {
+        const auto kRoom = std::ranges::find(state.rooms, lane->lane, &LaneRoom::lane);
+        // Whether a record of `size` bytes stays unread for want of room.
+        const auto kFull = [&](std::size_t size) {
+            return kRoom != state.rooms.end() &&
+                   (!kRoom->fits(size) || state.framesRead >= kMaximumFramesPerPump / 2) &&
+                   (lane->held || provider_->hold(event.connection, event.stream, true));
+        };
+        // Such a lane stops at half of what a pump reads: what piled up while this
+        // side stood is no one's fault, and the pump's own bound strikes.
+        bool full = reader.remaining() != 0 && kFull(0);
+        while (!full && reader.remaining() != 0 && mayRead(state)) {
+            const Reader kBefore = reader;
             auto frame = readFrame(reader, declared->maximumRecord + varintSize(kMaximumVarint));
             if (!frame.has_value()) {
                 if (frame.error().code() != code(NetworkError::Truncated)) {
@@ -433,17 +461,38 @@ public:
                 end(event.connection, EndReason::ProtocolViolation, into);
                 return;
             }
+            if (kFull(record.remaining())) {
+                reader = kBefore;
+                full = true;
+                break;
+            }
+            if (kRoom != state.rooms.end()) {
+                kRoom->records -= std::min<std::size_t>(kRoom->records, 1);
+                kRoom->bytes -= std::min(kRoom->bytes, record.remaining());
+                full = reader.remaining() != 0 && kFull(0);
+            }
             into.push_back(SessionEvent{.kind = SessionEventKind::Event,
                                         .connection = event.connection,
                                         .eventLane = lane->lane,
                                         .payloadType = *kType,
                                         .payload = {record.rest().begin(), record.rest().end()}});
         }
-        if (!state.waiting && kHeldPast(reader.remaining())) {
+        if (!state.waiting && !full && kHeldPast(reader.remaining())) {
             end(event.connection, EndReason::ProtocolViolation, into);
             return;
         }
-        lane->buffer.erase(lane->buffer.begin(), lane->buffer.begin() + static_cast<std::ptrdiff_t>(reader.consumed()));
+        if (lane->held && !full && !state.waiting) {
+            static_cast<void>(provider_->hold(event.connection, event.stream, false));
+        }
+        lane->held = full || (lane->held && state.waiting);
+        // Cut off once it is half, or a full lane of small records would be moved
+        // whole for each few that are read.
+        lane->consumed += reader.consumed();
+        if (lane->consumed >= lane->buffer.size() - lane->consumed) {
+            lane->buffer.erase(lane->buffer.begin(),
+                               lane->buffer.begin() + static_cast<std::ptrdiff_t>(lane->consumed));
+            lane->consumed = 0;
+        }
     }
 
     void onStreamBytes(const Event& event, std::vector<SessionEvent>& into) {
@@ -816,6 +865,24 @@ void Sessions::pump(std::vector<SessionEvent>& into) {
     }
     core_->strikeWaiting(into);
     core_->expire(into);
+}
+
+void Sessions::limitLane(ConnectionId connection, std::uint64_t lane, std::size_t records, std::size_t bytes) noexcept {
+    const auto kFound = core_->connections_.find(connection.value);
+    if (kFound == core_->connections_.end()) {
+        return;
+    }
+    std::vector<LaneRoom>& rooms = kFound->second.rooms;
+    auto room = std::ranges::find(rooms, lane, &LaneRoom::lane);
+    if (room == rooms.end()) {
+        room = rooms.insert(rooms.end(), LaneRoom{.lane = lane});
+    }
+    room->records = records;
+    room->bytes = bytes;
+}
+
+execution::MonotonicInstant Sessions::now() const noexcept {
+    return core_->clock_->now();
 }
 
 result::Status Sessions::sendFrame(ConnectionId connection, ControlFrame type, std::span<const std::byte> payload) {

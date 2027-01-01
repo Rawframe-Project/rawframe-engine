@@ -696,19 +696,44 @@ RAWFRAME_TEST(WhatIsNotReadWaitsWithItsSender) {
             return client->pendingBytes(*kConnection, *kStream) == 0;
         },
         std::chrono::milliseconds{300}));
+    // Held back after it was read fast for some windows, it still leaves room for
+    // what comes on another stream.
     std::size_t came = 0;
     bool inOrder = true;
-    serverEvents.clear();
-    RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {client.get(), &clientEvents}}, [&] {
+    bool other = false;
+    std::optional<network::StreamId> full;
+    const auto kTake = [&] {
         for (const Event& kEvent : serverEvents) {
+            if (!kEvent.bytes.empty() && !full.has_value() && came >= kSent / 2) {
+                full = kEvent.stream;
+                RAWFRAME_EXPECT(server->hold(kEvent.connection, kEvent.stream, true));
+            }
+            if (!kEvent.bytes.empty() && full.has_value() && full != kEvent.stream) {
+                other = true;
+                RAWFRAME_EXPECT(server->hold(kEvent.connection, *full, false));
+                continue;
+            }
             for (const std::byte kEach : kEvent.bytes) {
                 inOrder = inOrder && kEach == kByte(came++);
             }
         }
         serverEvents.clear();
+    };
+    serverEvents.clear();
+    RAWFRAME_EXPECT(!pumpUntil(
+        {{server.get(), &serverEvents}, {client.get(), &clientEvents}},
+        [&] {
+            kTake();
+            return came >= kSent;
+        },
+        std::chrono::milliseconds{300}));
+    const auto kOther = client->openStream(*kConnection, false);
+    RAWFRAME_EXPECT(kOther.has_value() && client->send(*kConnection, *kOther, std::array<std::byte, 1>{}).has_value());
+    RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {client.get(), &clientEvents}}, [&] {
+        kTake();
         return came >= kSent;
     }));
-    RAWFRAME_EXPECT(came == kSent && inOrder && find(clientEvents, EventKind::Closed) == nullptr);
+    RAWFRAME_EXPECT(came == kSent && inOrder && other && find(clientEvents, EventKind::Closed) == nullptr);
 }
 
 RAWFRAME_TEST(SessionsAdmitOverQuic) {
@@ -845,14 +870,18 @@ RAWFRAME_TEST(AStalledPeerEndsWithinTheEventAge) {
 RAWFRAME_TEST(ABrowserReachesTheServerOverWebTransport) {
     // aioquic, an independent HTTP/3 and WebTransport implementation, plays
     // the browser: it opens a session, sends on a stream and as a
-    // datagram, and the owner answers each way, as on any connection.
+    // datagram, and the owner answers each way, as on any connection. Then it
+    // sends three times what the queue holds while the owner reads nothing,
+    // and all of it comes once it does.
     const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
     auto network = QuicNetwork::create(QuicSettings{.certificate = kIdentity, .webTransport = true});
     RAWFRAME_EXPECT(network.has_value());
     if (!network.has_value()) {
         return;
     }
-    auto server = *(*network)->provider(kProfile);
+    network::ProviderProfile waits = kProfile;
+    waits.receivingWaits = true;
+    auto server = *(*network)->provider(waits);
     const std::uint16_t kPort = listening(*server);
     std::string said;
     std::atomic<bool> browserDone = false;
@@ -876,7 +905,9 @@ RAWFRAME_TEST(ABrowserReachesTheServerOverWebTransport) {
     // aioquic may take seconds to start on a busy runner, and a server that
     // stopped first left the browser unanswered (Windows).
     const auto kDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{60};
-    while (std::chrono::steady_clock::now() < kDeadline && !browserDone && !(answeredStream && answeredDatagram)) {
+    constexpr std::size_t kMuch = 200'000;
+    std::size_t much = 0;
+    while (std::chrono::steady_clock::now() < kDeadline && !browserDone) {
         events.clear();
         server->poll(events, 64);
         for (const Event& event : events) {
@@ -887,6 +918,14 @@ RAWFRAME_TEST(ABrowserReachesTheServerOverWebTransport) {
                 const auto kOwn = server->openStream(browserSide, true);
                 RAWFRAME_EXPECT(kOwn.has_value() && server->send(browserSide, *kOwn, bytesOf("hello")).has_value());
                 answeredStream = true;
+            } else if (event.kind == EventKind::StreamBytes) {
+                if (much == 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{300});
+                }
+                much += event.bytes.size();
+                if (much == kMuch) {
+                    RAWFRAME_EXPECT(server->send(browserSide, event.stream, bytesOf("all")).has_value());
+                }
             } else if (event.kind == EventKind::Datagram && event.bytes == bytesOf("dgram")) {
                 RAWFRAME_EXPECT(server->sendDatagram(browserSide, bytesOf("back")).has_value());
                 answeredDatagram = true;
@@ -901,7 +940,7 @@ RAWFRAME_TEST(ABrowserReachesTheServerOverWebTransport) {
         std::printf("skipped: %s\n", said.c_str());
         return;
     }
-    RAWFRAME_EXPECT(browserSide.valid() && answeredStream && answeredDatagram);
+    RAWFRAME_EXPECT(browserSide.valid() && answeredStream && answeredDatagram && much == kMuch);
     RAWFRAME_EXPECT(said.find("webtransport: answered") != std::string::npos);
     if (said.find("webtransport: answered") == std::string::npos) {
         std::fprintf(stderr, "%s\n", said.c_str());
