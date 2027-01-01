@@ -524,6 +524,30 @@ struct Dice {
     }
 };
 
+/// A box of a room, turned by so many radians.
+struct Turned {
+    double x = 0;
+    double y = 0;
+    double wide = 0;
+    double high = 0;
+    double turn = 0;
+
+    /// Whether one of `size` with its feet there is in it, asked every few centimeters.
+    [[nodiscard]] bool meets(Size size, double atX, double feet) const {
+        for (int step = 0; step <= 32; ++step) {
+            const double kX = atX - x;
+            const double kY =
+                feet + static_cast<double>(size.radius + (size.halfHeight * 2 * static_cast<float>(step) / 32)) - y;
+            const double kAlong = std::max(std::abs((kX * std::cos(turn)) + (kY * std::sin(turn))) - wide, 0.0);
+            const double kAcross = std::max(std::abs((kY * std::cos(turn)) - (kX * std::sin(turn))) - high, 0.0);
+            if (std::hypot(kAlong, kAcross) < static_cast<double>(size.radius)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 /// A closed room of 20 by 10 m with walls 0.2 m thick, twelve turned boxes and
 /// maybe three platforms that come and go, and one who runs at up to `most`,
 /// jumps and crouches in it for half a minute.
@@ -543,19 +567,32 @@ struct Room {
         for (const double x : {-10.1, 10.1}) {
             place.box(Motion::Static, x, 5, 0.1F, 5.2F);
         }
-        for (int left = 12; left > 0; --left) {
+        std::array<Turned, 12> boxes{};
+        for (Turned& made : boxes) {
             const double kX = dice.roll(-9, 9);
             const double kY = dice.roll(0, 8);
             const float kWide = 0.1F + (dice.roll() * 1.5F);
             const float kHigh = 0.05F + (dice.roll() * 0.5F);
-            place.box(Motion::Static, kX, kY, kWide, kHigh, dice.roll() * 180);
+            const float kDegrees = dice.roll() * 180;
+            place.box(Motion::Static, kX, kY, kWide, kHigh, kDegrees);
+            made = {.x = kX, .y = kY, .wide = kWide, .high = kHigh, .turn = kDegrees * 3.14159265 / 180};
         }
         for (std::size_t index = 0; moving && index < platforms.size(); ++index) {
             speeds[index] = 1 + (dice.roll() * 4);
             platforms[index] =
                 place.box(Motion::Kinematic, -6 + (static_cast<double>(index) * 6), dice.roll(2, 6), 1, 0.15F);
         }
-        place.enter(dice.roll(-9, 9), 9.7 - static_cast<double>(size.tall()));
+        // Where there is room for it: who begins inside a box may never come out.
+        const double kFeet = 9.7 - static_cast<double>(size.tall());
+        double x = dice.roll(-9, 9);
+        for (int again = 50; again > 0 && std::ranges::any_of(boxes,
+                                                              [&](const Turned& box) {
+                                                                  return box.meets(size, x, kFeet);
+                                                              });
+             --again) {
+            x = dice.roll(-9, 9);
+        }
+        place.enter(x, kFeet);
     }
 
     void movePlatforms(int tick) {
