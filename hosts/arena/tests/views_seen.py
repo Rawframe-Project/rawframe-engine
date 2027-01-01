@@ -5,13 +5,15 @@ for two than for one, and what the log warns of is told for both.
 
 What is kept, counted or told by each view for itself shows here, where a run
 with one player shows nothing: a second view that loads the World again, takes
-what the first left of a frame's room, or is forgotten. One frame in three of
-the two players' run is refused as by a limit of the device, so what such a
-frame leaves out shows as well. No picture is blended with those before it, since
-they are let go after a refused one. The game is Shore, whose
-water is a mirror, with its views held still and its players side by side. It is
-cooked (cooked.sh) and drawn (drawn.py), one test, so that a machine without
-the shader toolchain or a device skips.
+what the first left of a frame's room, or is forgotten. Every other frame of
+the two players' run is refused as by a limit of the device, so a texture that
+such a frame was to upload, and that is taken for uploaded, shows as well. No
+picture is blended with those before it, since they are let go after a refused
+one.
+
+The game is Shore, whose water is a mirror, with its views held still and its
+players side by side. It is cooked (cooked.sh) and drawn (drawn.py), one test,
+so that a machine without the shader toolchain or a device skips.
 
 usage: views_seen.py <rawframe-cook> <rawframe-arena> <shore's folder> <a folder of its own> [<shell>]
 with the shell that runs cooked.sh where a script does not start by itself
@@ -25,8 +27,8 @@ import sys
 from drawn import FRAMES_MADE, drawn
 
 WIDTH, HEIGHT = 160, 90
-# Of 255, on the mean: how far the two of one frame may be apart, 0.03 on a Radeon,
-# and one of them from the run with one player, whose last frame is another, 0.4.
+# Of 255, on the mean: how far the two of one frame may be apart, nought on a Radeon,
+# and one of them from the run with one player, whose last frame is another, 0.7.
 BESIDE, ALONE = 0.3, 1.2
 # What a frame uploads for its views is theirs; what it holds is the device's.
 ONCE = ("meshesUploaded", "texturesUploaded")
@@ -137,7 +139,7 @@ def main():
         configuration = f"{folder}/{players}.conf"
         with open(configuration, "w", encoding="utf-8") as made:
             made.write(CONFIGURATION.format(game=game, content=content, capture=capture, players=players,
-                                            refuse=3 * (players - 1), width=WIDTH * players, height=HEIGHT))
+                                            refuse=2 * (players - 1), width=WIDTH * players, height=HEIGHT))
         status, log = drawn(arena, configuration, FRAMES_MADE, 6)
         if log is None:
             print("skip: no device")

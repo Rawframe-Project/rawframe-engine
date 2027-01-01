@@ -32,8 +32,8 @@ render.capture = @CAPTURE@
 # ambient occlusion.
 scene.shadow_side = 256
 render.read_every = 8
-# One frame in three is refused as by a limit of the device: what it was to
-# spawn, upload or keep must be in the next.
+# One frame in three is refused as by a limit of the device: those after it
+# go on without an error.
 render.refuse_every = 3
 # What is checked is what is drawn, not how fast a loaded machine ticks:
 # the World may fall behind without the server refusing the bots, as a

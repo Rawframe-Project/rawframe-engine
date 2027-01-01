@@ -400,7 +400,7 @@ if(RAWFRAME_BUILD_TESTS)
         # render texture, and a picture read back lit in many shades;
         # the bots wander, so the last may be a camera against the ramp;
         # and the strollers' figures skinned as their animators
-        # pose them. One frame in three is refused, and nothing is missing for it.
+        # pose them. One frame in three is refused, and the others go on.
         set(CAPTURE ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.tga)
         configure_file(tests/plaza_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_drawn.conf @ONLY)
         add_test(NAME plaza_drawn
