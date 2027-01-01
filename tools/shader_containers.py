@@ -43,6 +43,7 @@ CONTAINERS = (
     ("render_scene_gpu", "overlaid"),
     ("render_scene_gpu", "bloom"),
     ("render_scene_gpu", "gather"),
+    ("render_scene_gpu", "glare"),
     ("render_scene_gpu", "local"),
     ("render_scene_gpu", "meter"),
     ("render_scene_gpu", "skin"),

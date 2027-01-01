@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <maul-rhi/encoder.h>
 
 namespace rawframe::render_scene_gpu {
@@ -18,12 +19,34 @@ constexpr std::uint32_t kBloomLines = 1U << kBloomLevels;
 constexpr float kMostAtOnce = 4.5F;
 /// The widest a level gets, of a picture that is a mere strip.
 constexpr std::uint32_t kWidest = 4096;
+/// How many heights of the picture beside it a sun's glare still reaches it from
+/// (`glare.slang`).
+constexpr float kGlareReach = 3;
 
-mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
+mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind, mrhiTextureAspect aspect = {}) noexcept {
     return mrhiAccess{
         .resource = resource,
         .kind = kind,
-        .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
+        .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = aspect}};
+}
+
+/// Whether the sun of `glare` has some of its disc outside the picture, and near enough.
+bool isBeside(const GlareBlock& glare) noexcept {
+    const auto kAlong = [&](std::size_t row) {
+        return (glare.view[row] * glare.toSun[0]) + (glare.view[row + 4] * glare.toSun[1]) +
+               (glare.view[row + 8] * glare.toSun[2]);
+    };
+    const float kAhead = kAlong(3);
+    const float kLight = glare.disc[0] + glare.disc[1] + glare.disc[2];
+    if (kAhead <= 1e-3F || !(kLight > 0) || !(glare.toSun[3] > 0)) {
+        return false;
+    }
+    // In heights of the picture from its middle.
+    const float kAcross = std::abs(kAlong(0) / kAhead) * glare.shape[0] * 0.5F;
+    const float kUp = std::abs(kAlong(1) / kAhead) * 0.5F;
+    const float kRadius = glare.toSun[3] * glare.shape[2] / kAhead;
+    const float kFar = std::max(kAcross - (glare.shape[0] * 0.5F), kUp - 0.5F);
+    return kFar > -kRadius && kFar < kGlareReach;
 }
 
 } // namespace
@@ -35,10 +58,13 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
                                   bool made,
                                   std::uint32_t width,
                                   std::uint32_t height,
+                                  const SkyBlock& sky,
+                                  const SunMapsBlock& maps,
                                   std::vector<mrhiAccess>& writes) {
     levels_.clear();
     down_.clear();
     up_.clear();
+    glares_ = false;
     enabled_ = frame.bloom.enabled && made;
     if (!enabled_) {
         return {};
@@ -80,6 +106,26 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
         return failed("the bloom's threshold could not be declared", kDeclared);
     }
     writes.push_back(wholeOf(blockResource_, mrhi_accessCopyDestination));
+    const Matrix4& kView = sky.unjittered;
+    glare_ = GlareBlock{.view = kView,
+                        .toSun = sky.toSun,
+                        .disc = sky.disc,
+                        .shape = {static_cast<float>(width) / static_cast<float>(height),
+                                  static_cast<float>(height),
+                                  std::hypot(kView[1], kView[5], kView[9]) * 0.5F,
+                                  frame.bloom.threshold},
+                        .sun = maps,
+                        .clouds = sky.clouds,
+                        .air = sky.air};
+    glares_ = isBeside(glare_);
+    if (!glares_) {
+        return {};
+    }
+    def.size = sizeof(GlareBlock);
+    if (const mrhiResult kDeclared = mrhiDeclareBuffer(native_, &def, &glareResource_); kDeclared != mrhi_success) {
+        return failed("the sun's glare could not be declared", kDeclared);
+    }
+    writes.push_back(wholeOf(glareResource_, mrhi_accessCopyDestination));
     return {};
 }
 
@@ -88,6 +134,11 @@ result::Status BloomPass::write(mrhiPassId upload) {
         enabled_ && (outcome = mrhiPass_WriteBuffer(
                          native_, upload, blockResource_, 0, &block_, sizeof(GatherBlock))) != mrhi_success) {
         return failed("the bloom's threshold could not be written", outcome);
+    }
+    if (mrhiResult outcome = mrhi_success;
+        glares_ && (outcome = mrhiPass_WriteBuffer(native_, upload, glareResource_, 0, &glare_, sizeof(GlareBlock))) !=
+                       mrhi_success) {
+        return failed("the sun's glare could not be written", outcome);
     }
     return {};
 }
@@ -104,24 +155,37 @@ std::size_t BloomPass::finest() const noexcept {
     return levels_.size() > kBloomLevels ? levels_.size() - kBloomLevels : 0;
 }
 
-result::Status BloomPass::addPasses(mrhiResourceId scene) {
+result::Status BloomPass::addPasses(
+    mrhiResourceId scene, mrhiResourceId exposure, mrhiResourceId sunMap, const LandShadow& land, mrhiResourceId none) {
     if (!enabled_) {
         return {};
     }
+    exposure_ = exposure;
+    sunMap_ = sunMap;
+    reaches_ = land.enabled() ? land.map() : none;
     const auto kAdd = [this](mrhiResourceId from,
                              mrhiResourceId into,
                              bool adding,
                              std::vector<mrhiPassId>& passes) -> result::Status {
-        // The first level reads the threshold too.
-        const std::array<mrhiAccess, 2> kReads = {wholeOf(from, mrhi_accessSampled),
-                                                  wholeOf(blockResource_, mrhi_accessUniform)};
+        // The first level reads the threshold too, and the last what the sun's glare asks.
+        std::vector<mrhiAccess> reads = {wholeOf(from, mrhi_accessSampled)};
+        if (&passes == &down_ && down_.empty()) {
+            reads.push_back(wholeOf(blockResource_, mrhi_accessUniform));
+        }
+        if (glares_ && adding && into.index1 == levels_[finest()].index1) {
+            reads.insert(reads.end(),
+                         {wholeOf(glareResource_, mrhi_accessUniform),
+                          wholeOf(exposure_, mrhi_accessStorageRead),
+                          wholeOf(sunMap_, mrhi_accessSampled, mrhi_aspectDepthOnly),
+                          wholeOf(reaches_, mrhi_accessSampled)});
+        }
         mrhiPassDef def = mrhiDefaultPassDef();
         def.colorTargets[0].resource = into;
         def.colorTargets[0].load = adding ? mrhi_loadKeep : mrhi_loadDiscard;
         def.colorTargets[0].store = mrhi_storeKeep;
         def.colorTargetCount = 1;
-        def.accesses = kReads.data();
-        def.accessCount = &passes == &down_ && down_.empty() ? 2 : 1;
+        def.accesses = reads.data();
+        def.accessCount = static_cast<std::uint32_t>(reads.size());
         mrhiPassId made{};
         if (timer_ != nullptr) {
             timer_->time(def, "bloom");
@@ -155,9 +219,25 @@ result::Status BloomPass::record(const Pipelines& pipelines, mrhiResourceId scen
             (outcome = mrhiPass_Begin(native_, pass)) != mrhi_success ||
             (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, pipeline.pipeline)) != mrhi_success ||
             (outcome = mrhiPass_SetBindings(native_, pass, 0, kBindings.data(), kBound)) != mrhi_success ||
-            (outcome = mrhiPass_Draw(native_, pass, 3, 1, 0, 0)) != mrhi_success ||
-            (outcome = mrhiPass_End(native_, pass)) != mrhi_success) {
+            (outcome = mrhiPass_Draw(native_, pass, 3, 1, 0, 0)) != mrhi_success) {
             return failed("the bloom could not be drawn", outcome);
+        }
+        if (glares_ && pass.index1 == up_.back().index1) {
+            const std::array<mrhiBinding, 5> kSun = {bufferAt(0, glareResource_, sizeof(GlareBlock)),
+                                                     bufferAt(1, exposure_, sizeof(ExposureBlock)),
+                                                     depthAt(2, sunMap_),
+                                                     samplerAt(3, pipelines.shadowSampler),
+                                                     textureAt(4, reaches_)};
+            if (mrhiResult outcome = mrhi_success;
+                (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, pipelines.bloomGlare.pipeline)) !=
+                    mrhi_success ||
+                (outcome = mrhiPass_SetBindings(native_, pass, 0, kSun.data(), kSun.size())) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native_, pass, 3, 1, 0, 0)) != mrhi_success) {
+                return failed("the sun's glare could not be drawn", outcome);
+            }
+        }
+        if (const mrhiResult kEnded = mrhiPass_End(native_, pass); kEnded != mrhi_success) {
+            return failed("the bloom could not be drawn", kEnded);
         }
         return {};
     };

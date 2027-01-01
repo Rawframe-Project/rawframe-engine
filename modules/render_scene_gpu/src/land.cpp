@@ -407,4 +407,15 @@ std::uint64_t LandShadow::times() const noexcept {
     return times_;
 }
 
+SunMapsBlock
+sunMapsOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const LandShadow& land) noexcept {
+    SunMapsBlock maps{
+        .cascades = block.cascades, .cascadeFar = block.cascadeFar, .shadow = block.shadow, .forward = block.forward};
+    if (land.enabled()) {
+        maps.eye = land.placeOf(frame.eye);
+        maps.land = {frame.lights.sunWidth, land.cell(), 0, 0};
+    }
+    return maps;
+}
+
 } // namespace rawframe::render_scene_gpu

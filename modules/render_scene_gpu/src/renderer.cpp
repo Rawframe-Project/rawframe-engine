@@ -617,7 +617,10 @@ struct SceneRenderer::State {
         models->countPrograms(now.placed, *pipelines, kDecaled, frame->shadows.count > 0, statistics);
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
-        RAWFRAME_TRY(render::ofPart(kBloom, bloom->declare(*frame, kBlooming, open.width, open.height, writes)));
+        RAWFRAME_TRY(render::ofPart(
+            kBloom,
+            bloom->declare(
+                *frame, kBlooming, open.width, open.height, now.sky, sunMapsOf(*frame, now.block, *land), writes)));
         RAWFRAME_TRY_ASSIGN(const bool kPosting, made(!frame->postProcesses.empty(), Effect::PostProcess));
         RAWFRAME_TRY(post->declare(*frame, kPosting, *textures, writes));
         const std::uint64_t kTable = frame->grading.table;
@@ -748,7 +751,10 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(motionBlur->addPasses(kSteady, models->motion(), models->depth()));
         RAWFRAME_TRY(focus->addPasses(motionBlur->shown(kSteady), models->depth()));
         now.shown = focus->shown(motionBlur->shown(kSteady));
-        RAWFRAME_TRY(render::ofPart(kBloom, bloom->addPasses(now.shown)));
+        RAWFRAME_TRY(render::ofPart(
+            kBloom,
+            bloom->addPasses(
+                now.shown, metering->exposure(), shadows->sunMap(), *land, resourceOf(textures->resource(0)))));
         RAWFRAME_TRY(local->addPasses(now.shown));
         RAWFRAME_TRY(addPicture(open, now.shown));
         RAWFRAME_TRY(overlay->addPasses(models->depth(), resourceOf(open.picture)));

@@ -160,18 +160,29 @@ float3 farHeaps(Clouds clouds, float3 seen, float shows, float cosine)
     return lerp(seen, mean, dense * (1.0 - shows) / max(1.0 - dense * shows, 1e-4));
 }
 
-// The light `behind` seen along `toward` through the clouds, with theirs. A
+// How far off the way `toward` meets a layer, for each it is above the eye.
+float2 reachOf(float3 toward)
+{
+    return toward.xz / (max(toward.y, 0.0) + kLeastClimb);
+}
+
+// How wide a pixel that looks along `toward` is there, as `throughClouds` asks it.
+public float cloudsWide(float3 toward)
+{
+    const float2 reach = reachOf(toward);
+    return max(length(ddx(reach)), length(ddy(reach)));
+}
+
+// The light `behind` seen along `toward` through the clouds, with theirs, by a
+// pixel that `widens` so much (`cloudsWide`), nought for a mere ray. A
 // share of it comes through the thickest, scattered. `straight` is how much of
 // a light as small as the sun comes through unscattered, next to nothing there.
-public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 behind, out float straight)
+public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 behind, float widens, out float straight)
 {
     straight = 1.0;
     const float climb = max(toward.y, 0.0);
     const float cosine = dot(toward, toSun);
-    // How far off the way meets a layer, and how wide the pixel is there, for
-    // each it is above the eye.
-    const float2 reach = toward.xz / (climb + kLeastClimb);
-    const float widens = max(length(ddx(reach)), length(ddy(reach)));
+    const float2 reach = reachOf(toward);
     if (climb <= 0.0)
     {
         // The strip under the horizon before the land begins has them too, and a sun

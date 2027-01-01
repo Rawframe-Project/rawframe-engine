@@ -12,22 +12,13 @@
 // (`airShaded`).
 
 import air;
-import land_shadow;
+import sun_reach;
 
 struct Mist
 {
-    // The view's inverse, from clip space to the eye-relative World; the sun's
-    // cascades, each one's far end and texel, and how they are laid out, as the
-    // models' pass has them (scene.slang).
+    // The view's inverse, from clip space to the eye-relative World.
     float4x4 toPoint;
-    float4x4 cascades[4];
-    float4 cascadeFar;
-    float4 shadow;
-    float4 forward;
-    // Where the eye is on the land's map, and the sun's width with the meters
-    // between two texels, nought for no map (contact.slang).
-    float4 eye;
-    float4 land;
+    SunMaps sun;
     // The frame before's view and projection of this frame's places; where in
     // its cell each one is asked (across, down and along), and one where the
     // volume of the frame before holds.
@@ -46,34 +37,6 @@ struct Mist
 
 // How much of a cell is the frame's own, the rest being the frames' before.
 static const float kFresh = 0.1;
-
-// How much of the sun reaches the air at `placed`, relative to the eye.
-float sunAt(float3 placed)
-{
-    float lit = 1.0;
-    if (mist.land.y > 0.0)
-    {
-        lit = leftByLand(reaches, mist.eye.xy + placed.xz * mist.eye.z, mist.eye.w + placed.y, mist.land.xy);
-    }
-    const int count = int(mist.shadow.x);
-    const float ahead = dot(placed, mist.forward.xyz);
-    if (count == 0 || ahead > mist.shadow.y || lit <= 0.0)
-    {
-        return lit;
-    }
-    int at = 0;
-    while (at < count - 1 && ahead > mist.cascadeFar[at])
-    {
-        at += 1;
-    }
-    const float4 clip = mul(mist.cascades[at], float4(placed, 1.0));
-    const float halfTexel = 0.5 / mist.shadow.z;
-    const float2 inSquare =
-        clamp(float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5), float2(halfTexel), float2(1.0 - halfTexel));
-    const float2 inMap = (inSquare + float2(float(at % 2), float(at / 2))) * 0.5;
-    const float fade = clamp((mist.shadow.y - ahead) / (0.1 * mist.shadow.y), 0.0, 1.0);
-    return lit * lerp(1.0, shadowMap.SampleCmpLevelZero(shadowSampler, inMap, clip.z), fade);
-}
 
 // Whether `placed`, relative to the eye, is in a room, whose air neither the sun nor
 // the sky lights.
@@ -96,7 +59,7 @@ bool inRoom(float3 placed)
 // How much of the sun reaches the air at `placed`, which a room's does not take.
 float reaching(float3 placed)
 {
-    return inRoom(placed) ? 1.0 : sunAt(placed);
+    return inRoom(placed) ? 1.0 : sunAt(mist.sun, shadowMap, shadowSampler, reaches, placed);
 }
 
 // The way through `seen`, a place of the picture, as far as it goes for each meter
@@ -111,7 +74,7 @@ float3 wayThrough(float4x4 toPoint, float3 forward, float2 seen)
 // The way through the place `aside` of `cell`, a fraction across and down it.
 float3 wayIn(int2 cell, float2 aside)
 {
-    return wayThrough(mist.toPoint, mist.forward.xyz, (float2(cell) + aside) / float2(kShadeCells.xy));
+    return wayThrough(mist.toPoint, mist.sun.forward.xyz, (float2(cell) + aside) / float2(kShadeCells.xy));
 }
 
 [shader("compute")]
