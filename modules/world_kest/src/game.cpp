@@ -605,14 +605,14 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             const base::Bits128Parse kId =
                 kWords.size() == 4 ? schema::parseStableIdText(kWords[1]) : base::Bits128Parse{};
             if (!kId.parsed || kId.value == base::Bits128{}) {
-                auto refused =
+                auto told =
                     badLine(
                         number,
                         "a component line is `component <uuid> <name> <Kest type>`; `rawframe-author component <name> "
                         "<Kest type>` writes one")
                         .error();
-                return std::unexpected{kWords.size() == 4 ? std::move(refused).withContext("not a UUID", kWords[1])
-                                                          : std::move(refused)};
+                return std::unexpected{kWords.size() == 4 ? std::move(told).withContext("not a UUID", kWords[1])
+                                                          : std::move(told)};
             }
             game.components.push_back(GameComponent{.id = schema::ComponentTypeId{kId.value},
                                                     .name = std::string{kWords[2]},
