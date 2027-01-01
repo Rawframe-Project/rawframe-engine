@@ -24,6 +24,7 @@
 // a machine with no adapter; 1 if any was not drawn.
 
 #include "rawframe/base/files.h"
+#include "rawframe/base/processor.h"
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/render/device.h"
@@ -270,6 +271,9 @@ render_scene::SceneDraw ball() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (!base::processorRuns("rawframe-thumbnail")) {
+        return base::kProcessorRefusedExit;
+    }
     if (argc != 3) {
         std::fputs("usage: rawframe-thumbnail <out directory> <plan>\n", stderr);
         return 64;

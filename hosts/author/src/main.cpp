@@ -103,6 +103,7 @@
 #include "rawframe/authoring_session/new_game.h"
 #include "rawframe/authoring_session/session.h"
 #include "rawframe/base/files.h"
+#include "rawframe/base/processor.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/json.h"
@@ -598,6 +599,9 @@ template <typename Answer, typename Poll, typename Close, typename Clean>
 } // namespace
 
 int main(int argc, char** argv) {
+    if (!rawframe::base::processorRuns("rawframe-author")) {
+        return rawframe::base::kProcessorRefusedExit;
+    }
     const std::string_view kVerb = argc >= 2 ? argv[1] : "";
     if (kVerb == "describe" && argc == 2) {
         std::fputs(authoring::writeDiscovery().c_str(), stdout);

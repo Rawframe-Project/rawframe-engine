@@ -21,7 +21,9 @@ enum class Told : std::uint8_t {
     Running,
     /// The channel has a version of the game that needs newer programs than this
     /// folder's, so the one it has is played.
-    NewerEngine
+    NewerEngine,
+    /// This computer's processor lacks what the engine needs.
+    OldProcessor
 };
 
 /// Shows `told` under the game's `title`, in the first of the player's languages

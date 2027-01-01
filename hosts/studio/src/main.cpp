@@ -12,6 +12,7 @@
 
 #include "rawframe/host/main.h"
 
+#include "rawframe/base/processor.h"
 #include "rawframe/composition/registrar.h"
 #include "rawframe/render/registrar.h"
 #include "rawframe/render_canvas_gpu/registrar.h"
@@ -63,9 +64,34 @@ host::HostExit play(const host::HostRequest& request) noexcept {
     return host::HostExit::UnsupportedConfiguration;
 }
 
+/// Says `text` to who opened Studio by a click and reads no console.
+class Refusal final : public window::Program {
+public:
+    explicit Refusal(std::string text) : text_{std::move(text)} {
+    }
+    result::Status start(window::Windows&) override {
+        return window::showMessage({.title = "Rawframe Studio", .text = text_, .kind = window::Message::Kind::Error});
+    }
+    window::FrameOutcome frame(window::Windows&) override {
+        return window::FrameOutcome::Stop;
+    }
+    void stop(window::Windows&, const result::Status&) override {
+    }
+
+private:
+    std::string text_;
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
+    // Before anything is made: hostMain would say it to the console alone.
+    if (const std::string kWhy = base::processorRefused(base::thisProcessor()); !kWhy.empty()) {
+        std::fprintf(stderr, "rawframe-studio: %s\n", kWhy.c_str());
+        Refusal refusal{"Studio cannot run on this computer: " + kWhy + "."};
+        static_cast<void>(window::run(refusal, {}));
+        return base::kProcessorRefusedExit;
+    }
     // Opened as an application is, with no file: drawn on the best device there
     // is, a game given as its argument opened. The viewport's picture uploaded
     // each frame at the window's pixels: a 4K viewport takes 33 MB. A part of

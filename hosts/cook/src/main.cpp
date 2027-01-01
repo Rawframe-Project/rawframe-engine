@@ -44,6 +44,7 @@
 
 #include "generated/program_scene_digest.h"
 #include "rawframe/base/bits128.h"
+#include "rawframe/base/processor.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/cook/animation.h"
@@ -426,6 +427,9 @@ std::expected<rawframe::cook::ShaderTools, std::string> shaderTools(const std::o
 } // namespace
 
 int main(int argc, char** argv) {
+    if (!rawframe::base::processorRuns("rawframe-cook")) {
+        return rawframe::base::kProcessorRefusedExit;
+    }
     // A target profile and how many sources to cook at once first, where
     // they are named.
     std::string target = "any";

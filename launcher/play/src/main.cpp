@@ -73,6 +73,7 @@
 
 #include "bring_forward.h"
 #include "rawframe/base/file_lock.h"
+#include "rawframe/base/processor.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/diagnostics/player_told.h"
@@ -545,6 +546,12 @@ int main(int argc, char** argv) {
 #if !defined(_WIN32)
     unread = *kSays && ::isatty(STDERR_FILENO) == 0;
 #endif
+    // The server and the client would each refuse, to nobody who reads them.
+    if (const std::string kWhy = base::processorRefused(base::thisProcessor()); !kWhy.empty()) {
+        std::fprintf(stderr, "rawframe-play: %s\n", kWhy.c_str());
+        show(configuration, play::Told::OldProcessor, {}, kWhy);
+        return base::kProcessorRefusedExit;
+    }
     const std::chrono::milliseconds kGraceTime{*kGrace};
     // One start of a game at a time from one folder: its settings, its logs and what
     // the driver compiled for it lie there, and two would write over one another's.

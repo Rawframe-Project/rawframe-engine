@@ -20,6 +20,7 @@
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation_import/import.h"
 #include "rawframe/base/files.h"
+#include "rawframe/base/processor.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/named_path.h"
 #include "rawframe/content/sidecar.h"
@@ -182,6 +183,9 @@ int fromGltf(const fs::path& source,
 } // namespace
 
 int main(int argc, char** argv) {
+    if (!rawframe::base::processorRuns("rawframe-animation")) {
+        return rawframe::base::kProcessorRefusedExit;
+    }
     const std::vector<std::string_view> kWords(argv, argv + argc);
     // The options in their order, each once.
     std::size_t at = 4;

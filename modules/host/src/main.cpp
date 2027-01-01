@@ -1,5 +1,7 @@
 #include "rawframe/host/main.h"
 
+#include "rawframe/base/processor.h"
+
 #if RAWFRAME_THREADS && RAWFRAME_FILE_SYSTEM
 
 #include "rawframe/base/fatal.h"
@@ -240,6 +242,9 @@ bool oneLine(std::string_view text) noexcept {
 }
 
 int hostMain(int argc, char** argv, const ProcessEntry& entry) {
+    if (!base::processorRuns(entry.name)) {
+        return base::kProcessorRefusedExit;
+    }
     const auto kName = static_cast<int>(entry.name.size());
     std::string configurationText;
     // Relative paths in the configuration are under its own directory, so

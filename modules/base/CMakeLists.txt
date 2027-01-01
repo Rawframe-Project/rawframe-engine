@@ -4,7 +4,7 @@
 # files replaced whole, how authored text spells a number, and the
 # exponential, logarithm and trigonometry the simulation computes with.
 rawframe_module(NAME base SOURCES src/fatal.cpp src/usage.cpp src/secure_random.cpp src/sha256.cpp src/files.cpp src/file_lock.cpp src/mapped.cpp
-    src/number_text.cpp src/elementary.cpp
+    src/number_text.cpp src/elementary.cpp src/processor.cpp
     # sha256.cpp is optimized in every configuration, below.
     AS_IT_IS)
 # Windows' secure random numbers.
@@ -24,6 +24,7 @@ rawframe_module_tests(NAME base SOURCES
     tests/elementary_test.cpp
     tests/half_test.cpp
     tests/number_text_test.cpp
+    tests/processor_test.cpp
     tests/usage_test.cpp
     ${rawframe_base_process_tests}
     tests/secure_random_test.cpp
