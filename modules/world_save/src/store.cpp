@@ -37,41 +37,81 @@ result::Status checkSlot(std::string_view slot) {
     return {};
 }
 
+std::unexpected<result::Error> gone(const std::filesystem::path& directory, std::error_code why) {
+    return std::unexpected{failed(result::ErrorClass::Unavailable,
+                                  SaveError::StorageFailed,
+                                  "the directory of the saves is not there: nothing is read or kept until it is back")
+                               .error()
+                               .withContext("directory", directory.string())
+                               .withContext("why", why ? why.message() : std::string{"not found"})};
+}
+
+/// Of the open that failed last: whether the directory was there and the file was
+/// not. Windows alone tells that apart by itself.
+bool fileAloneIsMissing() noexcept {
+#if defined(_WIN32)
+    constexpr unsigned long kFileNotFound = 2;
+    unsigned long why = 0;
+    return _get_doserrno(&why) == 0 && why == kFileNotFound;
+#else
+    return errno == ENOENT;
+#endif
+}
+
 } // namespace
 
 result::Result<std::error_code> DirectorySaveStore::hold(std::string_view slot) {
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     RAWFRAME_TRY(checkSlot(slot));
-    std::error_code error;
-    std::filesystem::create_directories(directory_, error);
     base::FileLock& lock = held_.emplace_back(directory_ / (std::string{slot} + ".lock"), true);
     const base::Holder kHolder = lock.holder();
     if (kHolder == base::Holder::This) {
         return std::error_code{};
     }
-    error = lock.why();
+    const std::error_code kWhy = lock.why();
     held_.pop_back();
     if (kHolder == base::Holder::Another) {
         return failed(result::ErrorClass::Unavailable,
                       SaveError::InUse,
                       "another server has this save: stop it, or give this one a save.slot of its own");
     }
-    return error;
+    return kWhy;
+}
+
+result::Status DirectorySaveStore::open() {
+    RAWFRAME_TRY(execution::requireBlockingAllowed());
+    std::error_code made;
+    std::filesystem::create_directories(directory_, made);
+    std::error_code error;
+    return std::filesystem::is_directory(directory_, error) ? result::Status{} : gone(directory_, made);
 }
 
 result::Result<std::vector<std::byte>> DirectorySaveStore::load(std::string_view slot, std::size_t maximumBytes) {
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     RAWFRAME_TRY(checkSlot(slot));
     const std::filesystem::path kPath = directory_ / (std::string{slot} + std::string{kSuffix});
-    errno = 0;
-    std::FILE* file = std::fopen(kPath.string().c_str(), "rb");
-    if (file == nullptr) {
-        // None only where the system says so. One that is there and shut, by
-        // its rights or by a program that holds it, would be written over.
-        const int kWhy = errno;
-        if (kWhy == ENOENT) {
+    const auto kOpen = [&kPath]() -> std::FILE* {
+        errno = 0;
+        return std::fopen(kPath.string().c_str(), "rb");
+    };
+    std::FILE* file = kOpen();
+    // None only where the system says so and the directory is there: of a share
+    // or a drive that is gone for a while Windows says the same as of a file
+    // that never was. Asked once more, as it may have come back in between.
+    if (file == nullptr && errno == ENOENT) {
+        std::error_code error;
+        if (!std::filesystem::is_directory(directory_, error)) {
+            return gone(directory_, error);
+        }
+        file = kOpen();
+        if (file == nullptr && fileAloneIsMissing()) {
             return failed(result::ErrorClass::NotFound, SaveError::Absent, "no save is kept under this slot");
         }
+    }
+    if (file == nullptr) {
+        // One that is there and shut, by its rights or by a program that holds
+        // it, would be written over if it were taken for none.
+        const int kWhy = errno;
         return std::unexpected{
             failed(result::ErrorClass::Unavailable, SaveError::StorageFailed, "a kept save cannot be opened")
                 .error()
@@ -100,7 +140,9 @@ result::Status DirectorySaveStore::keep(std::string_view slot, std::span<const s
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     RAWFRAME_TRY(checkSlot(slot));
     std::error_code error;
-    std::filesystem::create_directories(directory_, error);
+    if (!std::filesystem::is_directory(directory_, error)) {
+        return gone(directory_, error);
+    }
     const std::filesystem::path kPath = directory_ / (std::string{slot} + std::string{kSuffix});
     if (!base::replaceFile(kPath, bytes)) {
         return failed(result::ErrorClass::Unavailable, SaveError::StorageFailed, "a save cannot be written");

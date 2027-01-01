@@ -79,6 +79,13 @@ velocities[i].y = rise
 - The server ended between the writes of one turn.
 - A player left after the World's last keep. Theirs is newer than the World's then, which follows within ten seconds.
 
+**When the directory is gone,** as a network share or a disk can be for a while, nothing is lost that was kept:
+
+- Who joins meanwhile plays without their save, and what they do on that visit is not kept. The log says `player_save_refused` and names the directory.
+- Everybody else and the World are kept again once it is back.
+- The server makes `save.directory` as it starts, if it is not there, and never later. If it cannot, it does not start.
+- **Start the server after the disk its saves are on,** and name a folder on that disk, not the place where it is mounted. Before the disk is there, the server finds an empty place and takes everybody for new.
+
 **How much a World's save holds:** 65,536 entities and 64 MiB. Past four fifths of either the log warns with `save_near_limit`. Past the limit the World is no longer kept, with an error each time that says what it came to, and the players still are.
 
 ## Several servers
