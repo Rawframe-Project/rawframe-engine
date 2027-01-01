@@ -126,7 +126,7 @@ struct ComponentCodec {
     decode(network::Reader& reader, std::byte* into, const EntityNames* names = nullptr) const;
     /// Whether `wire` is a whole value and `wellFormed`: what a server asks of
     /// an input before it keeps it.
-    [[nodiscard]] bool takes(std::span<const std::byte> wire) const;
+    [[nodiscard]] bool takes(std::span<const std::byte> wire) const noexcept;
 };
 
 } // namespace rawframe::world_replication

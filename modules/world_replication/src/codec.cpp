@@ -18,6 +18,22 @@ bool named(const WireField& field, std::uint64_t bits) noexcept {
     return (field.kind != WireKind::Bool || bits <= 1) && (field.cases == 0 || bits < field.cases);
 }
 
+/// Whether the bits of a field are a finite number, or of another kind.
+bool finite(const WireField& field, std::uint64_t bits) noexcept {
+    return field.kind == WireKind::F32   ? std::isfinite(std::bit_cast<float>(static_cast<std::uint32_t>(bits)))
+           : field.kind == WireKind::F64 ? std::isfinite(std::bit_cast<double>(bits))
+                                         : true;
+}
+
+/// A field's bytes as they cross, the most significant first.
+std::uint64_t bitsOf(std::span<const std::byte> wire) noexcept {
+    std::uint64_t bits = 0;
+    for (const std::byte kByte : wire) {
+        bits = (bits << 8U) | std::to_integer<std::uint8_t>(kByte);
+    }
+    return bits;
+}
+
 } // namespace
 
 bool wellFormed(std::span<const WireField> fields, std::span<const std::byte> value) noexcept {
@@ -31,11 +47,7 @@ bool wellFormed(std::span<const WireField> fields, std::span<const std::byte> va
         }
         std::uint64_t bits = 0;
         std::memcpy(&bits, value.data() + field.offset, kWidth);
-        if (!named(field, bits)) {
-            return false;
-        }
-        if ((field.kind == WireKind::F32 && !std::isfinite(std::bit_cast<float>(static_cast<std::uint32_t>(bits)))) ||
-            (field.kind == WireKind::F64 && !std::isfinite(std::bit_cast<double>(bits)))) {
+        if (!named(field, bits) || !finite(field, bits)) {
             return false;
         }
     }
@@ -96,32 +108,38 @@ result::Status ComponentCodec::decode(network::Reader& reader, std::byte* into, 
     for (const WireField& field : fields) {
         const std::size_t kWidth = widthOf(field.kind);
         RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kWire, reader.bytes(kWidth));
-        std::uint64_t bits = 0;
-        for (const std::byte kByte : kWire) {
-            bits = (bits << 8U) | std::to_integer<std::uint8_t>(kByte);
-        }
-        if (!named(field, bits)) {
+        const std::uint64_t kBits = bitsOf(kWire);
+        if (!named(field, kBits)) {
             return result::fail(result::ErrorClass::InvalidArgument,
                                 kReplicationDomain,
                                 code(ReplicationError::Malformed),
                                 "a truth crossed as something other than nought or one, or a case its enum has not");
         }
         if (field.kind == WireKind::Entity) {
-            const world::EntityHandle kEntity = names != nullptr && bits != 0
-                                                    ? names->entityOf(static_cast<std::uint32_t>(bits))
+            const world::EntityHandle kEntity = names != nullptr && kBits != 0
+                                                    ? names->entityOf(static_cast<std::uint32_t>(kBits))
                                                     : world::EntityHandle{};
             std::memcpy(into + field.offset, &kEntity, sizeof kEntity);
             continue;
         }
-        std::memcpy(into + field.offset, &bits, kWidth);
+        std::memcpy(into + field.offset, &kBits, kWidth);
     }
     return {};
 }
 
-bool ComponentCodec::takes(std::span<const std::byte> wire) const {
-    std::vector<std::byte> value(size);
-    network::Reader reader{wire};
-    return decode(reader, value.data()).has_value() && reader.remaining() == 0 && wellFormed(fields, value);
+bool ComponentCodec::takes(std::span<const std::byte> wire) const noexcept {
+    for (const WireField& field : fields) {
+        const std::size_t kWidth = widthOf(field.kind);
+        if (kWidth > wire.size()) {
+            return false;
+        }
+        const std::uint64_t kBits = bitsOf(wire.first(kWidth));
+        if (!named(field, kBits) || !finite(field, kBits)) {
+            return false;
+        }
+        wire = wire.subspan(kWidth);
+    }
+    return wire.empty();
 }
 
 } // namespace rawframe::world_replication

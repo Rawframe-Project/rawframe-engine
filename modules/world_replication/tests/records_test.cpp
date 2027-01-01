@@ -101,6 +101,9 @@ RAWFRAME_TEST(AValueIsTakenOnlyWhereEachFieldCanHoldIt) {
     std::array<std::byte, 15> wire{};
     wire[6] = std::byte{2};
     RAWFRAME_EXPECT(!codec.takes(wire));
+    // One that ends within its last field.
+    wire[6] = std::byte{1};
+    RAWFRAME_EXPECT(codec.takes(wire) && !codec.takes(std::span{wire}.first(wire.size() - 1)));
     // Fields past the value's end.
     RAWFRAME_EXPECT(!wellFormed(codec.fields, std::span{memory}.first(offsetof(Sample, big) + 4)));
 }

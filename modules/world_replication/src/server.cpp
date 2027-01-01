@@ -316,6 +316,7 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
     peer.heardInput = true;
     peer.heardAt = pumpTick;
     const std::uint64_t kFirst = kWindow->newestInputTick + 1 - kWindow->commands.size();
+    const std::size_t kWire = settings.input->wireSize();
     bool misshapen = false;
     for (std::size_t index = 0; index < kWindow->commands.size(); ++index) {
         const std::uint64_t kTick = kFirst + index;
@@ -323,7 +324,12 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
         if (kTick < peer.nextInputTick) {
             continue; // already consumed: redundancy, not an error
         }
-        const std::size_t kWire = settings.input->wireSize();
+        // Each window repeats what the ones before it brought, and what is kept
+        // was asked as it came.
+        const auto kKept = peer.waitingInputs.find(kTick);
+        if (kKept != peer.waitingInputs.end() && std::ranges::equal(kKept->second.command, kCommand)) {
+            continue;
+        }
         const bool kSized = settings.perception
                                 ? kCommand.size() > kWire && kCommand.size() <= kWire + kMaximumPerceptionBytes &&
                                       decodePerception(kCommand.subspan(kWire)).has_value()
