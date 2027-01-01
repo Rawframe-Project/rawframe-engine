@@ -141,11 +141,12 @@ RAWFRAME_TEST(TheTypesOfAGameAreCountedBeforeTheyAreLaidOut) {
     const world_kest::GameScenes kScenes{kGame, layouts};
     const std::vector<world_kest::GameSpawn> kSpawns{
         {.count = 3, .components = {{.component = "g.first", .fields = {}}}}};
-    scene::ResolvedScenes enough{3000};
+    constexpr std::uint64_t kAll = 3 * (1000 + sizeof(world_kest::SpawnValues::value_type) + 16);
+    scene::ResolvedScenes enough{kAll};
     RAWFRAME_EXPECT(kScenes.takeValues(kSpawns, enough).has_value());
-    scene::ResolvedScenes less{2999};
+    scene::ResolvedScenes less{kAll - 1};
     const auto kRefused = kScenes.takeValues(kSpawns, less);
-    RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().context()[0].value == "3000");
+    RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().context()[0].value == std::to_string(kAll));
 }
 
 RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {

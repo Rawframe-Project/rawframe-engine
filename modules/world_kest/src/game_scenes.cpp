@@ -458,7 +458,9 @@ result::Status GameScenes::takeValues(std::span<const GameSpawn> spawns, scene::
     for (const GameSpawn& spawn : spawns) {
         std::uint64_t bytes = 0;
         for (const GameSpawnComponent& part : spawn.components) {
-            bytes += layouts_[static_cast<std::size_t>(componentNamed(part.component) - game_.components.data())].size;
+            // And what holds it: a pair, and a block of its own.
+            bytes += layouts_[static_cast<std::size_t>(componentNamed(part.component) - game_.components.data())].size +
+                     sizeof(SpawnValues::value_type) + 16;
         }
         RAWFRAME_TRY(kept.take(bytes, spawn.count));
     }

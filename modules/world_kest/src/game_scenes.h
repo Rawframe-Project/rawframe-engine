@@ -135,7 +135,8 @@ public:
     addPrefabs(const GameFiles& files, scene::ResolvedScenes& kept, std::vector<KestPrefab>& prefabs) const;
 
     /// Takes from `kept` what the values of `spawns` will hold, each
-    /// component whole and once for each entity: to ask before they are made.
+    /// component whole, with what holds it in memory, and once for each
+    /// entity: to ask before they are made.
     [[nodiscard]] result::Status takeValues(std::span<const GameSpawn> spawns, scene::ResolvedScenes& kept) const;
     /// The values one spawn gives each of its components.
     [[nodiscard]] result::Result<SpawnValues> spawnValues(const GameSpawn& spawn) const;
