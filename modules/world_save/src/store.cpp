@@ -59,25 +59,46 @@ result::Result<std::error_code> DirectorySaveStore::hold(std::string_view slot) 
     return error;
 }
 
+bool DirectorySaveStore::there() noexcept {
+    std::error_code error;
+    if (!found_) {
+        // The first save of all makes it.
+        std::filesystem::create_directories(directory_, error);
+    }
+    const bool kThere = std::filesystem::is_directory(directory_, error);
+    found_ = found_ || kThere;
+    return kThere;
+}
+
 result::Result<std::vector<std::byte>> DirectorySaveStore::load(std::string_view slot, std::size_t maximumBytes) {
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     RAWFRAME_TRY(checkSlot(slot));
     const std::filesystem::path kPath = directory_ / (std::string{slot} + std::string{kSuffix});
-    errno = 0;
-    std::FILE* file = std::fopen(kPath.string().c_str(), "rb");
-    if (file == nullptr) {
-        // None only where the system says so. One that is there and shut, by
-        // its rights or by a program that holds it, would be written over.
-        const int kWhy = errno;
-        if (kWhy == ENOENT) {
+    const auto kOpen = [&kPath]() -> std::FILE* {
+        errno = 0;
+        return std::fopen(kPath.string().c_str(), "rb");
+    };
+    std::FILE* file = kOpen();
+    // None only where the system says so and the directory is there: of a share
+    // or a drive that is gone for a while Windows says the same as of a file
+    // that never was. Asked once more, as it may have come back in between.
+    if (file == nullptr && errno == ENOENT && there()) {
+        file = kOpen();
+        if (file == nullptr && errno == ENOENT) {
             return failed(result::ErrorClass::NotFound, SaveError::Absent, "no save is kept under this slot");
         }
+    }
+    if (file == nullptr) {
+        // One that is there and shut, by its rights or by a program that holds
+        // it, would be written over if it were taken for none.
+        const int kWhy = errno;
         return std::unexpected{
             failed(result::ErrorClass::Unavailable, SaveError::StorageFailed, "a kept save cannot be opened")
                 .error()
                 .withContext("path", kPath.string())
                 .withContext("why", std::generic_category().message(kWhy))};
     }
+    found_ = true;
     std::vector<std::byte> bytes;
     std::array<std::byte, 65536> chunk{};
     std::size_t got = 0;

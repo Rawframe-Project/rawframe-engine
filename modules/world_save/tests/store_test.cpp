@@ -59,5 +59,9 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
         RAWFRAME_EXPECT(refusedWith(store.load(kSlot, 1024), SaveError::InvalidSlot));
         RAWFRAME_EXPECT(refusedWith(store.hold(kSlot), SaveError::InvalidSlot));
     }
+    // Nor is anything told of a directory that was there and is gone, as a share
+    // is for a while: it may come back with every save in it.
     std::filesystem::remove_all(kDirectory.parent_path());
+    RAWFRAME_EXPECT(refusedWith(store.load("world", 1024), SaveError::StorageFailed));
+    RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory));
 }

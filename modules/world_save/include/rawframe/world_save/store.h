@@ -36,8 +36,8 @@ public:
     /// or writes over what another kept meanwhile. Where the place it keeps saves
     /// in cannot tell, the slot is not held, and the answer is the system's error.
     [[nodiscard]] virtual result::Result<std::error_code> hold(std::string_view slot) = 0;
-    /// The bytes kept under `slot`: `absent` if none are, `limit_exceeded`
-    /// past `maximumBytes`.
+    /// The bytes kept under `slot`: `absent` if none are, and never where that
+    /// cannot be told, `limit_exceeded` past `maximumBytes`.
     [[nodiscard]] virtual result::Result<std::vector<std::byte>> load(std::string_view slot,
                                                                       std::size_t maximumBytes) = 0;
     /// Keeps `bytes` under `slot`, replacing what was there only once they
@@ -62,8 +62,14 @@ public:
     [[nodiscard]] result::Status keep(std::string_view slot, std::span<const std::byte> bytes) override;
 
 private:
+    /// Whether the directory is there, made if it never was.
+    [[nodiscard]] bool there() noexcept;
+
     std::filesystem::path directory_;
     std::deque<base::FileLock> held_;
+    /// Whether the directory was there once: one that is gone since is not made
+    /// anew, which would hide it.
+    bool found_ = false;
 };
 #endif
 
