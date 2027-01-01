@@ -11,8 +11,8 @@ such a frame was to upload, and that is taken for uploaded, shows as well. No
 picture is blended with those before it, since they are let go after a refused
 one.
 
-The game is Shore, whose water is a mirror, with its views held still and its
-players side by side. It is cooked (cooked.sh) and drawn (drawn.py), one test,
+The game is Shore, whose water is a mirror, with its views, its water and its clouds
+held still and its players side by side. It is cooked (cooked.sh) and drawn (drawn.py), one test,
 so that a machine without the shader toolchain or a device skips.
 
 usage: views_seen.py <rawframe-cook> <rawframe-arena> <shore's folder> <a folder of its own> [<shell>]
@@ -28,8 +28,9 @@ from drawn import FRAMES_MADE, drawn
 
 WIDTH, HEIGHT = 160, 90
 # Of 255, on the mean: how far the two of one frame may be apart, nought on a Radeon,
-# and one of them from the run with one player, whose last frame is another, 0.7.
-BESIDE, ALONE = 0.3, 1.2
+# and one of them from the run with one player, whose last frame is another: nought
+# too, as nothing moves.
+BESIDE, ALONE = 0.3, 0.3
 # What a frame uploads for its views is theirs; what it holds is the device's.
 ONCE = ("meshesUploaded", "texturesUploaded")
 NONE = ("modelsLeftOut", "particlesLeftOut")
@@ -72,7 +73,10 @@ def still(sources, game):
     shutil.copytree(sources, game)
     for name, changes in (
         ("shore.kest", (("const TURN: f32 = 0.012", "const TURN: f32 = 0.0"),
-                        ("const LIFT: f32 = 0.008", "const LIFT: f32 = 0.0"))),
+                        ("const LIFT: f32 = 0.008", "const LIFT: f32 = 0.0"),
+                        ("const WIND: f32 = 6.0", "const WIND: f32 = 0.0"))),
+        ("stream.rfmaterial", (('"calm_slope": 0.06', '"calm_slope": 0'),
+                               ('"ruffled_slope": 0.13', '"ruffled_slope": 0'))),
         ("shore.game", (("physics3d gravity", "layout 2 0 0 0.5 1 0.5 0 0.5 1\nphysics3d gravity"),)),
     ):
         path = os.path.join(game, name)
