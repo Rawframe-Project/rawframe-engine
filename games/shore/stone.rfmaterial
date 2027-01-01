@@ -3,6 +3,16 @@
   "kind": "surface",
   "interface": {},
   "graph": {
+    "2d72e2c1b8895f5b": {
+      "type": "rawframe/normal_map@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "abd0790c311e952a",
+          "output": "color"
+        }
+      }
+    },
     "36a23e238e3b1c77": {
       "type": "rawframe/surface@1",
       "params": {},
@@ -11,8 +21,19 @@
           "node": "fc4c011f1bd38f1f",
           "output": "color"
         },
+        "geometry_normal": {
+          "node": "2d72e2c1b8895f5b",
+          "output": "out"
+        },
         "specular_roughness": 0.75
       }
+    },
+    "abd0790c311e952a": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {
+        "texture": "9c41e7d02ab35f68"
+      },
+      "inputs": {}
     },
     "fc4c011f1bd38f1f": {
       "type": "rawframe/sample_texture_2d@1",

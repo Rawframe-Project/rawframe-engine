@@ -1,0 +1,33 @@
+{
+  "formatVersion": 1,
+  "kind": "surface",
+  "interface": {},
+  "graph": {
+    "7c42907a8b728fcc": {
+      "type": "rawframe/surface@1",
+      "params": {},
+      "inputs": {
+        "base_color": {
+          "node": "d3dccff412f93c29",
+          "output": "color"
+        },
+        "geometry_opacity": {
+          "node": "d3dccff412f93c29",
+          "output": "alpha"
+        },
+        "specular_roughness": 0.6
+      }
+    },
+    "d3dccff412f93c29": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {
+        "texture": "e1a86f305bd947c2"
+      },
+      "inputs": {}
+    }
+  },
+  "states": {
+    "blend": "translucent",
+    "double_sided": true
+  }
+}

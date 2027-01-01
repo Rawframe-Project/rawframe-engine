@@ -527,7 +527,7 @@ if(RAWFRAME_BUILD_TESTS)
         set_tests_properties(shore_drawn PROPERTIES
                              SKIP_REGULAR_EXPRESSION "skip: no device;skip: no shader toolchain"
                              PASS_REGULAR_EXPRESSION
-                             "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":5,\"unknownMaterials\":0,")
+                             "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":6,\"unknownMaterials\":0,")
         # Shore again, held still: two players side by side who look one way,
         # its water a mirror to both, against one alone. What a view keeps,
         # counts or tells for itself is found by the two not being as one.

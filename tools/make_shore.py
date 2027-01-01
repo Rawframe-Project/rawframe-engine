@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Writes Shore's meshes and pictures: a bank of sand running under water,
 # stones along it, a mooring post and a crate standing half in the water, and
-# the water's surface, each a binary glTF; and tiling pictures of the sand, the
+# the water's surface and the foam at its edge, each a binary glTF; and tiling pictures of the sand, the
 # stone and the timber, and of the water's ripples as a normal map, green up
-# the image. All of it from noise and sines. Run again only to change them; the
-# output is committed.
+# the image, with normal maps of the sand and the stone. All of it from noise
+# and sines. Run again only to change them; the output is committed.
 #
 # usage: tools/make_shore.py <directory>
 
@@ -21,72 +21,149 @@ from lattice_noise import lattice, noise
 SIDE = 256
 
 
-def fractal(u, v, period, octaves, seed):
-    """Octaves of noise over a tile whose sides are one, from nought to one."""
-    whole = sum(noise(u * period * 2 ** o, v * period * 2 ** o, period * 2 ** o, seed + o) * 0.5 ** o
-                for o in range(octaves))
-    return whole / (2 - 0.5 ** (octaves - 1))
-
-
 # ---------------------------------------------------------------- pictures
 
 
 def png(path, texel):
-    rows = bytearray()
-    for y in range(SIDE):
+    written(path, SIDE, ((texel(x / SIDE, y / SIDE) for x in range(SIDE)) for y in range(SIDE)))
+
+
+def written(path, side, lines):
+    """A picture of `side` by `side` colors from nought to one, with an opacity or without,
+    line by line."""
+    rows, parts = bytearray(), 3
+    for line in lines:
         rows.append(0)
-        for x in range(SIDE):
-            rows += bytes(max(0, min(255, round(255 * each))) for each in texel(x / SIDE, y / SIDE))
+        for color in line:
+            parts = len(color)
+            rows += bytes(max(0, min(255, round(255 * each))) for each in color)
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", SIDE, SIDE, 8, 2, 0, 0, 0)) +
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 6 if parts == 4 else 2, 0, 0, 0)) +
                      chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
 
 
-def pebbles(u, v, cells, seed):
-    """The nearest of a cell's pebbles: how far in it, one at its middle, and
-    which it is."""
-    best, which = 0.0, 0.0
-    cx, cy = math.floor(u * cells), math.floor(v * cells)
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            x, y = cx + dx, cy + dy
-            size = 0.12 + 0.3 * lattice(x, y, cells, seed + 2)
-            if lattice(x, y, cells, seed + 3) < 0.45:
+TILE = 512
+
+
+def sheet(period, octaves, seed, lasting=0.5):
+    """Octaves of noise over a whole tile, line by line, from minus one to one
+    and nought on the mean, each `lasting` times as strong as the one before."""
+    whole = [[0.0] * TILE for _ in range(TILE)]
+    for octave in range(octaves):
+        cells, strong = period * 2 ** octave, 2 * lasting ** octave
+        held = [[strong * (lattice(x, y, cells, seed + octave) - 0.5) for x in range(cells)] for y in range(cells)]
+        places = []
+        for at in range(TILE):
+            first = at * cells // TILE
+            along = at * cells / TILE - first
+            places.append((first, (first + 1) % cells, along * along * (3 - 2 * along)))
+        for line, (first, second, down) in zip(whole, places):
+            between = [a + (b - a) * down for a, b in zip(held[first], held[second])]
+            for x, (left, right, across) in enumerate(places):
+                line[x] += between[left] + (between[right] - between[left]) * across
+    return whole
+
+
+def eased(value, low, high):
+    share = max(0.0, min(1.0, (value - low) / (high - low)))
+    return share * share * (3 - 2 * share)
+
+
+def leaning_map(path, heights, every, steep):
+    """The normal map of a tile of `heights`, a texel for each `every`, green up the image."""
+    def leans(x, y):
+        aside, over = range(every), (every, -1)
+        across = sum(heights[(y + k) % TILE][(x + over[0]) % TILE] - heights[(y + k) % TILE][x + over[1]] for k in aside)
+        down = sum(heights[(y + over[0]) % TILE][(x + k) % TILE] - heights[y + over[1]][(x + k) % TILE] for k in aside)
+        return tuple(0.5 + 0.5 * each for each in normalized((-across * steep, down * steep, 1.0)))
+    written(path, TILE // every, ((leans(x, y) for x in range(0, TILE, every)) for y in range(0, TILE, every)))
+
+
+def sand(into):
+    """Wet sand with pebbles pressed into it, each of its own shape and color, the small
+    ones many and in drifts: its picture and its normal map."""
+    grain, patches, swells = sheet(128, 2, 1, 0.8), sheet(4, 4, 9), sheet(6, 4, 14)
+    colors, heights = [], []
+    for y in range(TILE):
+        color, height = [], []
+        for x in range(TILE):
+            shade = 0.69 + 0.05 * grain[y][x] + 0.06 * patches[y][x]
+            color.append((shade, shade * 0.875, shade * 0.685))
+            height.append(1.2 * swells[y][x] + 0.1 * grain[y][x])
+        colors.append(color)
+        heights.append(height)
+    told = random.Random(5)
+    for count, least, most in ((2600, 1.2, 2.6), (520, 2.6, 5.5), (70, 5.5, 10.0)):
+        for _ in range(count):
+            cx, cy = told.uniform(0, TILE), told.uniform(0, TILE)
+            size, flat, turn = told.uniform(least, most), told.uniform(0.6, 0.95), told.uniform(0, math.pi)
+            lobes = [(n, told.uniform(0, 0.16 / n), told.uniform(0, 2 * math.pi)) for n in (2, 3, 5)]
+            tone, warm, rises = told.uniform(0.2, 0.72) ** 1.15, told.uniform(0, 1), told.uniform(0.35, 0.6)
+            dull = (tone * (1 + 0.06 * warm), tone, tone * (1.02 - 0.17 * warm))
+            # Few lie where the sand is bare.
+            if patches[int(cy)][int(cx)] < told.uniform(-0.5, 0.35):
                 continue
-            ox = u * cells - x - 0.2 - 0.6 * lattice(x, y, cells, seed)
-            oy = v * cells - y - 0.2 - 0.6 * lattice(x, y, cells, seed + 1)
-            inside = 1 - math.hypot(ox, oy * 1.35) / size
-            if inside > best:
-                best, which = inside, lattice(x, y, cells, seed + 4)
-    return best, which
+            reach = int(size * 1.5) + 2
+            for y in range(int(cy) - reach, int(cy) + reach + 1):
+                for x in range(int(cx) - reach, int(cx) + reach + 1):
+                    ox, oy = x - cx, y - cy
+                    ax, ay = ox * math.cos(turn) + oy * math.sin(turn), (oy * math.cos(turn) - ox * math.sin(turn)) / flat
+                    angle = math.atan2(ay, ax)
+                    far = math.hypot(ax, ay) / (1 + sum(a * math.cos(n * angle + b) for n, a, b in lobes))
+                    row, column = y % TILE, x % TILE
+                    # The sand is darker and lower where it meets one.
+                    beside = max(0.0, 1 - abs(far - size) / (0.25 * size + 0.8))
+                    share = max(0.0, min(1.0, size - far + 0.5))
+                    fleck = 1 + 0.12 * grain[row][column] + 0.1 * swells[(row * 3) % TILE][(column * 3) % TILE]
+                    under = colors[row][column]
+                    colors[row][column] = tuple((a * (1 - share) + b * fleck * share) * (1 - 0.28 * beside)
+                                                for a, b in zip(under, dull))
+                    if far < size:
+                        dome = rises * size * math.sqrt(1 - (far / size) ** 2)
+                        heights[row][column] = max(heights[row][column], heights[row][column] * 0.3 + dome)
+    written(into / "sand.png", TILE, colors)
+    leaning_map(into / "sand_normal.png", heights, 1, 0.5)
 
 
-def sand(u, v):
-    grain = fractal(u, v, 32, 3, 1)
-    patches = fractal(u, v, 4, 3, 9)
-    shade = 0.70 + 0.16 * (grain - 0.5) + 0.12 * (patches - 0.5)
-    color = [shade, shade * 0.88, shade * 0.69]
-    for cells, seed in ((22, 20), (11, 40)):
-        inside, which = pebbles(u, v, cells, seed)
-        if inside > 0:
-            tone = 0.34 + 0.42 * which
-            stone = (tone, tone * (0.94 + 0.05 * which), tone * (0.86 + 0.12 * which))
-            share = min(1.0, inside * 5)
-            lit = 0.8 + 0.25 * min(1.0, inside * 2)
-            color = [c * (1 - share) + s * lit * share for c, s in zip(color, stone)]
-        elif inside > -0.2:
-            color = [c * 0.97 for c in color]
-    return color
+def crack(seed, wide):
+    """How deep the one crack of a tile lies at each texel: a line from side to side of it,
+    `wide` texels at its widest, that wanders, narrows and closes by noises."""
+    course, opens = sheet(2, 6, seed, 0.45), sheet(4, 4, seed + 10)
+    made = []
+    for y in range(TILE):
+        line = []
+        for x in range(TILE):
+            deep = eased(opens[y][x], -0.35, 0.5)
+            off = (y / TILE - 0.5 - 0.16 * course[y][x]) * TILE / (wide * (0.25 + deep))
+            line.append(deep * math.exp(-off * off))
+        made.append(line)
+    return made
 
 
-def stone(u, v):
-    grain = fractal(u, v, 8, 5, 60)
-    veins = abs(fractal(u, v, 3, 4, 70) - 0.5)
-    shade = 0.36 + 0.34 * grain - (0.12 if veins < 0.02 else 0)
-    lichen = max(0.0, fractal(u, v, 5, 4, 80) - 0.6) * 1.6
-    return shade * (1 - 0.1 * lichen), shade * (0.98 + 0.05 * lichen), shade * (0.93 - 0.25 * lichen)
+def stone(into):
+    """Weathered stone: grains of three minerals, stains, and a crack that lies in it. Its
+    picture, and its normal map at half the size, green up the image."""
+    split = crack(300, 2.2)
+    stains, warmth = sheet(3, 5, 60), sheet(3, 4, 65)
+    grain, pale, dark = sheet(64, 4, 70, 0.7), sheet(128, 2, 75, 0.8), sheet(108, 2, 78, 0.8)
+    swells = sheet(5, 6, 80)
+    colors, heights = [], []
+    for y in range(TILE):
+        color, height = [], []
+        for x in range(TILE):
+            open_here = split[y][x]
+            shade = 0.42 + 0.09 * stains[y][x] + 0.04 * grain[y][x]
+            shade += 0.07 * eased(pale[y][x], 0.35, 0.9) - 0.1 * eased(dark[y][x], 0.35, 0.9)
+            shade *= 1 - 0.5 * open_here
+            warm = eased(warmth[y][x], -0.1, 0.7)
+            color.append((shade * (1 + 0.05 * warm), shade * (0.985 + 0.02 * warm), shade * (0.95 - 0.06 * warm)))
+            height.append(0.7 * swells[y][x] + 0.07 * grain[y][x] - 0.9 * open_here)
+        colors.append(color)
+        heights.append(height)
+    written(into / "stone.png", TILE, colors)
+    leaning_map(into / "stone_normal.png", heights, 2, 1.3)
 
 
 def timber(u, v):
@@ -141,26 +218,38 @@ def ground(x, z):
     return high + bumps
 
 
+def wetted(place):
+    """What is left of the light a thing gives back at a place, in linear light: what the
+    sea has wetted, up to where its last waves ran, is darker."""
+    x, y, z = place
+    reach = 0.035 + 0.035 * noise(x * 0.9 + 70, z * 0.9 + 70, 4096, 21) + 0.02 * noise(x * 3 + 70, z * 3 + 70, 4096, 22)
+    wet = 1 - eased(y, reach - 0.012, reach + 0.012)
+    return 1 - 0.34 * wet, 1 - 0.36 * wet, 1 - 0.4 * wet, 1.0
+
+
 class Mesh:
 
     def __init__(self):
-        self.places, self.normals, self.uvs, self.corners = [], [], [], []
+        self.places, self.normals, self.uvs, self.corners, self.colors = [], [], [], [], []
 
-    def add(self, places, normals, uvs, corners):
+    def add(self, places, normals, uvs, corners, colors=None):
         first = len(self.places)
         self.places += places
         self.normals += normals
         self.uvs += uvs
+        # What is not told its colors is darker where it is wet.
+        self.colors += colors or [wetted(each) for each in places]
         self.corners += [first + each for each in corners]
 
     def write(self, path, name):
         parts = [b"".join(struct.pack("<3f", *each) for each in self.places),
                  b"".join(struct.pack("<3f", *each) for each in self.normals),
                  b"".join(struct.pack("<2f", *each) for each in self.uvs),
+                 b"".join(struct.pack("<4B", *(round(255 * part) for part in each)) for each in self.colors),
                  b"".join(struct.pack("<H", each) for each in self.corners)]
-        parts[3] += b"\0" * (-len(parts[3]) % 4)
+        parts[4] += b"\0" * (-len(parts[4]) % 4)
         views, at = [], 0
-        for part, target in zip(parts, (34962, 34962, 34962, 34963)):
+        for part, target in zip(parts, (34962, 34962, 34962, 34962, 34963)):
             views.append({"buffer": 0, "byteOffset": at, "byteLength": len(part), "target": target})
             at += len(part)
         count = len(self.places)
@@ -171,12 +260,13 @@ class Mesh:
             "asset": {"version": "2.0", "generator": "tools/make_shore.py"},
             "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": name}],
             "meshes": [{"name": name, "primitives": [
-                {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3}]}],
+                {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "COLOR_0": 3}, "indices": 4}]}],
             "accessors": [
                 {"bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3", "min": low, "max": high},
                 {"bufferView": 1, "componentType": 5126, "count": count, "type": "VEC3"},
                 {"bufferView": 2, "componentType": 5126, "count": count, "type": "VEC2"},
-                {"bufferView": 3, "componentType": 5123, "count": len(self.corners), "type": "SCALAR"}],
+                {"bufferView": 3, "componentType": 5121, "normalized": True, "count": count, "type": "VEC4"},
+                {"bufferView": 4, "componentType": 5123, "count": len(self.corners), "type": "SCALAR"}],
             "bufferViews": views, "buffers": [{"byteLength": at}]}
         text = json.dumps(told, separators=(",", ":")).encode()
         text += b" " * (-len(text) % 4)
@@ -198,9 +288,10 @@ def cross(a, b):
 def bank():
     # Finer toward the shore.
     made = Mesh()
-    xs = [each * 0.4 for each in range(-45, 46)]
+    xs = [each * 0.3 for each in range(-60, 61)]
     xs = [x * (1 + max(0.0, abs(x) - 9) ** 2 * 0.12) for x in xs]
-    zs = [9 - 0.3 * each for each in range(50)]
+    zs = [9 - 0.3 * each for each in range(14)] + [4.8 - 0.1 * each for each in range(64)]
+    zs += [-1.6 - 0.3 * each for each in range(14)]
     for _ in range(40):
         zs.append(zs[-1] + 1.12 * (zs[-1] - zs[-2]))
     places, normals, uvs = [], [], []
@@ -271,8 +362,20 @@ def stones():
             facing = cross([q - p for p, q in zip(places[a], places[b])], [q - p for p, q in zip(places[a], places[c])])
             for each in (a, b, c):
                 normals[each] = [n + f for n, f in zip(normals[each], facing)]
-        uvs = [(p[0] * 0.8 + p[1] * 0.35, p[2] * 0.8 + p[1] * 0.6) for p in places]
-        made.add(places, [normalized(n) for n in normals], uvs, [each for face in faces for each in face])
+        # The picture is laid on from the side a face looks to most, so none of it is drawn
+        # out; each stone has another part of it.
+        held, sides, corners = {}, [], []
+        for face in faces:
+            facing = [sum(normals[each][axis] for each in face) for axis in range(3)]
+            side = max(range(3), key=lambda axis: abs(facing[axis]))
+            for each in face:
+                if (each, side) not in held:
+                    held[each, side] = len(sides)
+                    sides.append((each, side))
+                corners.append(held[each, side])
+        uvs = [(places[each][1 if side == 0 else 0] * 0.8 + number * 0.37,
+                places[each][1 if side == 2 else 2] * 0.8 + number * 0.61) for each, side in sides]
+        made.add([places[each] for each, _ in sides], [normalized(normals[each]) for each, _ in sides], uvs, corners)
     return made
 
 
@@ -337,11 +440,54 @@ def woodwork():
     return made
 
 
+def foam():
+    """The sea's edge: a strip of foam along the line its level meets the bank at, and the
+    one a wave before left behind it, each broken where a noise has it."""
+    made = Mesh()
+    rows = (-0.3, -0.17, -0.09, -0.04, -0.012, 0.012)
+    for line, (beside, least) in enumerate(((0.0, 0.35), (-0.8, 0.75))):
+        places, colors, uvs, corners = [], [], [], []
+        across = [each * 0.12 for each in range(-125, 126)]
+        for x in across:
+            # Down the bank until the sea stands over it.
+            z = 4.8
+            while ground(x, z) > 0:
+                z -= 0.02
+            there = noise(x * 0.55 + 30, 4.5 + line, 4096, 31)
+            for row, off in enumerate(rows):
+                down = z + beside + off * (0.7 + 0.6 * there) + 0.12 * (noise(x * 2.2 + 30, 9.5, 4096, 33 + line) - 0.5)
+                places.append((x, max(ground(x, down), 0.0) + 0.004, down))
+                colors.append((1.0, 1.0, 1.0, (0.0, 0.22, 0.5, 0.8, 1.0, 0.0)[row] * (1 - 0.45 * line) * (1 - eased(there, 1 - least, 1.05))))
+                uvs.append((x / 0.6, down / 0.6))
+        for column in range(len(across) - 1):
+            for row in range(len(rows) - 1):
+                a = column * len(rows) + row
+                corners += [a, a + 1, a + len(rows), a + 1, a + len(rows) + 1, a + len(rows)]
+        made.add(places, [(0.0, 1.0, 0.0)] * len(places), uvs, corners, colors)
+    return made
+
+
+def lace(into):
+    """Foam: bubbles of all sizes, each a hole in it, the smallest closing toward its edge."""
+    told = random.Random(17)
+    left = [[1.0] * TILE for _ in range(TILE)]
+    for count, least, most in ((50, 12, 24), (500, 5, 12), (3600, 1.8, 5)):
+        for _ in range(count):
+            cx, cy, size = told.uniform(0, TILE), told.uniform(0, TILE), told.uniform(least, most)
+            for y in range(int(cy - size) - 1, int(cy + size) + 2):
+                for x in range(int(cx - size) - 1, int(cx + size) + 2):
+                    far = math.hypot(x - cx, y - cy) / size
+                    if far < 1:
+                        left[y % TILE][x % TILE] = min(left[y % TILE][x % TILE], 0.1 + 0.8 * far ** 4)
+    written(into / "foam.png", TILE, (((0.93, 0.95, 0.95, each) for each in line) for line in left))
+
+
 def surface():
     # Level, to the horizon.
     made = Mesh()
     places = [(x, 0.0, z) for z in (9.0, -600.0) for x in (-600.0, 600.0)]
-    made.add(places, [(0.0, 1.0, 0.0)] * 4, [(x / 4, z / 4) for x, _, z in places], [0, 1, 2, 1, 3, 2])
+    made.add(places, [(0.0, 1.0, 0.0)] * 4, [(x / 4, z / 4) for x, _, z in places], [0, 1, 2, 1, 3, 2],
+             [(1.0, 1.0, 1.0, 1.0)] * 4)
     return made
 
 
@@ -349,12 +495,16 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: tools/make_shore.py <directory>")
     into = Path(sys.argv[1])
-    for name, mesh in (("bank", bank()), ("stones", stones()), ("timber", woodwork()), ("water", surface())):
+    for name, mesh in (("bank", bank()), ("stones", stones()), ("timber", woodwork()), ("water", surface()), ("foam", foam())):
         mesh.write(into / f"{name}.glb", name)
         print(f"{name}.glb: {len(mesh.places)} vertices, {len(mesh.corners) // 3} triangles")
-    for name, texel in (("sand", sand), ("stone", stone), ("timber", timber), ("ripples", ripples)):
+    for name, texel in (("timber", timber), ("ripples", ripples)):
         png(into / f"{name}.png", texel)
         print(f"{name}.png")
+    sand(into)
+    stone(into)
+    lace(into)
+    print("sand.png, sand_normal.png, stone.png, stone_normal.png, foam.png")
 
 
 if __name__ == "__main__":

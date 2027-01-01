@@ -11,23 +11,34 @@ const BANK: u64 = 0x983109234ecf7ccc
 const STONES: u64 = 0xd470e38955011ea2
 const TIMBER: u64 = 0x5b58439dd4e63972
 const WATER: u64 = 0x248290530975d228
+const EDGE: u64 = 0xc27d1b94e06a53f1
 
 const SAND: u64 = 0x1d7c3218e66c0f86
 const STONE: u64 = 0xca5492b4b30c40ca
 const WOOD: u64 = 0x5e721b92b69b09a6
+const FOAM: u64 = 0x4bf20c9d7e8613a5
 // The water: STREAM, a clear stream's, or LOWLAND, a brown lowland river's.
 const STREAM: u64 = 0xd64a7ac0f6713b6f
 const LOWLAND: u64 = 0x830719a103e603de
-const SKY: u64 = 0x525c237f1317d7cf
 
 // Radians the view turns in a tick at a full key, and how far either way; and
 // how much of the way from the lowest view to the highest it is raised.
 const TURN: f32 = 0.012
 const FURTHEST: f32 = 0.5
 const LIFT: f32 = 0.008
+// The clouds: the share of the sky under heaps, and under thin streaks; how wide a heap
+// is and how high they lie, in meters; the way the streaks run, in radians from X toward
+// Z; how many times the sun's light they have; and the meters a second they go by.
+const HEAPS: f32 = 0.3
+const STREAKS: f32 = 0.12
+const HEAP: f32 = 900.0
+const HEIGHT: f32 = 1300.0
+const ALONG: f32 = 0.4
+const SUNLIGHT: f32 = 1.0
+const WIND: f32 = 6.0
 
 // What a part of the shore is: the bank (0), the stones (1), the timber (2),
-// or the water (3).
+// the water (3), or the foam where it ends (4).
 struct Part {
     kind: u8
 }
@@ -75,6 +86,10 @@ fn dress(count: i32, parts: [Part], looks: [model.Model]) {
             mesh = WATER
             material = STREAM
         }
+        if parts[i].kind == u8(4) {
+            mesh = EDGE
+            material = FOAM
+        }
         looks[i] = model.Model(mesh, 1.0, 1.0, 1.0, 0xFFFFFFFF, material, 0.0)
         i = i + 1
     }
@@ -104,11 +119,13 @@ fn frame(count: i32, views: [Gaze], cameras: [model.Camera]) {
     }
 }
 
-fn light(count: i32, views: [Gaze], suns: [model.Sun], skies: [model.Sky]) {
+fn light(count: i32, views: [Gaze], suns: [model.Sun], skies: [model.ClearSky],
+         clouds: [model.Clouds]) {
     let i = 0
     while i < count {
         suns[i] = model.Sun(-0.45, -0.9, 0.75, 0.0, 0xFFFFFFFF, 0.0093, 128000.0)
-        skies[i] = model.Sky(5000.0, 0xFFFFFFFF, u32(0), SKY)
+        skies[i] = model.ClearSky(0.08)
+        clouds[i] = model.Clouds(HEAPS, STREAKS, HEAP, HEIGHT, WIND, 0.0, ALONG, SUNLIGHT, 0xFFFFFFFF)
         i = i + 1
     }
 }
