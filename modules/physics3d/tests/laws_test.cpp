@@ -73,23 +73,69 @@ struct Place : Scene {
     bool stands() {
         return walker().ground == static_cast<std::uint8_t>(Ground::Grounded);
     }
-    /// Whether it finds no way down, here or two centimeters beside: none that is
-    /// two centimeters wider than it. It keeps five millimeters from everything.
+    /// A capsule of this radius as tall as it stands now, swept by that way from
+    /// beside where it stands.
+    RayHit3D swept(float radius, float halfHeight, std::array<double, 3> beside, std::array<float, 3> way) {
+        Pose3D from = pose(who);
+        from.x += beside[0];
+        from.y += beside[1];
+        from.z += beside[2];
+        return physics->castShape(Probe3D{.shape = static_cast<std::uint8_t>(Shape::Capsule),
+                                          .width = radius,
+                                          .height = halfHeight,
+                                          .without = who},
+                                  from,
+                                  way,
+                                  kEveryClass);
+    }
+    /// Whether it has something to stand on: ground that is flat enough, under it or
+    /// under the edge of a step it is on, or no way down at all. A way down is two
+    /// centimeters wider than it, and begins up to thirty centimeters beside it.
     bool overSomething() {
-        const Probe3D kRoom{.shape = static_cast<std::uint8_t>(Shape::Capsule),
-                            .width = size.radius + 0.01F,
-                            .height = walker().stanceHeight,
-                            .without = who};
-        for (const std::array<double, 2>& beside : {std::array{0.0, 0.0},
-                                                    std::array{0.02, 0.0},
-                                                    std::array{-0.02, 0.0},
-                                                    std::array{0.0, 0.02},
-                                                    std::array{0.0, -0.02}}) {
-            Pose3D from = pose(who);
-            from.x += beside[0];
-            from.z += beside[1];
-            if (!physics->castShape(kRoom, from, {0, -0.1F, 0}, kEveryClass).hit) {
-                return false;
+        const float kHalf = walker().stanceHeight;
+        // Thinner than it is, which may lie a little in what it presses against, this
+        // meets an edge that it stands on further out.
+        const float kThin = size.radius - 0.01F;
+        const float kOut = 0.7142F * (size.radius + 0.012F) / kThin;
+        const float kLeast = std::sqrt(1 - (kOut * kOut));
+        const auto kFlat = [&](const RayHit3D& hit) {
+            return hit.hit && !hit.inside && hit.normalY >= kLeast;
+        };
+        std::vector<RayHit3D> met;
+        physics->castShapeEach(
+            Probe3D{
+                .shape = static_cast<std::uint8_t>(Shape::Capsule), .width = kThin, .height = kHalf, .without = who},
+            pose(who),
+            {0, -0.1F, 0},
+            kEveryClass,
+            met);
+        if (std::any_of(met.begin(), met.end(), kFlat)) {
+            return true;
+        }
+        const int kWays = 8;
+        for (int way = 0; way < kWays; ++way) {
+            const double kTurn = way * 2 * 3.14159265 / kWays;
+            const std::array<double, 2> kToward = {std::cos(kTurn), std::sin(kTurn)};
+            for (const double part : {0.0, 0.5, 1.0}) {
+                const double kAway = part * (static_cast<double>(size.radius) + 0.02);
+                if (kFlat(swept(0.005F,
+                                0.005F,
+                                {kToward[0] * kAway, 0, kToward[1] * kAway},
+                                {0, -(kHalf + size.radius + 0.32F), 0}))) {
+                    return true;
+                }
+            }
+            for (const float aside : {0.0F, 0.02F, 0.06F, 0.15F, 0.3F}) {
+                const std::array<float, 2> kAside = {static_cast<float>(kToward[0]) * aside,
+                                                     static_cast<float>(kToward[1]) * aside};
+                const bool kGoes = aside == 0 || !swept(size.radius - 0.004F, kHalf, {}, {kAside[0], 0, kAside[1]}).hit;
+                if (kGoes && !swept(size.radius + 0.01F,
+                                    kHalf,
+                                    {static_cast<double>(kAside[0]), 0, static_cast<double>(kAside[1])},
+                                    {0, -0.1F, 0})
+                                  .hit) {
+                    return false;
+                }
             }
         }
         return true;
@@ -523,7 +569,7 @@ struct Room {
                 return "caught";
             }
             // Not where it is only on its way up a step, or pushed off one.
-            hovers = place.stands() && !place.overSomething() ? hovers + 1 : 0;
+            hovers = place.stands() && at.y < kWas.y + 1.0e-4 && !place.overSomething() ? hovers + 1 : 0;
             if (hovers > place.ticksOf(0.25)) {
                 return "stands on nothing";
             }
