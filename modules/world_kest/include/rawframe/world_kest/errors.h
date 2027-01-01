@@ -34,6 +34,10 @@ enum class WorldKestError : std::uint32_t {
     ModRefused = 9,
     /// A tick's systems would journal more than they may.
     JournalExhausted = 10,
+    /// The calls a system shares a tick's steps with left it none.
+    SharedFuelExhausted = 11,
+    /// A checkpoint's state of the mods' fuel that is none.
+    ModFuelMalformed = 12,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(WorldKestError error) noexcept {

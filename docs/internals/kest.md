@@ -57,7 +57,7 @@ A system marked `predicted` runs on predicting clients too, over the player alon
 
 ## Mods
 
-A mod targets one game and the Mod API versions it was written against, and contributes to the game's extension points: `data` points take scenes whose entities hold the point's component alone, read, checked and migrated as a game's own scenes are; `event` points take handlers, `service` points take providers, and a game may let a mod replace one of its systems. A mod with code names one program, run on its own machine under the untrusted profile with its own heap and fuel (`kest.mod_heap_bytes`, `kest.mod_fuel_per_handler`). The game's policy says who may mod it, and checkpoints record the mods a World ran with.
+A mod targets one game and the Mod API versions it was written against, and contributes to the game's extension points: `data` points take scenes whose entities hold the point's component alone, read, checked and migrated as a game's own scenes are; `event` points take handlers, `service` points take providers, and a game may let a mod replace one of its systems. A mod with code names one program, run on its own machine under the untrusted profile with its own heap and fuel (`kest.mod_heap_bytes`, `kest.mod_fuel_per_handler`). What it is asked for in one tick shares one budget (`kest.mod_fuel_per_tick`), counted in steps and never timed, so the same calls are refused on every machine. How many ticks in a row a mod spent it all, and whether it was put aside for it, decides what the World does next: a checkpoint keeps both (`ModFuelPart`). The game's policy says who may mod it, and checkpoints record the mods a World ran with.
 
 ## Reload
 

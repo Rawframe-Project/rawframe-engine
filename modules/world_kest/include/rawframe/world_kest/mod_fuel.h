@@ -1,0 +1,106 @@
+#pragma once
+
+// The steps a mod may take in a tick, with all its handlers and services
+// together, and what becomes of one that spends them all tick after tick: it
+// is put aside, and runs no more in this World. That changes what the World
+// does from then on, so a checkpoint keeps the count.
+
+#include "rawframe/base/bits128.h"
+#include "rawframe/result/result.h"
+#include "rawframe/world/world.h"
+#include "rawframe/world_snapshot/part.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rawframe::world_kest {
+
+/// Counted in steps and ticks and never timed, so the same calls are refused
+/// on every machine.
+class SharedFuel {
+public:
+    /// `perTick` steps a tick; put aside after `mostSpent` ticks in a row that
+    /// left none of them, or never for nought.
+    explicit SharedFuel(std::uint64_t perTick, std::uint32_t mostSpent = 0) noexcept
+        : perTick_(perTick), mostSpent_(mostSpent) {
+    }
+
+    /// What `tick` has left; one that was not asked about before has it all,
+    /// and nothing once put aside.
+    [[nodiscard]] std::uint64_t left(std::uint64_t tick) noexcept;
+    /// Takes `steps` from the tick asked about last.
+    void take(std::uint64_t steps) noexcept;
+    [[nodiscard]] bool aside() const noexcept {
+        return state_.aside;
+    }
+
+    [[nodiscard]] std::uint64_t perTick() const noexcept {
+        return perTick_;
+    }
+    /// `error` with the steps a tick beside it, where none of them is left:
+    /// whoever reads it learns what the mod had.
+    [[nodiscard]] result::Error told(result::Error error) const;
+
+    /// What decides about the ticks to come, between two of them.
+    struct State {
+        /// The tick asked about last, if any was.
+        std::optional<std::uint64_t> tick;
+        /// Whether that one was left none.
+        bool spent = false;
+        /// The ticks before it, in a row, that were left none.
+        std::uint32_t row = 0;
+        bool aside = false;
+
+        [[nodiscard]] bool operator==(const State&) const noexcept = default;
+    };
+    [[nodiscard]] State state() const noexcept;
+    void restore(const State& state) noexcept;
+
+private:
+    std::uint64_t perTick_ = 0;
+    std::uint32_t mostSpent_ = 0;
+    std::uint64_t left_ = 0;
+    /// `spent` is told by `left_`.
+    State state_;
+};
+
+/// The state of every mod's fuel in a checkpoint, by the mods' names in their
+/// order. One of other mods is left aside, and each mod starts anew.
+class ModFuelPart final : public world_snapshot::StatePart {
+public:
+    /// Before the World starts.
+    void add(std::string mod, std::shared_ptr<SharedFuel> fuel);
+
+    /// The most steps one of the mods has a tick, and how many mods there are.
+    [[nodiscard]] std::uint64_t perTick() const noexcept;
+    [[nodiscard]] std::size_t mods() const noexcept {
+        return mods_.size();
+    }
+
+    /// Calls `tell` once for each mod that was put aside, with its name and
+    /// after how many ticks.
+    void tellAside(const std::function<void(std::string_view mod, std::uint32_t ticks)>& tell);
+
+    [[nodiscard]] base::Bits128 partIdentity() const noexcept override;
+    [[nodiscard]] std::string_view partName() const noexcept override;
+    [[nodiscard]] result::Status capturePart(const world::World& world,
+                                             world_snapshot::PartWriter& into) const override;
+    [[nodiscard]] result::Result<bool> restorePart(const world::World& world,
+                                                   world_snapshot::PartReader& from) override;
+
+private:
+    struct Mod {
+        std::string name;
+        std::shared_ptr<SharedFuel> fuel;
+        bool told = false;
+    };
+    std::vector<Mod> mods_;
+};
+
+} // namespace rawframe::world_kest
