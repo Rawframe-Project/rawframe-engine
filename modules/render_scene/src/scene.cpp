@@ -28,6 +28,7 @@
 #include <cstring>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -195,14 +196,23 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     }
     // A mirror has the view's.
     if (!behind.has_value()) {
-        order.clear();
-        for (const ModelInstance& instance : extracted) {
-            order.push_back(&instance);
+        if (ordered.size() != extracted.size()) {
+            ordered.resize(extracted.size());
+            std::iota(ordered.begin(), ordered.end(), 0U);
         }
-        std::ranges::sort(order, [](const ModelInstance* left, const ModelInstance* right) {
-            return std::tuple{left->model.mesh, left->entity, left->component} <
-                   std::tuple{right->model.mesh, right->entity, right->component};
-        });
+        const auto kKeyOf = [this](std::uint32_t at) {
+            const ModelInstance& instance = extracted[at];
+            return std::tuple{instance.model.mesh, instance.entity, instance.component};
+        };
+        // No two are alike, so the frame before's order is this one's too where it
+        // still holds.
+        if (!std::ranges::is_sorted(ordered, {}, kKeyOf)) {
+            std::ranges::sort(ordered, {}, kKeyOf);
+        }
+        order.clear();
+        for (const std::uint32_t at : ordered) {
+            order.push_back(&extracted[at]);
+        }
     }
     // A camera that sees nothing culls everything.
     const bool kSees = seesOf(camera);

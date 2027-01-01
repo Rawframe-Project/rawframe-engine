@@ -192,7 +192,10 @@ struct Scene::State {
     std::vector<PlacedSource> sources;
     /// Whether the sky is drawn graded.
     bool gradedSky = false;
+    /// The models in draw order, and each one's place among the extracted, which
+    /// mostly holds for the next frame too.
     std::vector<const ModelInstance*> order;
+    std::vector<std::uint32_t> ordered;
     SceneFrame frame;
     /// What a later frame measures its motion from: each model as it was drawn,
     /// by entity and component; the World's time and wind; the eye, if it saw,
