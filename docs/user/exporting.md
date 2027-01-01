@@ -10,7 +10,7 @@ The game is `<directory name>.game` unless `--game` names it. The tools (`rawfra
 
 **Before you give a game away,** look at where its programs come from. Those of a Studio package are ready. From a build tree of your own, build a shipping preset (`clang-shipping`, `windows-shipping`) and name its programs with `--server`, `--client` and `--play`. A development program on Linux or a Mac holds the folders it was built in: run `strip -S` on those three programs before you export, not on the export, whose receipt lists each file's SHA-256.
 
-**What your players need:** on an x86-64 computer, Windows, Linux or a server alike, a processor with AVX2 and FMA if the game has physics. Say it where you offer the game.
+**What your players need:** on an x86-64 computer, Windows, Linux or a server alike, a processor with AVX2 and FMA. Say it where you offer the game. A player whose processor lacks them is told so in their language as they start the game.
 
 ## A native folder
 
