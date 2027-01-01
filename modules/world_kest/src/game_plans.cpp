@@ -89,9 +89,10 @@ interestOf(const GameDescription& game, std::span<const kest::TypeLayout> layout
 result::Result<std::vector<schema::ComponentTypeId>>
 replicatedAmong(const GameDescription& game, std::span<const std::string> names, std::string_view why) {
     std::vector<schema::ComponentTypeId> made;
+    const std::set<std::string_view> kReplicated{game.replicated.begin(), game.replicated.end()};
     for (const std::string& name : names) {
         const GameComponent* const kComponent = componentNamed(game, name);
-        if (!std::ranges::contains(game.replicated, name) || kComponent == nullptr) {
+        if (!kReplicated.contains(name) || kComponent == nullptr) {
             return std::unexpected<result::Error>{
                 result::fail(
                     result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::BadGameLine), why)
@@ -111,9 +112,9 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
     if (game.predicted.empty()) {
         return plan;
     }
-    const auto kIn = [](const std::vector<std::string>& names, const std::string& name) {
-        return std::ranges::find(names, name) != names.end();
-    };
+    const std::set<std::string_view> kReplicated{game.replicated.begin(), game.replicated.end()};
+    const std::set<std::string_view> kPlayers{game.player.begin(), game.player.end()};
+    const std::set<std::string_view> kPredicted{game.predicted.begin(), game.predicted.end()};
     const auto kRefuse = [](std::string_view why, std::string_view subject) {
         return std::unexpected<result::Error>{
             result::fail(result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::BadGameLine), why)
@@ -129,14 +130,17 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
     }
     // An entity a replicated value names is the mirror's on a client and
     // the predictor's own there: never the same bits to compare.
+    std::set<schema::ComponentTypeId> naming;
+    for (const world_replication::ComponentCodec& codec : table.components) {
+        if (codec.namesEntities()) {
+            naming.insert(codec.component);
+        }
+    }
     const auto kNamesEntities = [&](const std::string& name) {
-        const schema::ComponentTypeId kComponent = kId(name);
-        return std::ranges::any_of(table.components, [kComponent](const world_replication::ComponentCodec& codec) {
-            return codec.component == kComponent && codec.namesEntities();
-        });
+        return naming.contains(kId(name));
     };
     for (const std::string& name : game.predicted) {
-        if (!kIn(game.player, name) || !kIn(game.replicated, name)) {
+        if (!kPlayers.contains(name) || !kReplicated.contains(name)) {
             return kRefuse("a predicted component is one of the player's and replicates", name);
         }
         if (kNamesEntities(name)) {
@@ -158,8 +162,8 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
             if (column.component == world_replication::Perception::kComponentName) {
                 return kRefuse("a predicted system reads no Perception", system.identity);
             }
-            if (column.access == world::Access::Write && kIn(game.replicated, column.component) &&
-                !kIn(game.predicted, column.component)) {
+            if (column.access == world::Access::Write && kReplicated.contains(column.component) &&
+                !kPredicted.contains(column.component)) {
                 return kRefuse("a predicted system writes no replicated component that is not predicted",
                                system.identity);
             }
@@ -188,7 +192,7 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
         }
     }
     for (const std::string& name : game.nearby) {
-        if (!kIn(game.replicated, name)) {
+        if (!kReplicated.contains(name)) {
             return kRefuse("a nearby component replicates", name);
         }
         if (kNamesEntities(name)) {

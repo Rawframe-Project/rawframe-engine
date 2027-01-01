@@ -63,6 +63,14 @@ const GameComponent* componentNamed(const GameDescription& game, std::string_vie
     return game.names.components.find(game.components, &GameComponent::name, name);
 }
 
+std::map<std::string_view, std::set<std::string_view>> entityFieldsOf(const GameDescription& game) {
+    std::map<std::string_view, std::set<std::string_view>> fields;
+    for (const GameEntityField& each : game.entityFields) {
+        fields[each.component].insert(each.field);
+    }
+    return fields;
+}
+
 std::string spawnValue(const GameDescription& game, std::string_view component, const GameFieldValue& value) {
     if (value.field == "collisionClass" &&
         (component == physics2d::Body2D::kComponentName || component == physics3d::Body3D::kComponentName)) {

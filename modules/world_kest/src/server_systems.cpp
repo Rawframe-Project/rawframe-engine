@@ -12,7 +12,9 @@
 #include "ui_doors.h"
 
 #include <algorithm>
+#include <map>
 #include <memory>
+#include <set>
 #include <utility>
 
 namespace rawframe::world_kest {
@@ -73,6 +75,7 @@ void ServerSystems::plan(const GameDescription& game,
                                                  .lifecycle = lifecycle_[index]});
     }
     entityOffsets_.reserve(game.components.size());
+    std::map<std::string_view, std::set<std::string_view>> entities = entityFieldsOf(game);
     for (std::size_t index = 0; index < game.components.size(); ++index) {
         const GameComponent& component = game.components[index];
         // What the program never names it cannot insert or remove.
@@ -80,10 +83,13 @@ void ServerSystems::plan(const GameDescription& game,
             continue;
         }
         std::vector<std::size_t>& offsets = entityOffsets_.emplace_back();
-        for (const GameEntityField& field : game.entityFields) {
-            const auto kSlot = std::ranges::find(layouts[index].fields, field.field + ".slot", &kest::Field::name);
-            if (field.component == component.name && kSlot != layouts[index].fields.end()) {
-                offsets.push_back(kSlot->offset);
+        if (const std::set<std::string_view>& named = entities[component.name]; !named.empty()) {
+            constexpr std::string_view kSlot = ".slot";
+            for (const kest::Field& field : layouts[index].fields) {
+                const std::string_view kName = field.name;
+                if (kName.ends_with(kSlot) && named.contains(kName.substr(0, kName.size() - kSlot.size()))) {
+                    offsets.push_back(field.offset);
+                }
             }
         }
         components_.push_back(

@@ -146,8 +146,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -972,6 +974,9 @@ struct GameDescription {
 
 /// The component `game` declares as `name`, or none.
 [[nodiscard]] const GameComponent* componentNamed(const GameDescription& game, std::string_view name);
+
+/// The fields `entity` lines name, by their component's name; views of `game`.
+[[nodiscard]] std::map<std::string_view, std::set<std::string_view>> entityFieldsOf(const GameDescription& game);
 
 /// Parses a description. Refuses (`invalid_argument`, with the line number as
 /// context) an unknown keyword, a malformed ID or phase, a missing or second

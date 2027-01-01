@@ -156,7 +156,13 @@ RAWFRAME_TEST(ADescriptionIsBounded) {
     for (std::size_t each = 2; each < world_kest::kMaximumGameWords; ++each) {
         line += " a" + std::to_string(each);
     }
-    RAWFRAME_EXPECT(refusedAt("program p.kest\n" + line + " again a2\n", WorldKestError::BadGameLine, "2"));
+    RAWFRAME_EXPECT(refusalSays("program p.kest\n" + line + " again\n", "most", "4096"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nsave w.save a b a\n", WorldKestError::BadGameLine, "2"));
+    // Nor is a name that stands on a line past a bound told as unknown.
+    more.clear();
+    RAWFRAME_EXPECT(
+        !parseGame(kComponents(world_kest::kMaximumGameComponents + 1) + "spawn 1 a.c4097\n", &more).has_value() &&
+        more.empty());
     RAWFRAME_EXPECT(refusedAt("program p.kest\n" + line + "\n", WorldKestError::UnknownName, "2"));
     RAWFRAME_EXPECT(refusedAt(
         "program p.kest\n" + std::string(world_kest::kMaximumGameBytes, '\n'), WorldKestError::BadGameLine, "1"));

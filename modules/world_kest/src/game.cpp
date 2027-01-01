@@ -162,19 +162,37 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
     } taken;
     // The words whose bound was told: once each, not for every line past it.
     std::set<std::string_view> past;
+    // The words of lines that were refused or passed over: what such a line
+    // would have declared, a later one is not told that it does not exist.
+    std::set<std::string_view> refused;
+    // Those of component lines: one of them is the name a near one means.
+    std::set<std::string_view> meant;
+    const auto kPassOver = [&](std::span<const std::string_view> lineWords) {
+        lineWords = lineWords.first(std::min(lineWords.size(), kMaximumGameWords));
+        refused.insert(lineWords.begin(), lineWords.end());
+        if (lineWords[0] == "component") {
+            meant.insert(lineWords.begin() + 1, lineWords.end());
+        }
+    };
+    // A bound refuses by the first line past it, with the number.
+    const auto kPast = [&](std::string_view what, std::string_view why, std::size_t most) -> result::Status {
+        if (!past.insert(what).second) {
+            return {};
+        }
+        result::Error told = badLine(number, why).error();
+        return std::unexpected{std::move(told).withContext("most", std::to_string(most))};
+    };
     const auto kReadLine = [&](const std::vector<std::string_view>& kWords) -> result::Status {
         const std::string_view kKeyword = kWords[0];
         if (kWords.size() > kMaximumGameWords) {
-            return badLine(number, "a line has more words than a description's may");
+            kPassOver(kWords);
+            return kPast("words", "a line has more words than a description's may", kMaximumGameWords);
         }
         if (const Held kHeld = heldOf(kWords, game, areas.size()); kHeld.count >= kHeld.most) {
-            if (!past.insert(kKeyword).second) {
-                return {};
-            }
-            return std::unexpected{badLine(number, "a game declares no more by lines of this word")
-                                       .error()
-                                       .withContext("word", kKeyword)
-                                       .withContext("most", std::to_string(kHeld.most))};
+            kPassOver(kWords);
+            result::Status told = kPast(kKeyword, "a game declares no more by lines of this word", kHeld.most);
+            return told.has_value() ? std::move(told)
+                                    : std::unexpected{std::move(told).error().withContext("word", kKeyword)};
         }
         if (modKeyword(kKeyword)) {
             RAWFRAME_TRY(readModLine(kWords, number, game, modLines));
@@ -1062,20 +1080,16 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
         return {};
     };
     Faults faults{more};
-    // Every word of a line that was refused, since what it would have declared
-    // is not told as undeclared, and every name told so once.
-    std::set<std::string_view> refused;
-    // Those of component lines: one of them is the name a near one means.
-    std::set<std::string_view> meant;
     if (text.size() > kMaximumGameBytes) {
-        return badLine(1, "a game description has too many bytes");
+        number = 1;
+        return std::unexpected{kPast("bytes", "a game description has too many bytes", kMaximumGameBytes).error()};
     }
     while (!text.empty()) {
         const std::size_t kEnd = text.find('\n');
         std::string_view line = text.substr(0, kEnd);
         text = kEnd == std::string_view::npos ? std::string_view{} : text.substr(kEnd + 1);
         if (++number > kMaximumGameLines) {
-            faults.take(badLine(number, "a game description has too many lines").error());
+            faults.take(kPast("lines", "a game description has too many lines", kMaximumGameLines).error());
             return faults.first();
         }
         if (const std::size_t kComment = line.find('#'); kComment != std::string_view::npos) {
@@ -1093,12 +1107,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             if (faults.full()) {
                 return faults.first();
             }
-            if (kWords.size() <= kMaximumGameWords) {
-                refused.insert(kWords.begin(), kWords.end());
-            }
-            if (kWords[0] == "component") {
-                meant.insert(kWords.begin() + 1, kWords.end());
-            }
+            kPassOver(kWords);
         }
     }
     // What the lines are asked together, if each reads by itself: most of it

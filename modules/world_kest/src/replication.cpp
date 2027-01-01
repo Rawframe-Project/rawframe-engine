@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 
 namespace rawframe::world_kest {
 
@@ -72,10 +73,9 @@ result::Result<world_replication::ValueForm> formOf(const kest::TypeLayout& layo
 result::Result<world_replication::ComponentCodec>
 codecFor(schema::ComponentTypeId component, const kest::TypeLayout& layout, std::span<const std::string> entities) {
     world_replication::ComponentCodec codec{.component = component, .size = layout.size, .fields = {}};
-    const auto kEntityPart = [&entities](const std::string& name, std::string_view part) {
-        return std::ranges::any_of(entities, [&](const std::string& entity) {
-            return name.size() == entity.size() + part.size() && name.starts_with(entity) && name.ends_with(part);
-        });
+    const std::set<std::string_view> kNamed{entities.begin(), entities.end()};
+    const auto kEntityPart = [&kNamed](std::string_view name, std::string_view part) {
+        return name.ends_with(part) && kNamed.contains(name.substr(0, name.size() - part.size()));
     };
     for (const kest::Field& field : layout.fields) {
         // An entity crosses once, by its slot's place; its generation with it.
