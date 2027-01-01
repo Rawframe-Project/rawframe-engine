@@ -312,10 +312,11 @@ public:
         }
         const Settings kSettings{configuration, game_.settings};
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, kSettings.unsignedInteger("kest.heap_bytes", 64U << 20U));
-        // Half a million steps: about 3.5 ms of a spinning loop here, so a
-        // system that runs away is stopped within the 8 ms
-        // containment with room for a slower machine, and deterministically.
-        // The crowd's busiest system takes a few tens of thousands.
+        // Half a million steps end a system that runs away, at the same place on
+        // every machine: after some 15 ms of common code here, and 75 ms of the
+        // dearest. That bounds no tick, and need not, since the game's own
+        // program is trusted. The busiest systems known take a few tens of
+        // thousands.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFuel, kSettings.unsignedInteger("kest.fuel_per_system", 500'000));
         RAWFRAME_TRY_ASSIGN(systems_,
                             KestSystems::create(KestSystemsSettings{
@@ -340,14 +341,15 @@ public:
         // Each taken mod's handlers on a machine of its own.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModHeap,
                             configuration.unsignedInteger("kest.mod_heap_bytes", 4U << 20U));
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModFuel,
-                            configuration.unsignedInteger("kest.mod_fuel_per_handler", 1'000'000));
-        // As much for the whole mod in a tick as for one handler alone,
-        // whatever number of them the game's points ask it for.
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModTick,
-                            configuration.unsignedInteger("kest.mod_fuel_per_tick", 1'000'000));
+        // One number says it all unless the others are set: a mod may take what
+        // all may, and a handler what its mod may, whatever number of them the
+        // game's points ask for.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModsTick,
-                            configuration.unsignedInteger("kest.all_mods_fuel_per_tick", 4'000'000));
+                            configuration.unsignedInteger("kest.all_mods_fuel_per_tick", kModStepsATick));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModTick,
+                            configuration.unsignedInteger("kest.mod_fuel_per_tick", kModsTick));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModFuel,
+                            configuration.unsignedInteger("kest.mod_fuel_per_handler", kModTick));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModSpent, configuration.unsignedInteger("kest.mod_spent_ticks", 60));
         RAWFRAME_TRY_ASSIGN(
             modHandlers_,

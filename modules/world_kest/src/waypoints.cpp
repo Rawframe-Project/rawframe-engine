@@ -264,8 +264,7 @@ result::Status addWaypointDoors(kest::DoorTable& doors, GameWaypoints* waypoints
                                 .function = &graphNextDoor,
                                 .context = waypoints,
                                 .takes = kGraphTakes,
-                                .gives = kGraphGives,
-                                .safeForUntrusted = true});
+                                .gives = kGraphGives});
 }
 
 } // namespace rawframe::world_kest

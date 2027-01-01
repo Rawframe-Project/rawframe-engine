@@ -21,6 +21,17 @@
 
 namespace rawframe::world_kest {
 
+/// What a step of a program buys at the most, in instructions of the processor,
+/// by Kest's word; and how many of those a slower machine gets through in a
+/// millisecond. Together they say how long a budget can last.
+inline constexpr std::uint64_t kMostInstructionsAStep = 1300;
+inline constexpr std::uint64_t kInstructionsAMillisecond = 5'000'000;
+
+/// The steps all mods of a World may take of a tick together, unless the host is
+/// told otherwise: a quarter of one of 60 a second, whatever their programs do.
+inline constexpr std::uint64_t kModStepsATick = 16'000;
+static_assert(kModStepsATick * kMostInstructionsAStep <= kInstructionsAMillisecond * 1000 / 60 / 4);
+
 /// Counted in steps and ticks and never timed, so the same calls are refused
 /// on every machine.
 class SharedFuel {

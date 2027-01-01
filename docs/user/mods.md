@@ -41,11 +41,14 @@ A mod with code names one program, compiled from the `kest.project` beside it. I
 
 What a mod takes of a tick is bounded too, in steps of its program:
 
-- All its handlers and services share `kest.mod_fuel_per_tick`, 1,000,000 steps. Once they are spent, what is left of the mod does not run until the next tick.
-- All mods with a program have no more than `kest.all_mods_fuel_per_tick` together, 4,000,000 steps, in even parts: with eight of them each has 500,000. So a mod that ran well beside two others can be refused beside eight. `mod_fuel`, logged at the start, has the number of mods and the part of each; raise the setting if the server has room.
+- **All mods with a program** have `kest.all_mods_fuel_per_tick` together, 16,000 steps, in even parts: with eight of them each has 2,000. So a mod that ran well beside two others can be refused beside eight. `mod_fuel`, logged at the start, has the number of mods and the part of each.
+- **All handlers and services of one mod** share its part. Once it is spent, what is left of the mod does not run until the next tick.
+- **Who runs the server may give more.** That one setting is enough. `kest.mod_fuel_per_tick`, the most of one mod, is the same number unless it is set, and so is `kest.mod_fuel_per_handler`, the most of one handler. A game cannot set them: what a mod may take of a machine is for its owner to say.
 - A mod that spends its part in 60 ticks in a row (`kest.mod_spent_ticks`; 0 for never) is put aside: it runs no more, its services give the game's own values back, and what it made stays. A game's system that it replaced is the game's own again. It stays aside in checkpoints; a server started again from its save gives it a new chance. A checkpoint does not hold the heap of a mod's program, so a mod close to the limit of its heap may take a few steps more or fewer after a restore.
 
-These budgets count steps and not time, and what a step costs depends on the program. Run only mods of people you trust.
+**What a step is worth:** a turn of a loop or a call is one, and so is about as much straight code as a turn of a loop may do. Common code takes some 30 nanoseconds a step on a fast desktop processor, and the dearest 150. So the 16,000 steps are half a millisecond there as a rule. A mod that spends them all on the dearest line there is was measured at 2.5, and on a slower machine we reckon with 4.2, a quarter of a tick at 60 a second. For a number of your own, reckon with 0.26 milliseconds for each 1,000 steps. As an example, `quarry-canyon` shapes the whole land of quarry with 1,031.
+
+Run only mods of people you trust.
 
 The log names each handler (`system_failed`) and service (`mod_service_failed`) that was refused, with the steps the mod had, and a mod put aside (`mod_put_aside`). Run your mod on a server of your own before players do.
 

@@ -108,6 +108,9 @@ struct Door {
     std::span<const Parameter> takes;
     /// Empty for a door that answers nothing; at most one otherwise.
     std::span<const Parameter> gives;
+    /// It reads what such code may know and writes nothing; and where its work
+    /// grows with the game, as a search's does, it charges for it
+    /// (`DoorCall::spendFuel`), or the steps of a mod would bound no time.
     bool safeForUntrusted = false;
 };
 

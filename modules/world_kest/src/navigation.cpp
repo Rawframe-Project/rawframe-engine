@@ -1034,14 +1034,12 @@ result::Status addGridDoors(kest::DoorTable& doors, GameGrids* grids) {
                                       .function = &gridFlowDoor,
                                       .context = grids,
                                       .takes = kGridTakes,
-                                      .gives = kGridGives,
-                                      .safeForUntrusted = true}));
+                                      .gives = kGridGives}));
     return doors.add(kest::Door{.name = "Navigation.gridNext",
                                 .function = &gridNextDoor,
                                 .context = grids,
                                 .takes = kGridTakes,
-                                .gives = kGridGives,
-                                .safeForUntrusted = true});
+                                .gives = kGridGives});
 }
 
 result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, const std::vector<GameArea>* areas) {
@@ -1049,22 +1047,19 @@ result::Status addNavigationDoors(kest::DoorTable& doors, GameNavmesh* navmesh, 
                                       .function = &nextDoor,
                                       .context = navmesh,
                                       .takes = kNextTakes,
-                                      .gives = kNextGives,
-                                      .safeForUntrusted = true}));
+                                      .gives = kNextGives}));
     // A new goal builds a field over the whole navmesh, but a tick asks for
     // no more than kFlowGoalsPerTick goals.
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.flow",
                                       .function = &flowDoor,
                                       .context = navmesh,
                                       .takes = kNextTakes,
-                                      .gives = kNextGives,
-                                      .safeForUntrusted = true}));
+                                      .gives = kNextGives}));
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Navigation.nextWithin",
                                       .function = &nextWithinDoor,
                                       .context = navmesh,
                                       .takes = kWithinTakes,
-                                      .gives = kNextGives,
-                                      .safeForUntrusted = true}));
+                                      .gives = kNextGives}));
     // The names are the game's, known to a client too.
     return doors.add(kest::Door{.name = "Navigation.area",
                                 .function = &areaDoor,
