@@ -24,7 +24,10 @@
 #include "skyline.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numbers>
@@ -1351,10 +1354,55 @@ void Scene::rested() noexcept {
     state_->rested();
 }
 
+namespace {
+// For one ride, not for main.
+struct QueueTimes {
+    std::FILE* file = nullptr;
+    unsigned long long picture = 0;
+    QueueTimes() {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe)
+        const char* const kPath = std::getenv("RAWFRAME_QUEUE_TIMES");
+        file = kPath != nullptr ? std::fopen(kPath, "w") : nullptr;
+        if (file != nullptr) {
+            std::fputs("picture unix_ms all_us view_us mirror_us cascades_us\n", file);
+        }
+    }
+    ~QueueTimes() {
+        if (file != nullptr) {
+            std::fclose(file);
+        }
+    }
+};
+QueueTimes gQueueTimes;
+} // namespace
+
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
+    const auto kBegan = std::chrono::steady_clock::now();
     const SceneFrame& kFrame = state_->queue(camera);
+    const auto kViewed = std::chrono::steady_clock::now();
     state_->reflect(camera);
+    const auto kMirrored = std::chrono::steady_clock::now();
     state_->castIntoCascades(camera);
+    if (gQueueTimes.file != nullptr) {
+        const auto kCast = std::chrono::steady_clock::now();
+        const auto kUs = [](auto from, auto to) {
+            return std::chrono::duration<double, std::micro>(to - from).count();
+        };
+        const auto kUnix =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        std::fprintf(gQueueTimes.file,
+                     "%llu %lld %.1f %.1f %.1f %.1f\n",
+                     gQueueTimes.picture,
+                     static_cast<long long>(kUnix),
+                     kUs(kBegan, kCast),
+                     kUs(kBegan, kViewed),
+                     kUs(kViewed, kMirrored),
+                     kUs(kMirrored, kCast));
+        if (++gQueueTimes.picture % 256 == 0) {
+            std::fflush(gQueueTimes.file);
+        }
+    }
     return kFrame;
 }
 
