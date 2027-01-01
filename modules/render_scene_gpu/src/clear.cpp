@@ -20,9 +20,19 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
             .baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = MRHI_REMAINING, .aspect = {}}};
 }
 
-/// From what turn of the sun on the cube is drawn again, as the chord between two
-/// ways: a twentieth of a degree, a seventh of a texel.
-constexpr float kTurn = 8.7e-4F;
+/// From what turn of the sun on the cube is drawn again, as the chord between two ways,
+/// for a sun whose height has the sine `high`: a twentieth of a degree by day, a seventh
+/// of a texel, over which no place of the sky changes by more than half a hundredth
+/// beside the rest. In a dusk that is up to three hundredths, which shows as steps, so
+/// from two degrees up down to fourteen under it is an eighth of it, and between on the
+/// way from eight. Eighteen under, where nothing of the sun's light is left, it is the
+/// day's again.
+float turnFor(float high) noexcept {
+    constexpr float kDay = 8.7e-4F;
+    const float kDusk = std::clamp(std::min((0.139F - high) / 0.104F, (high + 0.309F) / 0.067F), 0.0F, 1.0F);
+    return kDay * std::lerp(1.0F, 0.125F, kDusk);
+}
+
 /// From what change of the ground's or the night's light beside the sky's.
 constexpr float kOther = 1.0F / 64;
 
@@ -39,7 +49,7 @@ bool near(const std::array<float, 3>& first, const std::array<float, 3>& second)
 bool shows(const render_scene::SceneSky& held, const render_scene::SceneSky& asked) noexcept {
     const float kApart =
         std::hypot(held.toSun[0] - asked.toSun[0], held.toSun[1] - asked.toSun[1], held.toSun[2] - asked.toSun[2]);
-    return held.haze == asked.haze && kApart <= kTurn && near(held.night, asked.night) &&
+    return held.haze == asked.haze && kApart <= turnFor(asked.toSun[1]) && near(held.night, asked.night) &&
            near(held.ground, asked.ground);
 }
 
