@@ -78,12 +78,32 @@ result::Result<std::error_code> DirectorySaveStore::hold(std::string_view slot) 
     return kWhy;
 }
 
-result::Status DirectorySaveStore::open() {
+result::Result<bool> DirectorySaveStore::open(bool expected) {
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     std::error_code made;
-    std::filesystem::create_directories(directory_, made);
+    if (!expected) {
+        std::filesystem::create_directories(directory_, made);
+    }
     std::error_code error;
-    return std::filesystem::is_directory(directory_, error) ? result::Status{} : gone(directory_, made);
+    if (!std::filesystem::is_directory(directory_, error)) {
+        return gone(directory_, made ? made : error);
+    }
+    bool any = false;
+    for (std::filesystem::directory_iterator each{directory_, error};
+         !any && !error && each != std::filesystem::directory_iterator{};
+         each.increment(error)) {
+        any = each->path().extension() == kSuffix;
+    }
+    if (expected && !any) {
+        return std::unexpected{
+            failed(result::ErrorClass::FailedPrecondition,
+                   SaveError::Absent,
+                   "save.expected is set and save.directory holds no save: its disk may not be there "
+                   "yet")
+                .error()
+                .withContext("directory", directory_.string())};
+    }
+    return any;
 }
 
 result::Result<std::vector<std::byte>> DirectorySaveStore::load(std::string_view slot, std::size_t maximumBytes) {

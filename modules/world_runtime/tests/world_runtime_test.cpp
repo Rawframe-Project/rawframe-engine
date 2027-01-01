@@ -704,6 +704,14 @@ RAWFRAME_TEST(APlayerFindsTheirNewestSaveAndOneRefusedIsKeptAgain) {
     kSettled();
     // One write for the three.
     RAWFRAME_EXPECT(kSaid("save_kept") == 1);
+    // With the directory away they are not let in, which is said once, and as it
+    // is back they are.
+    const std::filesystem::path kAway = kDirectory.string() + "_away";
+    std::filesystem::rename(kDirectory, kAway);
+    RAWFRAME_EXPECT(!presence->admits(kWho) && !presence->admits(kWho) && kSaid("player_save_unread") == 1);
+    std::filesystem::rename(kAway, kDirectory);
+    RAWFRAME_EXPECT(presence->admits(kWho));
+    iterate(composition, 0, clock.now());
     // Their file damaged, they play without it, and it is not written over;
     // that is said. The good one back, they are kept as before.
     const std::filesystem::path kFile = kDirectory / "p-00000000000000070000000000000009.rfsave";

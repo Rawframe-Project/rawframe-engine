@@ -31,7 +31,7 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `kest.fuel_per_system`, `kest.heap_bytes` | Each system's steps a tick, and the program's heap. |
 | `kest.reload_every` | Reload the program and scenes when their sources change. |
 | `kest.log_level`, `kest.log_mute` | The least level of the game's own log records written (`debug`, `info`, `warning` or `error`), and the systems whose records are left out, apart by spaces. |
-| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept, the World's under `save.slot` (`world` by default). See [Saves](#saves) and [Several servers](#several-servers). |
+| `save.directory`, `save.slot`, `save.every_seconds`, `save.expected`, `save.namespace` | Where and how often the game's save is kept, the World's under `save.slot` (`world` by default). See [Saves](#saves) and [Several servers](#several-servers). |
 | `tooling.endpoint`, `tooling.token_file`, `tooling.grants` | A tooling endpoint for inspecting and debugging the running game. |
 | `host.iteration_rate`, `host.maximum_iterations` | How often the Host iterates, and a bound for test runs. |
 | `host.drain_ms`, `host.shutdown_budget_ms` | How long a stop may wait for players, and for the server to stop. |
@@ -79,12 +79,14 @@ velocities[i].y = rise
 - The server ended between the writes of one turn.
 - A player left after the World's last keep. Theirs is newer than the World's then, which follows within ten seconds.
 
-**When the directory is gone,** as a network share or a disk can be for a while, nothing is lost that was kept:
+**When a save cannot be read,** because another program holds it or the network share or disk it is on is gone for a while, nothing is lost that was kept:
 
-- Who joins meanwhile plays without their save, and what they do on that visit is not kept. The log says `player_save_refused` and names the directory.
-- Everybody else and the World are kept again once it is back.
+- Who joins meanwhile is turned away until it can be read, since they would begin anew. A client asks again each second for ten seconds. The log says `player_save_unread` and names the file or the directory, once for each player.
+- **If it stays so,** that player is turned away each time until you act. See to it that the server may read the file, or put a copy from before in its place. To have them begin anew, move the file out of the directory and keep it. None of this needs the server to stop.
+- Everybody who plays, and the World, are kept again once the directory is back.
 - The server makes `save.directory` as it starts, if it is not there, and never later. If it cannot, it does not start.
 - **Start the server after the disk its saves are on,** and name a folder on that disk, not the place where it is mounted. Before the disk is there, the server finds an empty place and takes everybody for new.
+- **Once there are saves, set `save.expected = true`.** A server that finds none in the directory then does not start, so it cannot happen. Without it the log warns with `save_directory_empty`.
 
 **How much a World's save holds:** 65,536 entities and 64 MiB. Past four fifths of either the log warns with `save_near_limit`. Past the limit the World is no longer kept, with an error each time that says what it came to, and the players still are.
 
