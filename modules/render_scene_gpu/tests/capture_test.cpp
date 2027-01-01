@@ -8,10 +8,12 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <maul-rhi/device.h>
+#include <utility>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
@@ -36,10 +38,14 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
     glowing[0] = 0;
     glowing[1] = 0;
     glowing[2] = 0;
-    glowing[8] = 1000;
-    glowing[9] = 500;
-    glowing[10] = 250;
-    for (const float kExposure : {9.0F, 14.0F}) {
+    // The last ten times past what a target holds, which keeps its color.
+    constexpr float kMost = 65504 * 1.2F * 16384;
+    for (const auto& [kExposure, kGlows] :
+         {std::pair{9.0F, 1000.0F}, std::pair{14.0F, 1000.0F}, std::pair{14.0F, 10 * kMost}}) {
+        glowing[8] = kGlows;
+        glowing[9] = kGlows / 2;
+        glowing[10] = kGlows / 4;
+        const float kSeen = std::min(kGlows, kMost);
         render_scene::SceneFrame frame = looking();
         frame.exposure = kExposure;
         frame.shadows.count = 0;
@@ -65,9 +71,9 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
                     kLight->light[kCenter + 1],
                     kLight->light[kCenter + 2],
                     kLight->light[0]);
-        RAWFRAME_EXPECT(std::abs(kLight->light[kCenter] - 1000) < 10 &&
-                        std::abs(kLight->light[kCenter + 1] - 500) < 5 &&
-                        std::abs(kLight->light[kCenter + 2] - 250) < 2.5F && kLight->light[0] < 0.01F);
+        RAWFRAME_EXPECT(std::abs((kLight->light[kCenter] / kSeen) - 1) < 0.01F &&
+                        std::abs((kLight->light[kCenter + 1] / kSeen) - 0.5F) < 0.005F &&
+                        std::abs((kLight->light[kCenter + 2] / kSeen) - 0.25F) < 0.0025F && kLight->light[0] < 0.01F);
         // The box's near side, and nothing beside it.
         RAWFRAME_EXPECT(kLight->ahead.size() * 3 == kLight->light.size() &&
                         std::abs(kLight->ahead[kCenter / 3] - 2.5F) < 0.01F && std::isinf(kLight->ahead[0]));
