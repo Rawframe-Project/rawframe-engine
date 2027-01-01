@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define MANI_SPRING_FORMAT_VERSION 3u
+#define MANI_SPRING_FORMAT_VERSION 4u
 #define MANI_SPRING_SECTIONS       6u
 
 enum
@@ -35,7 +35,8 @@ enum
     // limit's angle and yaw (clamped to their ranges), the limit's frame
     // in the head's space (a unit quaternion x, y, z, w: the turn from +y
     // to the head's rest direction to its tail, then the limit's
-    // rotation; the identity for none).
+    // rotation; the identity for none), and what drag grows by (finite
+    // and not negative, for each length of a step's way against the air).
     maniSpringTagJoints = 4,
     // A collider index (u32) each: the springs' lists end to end.
     maniSpringTagLinks = 5,
@@ -46,7 +47,7 @@ enum
 #define MANI_SPRING_HEADER_SIZE   40u
 #define MANI_SPRING_COLLIDER_SIZE 40u
 #define MANI_SPRING_SPRING_SIZE   28u
-#define MANI_SPRING_JOINT_SIZE    64u
+#define MANI_SPRING_JOINT_SIZE    68u
 
 // Collider record offsets: u32 bone, shape, inside; then binary32: the
 // offset (3), the tail or unit normal (3), the radius.
@@ -74,6 +75,7 @@ enum
     maniSpringJointAngle = 40,
     maniSpringJointYaw = 44,
     maniSpringJointFrame = 48,
+    maniSpringJointGrowth = 64,
 };
 
 // The identity: maniHash64 over the sections in tag order, absent ones

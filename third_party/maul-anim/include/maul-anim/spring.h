@@ -171,14 +171,13 @@ extern "C"
 
     /// Moves a state on by delta seconds (its magnitude, at most
     /// MANI_SPRING_MAX_STEPS steps' seconds) toward a pose: runs the steps
-    /// due at the set's step rate, each with the pose, placement and force
-    /// interpolated between the last call's and these at its time
-    /// (positions and forces linearly, rotations along the shorter arc);
+    /// due at the set's step rate, each with the pose, placement, force and
+    /// air interpolated between the last call's and these at its time
+    /// (positions, forces and velocities linearly, rotations along the shorter arc);
     /// time short of a step is kept for the next call. Tails move by
-    /// inertia less drag, toward the pose's direction by stiffness and by
-    /// gravity and the external force in the world, keep
-    /// their bone's length, leave colliders (or stay
-    /// inside inside ones) and keep within their limits; a spring with a
+    /// inertia, which drag slows toward the air's velocity, toward the pose's direction by
+    /// stiffness and by gravity and the external force in the world, keep their bone's length,
+    /// leave colliders (or stay inside inside ones) and keep within their limits; a spring with a
     /// center bone carries its inertia in the center's space.
     ///
     /// @param state      A state.
@@ -188,22 +187,31 @@ extern "C"
     ///                   delta (translation and rotation; its scale is not
     ///                   read), or NULL for the identity.
     /// @param force      A force in the world on every joint at the end of
-    ///                   delta (wind), in gravity's units (a length a
+    ///                   delta, in gravity's units (a length a
     ///                   second, times the head's scale), or NULL for none
     ///                   (a zero force: after a force it ramps down over
     ///                   the call; a call of no time without one first
     ///                   stops it at once). The first call of a new or
     ///                   reset state takes its force for both ends.
+    /// @param air        The air's velocity in the world at the end of delta
+    ///                   (wind), in lengths a second, or NULL for air at
+    ///                   rest, as for the force. Each joint's drag slows its
+    ///                   tail against the air, so wind takes a tail of much
+    ///                   drag along and one of little drag less; one of drag
+    ///                   0 it does not move. A free tail comes to the air's
+    ///                   velocity. In a spring with a center bone, drag
+    ///                   slows against the center moved by the air.
     /// @param delta      The time in seconds, finite, either sign.
     /// @return `mani_success`; `mani_errorInvalid` for a state no init
     /// made, a NULL pose, a pose of another bone count or holding a
-    /// difference, or a delta, placement or force not finite.
+    /// difference, or a delta, placement, force or air not finite.
     /// @par Thread safety
     /// Safe from any thread; the state and pose are used by one thread at
     /// a time.
     MANI_NODISCARD MANI_API maniResult maniSpringState_Step(maniSpringState* state, maniPose* pose,
                                                             const maniTransform* placement,
-                                                            const maniVec3* force, float delta);
+                                                            const maniVec3* force,
+                                                            const maniVec3* air, float delta);
 
     /// Turns each spring joint of a pose toward its tail: the last step's
     /// tails moved on at their velocity for the time since that step (the
@@ -227,8 +235,8 @@ extern "C"
                                                              maniPose* pose);
 
     /// Drops a state's motion: the next step places every tail where the
-    /// pose puts it (a teleport) and takes its placement and force as the
-    /// last call's.
+    /// pose puts it (a teleport) and takes its placement, force and
+    /// air as the last call's.
     ///
     /// @param state  A state; NULL or memory no init made does nothing.
     /// @par Thread safety

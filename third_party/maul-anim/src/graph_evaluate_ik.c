@@ -26,6 +26,7 @@
 #include "maul-anim/ik.h"
 #include "maul-anim/modify.h"
 #include "maul-anim/pose.h"
+#include "maul-anim/rootmotion.h"
 #include "maul-anim/skeleton.h"
 
 #include <math.h>
@@ -403,12 +404,8 @@ void maniGraphEvaluateFootLock(const maniGraphEvaluation* e, uint32_t p, const u
                                       Vector(e, maniGraphEvalWord(e, f + maniGraphLockedPole)),
                                       Axis(e, f + maniGraphLockedHinge)};
     }
-    maniVec3 position = Vector(e, maniGraphEvalWord(e, d + maniGraphLockPosition));
-    const maniGraphValue* rotation =
-        maniGraphEvalValue(e, maniGraphEvalWord(e, d + maniGraphLockRotation));
-    maniQuat turn = rotation != NULL ? maniQuatNormalize((maniQuat){rotation->f[0], rotation->f[1],
-                                                                    rotation->f[2], rotation->f[3]})
-                                     : (maniQuat){0.0f, 0.0f, 0.0f, 1.0f};
+    maniRootMove place =
+        maniGraphEvalPlace(e, record, d + maniGraphLockPosition, d + maniGraphLockRotation);
     maniGraphLockPose(block, feet, count, maniGraphEvalScalar(e, d + maniGraphLockRelease),
-                      position, turn, skeleton, out);
+                      place.translation, place.rotation, skeleton, out);
 }

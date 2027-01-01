@@ -86,12 +86,17 @@ maniResult maniInitSpringState(const maniSpringSet* set, const maniSkeleton* ske
     return result;
 }
 
+// Out of line: a call checks three vectors.
+MANI_NODISCARD static MANI_NOINLINE bool Finite(maniVec3 v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
 MANI_NODISCARD static bool PlacementValid(const maniTransform* t)
 {
-    const maniVec3 p = t->translation;
     const maniQuat q = t->rotation;
     float length = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    return isfinite(p.x) && isfinite(p.y) && isfinite(p.z) && isfinite(length) && length > 0.0f;
+    return Finite(t->translation) && isfinite(length) && length > 0.0f;
 }
 
 // The pose's model space, composed when stale; false for a pose that
@@ -108,36 +113,42 @@ MANI_NODISCARD static bool ModelReady(const maniSpringState* state, maniPose* po
 
 static MANI_NOINLINE maniResult StepSpringsWork(maniSpringState* state, maniPose* pose,
                                                 const maniTransform* placement,
-                                                const maniVec3* force, float delta)
+                                                const maniVec3* force, const maniVec3* air,
+                                                float delta)
 {
     maniTransform place = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
-    maniVec3 push = {0.0f, 0.0f, 0.0f};
+    maniSpringWind wind = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
     if (placement != NULL)
     {
         place = *placement;
     }
     if (force != NULL)
     {
-        push = *force;
+        wind.force = *force;
+    }
+    if (air != NULL)
+    {
+        wind.air = *air;
     }
     if (!maniSpringStateValid(state) || pose == NULL || !isfinite(delta) ||
-        !PlacementValid(&place) || !isfinite(push.x) || !isfinite(push.y) || !isfinite(push.z) ||
+        !PlacementValid(&place) || !Finite(wind.force) || !Finite(wind.air) ||
         !ModelReady(state, pose))
     {
         return mani_errorInvalid;
     }
     place.rotation = maniQuatNormalize(place.rotation);
     uint32_t* block = maniSpringBlock(state);
-    maniSpringStepBlock(&state->set, block, block + state->words, pose, &place, push,
+    maniSpringStepBlock(&state->set, block, block + state->words, pose, &place, wind,
                         fabs((double)delta));
     return mani_success;
 }
 
 maniResult maniSpringState_Step(maniSpringState* state, maniPose* pose,
-                                const maniTransform* placement, const maniVec3* force, float delta)
+                                const maniTransform* placement, const maniVec3* force,
+                                const maniVec3* air, float delta)
 {
     uint64_t env = maniFloatEnvEnter();
-    maniResult result = StepSpringsWork(state, pose, placement, force, delta);
+    maniResult result = StepSpringsWork(state, pose, placement, force, air, delta);
     maniFloatEnvLeave(env);
     return result;
 }
@@ -305,7 +316,7 @@ static uint64_t Moving(const maniSpringSet* set, const uint8_t* bytes)
     }
     uint64_t wrong = Placed(bytes, maniSpringPlacement, false);
     wrong = wrong != kValid ? wrong : Placed(bytes, maniSpringStepPlacement, false);
-    wrong = wrong != kValid ? wrong : FiniteRun(bytes, maniSpringForce, 3);
+    wrong = wrong != kValid ? wrong : FiniteRun(bytes, maniSpringForce, 6);
     for (uint32_t j = 0; wrong == kValid && j < set->jointCount; ++j)
     {
         wrong = Joint(bytes, maniSpringJointAt(j));

@@ -278,16 +278,10 @@ static Continuing ContinuingOf(const Match* m)
     return c;
 }
 
-static float LoadF32(const uint8_t* p)
-{
-    float v = 0.0f;
-    memcpy(&v, p, sizeof v);
-    return v;
-}
-
 // The continuing frame's features interpolated to the playhead
 // into here; the query into out: their bone channels, the
-// parameters' trajectory and float channels, normalized.
+// parameters' trajectory (mirrored beneath a mirror) and float
+// channels, normalized.
 static void Query(const Match* m, Continuing at, float* here, float* out)
 {
     const maniMotionDatabase* d = m->d;
@@ -303,29 +297,13 @@ static void Query(const Match* m, Continuing at, float* here, float* out)
         maniGraphMatchBlend(d, here, next, at.weight);
     }
     memcpy(out, here, (size_t)n * sizeof(float));
-    uint32_t q = 0;
-    for (uint32_t c = 0; c < d->channelCount; ++c)
-    {
-        maniMatchChannel ch;
-        (void)maniMotionDatabase_GetChannel(d, c, &ch);
-        uint32_t width = maniMatchChannelWidth(ch.kind);
-        bool vector =
-            ch.kind == maniMatchTrajectoryPosition || ch.kind == maniMatchTrajectoryFacing;
-        for (uint32_t t = 0; t < (vector || ch.kind == maniMatchFloatTrack ? ch.timeCount : 0u);
-             ++t, ++q)
-        {
-            const maniGraphValue* v = maniGraphParameterValue(m->u->graph, m->u->instance->cells,
-                                                              Word(m, maniGraphMatchQuery + q));
-            for (uint32_t i = 0; i < width && v != NULL; ++i)
-            {
-                uint32_t j = ch.firstFeature + t * width + i;
-                const uint8_t* normalization = maniMatchSection(d, maniMatchNormalization);
-                float offset = LoadF32(normalization + 4 * (size_t)j);
-                float scale = LoadF32(normalization + 4 * (size_t)(n + j));
-                out[j] = (v->f[i] - offset) / scale;
-            }
-        }
-    }
+    const maniGraphSearched by = {d,
+                                  maniGraphDatabaseChannel,
+                                  d->channelCount,
+                                  d->up,
+                                  maniMatchSection(d, maniMatchNormalization),
+                                  n};
+    maniGraphNodeQuery(m->u, m->p, m->data + maniGraphMatchQuery, &by, out);
 }
 
 // Tags: an int parameter's bits, or the literal (also for a parameter

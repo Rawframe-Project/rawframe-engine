@@ -25,6 +25,7 @@
 #include "invariant.h"
 #include "learned_eval.h"
 #include "pose_memory.h"
+#include "spring_state.h"
 #include "vecmath.h"
 
 #include "maul-anim/base.h"
@@ -33,8 +34,10 @@
 #include "maul-anim/clip.h"
 #include "maul-anim/graph.h"
 #include "maul-anim/ik.h"
+#include "maul-anim/mirror.h"
 #include "maul-anim/pose.h"
 #include "maul-anim/retarget.h"
+#include "maul-anim/rootmotion.h"
 #include "maul-anim/skeleton.h"
 
 #include <stdbool.h>
@@ -460,28 +463,42 @@ static void SampleMatch(const maniGraphEvaluation* e, uint32_t p, const uint8_t*
     }
 }
 
-// The character's place a spring node reads: its position and rotation
-// parameters, or the origin and the identity (also for a parameter past
-// the count); the rotation normalized as maniSpringState_Step normalizes
-// it.
-static maniTransform Placement(const maniGraphEvaluation* e, uint32_t data)
+// The vec3 parameter a data word names, or zero for none.
+static maniVec3 Vec3Or0(const maniGraphEvaluation* e, uint32_t at)
 {
-    maniTransform t = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
-    const maniGraphValue* position =
-        maniGraphEvalValue(e, maniGraphEvalWord(e, data + maniGraphSpringPosition));
-    const maniGraphValue* rotation =
-        maniGraphEvalValue(e, maniGraphEvalWord(e, data + maniGraphSpringRotation));
-    if (position != NULL)
+    const maniGraphValue* v = maniGraphEvalValue(e, maniGraphEvalWord(e, at));
+    return v != NULL ? (maniVec3){v->f[0], v->f[1], v->f[2]} : (maniVec3){0.0f, 0.0f, 0.0f};
+}
+
+// The character's place in the world as the node's data words name it: the
+// origin and no turn for none (also for a parameter past the count), the
+// rotation normalized as maniSpringState_Step normalizes it. A node beneath
+// a mirror gets it mirrored, so that what the mirror then draws is right in
+// the world as it is.
+maniRootMove maniGraphEvalPlace(const maniGraphEvaluation* e, const uint8_t* record,
+                                uint32_t position, uint32_t rotation)
+{
+    const maniGraphValue* turn = maniGraphEvalValue(e, maniGraphEvalWord(e, rotation));
+    maniRootMove place = {Vec3Or0(e, position), {0.0f, 0.0f, 0.0f, 1.0f}};
+    if (turn != NULL)
     {
-        const float* f = position->f;
-        t.translation = (maniVec3){f[0], f[1], f[2]};
+        const float* f = turn->f;
+        place.rotation = maniQuatNormalize((maniQuat){f[0], f[1], f[2], f[3]});
     }
-    if (rotation != NULL)
+    return maniGraphEvalMirrored(record)
+               ? maniMirrorMap_MirrorRootMotion(e->binding->mirrorMap, place)
+               : place;
+}
+
+// The force, the air and gravity as a node beneath a mirror has to see them.
+static void MirrorWind(const maniMirrorMap* map, maniSpringWind* wind)
+{
+    maniVec3* const vectors[3] = {&wind->force, &wind->air, &wind->gravity};
+    for (uint32_t k = 0; k < 3; ++k)
     {
-        const float* f = rotation->f;
-        t.rotation = maniQuatNormalize((maniQuat){f[0], f[1], f[2], f[3]});
+        maniRootMove move = {*vectors[k], {0.0f, 0.0f, 0.0f, 1.0f}};
+        *vectors[k] = maniMirrorMap_MirrorRootMotion(map, move).translation;
     }
-    return t;
 }
 
 // A spring node: its input with its set's joints turned toward the tails
@@ -506,19 +523,20 @@ static void Spring(const maniGraphEvaluation* e, uint32_t p, const uint8_t* reco
         maniPoseCopy(out, input);
         return;
     }
-    maniTransform placement = Placement(e, data);
-    const maniGraphValue* force =
-        maniGraphEvalValue(e, maniGraphEvalWord(e, data + maniGraphSpringForce));
-    maniVec3 push = {0.0f, 0.0f, 0.0f};
-    if (force != NULL)
+    maniRootMove place = maniGraphEvalPlace(e, record, data + maniGraphSpringPosition,
+                                            data + maniGraphSpringRotation);
+    maniTransform placement = {place.translation, place.rotation, {1.0f, 1.0f, 1.0f}};
+    maniSpringWind wind = {Vec3Or0(e, data + maniGraphSpringForce),
+                           Vec3Or0(e, data + maniGraphSpringAir),
+                           {1.0f, 1.0f, 1.0f}};
+    if (maniGraphEvalMirrored(record))
     {
-        const float* f = force->f;
-        push = (maniVec3){f[0], f[1], f[2]};
+        MirrorWind(e->binding->mirrorMap, &wind);
     }
     uint32_t* work = (uint32_t*)((uint8_t*)e->instance + e->instance->roomAt);
     maniPose* own = Composed(e, out);
     maniPoseCopy(own, input);
-    maniGraphSpringPose(set, e->binding->skeleton, block, work, &placement, push, own);
+    maniGraphSpringPose(set, e->binding->skeleton, block, work, &placement, wind, own);
     if (own != out)
     {
         maniPoseCopy(out, own);

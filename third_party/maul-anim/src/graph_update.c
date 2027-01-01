@@ -219,7 +219,7 @@ static void ShareMachine(const Update* u, const uint8_t* record, uint32_t p, man
     // The states the record gives, as maniGraphNodeBlock sized the block.
     maniGraphMachine m = {u->graph, maniLoadU32(record + 12), maniLoadU32(record + 8)};
     uint32_t* block = maniGraphNodeBlock(u->instance, p);
-    if (!Reached(s) || block == NULL)
+    if (block == NULL)
     {
         return;
     }
@@ -264,7 +264,7 @@ static void ShareShot(const Update* u, const uint8_t* record, uint32_t p,
                       const maniGraphNodeState* s)
 {
     uint32_t* block = maniGraphNodeBlock(u->instance, p);
-    if (!Reached(s) || block == NULL)
+    if (block == NULL)
     {
         return;
     }
@@ -407,10 +407,6 @@ MANI_NODISCARD static bool Consumed(const Update* u, uint32_t reset)
 // its input on.
 static void ShareSpring(const Update* u, const uint8_t* record, uint32_t p, maniGraphNodeState* s)
 {
-    if (!Reached(s))
-    {
-        return;
-    }
     uint32_t d = maniLoadU32(record + 12);
     uint32_t* block = maniGraphNodeBlock(u->instance, p);
     if (block == NULL)
@@ -485,6 +481,14 @@ static void ShareLock(const Update* u, const uint8_t* record, uint32_t p, maniGr
     ShareOne(u, record, s);
 }
 
+// Whether a node that no parent reached keeps something to clear then; the
+// rest hand nothing down, so nothing beneath them is reached by them.
+MANI_NODISCARD static bool Clears(uint32_t kind)
+{
+    return kind == maniGraphNodeInertialize || kind == maniGraphNodeTurnLimit ||
+           kind == maniGraphNodeFootLock;
+}
+
 // Weights from the output down: each node, last first, shares its own.
 static void Weigh(const Update* u)
 {
@@ -510,6 +514,10 @@ static void Weigh(const Update* u)
         const uint8_t* record = Record(u, p);
         maniGraphNodeState* s = Node(u, p);
         uint32_t kind = maniLoadU16(record);
+        if (!Reached(s) && !Clears(kind))
+        {
+            continue;
+        }
         if (kind == maniGraphNodeBlend)
         {
             ShareBlend(u, record, s);

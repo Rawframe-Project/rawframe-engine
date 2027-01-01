@@ -232,7 +232,7 @@ static maniFileResult Joint(const Sections* s, const maniSpringSet* set, uint32_
     {
         return Fail(at + maniSpringJointLimit);
     }
-    uint32_t wrong = FirstNotFinite(e + maniSpringJointForcing, 13);
+    uint32_t wrong = FirstNotFinite(e + maniSpringJointForcing, 14);
     if (wrong != 0)
     {
         return Fail(at + maniSpringJointForcing + wrong - 1);
@@ -253,6 +253,10 @@ static maniFileResult Joint(const Sections* s, const maniSpringSet* set, uint32_
     if (!(LoadF32(e + maniSpringJointStiffness) >= 0.0f))
     {
         return Fail(at + maniSpringJointStiffness);
+    }
+    if (!(LoadF32(e + maniSpringJointGrowth) >= 0.0f))
+    {
+        return Fail(at + maniSpringJointGrowth);
     }
     return Limit(e, at);
 }

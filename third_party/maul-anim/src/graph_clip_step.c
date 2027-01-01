@@ -376,8 +376,9 @@ static void LeaderMotion(const Update* u, uint32_t g)
     }
 }
 
-// Each group's leader: the first declared, else the member weighed most
-// (the first of equals); then how it moves.
+// Each group's leader among the members a parent reached: the first
+// declared, else the one weighed most (the first of equals); then how it
+// moves. A group none of whose members was reached has none and stands.
 void maniGraphLead(const maniGraphUpdate* u)
 {
     for (uint32_t g = 0; g < u->graph->syncGroupCount; ++g)
@@ -388,7 +389,7 @@ void maniGraphLead(const maniGraphUpdate* u)
     {
         const uint8_t* record = Record(u, p);
         uint32_t g = maniLoadU16(record) == maniGraphNodeClip ? GroupOf(u, record) : UINT32_MAX;
-        if (g >= u->graph->syncGroupCount)
+        if (g >= u->graph->syncGroupCount || !Reached(Node(u, p)))
         {
             continue;
         }

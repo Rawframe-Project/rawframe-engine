@@ -198,9 +198,9 @@ enum
 // A spring bone node's data words: its spring set slot, position,
 // rotation and reset parameters (MANI_NO_PARAMETER for none), the first
 // word of its block in an instance's machine state, its set's state
-// words and its force parameter (or none); the words and block are laid
-// out in graph_spring.h.
-#define MANI_GRAPH_SPRING_WORDS 7u
+// words and its force and air parameters (or none); the words and block
+// are laid out in graph_spring.h.
+#define MANI_GRAPH_SPRING_WORDS 8u
 
 // A turn limit node's data words: its mask (MANI_GRAPH_NO_MASK for every
 // bone at 1), its speed (a scalar), its reset trigger (or

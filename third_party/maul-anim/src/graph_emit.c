@@ -13,13 +13,19 @@
 #include "graph_file.h"
 #include "graph_inertia.h"
 #include "graph_instance.h"
+#include "graph_match.h"
 #include "invariant.h"
+#include "match_file.h"
+#include "match_move.h"
 
 #include "maul-anim/clip.h"
 #include "maul-anim/graph.h"
+#include "maul-anim/match.h"
 #include "maul-anim/mirror.h"
 #include "maul-anim/rootmotion.h"
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -98,6 +104,44 @@ MANI_NODISCARD static bool Mirrored(const maniGraphUpdate* u, uint32_t node)
 maniRootMove maniGraphNodeMove(const maniGraphUpdate* u, uint32_t node, maniRootMove move)
 {
     return Mirrored(u, node) ? maniMirrorMap_MirrorRootMotion(u->binding->mirrorMap, move) : move;
+}
+
+static float LoadF32(const uint8_t* p)
+{
+    uint32_t bits = maniLoadU32(p);
+    float v = 0.0f;
+    memcpy(&v, &bits, sizeof v);
+    return v;
+}
+
+void maniGraphNodeQuery(const maniGraphUpdate* u, uint32_t node, uint32_t at,
+                        const maniGraphSearched* by, float* out)
+{
+    // A path's two components beneath a mirror: -1 along its normal.
+    maniRootMove ones = {{1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    float sides[2];
+    maniMatchGround(maniGraphNodeMove(u, node, ones).translation, by->up, sides);
+    for (uint32_t c = 0; c < by->channelCount; ++c)
+    {
+        maniMatchChannel ch;
+        (void)by->channel(by->owner, c, &ch);
+        uint32_t width = maniMatchChannelWidth(ch.kind);
+        bool vector =
+            ch.kind == maniMatchTrajectoryPosition || ch.kind == maniMatchTrajectoryFacing;
+        for (uint32_t t = 0; t < (vector || ch.kind == maniMatchFloatTrack ? ch.timeCount : 0u);
+             ++t, ++at)
+        {
+            const maniGraphValue* v =
+                maniGraphParameterValue(u->graph, u->instance->cells, maniGraphUpdateWord(u, at));
+            for (uint32_t i = 0; i < width && v != NULL; ++i)
+            {
+                uint32_t j = ch.firstFeature + t * width + i;
+                float value = vector && i < 2 ? v->f[i] * sides[i] : v->f[i];
+                float offset = LoadF32(by->normalization + 4 * (size_t)j);
+                out[j] = (value - offset) / LoadF32(by->normalization + 4 * (size_t)(by->n + j));
+            }
+        }
+    }
 }
 
 uint64_t maniGraphNodeName(const maniGraphUpdate* u, uint32_t node, uint64_t hash)

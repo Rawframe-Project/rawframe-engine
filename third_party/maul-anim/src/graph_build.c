@@ -483,7 +483,7 @@ static uint32_t PutSpring(const maniGraphSource* source, uint8_t* d, uint32_t at
     MANI_ASSERT(s->springSet < source->springSetCount);
     uint32_t words = (uint32_t)maniGraphSpringSetWords(source->springSets[s->springSet].set);
     const uint32_t head[MANI_GRAPH_SPRING_WORDS] = {
-        s->springSet, s->position, s->rotation, s->reset, lay->blockAt, words, s->force};
+        s->springSet, s->position, s->rotation, s->reset, lay->blockAt, words, s->force, s->air};
     lay->blockAt += maniGraphSpringState + words;
     return maniGraphPutWords(d, at, head, MANI_GRAPH_SPRING_WORDS);
 }

@@ -282,9 +282,10 @@ extern "C"
         maniBuildReasonSpring = 45,
         // A spring set's joint (other) of a spring (item) with a value
         // outside its range: hit radius, stiffness or gravity power
-        // negative, drag outside 0 to 1, a gravity direction not finite,
-        // an unknown limit, a limit's angle negative or not finite or its
-        // rotation not of length 1.
+        // negative, drag outside 0 to 1, a drag growth negative or not
+        // finite, a gravity direction not finite, an unknown limit, a
+        // limit's angle negative or not finite or its rotation not of
+        // length 1.
         maniBuildReasonSpringJoint = 46,
         // A graph's spring set slot without a set, with one of another
         // skeleton or one an earlier slot (other) has; item is the slot.
@@ -850,6 +851,14 @@ extern "C"
         float limitAngle;
         float limitYaw;
         maniQuat limitRotation;
+        // What drag grows by with the tail's speed against the air: a share
+        // for each length a second, finite and not negative; 0 for VRM's
+        // constant drag. As real air does, it holds a light tail little in
+        // a breeze and much in a gallop, and lets it swing at rest. At the
+        // reference rate a frame takes about drag + dragGrowth * speed of
+        // the speed; for hair in meters 0.05 with a drag of 0.01 is a
+        // start.
+        float dragGrowth;
     } maniSpringJointSource;
 
     // A chain of joints, each an ancestor of the next, colliding with

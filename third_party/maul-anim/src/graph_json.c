@@ -295,9 +295,9 @@ static void PutSpring(Writer* w, const maniGraphSource* source, const maniGraphS
     maniGraphJsonPutText(w, ", ");
     maniGraphJsonPutKey(w, "springSet");
     maniGraphJsonPutString(w, set->name, set->nameLength);
-    const char* const keys[4] = {"position", "rotation", "reset", "force"};
-    const uint32_t parameters[4] = {s->position, s->rotation, s->reset, s->force};
-    for (uint32_t k = 0; k < 4; ++k)
+    const char* const keys[5] = {"position", "rotation", "reset", "force", "air"};
+    const uint32_t parameters[5] = {s->position, s->rotation, s->reset, s->force, s->air};
+    for (uint32_t k = 0; k < 5; ++k)
     {
         if (parameters[k] != MANI_NO_PARAMETER)
         {

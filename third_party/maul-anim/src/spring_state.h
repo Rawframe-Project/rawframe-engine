@@ -13,7 +13,8 @@
 //    4  the last call's placement: position (3), rotation (4)
 //   11  the last step's placement: position (3), rotation (4)
 //   18  the last call's external force, in the world (3)
-//   21  per joint MANI_SPRING_JOINT_WORDS: the tail now (3) and a step
+//   21  the last call's air velocity, in the world (3)
+//   24  per joint MANI_SPRING_JOINT_WORDS: the tail now (3) and a step
 //       before (3); the last call's inputs: the head's position (3),
 //       rotation (4) and largest absolute scale (1), the tail's position
 //       (3), in model space
@@ -54,7 +55,8 @@ enum
     maniSpringPlacement = 4,
     maniSpringStepPlacement = 11,
     maniSpringForce = 18,
-    maniSpringJoints = 21,
+    maniSpringAir = 21,
+    maniSpringJoints = 24,
 };
 
 // Joint word offsets.
@@ -88,7 +90,7 @@ enum
 // format version, the header size), the set's identity (u64), the size
 // (u64); the block.
 #define MANI_SPRING_STATE_MAGIC       0x5453534Du
-#define MANI_SPRING_STATE_VERSION     1u
+#define MANI_SPRING_STATE_VERSION     2u
 #define MANI_SPRING_STATE_HEADER_SIZE 32u
 
 // A state's stamp: what an init wrote, so that memory no init wrote is
@@ -244,12 +246,23 @@ static inline double maniSpringClockOf(const uint32_t* block)
 // rotations of length 1 within a thousandth, head scales not negative.
 uint64_t maniSpringBlockValid(const maniSpringSet* set, const uint8_t* bytes);
 
+// What surrounds a set's joints, in the world: a force on each, and the
+// velocity of the air their drag slows them against. A set simulated in a
+// mirrored world is given these and its placement mirrored; gravity is
+// what the joints' own gravity is multiplied by there, each part 1 or -1.
+typedef struct maniSpringWind
+{
+    maniVec3 force;
+    maniVec3 air;
+    maniVec3 gravity;
+} maniSpringWind;
+
 // Moves a block on by step seconds (at most MANI_SPRING_MAX_STEPS
 // steps'), toward a pose whose model space is current, at a placement
-// whose rotation is unit, with a finite external force in the world,
-// working in work (maniSpringWorkWords words).
+// whose rotation is unit, in a finite wind, working in work
+// (maniSpringWorkWords words).
 void maniSpringStepBlock(const maniSpringSet* set, uint32_t* block, uint32_t* work,
-                         const maniPose* pose, const maniTransform* placement, maniVec3 force,
+                         const maniPose* pose, const maniTransform* placement, maniSpringWind wind,
                          double step);
 
 // Turns a pose's spring joints toward the block's tails; a pose of the

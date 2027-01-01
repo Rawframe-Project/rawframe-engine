@@ -20,6 +20,7 @@
 #include "maul-anim/blend.h"
 #include "maul-anim/graph.h"
 #include "maul-anim/pose.h"
+#include "maul-anim/rootmotion.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -68,6 +69,18 @@ typedef struct maniGraphEvaluation
 // count, and one past it since names the last (maniGraphBoundSlot; a graph
 // has a slot for its output).
 maniPose* maniGraphEvalSlot(const maniGraphEvaluation* e, uint32_t slot);
+
+// The character's place in the world that a node's data words at position
+// and rotation name (a parameter or none each), as the node has to see it:
+// mirrored beneath a mirror.
+maniRootMove maniGraphEvalPlace(const maniGraphEvaluation* e, const uint8_t* record,
+                                uint32_t position, uint32_t rotation);
+
+// Whether the node lies beneath an odd number of mirror nodes.
+MANI_NODISCARD static inline bool maniGraphEvalMirrored(const uint8_t* record)
+{
+    return (maniLoadU16(record + 2) & MANI_GRAPH_MIRRORED) != 0;
+}
 
 static inline const uint8_t* maniGraphEvalRecord(const maniGraphEvaluation* e, uint32_t p)
 {

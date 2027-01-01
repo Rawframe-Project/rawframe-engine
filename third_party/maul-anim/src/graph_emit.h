@@ -11,10 +11,12 @@
 #include "bytes.h"
 #include "graph_file.h"
 #include "graph_instance.h"
+#include "graph_match.h"
 #include "root_motion.h"
 
 #include "maul-anim/clip.h"
 #include "maul-anim/graph.h"
+#include "maul-anim/match.h"
 #include "maul-anim/rootmotion.h"
 
 #include <stddef.h>
@@ -85,5 +87,26 @@ void maniGraphRequest(const maniGraphUpdate* u, uint32_t node, float seconds);
 // they are.
 maniRootMove maniGraphNodeMove(const maniGraphUpdate* u, uint32_t node, maniRootMove move);
 uint64_t maniGraphNodeName(const maniGraphUpdate* u, uint32_t node, uint64_t hash);
+
+// What a node searches by: its channels (a database's or a model's), its
+// up axis, and its features' offsets, then their scales (binary32, n
+// each).
+typedef struct maniGraphSearched
+{
+    const void* owner;
+    maniGraphChannelFn* channel;
+    uint32_t channelCount;
+    maniMatchAxis up;
+    const uint8_t* normalization;
+    uint32_t n;
+} maniGraphSearched;
+
+// A node's query parameters, named by the data words from at, normalized
+// into the features of the trajectory and float channels; one past the
+// count leaves its features. Beneath an odd number of mirror nodes a path
+// is mirrored, so that the node looks for the one that the mirror makes
+// the path asked for.
+void maniGraphNodeQuery(const maniGraphUpdate* u, uint32_t node, uint32_t at,
+                        const maniGraphSearched* by, float* out);
 
 #endif // MAUL_ANIM_SRC_GRAPH_EMIT_H

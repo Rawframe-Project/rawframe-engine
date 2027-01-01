@@ -158,37 +158,20 @@ static void Move(const Learned* l, double step)
     SetClock(l, clock);
 }
 
-// The query: the state's features, the parameters' trajectory and float
-// channels normalized as the model's database.
+// The query: the state's features, the parameters' trajectory (mirrored
+// beneath a mirror) and float channels, normalized as the model's database.
 static void Query(const Learned* l, float* out)
 {
     const maniLearnedModel* m = l->m;
     uint32_t n = m->featureCount;
     memcpy(out, l->state, sizeof(float) * n);
-    uint32_t q = 0;
-    for (uint32_t c = 0; c < m->channelCount; ++c)
-    {
-        maniMatchChannel ch;
-        (void)maniLearnedModel_GetChannel(m, c, &ch);
-        uint32_t width = maniMatchChannelWidth(ch.kind);
-        bool vector =
-            ch.kind == maniMatchTrajectoryPosition || ch.kind == maniMatchTrajectoryFacing;
-        for (uint32_t t = 0; t < (vector || ch.kind == maniMatchFloatTrack ? ch.timeCount : 0u);
-             ++t, ++q)
-        {
-            const maniGraphValue* v = maniGraphParameterValue(l->u->graph, l->u->instance->cells,
-                                                              Word(l, maniGraphLearnedQuery + q));
-            for (uint32_t i = 0; i < width && v != NULL; ++i)
-            {
-                uint32_t j = ch.firstFeature + t * width + i;
-                const uint8_t* normalization =
-                    maniLearnedSection(m, maniLearnedNormalizationSection);
-                float offset = FloatOf(maniLoadU32(normalization + 4 * (size_t)j));
-                float scale = FloatOf(maniLoadU32(normalization + 4 * (size_t)(n + j)));
-                out[j] = (v->f[i] - offset) / scale;
-            }
-        }
-    }
+    const maniGraphSearched by = {m,
+                                  maniGraphModelChannel,
+                                  m->channelCount,
+                                  m->up,
+                                  maniLearnedSection(m, maniLearnedNormalizationSection),
+                                  n};
+    maniGraphNodeQuery(l->u, l->p, l->data + maniGraphLearnedQuery, &by, out);
 }
 
 // Tags: an int parameter's bits, or the literal (also for a parameter

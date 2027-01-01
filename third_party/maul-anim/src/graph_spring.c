@@ -63,9 +63,14 @@ uint32_t maniGraphSpringValid(const maniGraph* g, uint32_t data, uint32_t block)
     {
         return data + maniGraphSpringStateWords;
     }
-    return ParameterOf(g, Word(g, data + maniGraphSpringForce), maniGraphParameterVec3)
-               ? UINT32_MAX
-               : data + maniGraphSpringForce;
+    for (uint32_t at = data + maniGraphSpringForce; at <= data + maniGraphSpringAir; ++at)
+    {
+        if (!ParameterOf(g, Word(g, at), maniGraphParameterVec3))
+        {
+            return at;
+        }
+    }
+    return UINT32_MAX;
 }
 
 uint64_t maniGraphSpringSetWords(const maniSpringSet* set)
@@ -129,7 +134,7 @@ uint64_t maniGraphSpringWorkWords(const maniSpringSet* set)
 }
 
 void maniGraphSpringPose(const maniSpringSet* set, const maniSkeleton* skeleton, uint32_t* block,
-                         uint32_t* work, const maniTransform* placement, maniVec3 force,
+                         uint32_t* work, const maniTransform* placement, maniSpringWind wind,
                          maniPose* pose)
 {
     if (maniComputeModelEntered(pose, skeleton) != mani_success)
@@ -139,6 +144,6 @@ void maniGraphSpringPose(const maniSpringSet* set, const maniSkeleton* skeleton,
     double pending = Pending(block);
     SetPending(block, 0.0);
     uint32_t* state = block + maniGraphSpringState;
-    maniSpringStepBlock(set, state, work, pose, placement, force, pending);
+    maniSpringStepBlock(set, state, work, pose, placement, wind, pending);
     maniSpringApplyBlock(set, skeleton, state, pose);
 }

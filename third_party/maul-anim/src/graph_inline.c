@@ -667,6 +667,16 @@ static void RemapIk(const Scope* s, maniGraphNodeSource* node)
     }
 }
 
+static void RemapSpring(const Scope* s, Flat* f, maniGraphSpringNodeSource* spring)
+{
+    spring->springSet = SpringSetSlot(s, f, spring->springSet);
+    spring->position = Resolve(s, spring->position);
+    spring->rotation = Resolve(s, spring->rotation);
+    spring->reset = Resolve(s, spring->reset);
+    spring->force = Resolve(s, spring->force);
+    spring->air = Resolve(s, spring->air);
+}
+
 // A node's parameters, clip, sync group and weights as the root reads
 // them.
 static void Remap(const Scope* s, Flat* f, maniGraphNodeSource* node)
@@ -714,11 +724,7 @@ static void Remap(const Scope* s, Flat* f, maniGraphNodeSource* node)
         node->inertialize.duration = Scalar(s, node->inertialize.duration);
         return;
     case maniGraphNodeSpring:
-        node->spring.springSet = SpringSetSlot(s, f, node->spring.springSet);
-        node->spring.position = Resolve(s, node->spring.position);
-        node->spring.rotation = Resolve(s, node->spring.rotation);
-        node->spring.reset = Resolve(s, node->spring.reset);
-        node->spring.force = Resolve(s, node->spring.force);
+        RemapSpring(s, f, &node->spring);
         return;
     case maniGraphNodeTurnLimit:
         node->turnLimit.speed = Scalar(s, node->turnLimit.speed);

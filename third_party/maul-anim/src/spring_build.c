@@ -9,8 +9,9 @@
 // stiffness and gravity converted from a frame of the reference rate to
 // a step of the step rate: with h the step's seconds and
 // f0 the reference rate, the drag dh = 1 - (1 - d)^(h f0), stiffness and
-// gravity times h dh / d (h² f0 when d = 0). Each spring lists the
-// colliders of its groups in order without repeats.
+// gravity times h dh / d (h² f0 when d = 0), the drag's growth times
+// dh / (d h) (f0 when d = 0). Each spring lists the colliders of its
+// groups in order without repeats.
 
 #include "allocator.h"
 #include "builder.h"
@@ -27,6 +28,7 @@
 #include "maul-anim/build.h"
 #include "maul-anim/skeleton.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -122,7 +124,8 @@ MANI_NODISCARD static bool JointValid(const maniSpringJointSource* j, bool last)
 {
     bool values = Finite(j->hitRadius) && j->hitRadius >= 0.0f && Finite(j->stiffness) &&
                   j->stiffness >= 0.0f && Finite(j->gravityPower) && j->gravityPower >= 0.0f &&
-                  FiniteVec(j->gravityDirection) && j->drag >= 0.0f && j->drag <= 1.0f;
+                  FiniteVec(j->gravityDirection) && j->drag >= 0.0f && j->drag <= 1.0f &&
+                  Finite(j->dragGrowth) && j->dragGrowth >= 0.0f;
     if (!values || last || j->limit == maniSpringLimitNone)
     {
         return values;
@@ -344,6 +347,8 @@ static void LayJoint(const maniSpringSetSource* s, const maniSpringJointSource* 
     StoreF32(e + maniSpringJointHitRadius, j->hitRadius);
     StoreF32(e + maniSpringJointDrag, (float)drag);
     StoreF32(e + maniSpringJointStiffness, (float)((double)j->stiffness * forcing));
+    double growth = (double)j->dragGrowth * forcing / (h * h);
+    StoreF32(e + maniSpringJointGrowth, growth < (double)FLT_MAX ? (float)growth : FLT_MAX);
     float g = (float)((double)j->gravityPower * forcing);
     StoreVec(e + maniSpringJointGravity, maniVec3Scale(j->gravityDirection, g));
     float pi = PI_F;
