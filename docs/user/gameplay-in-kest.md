@@ -17,7 +17,7 @@ struct Mover {
 component 0ddf8849-b458-4e59-a943-cf645990ec84 starter.mover Mover
 ```
 
-`rawframe-author component starter.mover Mover` writes such a line with an identity of its own; put it into the description. The identity is what saves and scenes know the component by, so it stays when the name changes, and a copied line needs a new one.
+`rawframe-author component starter.mover Mover` writes such a line with an identity of its own; copy it into the description. The identity is what saves and scenes know the component by, so it stays when the name changes, and a copied line needs a new one.
 
 The engine's own components (physics bodies, models, sprites, cameras, sounds, UI nodes) have Kest types in its library modules: `rawframe.physics2d`, `rawframe.physics3d`, `rawframe.model`, `rawframe.canvas`, `rawframe.sound`, `rawframe.ui` and the others. A game names them with `component` lines of its own, under its own names, as the starter does with `component ... starter.lamp rawframe.model.PointLight`.
 

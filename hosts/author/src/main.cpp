@@ -29,7 +29,8 @@
 // new description's path.
 //
 // `component` writes the line that declares a new component in a description,
-// its identity minted. It writes to standard output and changes no file.
+// its identity minted. It writes to standard output and changes no file; a
+// refusal goes to standard error.
 //
 // `read` answers a query document against the scene: the document's
 // generation read, and per query its answer or the one error record, each
@@ -143,12 +144,13 @@ using rawframe::authoring_session::sidecarIdentity;
 using rawframe::authoring_session::slotValue;
 using rawframe::document::Value;
 
-/// The outcome of a request that could not be run at all.
-int refused(const result::Error& error) {
+/// The outcome of a request that could not be run at all, where its answer
+/// would have gone unless `to` says another place.
+int refused(const result::Error& error, std::FILE* to = stdout) {
     Value made = Value::object();
     made.add("kind", Value::string("authoring.outcome"));
     made.add("error", authoring::errorRecord(error));
-    std::fputs(rawframe::document::write(made).c_str(), stdout);
+    std::fputs(rawframe::document::write(made).c_str(), to);
     return 1;
 }
 
@@ -281,7 +283,8 @@ int makeGame(const std::filesystem::path& from, const std::filesystem::path& dir
 int writeComponent(std::string_view name, std::string_view kestType) {
     const auto kLine = rawframe::authoring_session::componentLine(name, kestType);
     if (!kLine.has_value()) {
-        return refused(kLine.error());
+        // A description may be what standard output goes to.
+        return refused(kLine.error(), stderr);
     }
     std::printf("%s\n", kLine->c_str());
     return 0;
