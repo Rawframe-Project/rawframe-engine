@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 29
+#define KEST_VERSION_MINOR 30
 // x-release-please-end
 // x-release-please-start-patch
-#define KEST_VERSION_PATCH 2
+#define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.29.2"
+#define KEST_VERSION_STRING "0.30.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -406,7 +406,7 @@ const char *kest_case_of(const KestLayout *layout, uint16_t piece, int32_t tag,
 // the host wanted for something else.
 //
 // `fuel` is the fourth and the only one of them that bounds *time* rather than
-// memory: how many instructions the machine may run before it stops. Nought is
+// memory: how many steps a program may take before it stops. Nought is
 // no ceiling, which is what a machine has always had. A host that runs code it
 // did not write needs this one -- `while true {}` is a program, the compiler is
 // right to accept it, and without a budget it is a frame that never ends.
@@ -1410,7 +1410,8 @@ bool kest_collect(KestRuntime *runtime);
 // When the machine decides a walk is worth doing on its own: after it has been
 // handed this many times what it was holding when it last swept. One by
 // default, which is the shortest pause there is to have and what a host with a
-// frame to fit into wants.
+// frame to fit into wants. A heap that is mostly handles waits for more, up to
+// four times what it holds, or eight where a handle has four bytes.
 //
 // A host that is not budgeting a frame wants a bigger number, and what it buys
 // is measured: over `bench/agents.kest`, three takes the collector from 15.7 %
@@ -1716,13 +1717,18 @@ const char *kest_stack_text(const KestRuntime *runtime, uint32_t deep,
 // for -- joining text, filling a run of something, making room for one, reading
 // a piece of text to its end -- costs a unit for every sixty-four bytes or
 // elements of it, because a budget that counted a megabyte copy as one step is
-// one a program can spend a second inside without spending a unit of.
+// one a program can spend a second inside without spending a unit of. And
+// straight code costs a step for about as much work as one turn of a loop may
+// do, however it is written: a step buys at most 1,300 instructions of the
+// processor in a build of GCC 14 for x86-64. So a program may stop between any
+// two lines, and not only where it goes round or calls.
 //
 // It is a count and not a duration, so two machines of one release given the
 // same budget stop in the same place -- what a step costs is the machine's and
-// how many there are is the program's. Another release may take fewer for the
-// same program: `kest_profile` is about what a program answers, and a budget is
-// no part of it.
+// how many there are is the program's. Only a program at the ceiling of its
+// heap may stop elsewhere on a 32-bit platform, since what it holds there is
+// smaller. Another release may take fewer for the same program: `kest_profile`
+// is about what a program answers, and a budget is no part of it.
 //
 // This is the door a host replenishes through. A machine that stopped for want
 // of fuel is not broken and is not finished: its stack, its heap and everything
@@ -1760,6 +1766,17 @@ void kest_fuel_spend(KestRuntime *runtime, uint64_t work);
 // -- for a machine with no budget. A host that watches a frame reads this after
 // a tick to learn what the tick cost, which is the same number the build that
 // checks itself counts and a release build does not.
+//
+// It is that number however the tick ended: with its answer, in a refusal, in a
+// door that failed, or because the host cancelled it. Given exactly as many
+// steps, the same tick ends the same way, and nothing is left. A run whose
+// budget ended leaves nothing too. What one instruction or one walk of a full
+// heap costs may be more than is left: then it is done all the same, nothing is
+// left, and the run ends at its next step.
+//
+// A door of the host reads it exactly too. What `kest_collected` and
+// `kest_clock` were given is called in the middle of a run and may read up to a
+// thousand fewer.
 uint64_t kest_fuel_left(const KestRuntime *runtime);
 
 // Ask this machine to stop at the next instruction. It is the other half of the

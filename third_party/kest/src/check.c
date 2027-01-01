@@ -4399,8 +4399,9 @@ static bool calls_what_is_held(Checker *checker, const KestExpr *callee) {
 static KestType *check_called(Checker *checker, KestExpr *expr,
                               KestType *callee, const KestType *expected) {
     if (callee == NULL) {
+        // What stands inside anything but a name is a value like any other.
         bool was = checker->naming_callee;
-        checker->naming_callee = true;
+        checker->naming_callee = expr->call.callee->kind == KEST_EXPR_NAME;
         callee = check_expr(checker, expr->call.callee, NULL);
         checker->naming_callee = was;
     }

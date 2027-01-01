@@ -26,6 +26,25 @@ static void *grow(KestArena *arena, void *items, uint32_t count,
     return moved;
 }
 
+// A number above nought as a whole one and the power of two it is times.
+static uint64_t whole_of(double value, int32_t *power) {
+    uint64_t bits = 0;
+    memcpy(&bits, &value, sizeof(bits));
+    uint64_t kept = bits & ((UINT64_C(1) << 52) - 1);
+    int32_t raised = (int32_t)(bits >> 52);
+    *power = (raised == 0 ? 1 : raised) - 1075;
+    return raised == 0 ? kept : kept | UINT64_C(1) << 52;
+}
+
+// Two to a power from -1074, the least there is, to 971.
+static double two_to(int32_t power) {
+    uint64_t bits = power < -1022 ? UINT64_C(1) << (power + 1074)
+                                  : (uint64_t)(power + 1023) << 52;
+    double value = 0.0;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
 double kest_left_over(double left, double right) {
     // A nought to divide by, either side not a number, or an infinity being
     // divided: C answers all of those with what is not a number, and this is
@@ -60,22 +79,21 @@ double kest_left_over(double left, double right) {
             return left < 0.0 ? -over : over;
         }
     }
-    // Double the divisor until one more would pass what is left, then take it
-    // away and halve back down. Every step is exact in binary: doubling and
-    // halving only move the exponent, and every subtraction here is of two
-    // numbers close enough together that nothing is rounded off. Which is why
+    // Each is a whole number of under fifty-three bits times a power of two, so
+    // what is left over is a whole number's `%` with the twos between them put
+    // back a few at a time: eleven is what sixty-four bits have room for, and
+    // the widest two numbers are 2045 apart. Nothing is rounded, which is why
     // this is written out rather than asking C for `fmod`: the engine is held
     // to libc and nothing beyond it, and this is arithmetic.
-    double scaled = divisor;
-    while (scaled <= rest * 0.5) {
-        scaled += scaled;
+    int32_t from = 0;
+    int32_t to = 0;
+    uint64_t over = whole_of(rest, &from);
+    uint64_t by = whole_of(divisor, &to);
+    over %= by;
+    for (int32_t apart = from - to; apart > 0 && over != 0; apart -= 11) {
+        over = (over << (apart < 11 ? apart : 11)) % by;
     }
-    while (scaled >= divisor) {
-        if (rest >= scaled) {
-            rest -= scaled;
-        }
-        scaled *= 0.5;
-    }
+    rest = (double)over * two_to(to);
     // What is left over carries the sign of what was divided, the way a whole
     // number already does.
     return left < 0.0 ? -rest : rest;
@@ -1076,6 +1094,26 @@ static const char *overflowed(const KestType *type) {
 static size_t folded_text_length(KestProgram *program, const KestExpr *expr,
                                  const char *bytes, uint32_t depth);
 
+// How many bytes two texts of at least `most` begin with that are the same,
+// read eight at a time as long as they are.
+int64_t kest_text_alike(const char *left, const char *right, int64_t most) {
+    int64_t far = 0;
+    while (most - far >= 8) {
+        uint64_t one = 0;
+        uint64_t other = 0;
+        memcpy(&one, left + far, sizeof(one));
+        memcpy(&other, right + far, sizeof(other));
+        if (one != other) {
+            break;
+        }
+        far += 8;
+    }
+    while (far < most && left[far] == right[far]) {
+        far++;
+    }
+    return far;
+}
+
 int64_t kest_text_order(const char *left, int64_t left_length,
                         const char *right, int64_t right_length,
                         int64_t *read) {
@@ -1086,10 +1124,7 @@ int64_t kest_text_order(const char *left, int64_t left_length,
         right_length = 0;
     }
     int64_t shorter = left_length < right_length ? left_length : right_length;
-    int64_t far = 0;
-    while (far < shorter && left[far] == right[far]) {
-        far++;
-    }
+    int64_t far = kest_text_alike(left, right, shorter);
     if (read != NULL) {
         *read = far;
     }

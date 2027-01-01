@@ -263,47 +263,10 @@ static const char *names_only_what_is_there(const KestModule *module,
 // `weigh` in front of it.
 static uint32_t moves_unpaid(const KestModule *module, const KestChunk *chunk,
                              uint32_t at, uint32_t weighed) {
-    uint32_t moved = 0;
-    uint32_t gives = 0;
-    switch ((KestOp)chunk->code[at]) {
-    // What these take and give stays where it is, or is only let go.
-    case KEST_OP_POPN:
-    case KEST_OP_CALL:
-    case KEST_OP_CALL_VALUE:
-    // And these pay for the slots with the texts in them.
-    case KEST_OP_EQ_T:
-    case KEST_OP_NE_T:
-    case KEST_OP_EQ_VALUE:
-    case KEST_OP_NE_VALUE:
-    case KEST_OP_HASH_VALUE:
-    case KEST_OP_TEXT_VALUE:
+    if ((kest_instructions[chunk->code[at]].weight & KEST_WEIGHS_WIDE) == 0) {
         return 0;
-    // An element that goes into the body's own slots and past the stack.
-    case KEST_OP_INDEX_TO:
-    case KEST_OP_INDEX_TO_LL:
-    case KEST_OP_INDEX_TO_LL_W:
-    case KEST_OP_ELEM_FROM_LL_W:
-        moved = module->layouts[kest_chunk_u16(chunk, at + 1)].slots;
-        break;
-    case KEST_OP_ELEM_FROM:
-    case KEST_OP_ELEM_FROM_LL:
-        moved = module->layouts[kest_chunk_u16(chunk, at + 3)].slots;
-        break;
-    // What these take says where the element is, and stays under it.
-    case KEST_OP_LOAD_ELEM:
-    case KEST_OP_LOAD_ELEM_RUN:
-        if (kest_op_stack(module, chunk, at, &gives, &moved) != NULL) {
-            return 0;
-        }
-        moved -= gives;
-        break;
-    default:
-        if (kest_op_stack(module, chunk, at, &moved, &gives) != NULL) {
-            return 0;
-        }
-        moved = moved > gives ? moved : gives;
-        break;
     }
+    uint32_t moved = kest_op_moves(module, chunk, at);
     return moved > kest_moved_freely() && moved > weighed ? moved : 0;
 }
 
@@ -441,6 +404,49 @@ static const char *stack_on_every_path(const KestModule *module,
             depth[next] = after;
             at = next;
         }
+    }
+    return NULL;
+}
+
+// That a budget hears of every way through a body: see `KEST_STEP_WEIGHS`.
+// Every jump goes forward but those back, so the instructions read in the order
+// they stand in have every way to each of them read before it.
+static const char *paid_on_every_path(const KestModule *module,
+                                      const KestChunk *chunk,
+                                      const uint32_t *depth, uint32_t *owed,
+                                      char *said, size_t room) {
+    memset(owed, 0, sizeof(uint32_t) * chunk->code_count);
+    for (uint32_t at = 0; at < chunk->code_count;) {
+        uint8_t op = chunk->code[at];
+        uint32_t next = at + kest_op_wide(op);
+        // What nothing reaches does not run.
+        if (depth[at] != UINT32_MAX) {
+            uint32_t weighs = owed[at] + kest_op_weight(module, chunk, at);
+            uint32_t most = kest_op_most_owed(op);
+            uint32_t owes = kest_op_still_owed(chunk, at, weighs);
+            for (uint32_t k = 0; k < (next - at - 1) / 2; k++) {
+                uint32_t goes = kest_chunk_u16(chunk, at + 1 + 2 * k);
+                if (operand_of(op, k) == KEST_OPERAND_FORWARD &&
+                    owed[next + goes] < owes) {
+                    owed[next + goes] = owes;
+                } else if (operand_of(op, k) == KEST_OPERAND_BACKWARD) {
+                    most = owed[next - goes] + KEST_STEP_WEIGHS;
+                }
+            }
+            if (weighs > most) {
+                snprintf(said, room,
+                         "the way to `%s` at %u owes %u for what it weighs, "
+                         "and %u is the most",
+                         kest_op_name(op), at, weighs, most);
+                return "K0410";
+            }
+            if (op != KEST_OP_JUMP && op != KEST_OP_LOOP &&
+                op != KEST_OP_RETURN && op != KEST_OP_STOP &&
+                op != KEST_OP_BROKEN) {
+                owed[next] = owed[next] > owes ? owed[next] : owes;
+            }
+        }
+        at = next;
     }
     return NULL;
 }
@@ -6236,6 +6242,10 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
             if (code == NULL) {
                 code = stack_on_every_path(module, chunk, depth, work, said,
                                            sizeof said);
+            }
+            if (code == NULL) {
+                code = paid_on_every_path(module, chunk, depth, work, said,
+                                          sizeof said);
             }
             if (code == NULL) {
                 // A number stands for an enum while one body is proved, so the
