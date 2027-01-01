@@ -796,7 +796,7 @@ Checked every night by [`tools/bench.sh`](docs/operations/benchmarks.md) and its
 | Android | phones | Vulkan |
 | iOS | the simulator | Metal |
 
-The dedicated server runs on Linux, Windows and macOS without a GPU or a display. Linux on x86-64 is checked on every change, and the web on every change to `main`. Linux on arm64, Windows, macOS and Android, in an emulator, are checked every night, and iOS on request.
+On x86-64 a game with physics needs a processor with AVX2 and FMA. The dedicated server runs on Linux, Windows and macOS without a GPU or a display. Linux on x86-64 is checked on every change, and the web on every change to `main`. Linux on arm64, Windows, macOS and Android, in an emulator, are checked every night, and iOS on request.
 
 ## What it stands on
 
