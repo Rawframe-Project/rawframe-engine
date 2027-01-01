@@ -276,7 +276,7 @@ RAWFRAME_TEST(APlaneGoesAsFarAsItsPointsAndArrivesOnEachAxis) {
     }
     GraphInstance turns{*CompiledGraph::compile(wide, rig(), kSkeletonId, kClips)};
     static_cast<void>(kGoes(turns, {0, 0}, 1));
-    static_cast<void>(kGoes(turns, {0, 1}, 8));
+    static_cast<void>(kGoes(turns, {0, 1}, 5));
     RAWFRAME_EXPECT(kGoes(turns, {0, 1}, 40).second < 0.1);
 }
 
