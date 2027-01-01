@@ -173,7 +173,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift, frame.lights);
     lightUnder(frame.lights, frame.clouds);
     candidates.clear();
-    sunCandidates.clear();
+    candidateDraws.clear();
     frame.shadows.beside.clear();
     glass.clear();
     const bool kLightShadows =
@@ -480,27 +480,21 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             for (std::size_t at = 0; at < casters.size(); ++at) {
                 const SceneDraw& kRun = casters[at];
-                if (kLightShadows) {
-                    const auto* const kProgram =
-                        kRun.material < frame.programs.size() ? frame.programs[kRun.material].get() : nullptr;
-                    candidates.push_back({.draw = kRun,
-                                          .center = center,
-                                          .radius = radius,
-                                          .half = half,
-                                          .moves = instance->joints != 0 || castsWithTime(kProgram),
-                                          .pieces = kPiecesOf(at),
-                                          .scale = kLargest,
-                                          .shown = kHalfLine});
+                const bool kSunlit = frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance;
+                if (!kLightShadows && !kSunlit) {
+                    continue;
                 }
-                if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
-                    sunCandidates.push_back({.draw = kRun,
-                                             .center = center,
-                                             .radius = radius,
-                                             .half = half,
-                                             .pieces = kPiecesOf(at),
-                                             .scale = kLargest,
-                                             .shown = kHalfLine});
-                }
+                const auto* const kProgram =
+                    kRun.material < frame.programs.size() ? frame.programs[kRun.material].get() : nullptr;
+                candidateDraws.push_back(kRun);
+                candidates.push_back({.center = center,
+                                      .radius = radius,
+                                      .half = half,
+                                      .moves = instance->joints != 0 || castsWithTime(kProgram),
+                                      .sunlit = kSunlit,
+                                      .pieces = kPiecesOf(at),
+                                      .scale = kLargest,
+                                      .shown = kHalfLine});
             }
             bool outside = !kSees || hidden || kOutside(center, radius);
             if (behind.has_value()) {
@@ -630,6 +624,10 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         ++frame.drawn;
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
+    }
+    // Not before the last is there, or they would have moved.
+    for (std::size_t at = 0; at < candidates.size(); ++at) {
+        candidates[at].draw = &candidateDraws[at];
     }
     skyline.land(frame.grounds);
     skyline.wood(frame.stands);
@@ -960,8 +958,10 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
         }
         from = cascade.far;
         cascade.firstCaster = static_cast<std::uint32_t>(shadows.casters.size());
-        for (const ShadowCandidate& kCandidate : sunCandidates) {
-            castInto(cascade, parts, kCandidate, settings.limits.maximumModels, shadows);
+        for (const ShadowCandidate& kCandidate : candidates) {
+            if (kCandidate.sunlit) {
+                castInto(cascade, parts, kCandidate, settings.limits.maximumModels, shadows);
+            }
         }
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }

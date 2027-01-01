@@ -110,7 +110,7 @@ std::size_t RestingCasters::sort(ShadowSlot& slot,
             };
             return Vector{kDot(slot.right), kDot(slot.up), kDot(slot.forward)};
         };
-        const SceneDraw& kDraw = kCaster->draw;
+        const SceneDraw& kDraw = *kCaster->draw;
         const bool kCut = kDraw.material < frame.materials.size() &&
                           (frame.materials[kDraw.material][14] > 0 ||
                            (static_cast<std::uint32_t>(frame.materials[kDraw.material][kFlagsAt]) & kBlendsFlag) != 0);

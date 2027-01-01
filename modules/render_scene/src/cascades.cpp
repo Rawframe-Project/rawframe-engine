@@ -157,6 +157,9 @@ std::array<float, 2> ShadowedSlice::reachAlong(const Vector& way) const noexcept
 bool ShadowedSlice::shadowedBy(const ShadowCandidate& caster) const noexcept {
     const auto kParted = [&](const Vector& way, const std::array<float, 2>& reach) {
         const float kAt = dotOf(way, caster.center);
+        if (kAt >= reach[0] && kAt <= reach[1]) {
+            return false;
+        }
         const float kReach = caster.along(way) + (margin_ * std::sqrt(dotOf(way, way)));
         return kAt - kReach > reach[1] || kAt + kReach < reach[0];
     };
@@ -201,9 +204,13 @@ void castInto(const ShadowCascade& cascade,
         for (std::size_t row = 0; row < 3; ++row) {
             const Vector kWay = {kSeen[row], kSeen[4 + row], kSeen[8 + row]};
             const float kAt = dotOf(kWay, center) + kSeen[12 + row];
-            const float kMargin = margin(kWay);
-            if (kAt < (row == 2 ? 0.0F : -1.0F) - kMargin || kAt > 1 + kMargin) {
-                return true;
+            const float kLeast = row == 2 ? 0.0F : -1.0F;
+            // How far it reaches is asked only where its middle is not enough.
+            if (kAt < kLeast || kAt > 1) {
+                const float kMargin = margin(kWay);
+                if (kAt < kLeast - kMargin || kAt > 1 + kMargin) {
+                    return true;
+                }
             }
         }
         return false;
@@ -235,7 +242,7 @@ void castInto(const ShadowCascade& cascade,
                 ++shadows.overLimit;
                 return;
             }
-            SceneDraw& caster = shadows.casters.emplace_back(candidate.draw);
+            SceneDraw& caster = shadows.casters.emplace_back(*candidate.draw);
             caster.firstIndex = range.firstIndex;
             caster.indexCount = range.indexCount;
         });

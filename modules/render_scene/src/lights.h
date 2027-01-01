@@ -18,13 +18,16 @@ class RestingCasters;
 /// a sphere and a box about the same middle. Along a wide flat model the sphere
 /// reaches far past it, and into every lamp above it.
 struct ShadowCandidate {
-    SceneDraw draw;
+    /// What it draws, kept apart: most are left out by where they are alone.
+    const SceneDraw* draw = nullptr;
     Vector center{};
     float radius = 0;
     /// The box's half sides, at right angles to each other.
     std::array<Vector, 3> half{};
     /// Whether it may change where it stands: posed, or by its material.
     bool moves = false;
+    /// Whether it is near enough to cast into the sun's cascades.
+    bool sunlit = false;
     /// Those that stand for it, of a mesh that is cut, which is `scale` times
     /// as large here, in a view that shows what is off by more than `shown`
     /// meters a meter ahead.
@@ -39,12 +42,12 @@ struct ShadowCandidate {
     template <typename Fine, typename Outside, typename Take>
     void cast(const Fine& fine, const Outside& outside, const Take& take) const {
         if (pieces.empty()) {
-            take(Range{.firstIndex = draw.firstIndex, .indexCount = draw.indexCount});
+            take(Range{.firstIndex = draw->firstIndex, .indexCount = draw->indexCount});
             return;
         }
         choosePieces(
             pieces,
-            draw.model,
+            draw->model,
             scale,
             outside,
             [&](const Vector& middle, float wide) {

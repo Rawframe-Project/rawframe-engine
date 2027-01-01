@@ -73,9 +73,12 @@ std::vector<SlotCaster> castersOf(const ShadowSlot& slot,
         const auto kDot = [&kFrom](const Vector& axis) {
             return (axis[0] * kFrom[0]) + (axis[1] * kFrom[1]) + (axis[2] * kFrom[2]);
         };
-        if (kDot(slot.forward) + kCandidate.along(slot.forward) < slot.near ||
+        // How far it reaches is asked only where its middle is not enough.
+        const float kAhead = kDot(slot.forward);
+        if ((kAhead < slot.near && kAhead + kCandidate.along(slot.forward) < slot.near) ||
             std::ranges::any_of(sides, [&](const Vector& side) {
-                return kDot(side) > kCandidate.along(side);
+                const float kOut = kDot(side);
+                return kOut > 0 && kOut > kCandidate.along(side);
             })) {
             continue;
         }
@@ -436,7 +439,7 @@ void shadowLights(SceneFrame& frame,
             for (std::size_t each = 0; each < casters.size(); ++each) {
                 for (const Range& kRange :
                      std::span{ranges}.subspan(casters[each].firstRange, casters[each].rangeCount)) {
-                    SceneDraw& caster = out.casters.emplace_back(casters[each].of->draw);
+                    SceneDraw& caster = out.casters.emplace_back(*casters[each].of->draw);
                     caster.firstIndex = kRange.firstIndex;
                     caster.indexCount = kRange.indexCount;
                 }

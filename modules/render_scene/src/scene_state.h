@@ -218,10 +218,11 @@ struct Scene::State {
     Drawn latest;
     bool undrawn = false;
     float unmetered = 0;
-    /// Every model a punctual light's shadow may take, with its bounding
-    /// sphere relative to the eye, in draw order; and whether each light
-    /// kept for the view asks for shadows.
+    /// Every model that the sun's or a punctual light's shadow may take, with its
+    /// bounding sphere relative to the eye, in draw order, and what each draws; and
+    /// whether each light kept for the view asks for shadows.
     std::vector<ShadowCandidate> candidates;
+    std::vector<SceneDraw> candidateDraws;
     std::vector<ShadowAsker> shadowed;
     RestingCasters resting;
     /// Where each material was last named for the uploads.
@@ -230,8 +231,6 @@ struct Scene::State {
     std::vector<ClusterName> named;
     /// The closed rooms of the open frame, those its view does not see too.
     std::vector<ClosedRoom> rooms;
-    /// The models near enough to cast into the sun's cascades.
-    std::vector<ShadowCandidate> sunCandidates;
     /// The boxes about the translucent models in view, of no cascade yet: the
     /// depth does not hold them, and they ask the sun's map.
     std::vector<ShadowAsking> glass;
