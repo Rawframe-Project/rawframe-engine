@@ -230,8 +230,9 @@ struct SceneLights {
     /// and what it shades.
     float sunWidth = 0;
     /// The sun's light above the air, in lux, which what lies high up takes as it
-    /// arrives there; nought for the ground's.
-    float sunAbove = 0;
+    /// arrives there, as `sun` is what arrives on the ground; nought where a game
+    /// names the ground's alone.
+    std::array<float, 3> sunAbove{0, 0, 0};
     /// The ground's luminance below the horizon: its albedo times
     /// the sun's illuminance on it and the sky's, over π.
     std::array<float, 3> ground{0, 0, 0};

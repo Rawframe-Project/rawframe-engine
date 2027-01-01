@@ -384,11 +384,14 @@ struct AutoExposure {
 // alpha unused). `angle` is the angle its disc spans, in radians (the Sun's is
 // 0.0093, half a degree; at most 0.35), which widens its shadows away from
 // their casters where the view's shadows harden at contact; nought is a point.
-// `above` is its light above the air in lux, some 128,000 for the Earth's sun
-// and 0.3 for a full moon, white whatever `color` says: the `Clouds` take of
-// it what the air lets through to their height, so they burn red for some
-// minutes after it has set on the ground, where `illuminance` is nought by
-// then. With nought they have the ground's, and a sun switched off has both at
+// `above` is its light above the air instead, in lux, some 128,000 for the
+// Earth's sun and 0.3 for a full moon, and `color` its color there, near white
+// for both. Then the engine works out at every height what a clear air and the
+// ground let through, and `illuminance` counts for nothing: a low sun is red
+// and weak, its disc, its glow and the land alike, and none is left once it has
+// set, while the `Clouds` burn red for some minutes more, as high as they are.
+// At nought the light is `illuminance` in `color` wherever it comes from, from
+// below as well, as for a world without air. A sun switched off has both at
 // nought. A game declares at most one sun; without one, a sun at noon, the
 // Sun's size, lights the World. The server sets it where the game replicates
 // the component; where not, each client's own systems do.
@@ -542,7 +545,8 @@ struct SunShadows {
 // noon, and a `Bloom` then has the glow a true one gives. A `Sun` whose
 // angle is nought has no disc. Round it lies a glow of the game's own,
 // `halo` candela per square meter at the disc's middle, falling to 1/e
-// every `spread` radians, as a lens sees a low sun. The sky's picture
+// every `spread` radians, as a lens sees a low sun. Under a `Sun` that names
+// its light `above` the air it reddens and sets with it. The sky's picture
 // should then have no sun of its own. Reflections do not show it: a
 // surface's highlight is the sun already. A game declares at most one;
 // without one, no disc is drawn.
@@ -581,8 +585,10 @@ struct Stars {
 // is what is so, and nought leaves them the sky's light alone. `color` is the
 // share of the light they give back (0xRRGGBBAA, sRGB; alpha unused; white for
 // water's). They are for eyes under them: one above their height sees them as
-// from just below. A `Mirror` shows them; they light nothing, cast no shadow
-// and are in no `ReflectionProbe`, and neither are the stars. A size of nought
+// from just below. A `Mirror` shows them. The heaps take their share of the
+// sun's light and the sky's from all that is lit and give their own, with no
+// shadow of one by itself, and the streaks light nothing. Neither they nor the
+// stars are in a `ReflectionProbe`. A size of nought
 // is none, and a game declares at most one.
 struct Clouds {
     cover: f32
