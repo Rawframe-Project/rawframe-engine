@@ -1494,9 +1494,11 @@ float followedInto(float3 placed, float3 way, float3 up, float reach, float2 siz
     {
         const float between = (clear + nearer) * 0.5;
         const float4 seen = drawnOn(from + onward * between, size, tilt);
-        const bool within = (level + falls * between) * seen.w < (level - kSkin * seen.w) * seen.z;
-        nearer = within ? nearer : between;
-        clear = within ? between : clear;
+        // Here too it may be behind what stands before it: a stone whose sunk end
+        // comes before the part that stands out and was passed over.
+        const bool open = (level + falls * between) * seen.w < (level - kSkin * seen.w) * seen.z && seen.z <= seen.w;
+        nearer = open ? nearer : between;
+        clear = open ? between : clear;
     }
     return clear;
 }
