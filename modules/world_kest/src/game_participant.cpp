@@ -452,10 +452,7 @@ public:
         std::vector<SpawnValues> authored(game_.spawns.size());
         for (std::size_t index = 0; index < game_.spawns.size(); ++index) {
             RAWFRAME_TRY_ASSIGN(SpawnValues spawnedValues, spawnValues(game_.spawns[index]));
-            for (const SceneReference& reference : references_) {
-                if (reference.spawn != index) {
-                    continue;
-                }
+            for (const SceneReference& reference : referencesOf(references_, index)) {
                 const auto kValue =
                     std::ranges::find(spawnedValues, reference.component, &SpawnValues::value_type::first);
                 const world::EntityHandle kTarget = made[reference.target].front();

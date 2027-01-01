@@ -27,6 +27,8 @@ void field(base::Sha256& digest, std::string_view text) {
 } // namespace
 
 void GameFiles::seal() {
+    documentsByName_.make(documents_, &Named::name);
+    scenesByName_.make(scenes_, &Named::name);
     base::Sha256 digest;
     field(digest, "rawframe.world_kest.game_files.v1");
     field(digest, text_);

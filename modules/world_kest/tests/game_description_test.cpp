@@ -151,6 +151,11 @@ RAWFRAME_TEST(ADescriptionIsBounded) {
     }
     more.clear();
     RAWFRAME_EXPECT(!parseGame(messages + "sytem\n", &more).has_value() && more.size() == 1);
+    const std::string kSpawns = "program p.kest\ncomponent 0d3f8a3e-7c55-4b8e-9d0e-000000000001 a.c A\n";
+    RAWFRAME_EXPECT(parseGame(kSpawns + "spawn 1048575 a.c\nspawn 1 a.c\n").has_value());
+    more.clear();
+    RAWFRAME_EXPECT(!parseGame(kSpawns + "spawn 1048576 a.c\nspawn 1 a.c\nspawn 1 a.c\n", &more).has_value());
+    RAWFRAME_EXPECT(more.empty());
     // A line's words, a description's bytes, and a word a save has already.
     std::string line = "save w.save";
     for (std::size_t each = 2; each < world_kest::kMaximumGameWords; ++each) {

@@ -7,11 +7,13 @@
 #include "rawframe/base/bits128.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/result/result.h"
+#include "rawframe/scene/resolve.h"
 #include "rawframe/schema/stable_id.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/kest_systems.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -53,7 +55,15 @@ struct SceneSpawns {
     /// Its instances streamed as districts, each with the entities it
     /// brings that the scene keeps.
     std::vector<SceneUnit> units;
+    /// What the scene takes in memory (`scene::bytesOf`).
+    std::size_t bytes = 0;
 };
+
+/// Of references in the order of their spawns, as every list of them is made,
+/// those written into `spawn`.
+[[nodiscard]] inline auto referencesOf(std::span<const SceneReference> references, std::size_t spawn) {
+    return std::ranges::equal_range(references, spawn, {}, &SceneReference::spawn);
+}
 
 /// Where one of the game's scenes lies among the spawns `addScenes`
 /// appends: its path, its first spawn, and each spawn's entity id in
@@ -76,14 +86,16 @@ public:
 
     /// The scene the description names `path`, read with its instances
     /// resolved: its components must be the game's, laid out as the scene
-    /// was authored against.
-    [[nodiscard]] result::Result<SceneSpawns> sceneSpawns(const GameFiles& files, const std::string& path) const;
-    /// The same of a scene's text, named `path` in what refuses it.
+    /// was authored against. `kept` holds the scenes it instances for the
+    /// next that names them.
     [[nodiscard]] result::Result<SceneSpawns>
-    sceneSpawns(const GameFiles& files, std::string_view sceneText, const std::string& path) const;
-    /// The same of a scene read already, or refused.
-    [[nodiscard]] result::Result<SceneSpawns>
-    sceneSpawns(const GameFiles& files, result::Result<scene::Scene> authored, const std::string& path) const;
+    sceneSpawns(const GameFiles& files, const std::string& path, scene::ResolvedScenes& kept) const;
+    /// The same of a scene read already, or refused, named `path` in what
+    /// refuses it.
+    [[nodiscard]] result::Result<SceneSpawns> sceneSpawns(const GameFiles& files,
+                                                          result::Result<scene::Scene> authored,
+                                                          const std::string& path,
+                                                          scene::ResolvedScenes& kept) const;
 
     /// A scene's text read as `sceneSpawns` reads it, its persistent
     /// entities named as `addScenes` names them.

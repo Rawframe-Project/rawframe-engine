@@ -524,7 +524,7 @@ private:
     result::Status readMods(game_content::GameContent* content);
     /// Takes what is solid out of each stand read.
     result::Status readBodyStands();
-    /// The digest of what has been read, set last.
+    /// The digest of what has been read, set last, and the indexes of names.
     void seal();
 
     bool named_ = false;
@@ -532,6 +532,8 @@ private:
     GameDescription description_;
     std::vector<Named> documents_;
     std::vector<Named> scenes_;
+    NameIndex documentsByName_;
+    NameIndex scenesByName_;
     /// Every scene an instance names, by identity, in identity order.
     std::vector<std::pair<base::Bits128, std::string>> instanced_;
     std::vector<Program> programs_;

@@ -37,10 +37,7 @@ resolvedValues(const GameScenes& scenes, const SceneSpawns& scene, std::span<con
     made.reserve(scene.spawns.size());
     for (std::size_t index = 0; index < scene.spawns.size(); ++index) {
         RAWFRAME_TRY_ASSIGN(SpawnValues values, scenes.spawnValues(scene.spawns[index]));
-        for (const SceneReference& reference : scene.references) {
-            if (reference.spawn != index) {
-                continue;
-            }
+        for (const SceneReference& reference : referencesOf(scene.references, index)) {
             const auto kValue = std::ranges::find(values, reference.component, &SpawnValues::value_type::first);
             const world::EntityHandle kTarget = entities[reference.target];
             std::memcpy(kValue->second.data() + reference.slot, &kTarget.slot, sizeof kTarget.slot);

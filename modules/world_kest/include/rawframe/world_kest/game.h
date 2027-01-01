@@ -170,6 +170,7 @@ inline constexpr std::size_t kMaximumGameComponents = 4096;
 /// Its systems, and its present and frame systems together.
 inline constexpr std::size_t kMaximumGameSystems = 4096;
 /// The most entities one spawn line may create.
+/// The most entities one spawn line makes, and all of them together.
 inline constexpr std::uint32_t kMaximumSpawnCount = 1U << 20U;
 /// The `extension_points_per_game_max`.
 inline constexpr std::size_t kMaximumExtensionPoints = 64;
