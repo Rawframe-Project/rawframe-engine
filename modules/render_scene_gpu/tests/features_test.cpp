@@ -414,7 +414,9 @@ RAWFRAME_TEST(TheBedUnderWaterIsNotDrawnOutTowardTheEdge) {
         lying.material = material;
         return lying;
     };
-    frame.draws = {kLying(-5, 0, 80, 0), kLying(-4.99F, 6, 7, 1), kLying(-4.99F, 8, 9, 1), kLying(-1, 0, 80, 2)};
+    // Both go on behind the eye, as in a game. Were their edge in its very plane,
+    // SwiftShader, which Android's emulator draws with, would draw the water black.
+    frame.draws = {kLying(-5, -8, 80, 0), kLying(-4.99F, 6, 7, 1), kLying(-4.99F, 8, 9, 1), kLying(-1, -8, 80, 2)};
     render_scene::MaterialBlob shining = render_scene::noMaterial();
     shining[render_scene::kFlagsAt] = 1;
     frame.materials = {render_scene::noMaterial(), shining, render_scene::noMaterial()};
