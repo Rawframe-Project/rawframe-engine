@@ -1,0 +1,339 @@
+#include "fixture.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+using namespace rawframe;
+using namespace rawframe::physics;
+using namespace rawframe::physics3d;
+using namespace rawframe::physics3d_fixture;
+
+// A character held to what the world does, at the sizes and the tick rates a
+// game may have: a rule that is right for one of them is easily wrong for another.
+namespace {
+
+struct Size {
+    float radius;
+    float halfHeight;
+
+    [[nodiscard]] float tall() const {
+        return 2 * (radius + halfHeight);
+    }
+};
+constexpr std::array<Size, 3> kSizes = {{{0.15F, 0.2F}, {0.35F, 0.55F}, {1.0F, 1.5F}}};
+constexpr float kGravity = 20;
+
+/// A Scene ticked at `rate`, with one character of `size` in it.
+struct Place : Scene {
+    std::uint32_t rate;
+    Size size;
+    world::EntityHandle who{};
+
+    Place(std::uint32_t ticks, Size of) : rate(ticks), size(of) {
+    }
+
+    world::EntityHandle box(Motion motion, double x, double y, float halfWidth, float halfHeight, float degrees = 0) {
+        return body(boxOf(motion, halfWidth, halfHeight), turned(x, y, degrees));
+    }
+
+    static Body3D boxOf(Motion motion, float halfWidth, float halfHeight) {
+        return Body3D{.motion = static_cast<std::uint8_t>(motion),
+                      .shape = static_cast<std::uint8_t>(Shape::Box),
+                      .width = halfWidth,
+                      .height = halfHeight,
+                      .depth = 20,
+                      .friction = 0.6F};
+    }
+
+    static Pose3D turned(double x, double y, float degrees) {
+        const float kRadians = degrees * 3.14159265F / 180;
+        return Pose3D{.x = x, .y = y, .qz = std::sin(kRadians / 2), .qw = std::cos(kRadians / 2)};
+    }
+
+    void enter(double x, double feet) {
+        who = body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic),
+                          .shape = static_cast<std::uint8_t>(Shape::Capsule),
+                          .fixedRotation = true,
+                          .width = size.radius,
+                          .height = size.halfHeight},
+                   turned(x, feet + size.radius + size.halfHeight, 0));
+        const Character3D kWalks{.groundNormal = 0.7F, .snap = 0.3F, .stepHeight = 0.35F, .mass = 70, .pushRatio = 2};
+        RAWFRAME_EXPECT(world.insert(who, *schema->key<Character3D>(), kWalks).has_value());
+    }
+
+    Character3D& walker() {
+        return *world.get(who, *schema->key<Character3D>());
+    }
+    bool stands() {
+        return walker().ground == static_cast<std::uint8_t>(Ground::Grounded);
+    }
+    double feet() {
+        return pose(who).y - static_cast<double>(size.radius + walker().stanceHeight);
+    }
+    [[nodiscard]] int ticksOf(double seconds) const {
+        return static_cast<int>(std::lround(seconds * rate));
+    }
+
+    /// One tick of a game that has it go at `along` and `across`, and fall unless it stands.
+    void go(float along, float across = 0) {
+        Velocity3D& wish = velocity(who);
+        wish = Velocity3D{.x = along, .y = stands() ? 0 : wish.y - (kGravity / static_cast<float>(rate)), .z = across};
+        step();
+    }
+    void step() {
+        RAWFRAME_EXPECT(schedule->runTick(world, tick, *world::TickRate::of(rate)).has_value());
+    }
+    void wait(double seconds) {
+        for (int left = ticksOf(seconds); left > 0; --left) {
+            go(0);
+        }
+    }
+};
+
+/// Says which of the `kinds` failed, once for each.
+void hold(bool right, const char* what, Size size, std::uint32_t rate, float by) {
+    if (!right) {
+        std::printf("%s: %.2f m tall at %u Hz, %.2f\n",
+                    what,
+                    static_cast<double>(size.tall()),
+                    static_cast<unsigned>(rate),
+                    static_cast<double>(by));
+    }
+    RAWFRAME_EXPECT(right);
+}
+
+} // namespace
+
+RAWFRAME_TEST(ACharacterOfAnySizeGoesUphillAtItsSpeedAndStandsInAValley) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 60U, 120U}) {
+            // Up a slope just short of the steepest it stands on.
+            Place hill{rate, size};
+            hill.box(Motion::Static, 0.347, -0.36, 60, 0.5F, 44);
+            hill.enter(0, (static_cast<double>(size.radius) * 0.3902) + 0.01);
+            hill.wait(0.3);
+            const double kFrom = hill.pose(hill.who).x;
+            for (int left = hill.ticksOf(1); left > 0; --left) {
+                hill.go(5);
+            }
+            hold(std::abs(hill.pose(hill.who).x - kFrom - 5) < 0.05, "uphill", size, rate, 44);
+            // Between two slopes that are both too steep to stand on.
+            Place valley{rate, size};
+            for (const int side : {-1, 1}) {
+                valley.box(Motion::Static, side * 10.433, 17.0705, 20, 0.5F, static_cast<float>(side) * 60);
+            }
+            valley.enter(0.03, 1.5 * static_cast<double>(size.radius));
+            valley.wait(2);
+            hold(valley.stands() && std::abs(valley.velocity(valley.who).y) < 0.01F, "valley", size, rate, 60);
+        }
+    }
+}
+
+RAWFRAME_TEST(ACharacterStaysOnALiftOfAnySpeed) {
+    for (const Size& size : kSizes) {
+        for (const std::uint32_t rate : {20U, 60U}) {
+            // Its way in a tick, in parts of what the character and the lift are high.
+            for (const float part : {0.6F, 0.8F, 1.05F, 1.5F}) {
+                const float kSpeed = part * (size.tall() + 0.2F) * static_cast<float>(rate);
+                Place place{rate, size};
+                const world::EntityHandle kLift = place.box(Motion::Kinematic, 0, 0, 3, 0.1F);
+                place.enter(0.5, 0.1);
+                place.wait(0.3);
+                place.velocity(kLift).y = kSpeed;
+                place.wait(1);
+                hold(std::abs(place.feet() - place.pose(kLift).y - 0.1) < 0.05, "lift", size, rate, part);
+            }
+        }
+    }
+}
+
+RAWFRAME_TEST(ACharacterPushesACrateNoFasterThanItGoes) {
+    for (const std::uint32_t rate : {20U, 30U, 60U, 120U}) {
+        Place place{rate, kSizes[1]};
+        place.box(Motion::Static, 0, -0.5, 100, 0.5F);
+        Body3D crate = Place::boxOf(Motion::Dynamic, 0.5F, 0.5F);
+        crate.depth = 0.5F;
+        crate.density = 40;
+        const world::EntityHandle kCrateOf = place.body(crate, Place::turned(0, 0.5, 0));
+        place.enter(-1.5, 0);
+        float fastest = 0;
+        double highest = 0;
+        for (int left = place.ticksOf(2); left > 0; --left) {
+            place.go(2);
+            fastest = std::max(fastest, place.velocity(kCrateOf).x);
+            highest = std::max(highest, place.pose(kCrateOf).y);
+        }
+        // It slides before the character, and neither runs ahead nor tips.
+        hold(place.pose(kCrateOf).x > 2.6 && fastest < 2.2F && highest < 0.51, "crate", place.size, rate, fastest);
+    }
+}
+
+RAWFRAME_TEST(ACrushedCharacterNeverComesOutOnTheOtherSide) {
+    for (const Size& size : {kSizes[0], kSizes[1]}) {
+        for (const std::uint32_t rate : {20U, 60U}) {
+            for (const float speed : {0.5F, 1.0F, 4.5F}) {
+                for (const float thick : {0.2F, 5.0F}) {
+                    // A lift that goes on for a second after it has no room left,
+                    // under a ceiling, and one who runs back and forth on it.
+                    Place place{rate, size};
+                    const world::EntityHandle kLift = place.box(Motion::Kinematic, 0, 0, 3, 0.1F);
+                    place.box(Motion::Static, 0, static_cast<double>(1 + size.tall() + (thick / 2)), 30, thick / 2);
+                    place.enter(0, 0.1);
+                    place.wait(0.3);
+                    place.velocity(kLift).y = speed;
+                    double deepest = 0;
+                    const int kTicks = place.ticksOf(1 + (0.9 / static_cast<double>(speed)));
+                    for (int tick = 0; tick < kTicks; ++tick) {
+                        place.go((tick / 10) % 2 == 0 ? 3.0F : -3.0F);
+                        deepest = std::max(deepest, place.feet() - 1);
+                    }
+                    hold(deepest < static_cast<double>(size.radius), "crushed", size, rate, speed);
+                }
+            }
+        }
+    }
+}
+
+namespace {
+
+/// Whole numbers and parts of one from a seed, the same everywhere.
+struct Dice {
+    std::uint64_t state;
+
+    explicit Dice(std::uint64_t seed) : state(0x9E3779B97F4A7C15ULL * (seed + 1)) {
+    }
+
+    float roll() {
+        state ^= state << 13U;
+        state ^= state >> 7U;
+        state ^= state << 17U;
+        return static_cast<float>(state >> 40U) / 16777216.0F;
+    }
+    double roll(double from, double to) {
+        return from + (static_cast<double>(roll()) * (to - from));
+    }
+};
+
+/// A closed room of 20 by 10 m with walls 0.2 m thick, twelve turned boxes and
+/// maybe three platforms that come and go, and one who runs at up to `most`,
+/// jumps and crouches in it for half a minute.
+struct Room {
+    Place place;
+    Dice dice;
+    float most;
+    std::array<world::EntityHandle, 3> platforms{};
+    std::array<float, 3> speeds{};
+    bool moving;
+
+    Room(std::uint64_t seed, std::uint32_t rate, Size size, float fastest, bool moves)
+        : place{rate, size}, dice{seed}, most{fastest}, moving{moves} {
+        for (const double y : {-0.1, 10.1}) {
+            place.box(Motion::Static, 0, y, 10.4F, 0.1F);
+        }
+        for (const double x : {-10.1, 10.1}) {
+            place.box(Motion::Static, x, 5, 0.1F, 5.2F);
+        }
+        for (const double z : {-3.1, 3.1}) {
+            Body3D wall = Place::boxOf(Motion::Static, 10.4F, 5.2F);
+            wall.depth = 0.1F;
+            place.body(wall, {.y = 5, .z = z, .qw = 1});
+        }
+        for (int left = 12; left > 0; --left) {
+            const double kX = dice.roll(-9, 9);
+            const double kY = dice.roll(0, 8);
+            const float kWide = 0.1F + (dice.roll() * 1.5F);
+            const float kHigh = 0.05F + (dice.roll() * 0.5F);
+            place.box(Motion::Static, kX, kY, kWide, kHigh, dice.roll() * 180);
+        }
+        for (std::size_t index = 0; moving && index < platforms.size(); ++index) {
+            speeds[index] = 1 + (dice.roll() * 4);
+            platforms[index] =
+                place.box(Motion::Kinematic, -6 + (static_cast<double>(index) * 6), dice.roll(2, 6), 1, 0.15F);
+        }
+        place.enter(dice.roll(-9, 9), 9.7 - static_cast<double>(size.tall()));
+    }
+
+    void movePlatforms(int tick) {
+        const float kWay = (tick / place.ticksOf(1)) % 2 == 0 ? 1.0F : -1.0F;
+        for (std::size_t index = 0; moving && index < platforms.size(); ++index) {
+            Velocity3D& speed = place.velocity(platforms[index]);
+            (index == 1 ? speed.x : speed.y) = kWay * speeds[index];
+        }
+    }
+
+    [[nodiscard]] bool holds(const Pose3D& at) const {
+        return at.y > 0 && at.y < 10 && std::abs(at.x) < 10 && std::abs(at.z) < 3;
+    }
+
+    /// What went wrong, if anything: it left the room, or hung in the air for five
+    /// seconds.
+    const char* play() {
+        const float kTick = 1 / static_cast<float>(place.rate);
+        float along = 0;
+        float across = 0;
+        int hangs = 0;
+        for (int tick = 0; tick < place.ticksOf(30); ++tick) {
+            if (dice.roll() < 3 * kTick) {
+                along = (dice.roll() - 0.5F) * 2 * most;
+                across = (dice.roll() - 0.5F) * most;
+                place.walker().stance = dice.roll() < 0.3F ? place.size.halfHeight / 2 : 0;
+            }
+            movePlatforms(tick);
+            Velocity3D& wish = place.velocity(place.who);
+            const bool kJumps = place.stands() && dice.roll() < 2 * kTick;
+            const float kUp = kJumps ? 4 + (dice.roll() * most) : place.stands() ? 0 : wish.y - (kGravity * kTick);
+            wish = Velocity3D{.x = along, .y = kUp, .z = across};
+            const Pose3D kWas = place.pose(place.who);
+            place.step();
+            const Pose3D& at = place.pose(place.who);
+            if (!holds(at)) {
+                return "left";
+            }
+            hangs = place.stands() || std::hypot(at.x - kWas.x, at.y - kWas.y) > 0.02 ? 0 : hangs + 1;
+            if (hangs > place.ticksOf(5)) {
+                return "caught";
+            }
+        }
+        return nullptr;
+    }
+};
+
+/// The number in the environment variable `name`, or `otherwise`.
+std::uint64_t numberOf(const char* name, std::uint64_t otherwise) {
+    const char* const kText = std::getenv(name);
+    return kText == nullptr ? otherwise : std::strtoull(kText, nullptr, 10);
+}
+
+} // namespace
+
+RAWFRAME_TEST(ACharacterStaysInAClosedRoomAndIsNeverCaughtInIt) {
+    // Always the same room, which caught many before they stood where they were
+    // held, and each night many that no run had before.
+    const std::uint64_t kFirst = numberOf("RAWFRAME_FIRST_ROOM", 4);
+    const std::uint64_t kRooms = numberOf("RAWFRAME_ROOMS", 1);
+    for (std::uint64_t seed = kFirst; seed < kFirst + kRooms; ++seed) {
+        for (const float most : {6.0F, 25.0F, 80.0F}) {
+            for (const Size& size : {kSizes[0], kSizes[1]}) {
+                for (const std::uint32_t rate : {20U, 60U}) {
+                    for (const bool moving : {false, true}) {
+                        Room room{seed, rate, size, most, moving};
+                        if (const char* const kWrong = room.play(); kWrong != nullptr) {
+                            const Pose3D& at = room.place.pose(room.place.who);
+                            std::printf("room %llu%s at %.3f %.3f: ",
+                                        static_cast<unsigned long long>(seed),
+                                        moving ? " with platforms" : "",
+                                        at.x,
+                                        at.y);
+                            hold(false, kWrong, size, rate, most);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

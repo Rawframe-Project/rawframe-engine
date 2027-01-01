@@ -34,6 +34,9 @@ struct CharacterMove {
     float lift = 0;
     std::array<CharacterPush, M2_MAX_MOVER_PLANES> pushes{};
     std::int32_t pushCount = 0;
+    /// What is deepest in it after its move, and how deep.
+    m2ShapeId presses{};
+    float pressed = 0;
 };
 
 /// An upright capsule of `radius` and `halfHeight` posed somewhere, and the
@@ -66,5 +69,12 @@ struct CharacterShape {
 /// meets, past what it starts inside and past the body it is `carried` by.
 [[nodiscard]] m2Vec2 sweepCharacter(
     const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2 translation, m2BodyId carried) noexcept;
+
+/// How far the capsule at `from` gets in `seconds` at `speed`, as the bodies
+/// about it go on at theirs: one that goes along, as the coach it jumped in,
+/// is not in its way. What it runs into takes its part of `speed`, down to the
+/// speed that itself goes at.
+[[nodiscard]] m2Vec2 driftCharacter(
+    const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2& speed, float seconds) noexcept;
 
 } // namespace rawframe::physics2d

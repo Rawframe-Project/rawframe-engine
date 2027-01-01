@@ -110,7 +110,7 @@ const std::array<ComponentLayout, 3> kAnswerLayouts = {
                     .fields = kProbeFields},
 };
 
-constexpr std::array<ComponentField, 10> kCharacterFields = {{
+constexpr std::array<ComponentField, 14> kCharacterFields = {{
     {"groundNormal", offsetof(Character2D, groundNormal), FieldType::F32},
     {"snap", offsetof(Character2D, snap), FieldType::F32},
     {"ground", offsetof(Character2D, ground), FieldType::U8},
@@ -119,8 +119,18 @@ constexpr std::array<ComponentField, 10> kCharacterFields = {{
     {"stepHeight", offsetof(Character2D, stepHeight), FieldType::F32},
     {"mass", offsetof(Character2D, mass), FieldType::F32},
     {"pushRatio", offsetof(Character2D, pushRatio), FieldType::F32},
+    {"pushForce", offsetof(Character2D, pushForce), FieldType::F32},
     {"stance", offsetof(Character2D, stance), FieldType::F32},
     {"stanceHeight", offsetof(Character2D, stanceHeight), FieldType::F32},
+    {"keeps", offsetof(Character2D, keeps), FieldType::U8},
+    {"groundSpeedX", offsetof(Character2D, groundSpeedX), FieldType::F32},
+    {"groundSpeedY", offsetof(Character2D, groundSpeedY), FieldType::F32},
+}};
+
+constexpr std::array<ComponentField, 3> kPressedFields = {{
+    {"by.slot", offsetof(Pressed2D, by) + offsetof(world::EntityHandle, slot), FieldType::U32},
+    {"by.generation", offsetof(Pressed2D, by) + offsetof(world::EntityHandle, generation), FieldType::U32},
+    {"depth", offsetof(Pressed2D, depth), FieldType::F32},
 }};
 
 template <typename T>
@@ -219,7 +229,7 @@ constexpr std::array<ComponentField, 1> kAirDragFields = {{
     {"area", offsetof(AirDrag2D, area), FieldType::F32},
 }};
 
-const std::array<ComponentLayout, 13> kLayouts = {
+const std::array<ComponentLayout, 14> kLayouts = {
     layoutOf<Body2D>("Body2D", kBodyFields),
     layoutOf<Pose2D>("Pose2D", kPoseFields),
     layoutOf<Velocity2D>("Velocity2D", kVelocityFields),
@@ -227,6 +237,7 @@ const std::array<ComponentLayout, 13> kLayouts = {
     layoutOf<Target2D>("Target2D", kTargetFields),
     layoutOf<Contact2D>("Contact2D", kContactFields),
     layoutOf<Character2D>("Character2D", kCharacterFields),
+    layoutOf<Pressed2D>("Pressed2D", kPressedFields),
     layoutOf<Joint2D>("Joint2D", kJointFields),
     layoutOf<Attach2D>("Attach2D", kAttachFields),
     layoutOf<Tiles2D>("Tiles2D", kTilesFields),

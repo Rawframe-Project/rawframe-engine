@@ -132,7 +132,12 @@ jobs:
         run: cmake --preset clang-development
       - name: Build
         run: cmake --build out/clang-development -- -k 0
+      # A character is tried in closed rooms that no run before had: the first
+      # one's number is the run's, so a room that fails can be played again.
       - name: Test
+        env:
+          RAWFRAME_FIRST_ROOM: ${{ github.run_number }}000
+          RAWFRAME_ROOMS: 300
         run: ctest --test-dir out/clang-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j4
       - name: What the tests skipped inside themselves
         if: ${{ !cancelled() }}

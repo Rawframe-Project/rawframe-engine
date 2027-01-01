@@ -181,11 +181,13 @@ struct RayHit2D {
 /// by its Body2D's collision class; other characters never do. Standing on
 /// a body that moves (a platform, a lift, a crate), it is carried with the
 /// point it stands on, swept as its own move is, and moved along, not
-/// turned; the carry is not in the Velocity2D it leaves, so gameplay that
-/// keeps its velocity from tick to tick never gathers it. Nothing about it
+/// turned. As it leaves that body, by a jump or over an edge, it goes on at the
+/// speed the body had at its feet, `groundSpeed`, as far as it `keeps` it.
+/// Neither is in the Velocity2D it leaves, so gameplay that keeps its velocity
+/// from tick to tick never gathers it. Nothing about it
 /// is random or timed, so a predicting client moves its own character
 /// exactly as the server does wherever the same things are in its way. Its
-/// layout has padding after `ground`.
+/// layout has padding after `ground` and `keeps`.
 struct Character2D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("edfb6a6b-7640-4204-9ff7-d1e07b4fcac8");
@@ -210,12 +212,14 @@ struct Character2D {
     /// none.
     float stepHeight = 0;
     /// What it weighs, in kilograms, when it pushes: walking into a dynamic
-    /// body that weighs at most `pushRatio` times as much, it gives the body
-    /// the speed it was stopped short by (less, as the body is heavier than
-    /// it). Heavier bodies, ground it stands on, and every body while either
-    /// is nought, only stop it.
+    /// body that weighs at most `pushRatio` times as much, it brings the body
+    /// up to its own speed (slower, as the body is heavier than it), with no
+    /// more than `pushForce` newtons, nought being the 500 a person can.
+    /// Heavier bodies, ground it stands on, and every body while its mass or the
+    /// ratio is nought, only stop it.
     float mass = 0;
     float pushRatio = 0;
+    float pushForce = 0;
     /// The half length of the capsule's segment it wants, below its Body2D's
     /// height to crouch; nought, or more than the height, stands. It changes
     /// with its feet where they are. Shrinking always happens; growing waits,
@@ -224,6 +228,31 @@ struct Character2D {
     float stance = 0;
     /// Written by every step: the half length its capsule has now.
     float stanceHeight = 0;
+    /// What it keeps in the air of the speed of the ground it left, a
+    /// physics::Keeps: all, what of it is level, or nothing.
+    std::uint8_t keeps = 0;
+    /// Written by every step, in meters a second: on ground that moves, how
+    /// fast that goes at its feet; in the air, what it keeps of that, less what
+    /// it ran into since. It ends on ground that stands.
+    float groundSpeedX = 0;
+    float groundSpeedY = 0;
+};
+
+/// What presses a character where it has no room to give way, as a lift that
+/// comes down on it or a wall that runs it against another: written by every
+/// step on an entity that also has a Character2D. `depth` is how deep, in
+/// meters, what it touches is in its capsule after it moved, nought while it has
+/// room, and `by` the entity whose body that is, the deepest that moves before
+/// any that stands. It is never pushed through what it is pressed against; the
+/// game says what the pressing does. The server's alone to ask, since it names
+/// an entity.
+struct Pressed2D {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("4935885f-bb00-4d98-9db8-a30c8a25308a");
+    static constexpr std::string_view kComponentName = "rawframe.physics2d.pressed";
+
+    world::EntityHandle by;
+    float depth = 0;
 };
 
 /// The joint in two dimensions, physics3d's Joint3D on the reduced axis set:
@@ -387,7 +416,7 @@ struct Align2D {
     float maxTorque = 0;
 };
 
-/// Body2D, Pose2D, Velocity2D, Impulse2D, Target2D, Contact2D, Character2D,
+/// Body2D, Pose2D, Velocity2D, Impulse2D, Target2D, Contact2D, Character2D, Pressed2D,
 /// Joint2D, Attach2D, Tiles2D, Force2D, and Align2D, in that order.
 /// An entity field appears as its two parts, `<name>.slot` and
 /// `<name>.generation`.

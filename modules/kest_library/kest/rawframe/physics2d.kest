@@ -112,6 +112,12 @@ const AIRBORNE: u8 = 0
 const GROUNDED: u8 = 1
 const SLIDING: u8 = 2
 
+// Character2D.keeps: what it keeps in the air of the speed of the ground it left.
+const KEEPS_ALL: u8 = 0
+// What of it is level.
+const KEEPS_LEVEL: u8 = 1
+const KEEPS_NOTHING: u8 = 2
+
 // A character: with a Body2D that is a kinematic capsule, the body moves by
 // trace and slide. Write the Velocity2D it wants this tick, gravity and all;
 // the step moves it as far along that as the solids of its collision class
@@ -125,13 +131,17 @@ const SLIDING: u8 = 2
 // most its own height) climbs it in the same move. Standing on a body that
 // moves, it is carried along with the point it stands on; that carry is not
 // in the velocity it leaves. With a `mass` in kilograms it pushes a dynamic
-// body it walks into that weighs at most `pushRatio` times as much, giving
-// it the speed it was stopped short by (less, as the body is heavier);
-// heavier bodies only stop it. `stance` is the half length of the capsule's
+// body it walks into that weighs at most `pushRatio` times as much, bringing it
+// up to its own speed (slower, as the body is heavier) with no more than
+// `pushForce` newtons, nought being the 500 a person can; heavier bodies only
+// stop it. `stance` is the half length of the capsule's
 // segment it wants, below its body's height to crouch (nought stands): it
 // changes with its feet where they are, shrinking at once and growing once
 // the taller capsule has room. The step writes `stanceHeight`, the half
-// length it has now.
+// length it has now, and `groundSpeed`, in meters a second: on ground that
+// moves, how fast that goes at its feet. As it jumps off or walks over the edge
+// it goes on at that speed beside its own velocity, as far as it `keeps` it,
+// until it lands; what it runs into takes its part.
 struct Character2D {
     groundNormal: f32
     snap: f32
@@ -141,8 +151,22 @@ struct Character2D {
     stepHeight: f32
     mass: f32
     pushRatio: f32
+    pushForce: f32
     stance: f32
     stanceHeight: f32
+    keeps: u8
+    groundSpeedX: f32
+    groundSpeedY: f32
+}
+
+// What presses a character where it has no room to give way, as a lift that comes
+// down on it: on an entity with a Character2D, written by every step. `depth` is
+// how deep it is in the character, in meters, nought while there is room, and `by`
+// whose body it is. It never comes out on the far side; what the pressing does is
+// for the game to say. A client does not predict it.
+struct Pressed2D {
+    by: world.Entity
+    depth: f32
 }
 
 // Joint2D's axes: how the joint holds each.

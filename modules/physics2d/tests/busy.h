@@ -36,6 +36,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<Target2D>()
         .add<Contact2D>()
         .add<Character2D>()
+        .add<Pressed2D>()
         .add<Tiles2D>()
         .add<Joint2D>()
         .add<Attach2D>()

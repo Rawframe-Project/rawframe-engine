@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <numbers>
 #include <utility>
 
@@ -91,7 +92,8 @@ RAWFRAME_TEST(ACharacterAmongStaticBoxesMovesByTheSameBitsEverywhere) {
     }
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(digest == 0xba9f11940f47a4c4ULL);
+    std::printf("static boxes digest %016llx\n", static_cast<unsigned long long>(digest));
+    RAWFRAME_EXPECT(digest == 0x705ddbc849696c2dULL);
     // Both were moved every tick.
     RAWFRAME_EXPECT(scene.physics->statistics().characterMoves == 960);
 }
@@ -235,6 +237,90 @@ RAWFRAME_TEST(ACharacterRidesAPlatformAndALift) {
             RAWFRAME_EXPECT(std::abs((shaft.pose(kPassenger).y - shaft.pose(kLift).y) - 0.8) < 0.03);
         }
     }
+}
+
+RAWFRAME_TEST(ACharacterInTheAirKeepsTheSpeedOfTheGroundItLeft) {
+    // In a coach at 30 m/s, whose end walls would meet it within a few ticks.
+    const auto kJumpIn = [](physics::Keeps keeps, bool stops) {
+        Scene scene;
+        const auto kPart = [&](float width, float height, double x, double y) {
+            return scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic),
+                                     .shape = static_cast<std::uint8_t>(Shape::Box),
+                                     .width = width,
+                                     .height = height,
+                                     .depth = 5},
+                              {.x = x, .y = y},
+                              Velocity3D{.x = 30});
+        };
+        const std::array<world::EntityHandle, 3> kCoach = {
+            kPart(2, 0.1F, 0, 1), kPart(0.1F, 1.5F, -2, 2.5), kPart(0.1F, 1.5F, 2, 2.5)};
+        const world::EntityHandle kRider = scene.character(
+            {.y = 1.81}, Character3D{.groundNormal = 0.7F, .snap = 0.1F, .keeps = static_cast<std::uint8_t>(keeps)});
+        for (int tick = 0; tick < 10; ++tick) {
+            scene.walk(kRider, 0);
+        }
+        RAWFRAME_EXPECT(scene.characterOf(kRider).groundSpeedX == 30);
+        scene.velocity(kRider).y = 4;
+        scene.run(1);
+        RAWFRAME_EXPECT(scene.characterOf(kRider).ground == static_cast<std::uint8_t>(physics::Ground::Airborne));
+        // A client has no coach, only what the server says of the rider, and
+        // goes on from there as the server does, to the bit.
+        Scene client;
+        const world::EntityHandle kShown = client.character(scene.pose(kRider), scene.characterOf(kRider));
+        client.velocity(kShown) = scene.velocity(kRider);
+        for (int tick = 0; !stops && keeps == physics::Keeps::All && tick < 15; ++tick) {
+            scene.walk(kRider, 0);
+            client.walk(kShown, 0);
+            RAWFRAME_EXPECT(std::memcmp(&client.pose(kShown), &scene.pose(kRider), sizeof(Pose3D)) == 0);
+        }
+        for (int tick = 0; stops && tick < 5; ++tick) {
+            for (const world::EntityHandle kEach : kCoach) {
+                scene.velocity(kEach) = Velocity3D{};
+            }
+            scene.walk(kRider, 0);
+        }
+        for (int tick = 0; !stops && tick < 45; ++tick) {
+            scene.walk(kRider, 0);
+        }
+        return std::pair{scene.pose(kRider).x - scene.pose(kCoach[0]).x, scene.characterOf(kRider).groundSpeedX};
+    };
+    // It lands where it jumped, and its own velocity never had the coach's.
+    const auto [kLands, kGoes] = kJumpIn(physics::Keeps::All, false);
+    RAWFRAME_EXPECT(std::abs(kLands) < 0.02 && kGoes == 30);
+    // Keeping nothing, the coach's end catches up with it.
+    RAWFRAME_EXPECT(kJumpIn(physics::Keeps::Nothing, false).first < -1);
+    // Where the coach stops at once, it flies on into the end and stays there.
+    const auto [kThrown, kLeft] = kJumpIn(physics::Keeps::All, true);
+    RAWFRAME_EXPECT(kThrown > 1.5 && kThrown < 1.61 && std::abs(kLeft) < 0.01F);
+}
+
+RAWFRAME_TEST(ACharacterWithNoRoomIsToldWhatPressesIt) {
+    // A lift comes down on it at half a meter a second, onto a floor 0.2 thick.
+    Scene scene;
+    const auto kPlate = [&](Motion motion, double y, float down) {
+        return scene.body(Body3D{.motion = static_cast<std::uint8_t>(motion),
+                                 .shape = static_cast<std::uint8_t>(Shape::Box),
+                                 .width = 2,
+                                 .height = 0.1F,
+                                 .depth = 2},
+                          {.y = y},
+                          Velocity3D{.y = -down});
+    };
+    kPlate(Motion::Static, -0.1, 0);
+    const world::EntityHandle kLift = kPlate(Motion::Kinematic, 1.8, 0.5F);
+    const world::EntityHandle kUnder = scene.character({.y = 0.71}, 0.1F);
+    const auto kKey = *scene.schema->key<Pressed3D>();
+    RAWFRAME_EXPECT(scene.world.insert(kUnder, kKey, Pressed3D{}).has_value());
+    // The lift's underside is 0.3 above its head, 0.2 m further down it is not.
+    for (int tick = 0; tick < 24; ++tick) {
+        scene.walk(kUnder, 0);
+    }
+    RAWFRAME_EXPECT(scene.world.get(kUnder, kKey)->depth == 0 && scene.world.get(kUnder, kKey)->by.isNull());
+    for (int tick = 0; tick < 60; ++tick) {
+        scene.walk(kUnder, 0);
+    }
+    RAWFRAME_EXPECT(scene.world.get(kUnder, kKey)->depth > 0.1F && scene.world.get(kUnder, kKey)->by == kLift);
+    RAWFRAME_EXPECT(scene.pose(kUnder).y > 0);
 }
 
 RAWFRAME_TEST(ACharacterPushesALightCrateButNotAHeavyOne) {
@@ -382,5 +468,5 @@ RAWFRAME_TEST(StepsPlatformsPushesAndStancesMoveByTheSameBitsEverywhere) {
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
     std::printf("character digest %016llx\n", static_cast<unsigned long long>(digest));
-    RAWFRAME_EXPECT(digest == 0x36c4efe700a378c1ULL);
+    RAWFRAME_EXPECT(digest == 0x197915435ff38743ULL);
 }

@@ -211,6 +211,8 @@ struct Mapped {
     m3BodyId riding{};
     m3Vec3 ridingAt{0, 0, 0};
     m3Pos3 ridden{0, 0, 0};
+    /// How far it goes in this step by the speed it keeps of ground it left.
+    m3Vec3 drift{0, 0, 0};
     Body3D made;
     Pose3D pose;
     Velocity3D velocity;

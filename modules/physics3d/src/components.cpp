@@ -128,7 +128,7 @@ const std::array<ComponentLayout, 3> kAnswerLayouts = {
                     .fields = kProbeFields},
 };
 
-constexpr std::array<ComponentField, 11> kCharacterFields = {{
+constexpr std::array<ComponentField, 16> kCharacterFields = {{
     {"groundNormal", offsetof(Character3D, groundNormal), FieldType::F32},
     {"snap", offsetof(Character3D, snap), FieldType::F32},
     {"ground", offsetof(Character3D, ground), FieldType::U8},
@@ -138,8 +138,13 @@ constexpr std::array<ComponentField, 11> kCharacterFields = {{
     {"stepHeight", offsetof(Character3D, stepHeight), FieldType::F32},
     {"mass", offsetof(Character3D, mass), FieldType::F32},
     {"pushRatio", offsetof(Character3D, pushRatio), FieldType::F32},
+    {"pushForce", offsetof(Character3D, pushForce), FieldType::F32},
     {"stance", offsetof(Character3D, stance), FieldType::F32},
     {"stanceHeight", offsetof(Character3D, stanceHeight), FieldType::F32},
+    {"keeps", offsetof(Character3D, keeps), FieldType::U8},
+    {"groundSpeedX", offsetof(Character3D, groundSpeedX), FieldType::F32},
+    {"groundSpeedY", offsetof(Character3D, groundSpeedY), FieldType::F32},
+    {"groundSpeedZ", offsetof(Character3D, groundSpeedZ), FieldType::F32},
 }};
 
 constexpr std::array<ComponentField, 11> kForceFields = {{
@@ -168,6 +173,12 @@ constexpr std::array<ComponentField, 11> kAlignFields = {{
     {"dampingRatio", offsetof(Align3D, dampingRatio), FieldType::F32},
     {"maxForce", offsetof(Align3D, maxForce), FieldType::F32},
     {"maxTorque", offsetof(Align3D, maxTorque), FieldType::F32},
+}};
+
+constexpr std::array<ComponentField, 3> kPressedFields = {{
+    {"by.slot", offsetof(Pressed3D, by) + offsetof(world::EntityHandle, slot), FieldType::U32},
+    {"by.generation", offsetof(Pressed3D, by) + offsetof(world::EntityHandle, generation), FieldType::U32},
+    {"depth", offsetof(Pressed3D, depth), FieldType::F32},
 }};
 
 template <typename T>
@@ -257,7 +268,7 @@ constexpr std::array<ComponentField, 1> kAirDragFields = {{
     {"area", offsetof(AirDrag3D, area), FieldType::F32},
 }};
 
-const std::array<ComponentLayout, 13> kLayouts = {
+const std::array<ComponentLayout, 14> kLayouts = {
     layoutOf<Body3D>("Body3D", kBodyFields),
     layoutOf<Pose3D>("Pose3D", kPoseFields),
     layoutOf<Velocity3D>("Velocity3D", kMotionFields<Velocity3D>),
@@ -265,6 +276,7 @@ const std::array<ComponentLayout, 13> kLayouts = {
     layoutOf<Target3D>("Target3D", kTargetFields),
     layoutOf<Contact3D>("Contact3D", kContactFields),
     layoutOf<Character3D>("Character3D", kCharacterFields),
+    layoutOf<Pressed3D>("Pressed3D", kPressedFields),
     layoutOf<Mesh3D>("Mesh3D", kMeshFields),
     layoutOf<Joint3D>("Joint3D", kJointFields),
     layoutOf<Attach3D>("Attach3D", kAttachFields),

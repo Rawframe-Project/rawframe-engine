@@ -97,6 +97,8 @@ struct Mapped {
     m2BodyId riding{};
     m2Vec2 ridingAt{0, 0};
     m2Pos2 ridden{0, 0};
+    /// How far it goes in this step by the speed it keeps of ground it left.
+    m2Vec2 drift{0, 0};
     Body2D made;
     Pose2D pose;
     Velocity2D velocity;

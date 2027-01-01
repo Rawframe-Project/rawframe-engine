@@ -22,6 +22,12 @@ namespace {
 /// Trace and slide passes a move may take: each gathers the planes where it
 /// stands, solves for the wish, and sweeps as far as that goes.
 constexpr int kPasses = 5;
+/// What a character may run into in one tick by the speed it keeps of ground it
+/// left.
+constexpr int kDrifts = 3;
+/// The greatest force a character pushes with where its component names none, in
+/// newtons: about a person's.
+constexpr float kPush = 500;
 /// A sweep stops this short of what it meets, and is made with a capsule
 /// this much thinner, so the next pass starts clear rather than touching.
 /// Maul2D's linear slop.
@@ -30,11 +36,26 @@ constexpr float kSkin = 0.005F;
 constexpr float kStill = 1.0e-4F;
 /// A plane this near after the move is one the character is on.
 constexpr float kTouching = 4 * kSkin;
+/// How far down the ground is looked for that a character is near enough to: from
+/// the thinner capsule, straight down onto a slope.
+constexpr float kSettle = 2 * (kTouching + kSkin);
+/// How far down a character that only touches what is too steep to stand on is
+/// tried to go, to learn whether it is held there.
+constexpr float kFall = 4 * kTouching;
+/// Bodies whose speeds differ by less, in meters a second, go together.
+constexpr float kTogether = 0.05F;
+/// The core of a capsule, as a part of its radius: what a sweep that begins
+/// inside something still keeps out of everything else.
+constexpr float kCore = 0.25F;
+/// How far short of what stops it the core ends.
+constexpr float kCoreShort = 2 * kSkin;
 /// The nearest shapes looked at along a sweep that begins inside some.
 constexpr std::int32_t kMet = 32;
 /// A surface whose normal is less upward than this is a wall or a ceiling,
 /// not a slope to slide down.
 constexpr float kSlope = 0.05F;
+/// A way out whose normal is more upward or downward than this is up or down.
+constexpr float kUpright = 0.5F;
 
 using Planes = std::array<m2MoverPlane, M2_MAX_MOVER_PLANES>;
 
@@ -56,12 +77,40 @@ void shift(m2Transform& at, m2Vec2 by) noexcept {
     return capsuleOf(shape, std::max(shape.radius - kSkin, shape.radius / 2));
 }
 
+/// `plane` as it is told, or from the side the character is on. What came past
+/// the middle of its head, as a lift that comes down on it, is told as something
+/// under it whose far side is the nearer one, and would lift it out on top.
+[[nodiscard]] m2MoverPlane
+righted(const m2World* world, const CharacterShape& shape, m2Transform at, m2MoverPlane plane) noexcept {
+    if (plane.separation > -shape.radius || std::abs(plane.normal.y) < kUpright) {
+        return plane;
+    }
+    // Against the way out it is told to take, from its own middle.
+    const float kEnd = plane.normal.y > 0 ? shape.halfHeight : -shape.halfHeight;
+    const float kReach = plane.normal.y > 0 ? shape.radius : -shape.radius;
+    m2CastHit hit{};
+    if (!m2World_CastRayClosest(world, at.p, m2Vec2{0, kEnd + kReach}, shape.filter, &hit) ||
+        hit.shapeId.index1 != plane.shapeId.index1 || !(hit.normal.y * plane.normal.y < 0)) {
+        return plane;
+    }
+    const m2Vec2 kFrom{static_cast<float>(at.p.x - hit.point.x), static_cast<float>(at.p.y - hit.point.y) + kEnd};
+    plane.normal = hit.normal;
+    plane.separation = (kFrom.x * hit.normal.x) + (kFrom.y * hit.normal.y) - shape.radius;
+    plane.point = hit.point;
+    return plane;
+}
+
 /// The planes around the capsule at `at` that its filter sees, in Maul2D's
 /// order; at most M2_MAX_MOVER_PLANES.
 std::int32_t collide(const m2World* world, const CharacterShape& shape, m2Transform at, Planes& planes) noexcept {
     const m2Capsule kShape = capsuleOf(shape, shape.radius);
-    return std::min(m2World_CollideMover(world, &kShape, at, shape.filter, planes.data(), M2_MAX_MOVER_PLANES),
-                    std::int32_t{M2_MAX_MOVER_PLANES});
+    const std::int32_t kCount =
+        std::min(m2World_CollideMover(world, &kShape, at, shape.filter, planes.data(), M2_MAX_MOVER_PLANES),
+                 std::int32_t{M2_MAX_MOVER_PLANES});
+    std::for_each(planes.begin(), planes.begin() + kCount, [&](m2MoverPlane& plane) {
+        plane = righted(world, shape, at, plane);
+    });
+    return kCount;
 }
 
 /// The closest hit of the thinner capsule at `at` swept along
@@ -72,23 +121,67 @@ cast(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 t
     return m2World_CastCapsuleClosest(world, &kThinner, at, translation, shape.filter, &hit);
 }
 
-/// Whether a sweep goes on past what it met: something it began inside, or
-/// a shape of the body it is `carried` by, if any.
-[[nodiscard]] bool passes(const m2World* world, m2ShapeId shape, m2Vec2 normal, m2BodyId carried) noexcept {
-    if (normal.x == 0 && normal.y == 0) {
-        return true;
-    }
+/// Whether `shape` is of the body a character is `carried` by, if any, or of one
+/// that goes along with that body at `point`.
+[[nodiscard]] bool goesAlong(const m2World* world, m2ShapeId shape, m2Pos2 point, m2BodyId carried) noexcept {
     if (carried.index1 == 0) {
         return false;
     }
     const m2BodyId kOf = m2Shape_GetBody(world, shape);
-    return kOf.index1 == carried.index1 && kOf.generation == carried.generation;
+    if (kOf.index1 == carried.index1 && kOf.generation == carried.generation) {
+        return true;
+    }
+    if (m2Body_GetType(world, kOf) == m2_staticBody) {
+        return false;
+    }
+    const m2Vec2 kIts = m2Body_GetWorldPointVelocity(world, kOf, point);
+    const m2Vec2 kOurs = m2Body_GetWorldPointVelocity(world, carried, point);
+    return lengthOf(m2Vec2{kIts.x - kOurs.x, kIts.y - kOurs.y}) < kTogether;
+}
+
+/// Whether a sweep goes on past what it met: something it began inside, or what
+/// `goesAlong`.
+[[nodiscard]] bool passes(const m2World* world, const m2CastHit& met, m2BodyId carried) noexcept {
+    return (met.normal.x == 0 && met.normal.y == 0) || goesAlong(world, met.shapeId, met.point, carried);
+}
+
+/// The part of the sweep of `capsule` from `at` along `translation` that is
+/// clear, from 0 to 1, but for what it `passes`, ending `shortBy` short of what stops it;
+/// and whether it `began` inside something.
+[[nodiscard]] float clearPartOf(const m2World* world,
+                                const m2Capsule& capsule,
+                                m2QueryFilter filter,
+                                m2Transform at,
+                                m2Vec2 translation,
+                                float shortBy,
+                                m2BodyId carried,
+                                bool& began) noexcept {
+    const float kSpare = shortBy / lengthOf(translation);
+    m2CastHit closest{};
+    if (!m2World_CastCapsuleClosest(world, &capsule, at, translation, filter, &closest)) {
+        return 1;
+    }
+    if (!passes(world, closest, carried)) {
+        return std::max(0.0F, closest.fraction - kSpare);
+    }
+    std::array<m2CastHit, kMet> hits{};
+    const std::int32_t kCount = m2World_CastCapsuleAll(world, &capsule, at, translation, filter, hits.data(), kMet);
+    const auto kEnd = hits.begin() + std::min(kCount, kMet);
+    for (auto hit = hits.begin(); hit != kEnd; ++hit) {
+        began = began || (hit->normal.x == 0 && hit->normal.y == 0);
+        if (!passes(world, *hit, carried)) {
+            return std::max(0.0F, hit->fraction - kSpare);
+        }
+    }
+    return 1;
 }
 
 /// The sweep of the thinner capsule from `at` along `translation`: the part
 /// of it that is clear, from 0 to 1. What it begins inside is left to the
 /// planes, which push out of it; all else stops it still, or a character
-/// pressed into a wall would fall through the floor. The body it is
+/// pressed into a wall would fall through the floor. One that begins inside
+/// something is swept by its core too, which does not: pressed by one thing
+/// into another it never comes out on the other's far side. The body it is
 /// `carried` by has moved already and never stops it: a fast lift is above
 /// its rider by then.
 [[nodiscard]] float clearPart(const m2World* world,
@@ -96,49 +189,122 @@ cast(const m2World* world, const CharacterShape& shape, m2Transform at, m2Vec2 t
                               m2Transform at,
                               m2Vec2 translation,
                               m2BodyId carried = {}) noexcept {
-    const float kLength = lengthOf(translation);
-    if (!(kLength > 0)) {
+    if (!(lengthOf(translation) > 0)) {
         return 0;
     }
-    m2CastHit closest{};
-    if (!cast(world, shape, at, translation, closest)) {
-        return 1;
+    bool began = false;
+    const float kClear = clearPartOf(world, thinnerOf(shape), shape.filter, at, translation, kSkin, carried, began);
+    if (!began) {
+        return kClear;
     }
-    if (!passes(world, closest.shapeId, closest.normal, carried)) {
-        return std::max(0.0F, closest.fraction - (kSkin / kLength));
+    // As far on as it stops short, or it would come nearer from tick to tick
+    // unseen; and a skin more than what the library calls touching.
+    const float kFurther = 1 + (kCoreShort / lengthOf(translation));
+    const float kCoreClear = clearPartOf(world,
+                                         capsuleOf(shape, shape.radius * kCore),
+                                         shape.filter,
+                                         at,
+                                         m2Vec2{translation.x * kFurther, translation.y * kFurther},
+                                         kCoreShort,
+                                         carried,
+                                         began);
+    return std::min(kClear, kCoreClear * kFurther);
+}
+
+/// How far up a move across by `x` goes on the walkable ground among `planes`,
+/// out of what it is in included: nought on the level and downhill.
+[[nodiscard]] float riseOf(const Planes& planes, std::int32_t count, float groundNormal, float x) noexcept {
+    float rise = 0;
+    for (std::int32_t index = 0; index < count; ++index) {
+        const m2MoverPlane& plane = planes[static_cast<std::size_t>(index)];
+        if (plane.separation <= kTouching && plane.normal.y >= groundNormal && plane.normal.y > 0) {
+            const float kIn = std::min(plane.separation, 0.0F);
+            rise = std::max(rise, -((x * plane.normal.x) + kIn) / plane.normal.y);
+        }
     }
-    std::array<m2CastHit, kMet> hits{};
-    const m2Capsule kThinner = thinnerOf(shape);
-    const std::int32_t kCount =
-        m2World_CastCapsuleAll(world, &kThinner, at, translation, shape.filter, hits.data(), kMet);
-    const auto kEnd = hits.begin() + std::min(kCount, kMet);
-    const auto kStop = std::find_if(hits.begin(), kEnd, [&](const m2CastHit& hit) {
-        return !passes(world, hit.shapeId, hit.normal, carried);
-    });
-    return kStop == kEnd ? 1 : std::max(0.0F, kStop->fraction - (kSkin / kLength));
+    return rise;
+}
+
+/// `translation` without what of it goes deeper into any of `planes` that is as
+/// deep in the capsule as its core lies: a sweep ends short of what is before it
+/// and not of what is beside it, so along a ceiling it would come nearer still.
+/// What `goesAlong` with what it is `carried` by does not hold it.
+[[nodiscard]] m2Vec2 keptOut(const m2World* world,
+                             const Planes& planes,
+                             std::int32_t count,
+                             const CharacterShape& shape,
+                             m2Vec2 translation,
+                             m2BodyId carried = {}) noexcept {
+    // Twice, since what one takes off may lead into another.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (std::int32_t index = 0; index < count; ++index) {
+            const m2MoverPlane& plane = planes[static_cast<std::size_t>(index)];
+            const float kInto = (translation.x * plane.normal.x) + (translation.y * plane.normal.y);
+            if (plane.separation <= -shape.radius * (1 - kCore) + kCoreShort && kInto < 0 &&
+                !goesAlong(world, plane.shapeId, plane.point, carried)) {
+                translation =
+                    m2Vec2{translation.x - (plane.normal.x * kInto), translation.y - (plane.normal.y * kInto)};
+            }
+        }
+    }
+    return translation;
+}
+
+/// `left` as those of `planes` that `pressed` it and are too steep to stand on
+/// would let it go if they stood upright: down.
+[[nodiscard]] m2Vec2
+alongWalls(const Planes& planes, std::int32_t count, std::uint32_t pressed, float groundNormal, m2Vec2 left) noexcept {
+    for (std::int32_t index = 0; index < count; ++index) {
+        const m2Vec2& normal = planes[static_cast<std::size_t>(index)].normal;
+        if ((pressed & (std::uint32_t{1} << static_cast<std::uint32_t>(index))) != 0 && normal.y < groundNormal &&
+            left.x * normal.x < 0) {
+            left.x = 0;
+        }
+    }
+    return left;
 }
 
 /// Trace and slide from `at` along `wish`: moves `at`, and says how far. A
 /// surface too steep to stand on is a wall: sliding along it never turns a
 /// wish that does not rise into one that does, or a character would walk
-/// up a cliff.
-[[nodiscard]] m2Vec2
-slide(const m2World* world, const CharacterShape& shape, float groundNormal, m2Transform& at, m2Vec2 wish) noexcept {
+/// up a cliff. One that `walks` keeps its speed across on ground, up a slope
+/// as on the level.
+[[nodiscard]] m2Vec2 slide(const m2World* world,
+                           const CharacterShape& shape,
+                           float groundNormal,
+                           m2Transform& at,
+                           m2Vec2 wish,
+                           bool walks = false) noexcept {
     Planes planes{};
     m2Vec2 moved{0, 0};
+    // How far up the ground has led it.
+    float risen = 0;
     for (int pass = 0; pass < kPasses; ++pass) {
         const std::int32_t kCount = collide(world, shape, at, planes);
-        const m2Vec2 kLeft{wish.x - moved.x, wish.y - moved.y};
-        m2MoverMove solved = m2SolveMover(kLeft, planes.data(), kCount);
-        if (wish.y <= 0 && solved.translation.y > 0) {
-            for (std::int32_t index = 0; index < kCount; ++index) {
-                if ((solved.pressed & (std::uint32_t{1} << static_cast<std::uint32_t>(index))) != 0 &&
-                    planes[static_cast<std::size_t>(index)].normal.y < groundNormal) {
-                    solved.translation.y = 0;
-                    break;
-                }
+        m2Vec2 left{wish.x - moved.x, wish.y + risen - moved.y};
+        if (walks) {
+            const float kRise = riseOf(planes, kCount, groundNormal, left.x);
+            risen += std::max(0.0F, kRise - left.y);
+            left.y = std::max(left.y, kRise);
+        }
+        m2MoverMove solved = m2SolveMover(left, planes.data(), kCount);
+        if (walks) {
+            // No higher than the ground is where it gets to: a wall on a slope
+            // stops the walk, and does not turn it into a climb.
+            solved.translation.y =
+                std::min(solved.translation.y, riseOf(planes, kCount, groundNormal, solved.translation.x));
+        } else if (wish.y <= 0 && solved.translation.y > 0) {
+            const bool kSteep = std::any_of(planes.begin(), planes.begin() + kCount, [&](const m2MoverPlane& plane) {
+                const auto kIndex = static_cast<std::uint32_t>(&plane - planes.data());
+                return (solved.pressed & (std::uint32_t{1} << kIndex)) != 0 && plane.normal.y < groundNormal;
+            });
+            if (kSteep) {
+                left = alongWalls(planes, kCount, solved.pressed, groundNormal, left);
+                solved = m2SolveMover(left, planes.data(), kCount);
+                solved.translation.y = std::min(solved.translation.y, 0.0F);
             }
         }
+        solved.translation = keptOut(world, planes, kCount, shape, solved.translation);
         const float kPart = clearPart(world, shape, at, solved.translation);
         const m2Vec2 kStep{solved.translation.x * kPart, solved.translation.y * kPart};
         shift(at, kStep);
@@ -227,44 +393,74 @@ slide(const m2World* world, const CharacterShape& shape, float groundNormal, m2T
     } else {
         return false;
     }
-    if (!treadAt(world, shape, character, at, kToward, from, tread)) {
+    // Higher than its feet were, or it is no step: a ray that begins inside a
+    // crate meets the floor under it.
+    if (!treadAt(world, shape, character, at, kToward, from, tread) ||
+        !(tread.point.y >
+          from.p.y - static_cast<double>(shape.halfHeight + shape.radius) + static_cast<double>(kSkin))) {
         return false;
     }
     landed = at;
     return true;
 }
 
-/// What a character at `at` stands on: of the planes it touches, the most
-/// upward.
+/// What a character at `at` stands on, or slides along: of the planes it
+/// touches, the most upward, and how far it is from it.
 [[nodiscard]] CharacterMove classify(const m2World* world,
                                      const CharacterShape& shape,
                                      const Character2D& character,
                                      m2Transform at,
                                      Planes& planes,
-                                     std::int32_t& count) noexcept {
+                                     std::int32_t& count,
+                                     float& apart) noexcept {
     count = collide(world, shape, at, planes);
     CharacterMove found;
+    apart = 0;
     for (std::int32_t index = 0; index < count; ++index) {
         const m2MoverPlane& plane = planes[static_cast<std::size_t>(index)];
         if (plane.separation <= kTouching && plane.normal.y > kSlope &&
             (found.ground == physics::Ground::Airborne || plane.normal.y > found.normal.y)) {
             found.normal = plane.normal;
             found.groundShape = plane.shapeId;
+            apart = plane.separation;
             found.ground =
                 plane.normal.y >= character.groundNormal ? physics::Ground::Grounded : physics::Ground::Sliding;
         }
     }
-    if (found.ground != physics::Ground::Grounded) {
-        found.groundShape = {};
-    }
     return found;
 }
 
-/// The dynamic bodies among `planes` that stopped the move short of
-/// `wish` and that the character may push, each once, by the most it was
-/// stopped short against any of its planes.
+/// Whether a character at `at` that touches nothing walkable is held there all
+/// the same, by two slopes that face each other or a gap it does not fit
+/// through: it finds no way down.
+[[nodiscard]] bool
+held(const m2World* world, const CharacterShape& shape, const Character2D& character, m2Transform at) noexcept {
+    return lengthOf(slide(world, shape, character.groundNormal, at, m2Vec2{0, -kFall})) < kSkin;
+}
+
+/// What of `planes` is deepest in a character that has no room, deeper than a
+/// skin: of what moves, or else of what stands.
+void press(const m2World* world, const Planes& planes, std::int32_t count, CharacterMove& move) noexcept {
+    bool moves = false;
+    for (std::int32_t index = 0; index < count; ++index) {
+        const m2MoverPlane& plane = planes[static_cast<std::size_t>(index)];
+        const bool kMoves = m2Body_GetType(world, m2Shape_GetBody(world, plane.shapeId)) != m2_staticBody;
+        if (plane.separation < -kSkin && (kMoves != moves ? kMoves : -plane.separation > move.pressed)) {
+            moves = kMoves;
+            move.presses = plane.shapeId;
+            move.pressed = -plane.separation;
+        }
+    }
+}
+
+/// The dynamic bodies among `planes` that stopped the move `shortBy` of its
+/// `wish` and that the character may push, each once, by the plane it was
+/// stopped short against the most.
 void push(const m2World* world,
+          const CharacterShape& shape,
           const Character2D& character,
+          m2Transform at,
+          m2Vec2 wish,
           m2Vec2 shortBy,
           float seconds,
           const Planes& planes,
@@ -298,17 +494,30 @@ void push(const m2World* world,
         if (slot < move.pushCount && !(kInto > stopped[static_cast<std::size_t>(slot)])) {
             continue;
         }
-        // A body no heavier than the character takes the speed it was
-        // stopped short by; a heavier one, as much less as it is heavier.
-        const float kImpulse = std::min(character.mass, kWeight) * (kInto / seconds);
+        // On an upright face as near the body's own center as the character
+        // reaches, so what stands on the ground slides and does not tip over.
+        m2Pos2 point = plane.point;
+        if (std::abs(plane.normal.y) < kSlope) {
+            const auto kReach = static_cast<double>(shape.halfHeight + shape.radius);
+            point.y = std::clamp(m2Body_GetWorldCenterOfMass(world, kBody).y, at.p.y - kReach, at.p.y + kReach);
+        }
+        // A body no heavier than the character takes the speed it lacks to go
+        // as fast as the character means to; a heavier one, as much less as it
+        // is heavier, and neither more than its force gives in a tick.
+        const m2Vec2 kGoes = m2Body_GetWorldPointVelocity(world, kBody, point);
+        const float kSpeed =
+            ((kGoes.x - (wish.x / seconds)) * plane.normal.x) + ((kGoes.y - (wish.y / seconds)) * plane.normal.y);
+        if (!(kSpeed > 0)) {
+            continue;
+        }
+        const float kForce = character.pushForce > 0 ? character.pushForce : kPush;
+        const float kImpulse = std::min(std::min(character.mass, kWeight) * kSpeed, kForce * seconds);
         if (slot == move.pushCount) {
             ++move.pushCount;
         }
         stopped[static_cast<std::size_t>(slot)] = kInto;
-        move.pushes[static_cast<std::size_t>(slot)] =
-            CharacterPush{.body = kBody,
-                          .impulse = m2Vec2{-plane.normal.x * kImpulse, -plane.normal.y * kImpulse},
-                          .point = plane.point};
+        move.pushes[static_cast<std::size_t>(slot)] = CharacterPush{
+            .body = kBody, .impulse = m2Vec2{-plane.normal.x * kImpulse, -plane.normal.y * kImpulse}, .point = point};
     }
 }
 
@@ -322,13 +531,14 @@ CharacterMove moveCharacter(const m2World* world,
                             bool wasGrounded,
                             float seconds) noexcept {
     m2Transform at = from;
-    m2Vec2 moved = slide(world, shape, character.groundNormal, at, wish);
+    const float kAcross = std::abs(wish.x);
+    const bool kWalks = wasGrounded && wish.y <= 0 && kAcross > kStill;
+    m2Vec2 moved = slide(world, shape, character.groundNormal, at, wish, kWalks);
 
     // Grounded, not rising, and stopped short across: a step it may climb.
     bool climbed = false;
     m2CastHit tread{};
-    const float kAcross = std::abs(wish.x);
-    const bool kMayClimb = wasGrounded && character.stepHeight > 0 && wish.y <= 0 && kAcross > kStill;
+    const bool kMayClimb = kWalks && character.stepHeight > 0;
     if (kMayClimb) {
         const float kProgress = wish.x > 0 ? moved.x : -moved.x;
         m2Transform landed{};
@@ -343,7 +553,8 @@ CharacterMove moveCharacter(const m2World* world,
 
     Planes planes{};
     std::int32_t count = 0;
-    CharacterMove on = classify(world, shape, character, at, planes, count);
+    float apart = 0;
+    CharacterMove on = classify(world, shape, character, at, planes, count, apart);
     // Up a step it may rest on the step's edge, whose slanted normal is no
     // ground: what it stands on is the tread the climb found, or on its way
     // over the edge since, the tread still before it.
@@ -364,14 +575,35 @@ CharacterMove moveCharacter(const m2World* world,
             const float kDrop = std::max(0.0F, (hit.fraction * -kDown.y) - kSkin);
             shift(at, m2Vec2{0, -kDrop});
             moved.y -= kDrop;
-            on = classify(world, shape, character, at, planes, count);
+            on = classify(world, shape, character, at, planes, count, apart);
         }
+    }
+    // Come to ground near enough to count as on it: the rest of the way too.
+    if (on.ground == physics::Ground::Grounded && !kOnEdge && wish.y <= 0 && apart > kSkin + kStill) {
+        m2CastHit hit{};
+        if (cast(world, shape, at, m2Vec2{0, -kSettle}, hit) && hit.normal.y > 0) {
+            const float kDrop = std::max(0.0F, (hit.fraction * kSettle) - kSkin);
+            shift(at, m2Vec2{0, -kDrop});
+            moved.y -= kDrop;
+        }
+    }
+    // Between two walls it touches nothing that faces up, but gets no further down.
+    const bool kStopped = on.ground == physics::Ground::Airborne && count > 0 && moved.y > wish.y / 2;
+    const bool kStuck = kStopped && wish.y < 0 && lengthOf(moved) < kStill;
+    if (kStuck ||
+        ((on.ground == physics::Ground::Sliding || kStopped) && wish.y <= 0 && held(world, shape, character, at))) {
+        on.ground = physics::Ground::Grounded;
+        on.normal = kStopped ? m2Vec2{0, 1} : on.normal;
+    }
+    if (on.ground != physics::Ground::Grounded) {
+        on.groundShape = {};
     }
     on.translation = moved;
     on.lift = kLift;
     on.climbed = climbed;
+    press(world, planes, count, on);
     if (!climbed) {
-        push(world, character, m2Vec2{wish.x - moved.x, wish.y - moved.y}, seconds, planes, count, on);
+        push(world, shape, character, at, wish, m2Vec2{wish.x - moved.x, wish.y - moved.y}, seconds, planes, count, on);
     }
     return on;
 }
@@ -391,8 +623,65 @@ m2Vec2 sweepCharacter(const m2World* world,
                       m2Transform from,
                       m2Vec2 translation,
                       m2BodyId carried) noexcept {
-    const float kPart = clearPart(world, shape, from, translation, carried);
-    return m2Vec2{translation.x * kPart, translation.y * kPart};
+    Planes planes{};
+    const std::int32_t kCount = collide(world, shape, from, planes);
+    const m2Vec2 kFree = keptOut(world, planes, kCount, shape, translation, carried);
+    const float kPart = clearPart(world, shape, from, kFree, carried);
+    return m2Vec2{kFree.x * kPart, kFree.y * kPart};
+}
+
+m2Vec2 driftCharacter(
+    const m2World* world, const CharacterShape& shape, m2Transform from, m2Vec2& speed, float seconds) noexcept {
+    // What it touches or is in already stops no sweep: it goes no further into it.
+    Planes planes{};
+    const std::int32_t kAround = collide(world, shape, from, planes);
+    for (std::int32_t index = 0; index < kAround; ++index) {
+        const m2MoverPlane& kPlane = planes[static_cast<std::size_t>(index)];
+        const m2Vec2 kNormal = kPlane.normal;
+        const m2Vec2 kIts = m2Body_GetWorldPointVelocity(world, m2Shape_GetBody(world, kPlane.shapeId), kPlane.point);
+        const float kToward = -((speed.x * kNormal.x) + (speed.y * kNormal.y));
+        const float kCloses = kToward + (kIts.x * kNormal.x) + (kIts.y * kNormal.y);
+        if (kPlane.separation < kSkin && kToward > 0 && kCloses > 0) {
+            speed = m2Vec2{speed.x + (kNormal.x * kCloses), speed.y + (kNormal.y * kCloses)};
+        }
+    }
+    m2Vec2 moved{0, 0};
+    float left = seconds;
+    for (int pass = 0; pass < kDrifts; ++pass) {
+        const m2Vec2 kBy{speed.x * left, speed.y * left};
+        const float kLength = lengthOf(kBy);
+        if (!(kLength > kStill)) {
+            break;
+        }
+        std::array<m2CastHit, kMet> hits{};
+        const m2Capsule kThinner = thinnerOf(shape);
+        const std::int32_t kCount =
+            m2World_CastCapsuleAll(world, &kThinner, from, kBy, shape.filter, hits.data(), kMet);
+        // Each stands where the last step left it and goes on from there, so
+        // the way to it is as much longer as it goes the same way.
+        float part = 1;
+        m2Vec2 stops{0, 0};
+        for (std::int32_t index = 0; index < std::min(kCount, kMet); ++index) {
+            const m2CastHit& kHit = hits[static_cast<std::size_t>(index)];
+            const m2Vec2 kIts = m2Body_GetWorldPointVelocity(world, m2Shape_GetBody(world, kHit.shapeId), kHit.point);
+            const float kToward = -((speed.x * kHit.normal.x) + (speed.y * kHit.normal.y));
+            const float kCloses = kToward + (kIts.x * kHit.normal.x) + (kIts.y * kHit.normal.y);
+            if (!(kToward > 0) || !(kCloses > 0)) {
+                continue;
+            }
+            const float kPart = std::max(0.0F, kHit.fraction - (kSkin / kLength)) * (kToward / kCloses);
+            if (kPart < part) {
+                part = kPart;
+                stops = m2Vec2{kHit.normal.x * kCloses, kHit.normal.y * kCloses};
+            }
+        }
+        const m2Vec2 kStep{kBy.x * part, kBy.y * part};
+        shift(from, kStep);
+        moved = m2Vec2{moved.x + kStep.x, moved.y + kStep.y};
+        speed = m2Vec2{speed.x + stops.x, speed.y + stops.y};
+        left *= 1 - part;
+    }
+    return moved;
 }
 
 } // namespace rawframe::physics2d
