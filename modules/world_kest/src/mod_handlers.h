@@ -29,7 +29,8 @@ struct ModTickLimits {
 };
 
 /// Each taken mod's program on a machine of its own, under Kest's untrusted
-/// profile with `limits`, offered the standard math alone; each handler a
+/// profile with `limits`, a heap of nought being one that goes by its steps
+/// (`modHeapBytes`), offered the standard math alone; each handler a
 /// system of it that runs right after the point's game system, over the
 /// entities holding the event's component, which it reads, and the
 /// components the point lets it write, in that order; each provider a

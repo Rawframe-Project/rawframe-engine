@@ -34,6 +34,10 @@ void serve(kest::DoorCall& call, void* context) noexcept {
     std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
     if (service.sharedFuel != nullptr) {
         most = service.sharedFuel->left(*service.tick);
+        // The call, its one lend, and the copy of the value.
+        const std::uint64_t kCall = std::min(most, std::uint64_t{2} + (service.value.size() / kCopiedBytesAStep));
+        service.sharedFuel->take(kCall);
+        most -= kCall;
     }
     if (service.machine != nullptr && most == 0) {
         // Of a mod put aside the value comes back as without a provider.

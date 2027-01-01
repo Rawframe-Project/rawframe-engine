@@ -12,10 +12,10 @@ namespace {
 // rawframe.admission's answers.
 constexpr std::int64_t kAdmitted = 0;
 
-/// Some 50 ms of a second, as a spinning loop takes them here.
-constexpr std::uint64_t kStepsASecond = 7'000'000;
+/// Some 50 ms of a second, as common code takes them here.
+constexpr std::uint64_t kStepsASecond = 1'750'000;
 /// What the shortest rule counts for, with what is done around it: 700 a second.
-constexpr std::uint64_t kLeastSteps = 10'000;
+constexpr std::uint64_t kLeastSteps = 2'500;
 /// So much may be asked at once, as where a server's players all come back: some
 /// 10 ms, 140 of the shortest.
 constexpr auto kAtOnce = execution::MonotonicDuration::fromMilliseconds(200);

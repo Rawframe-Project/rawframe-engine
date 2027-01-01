@@ -312,10 +312,11 @@ public:
         }
         const Settings kSettings{configuration, game_.settings};
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, kSettings.unsignedInteger("kest.heap_bytes", 64U << 20U));
-        // Half a million steps: about 3.5 ms of a spinning loop here, so a
-        // system that runs away is stopped within the 8 ms
-        // containment with room for a slower machine, and deterministically.
-        // The crowd's busiest system takes a few tens of thousands.
+        // Half a million steps end a system that runs away, at the same place on
+        // every machine: after some 15 ms of common code here, and 75 ms of the
+        // dearest. That bounds no tick, and need not, since the game's own
+        // program is trusted. The busiest systems known take a few tens of
+        // thousands.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFuel, kSettings.unsignedInteger("kest.fuel_per_system", 500'000));
         RAWFRAME_TRY_ASSIGN(systems_,
                             KestSystems::create(KestSystemsSettings{
@@ -338,23 +339,26 @@ public:
                                 KestAdmission::create(program_, game_.admission, systems_->doors(), admissionLimits_));
         }
         // Each taken mod's handlers on a machine of its own.
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModHeap,
-                            configuration.unsignedInteger("kest.mod_heap_bytes", 4U << 20U));
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModFuel,
-                            configuration.unsignedInteger("kest.mod_fuel_per_handler", 1'000'000));
-        // As much for the whole mod in a tick as for one handler alone,
-        // whatever number of them the game's points ask it for.
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModTick,
-                            configuration.unsignedInteger("kest.mod_fuel_per_tick", 1'000'000));
+        // Nought: what its steps can walk.
+        RAWFRAME_TRY_ASSIGN(modHeapBytes_, configuration.unsignedInteger("kest.mod_heap_bytes", 0));
+        // One number says it all unless the others are set: a mod may take what
+        // all may, and a handler what its mod may, whatever number of them the
+        // game's points ask for.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModsTick,
-                            configuration.unsignedInteger("kest.all_mods_fuel_per_tick", 4'000'000));
+                            configuration.unsignedInteger("kest.all_mods_fuel_per_tick", kModStepsATick));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModTick,
+                            configuration.unsignedInteger("kest.mod_fuel_per_tick", kModsTick));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModFuel,
+                            configuration.unsignedInteger("kest.mod_fuel_per_handler", kModTick));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModSpent, configuration.unsignedInteger("kest.mod_spent_ticks", 60));
         RAWFRAME_TRY_ASSIGN(
             modHandlers_,
             modHandlers(game_,
                         layouts_,
                         files,
-                        kest::MachineLimits{.heapBytes = static_cast<std::size_t>(kModHeap), .fuelPerCall = kModFuel},
+                        kest::MachineLimits{.heapBytes = static_cast<std::size_t>(std::min<std::uint64_t>(
+                                                modHeapBytes_, std::numeric_limits<std::size_t>::max())),
+                                            .fuelPerCall = kModFuel},
                         ModTickLimits{.fuel = kModTick,
                                       .all = kModsTick,
                                       .mostSpent = static_cast<std::uint32_t>(std::min<std::uint64_t>(
@@ -416,11 +420,17 @@ public:
             return {};
         }
         if (modFuel_.mods() != 0) {
-            emitter_.log(diagnostics::Severity::Info,
-                         kModParts,
-                         "each mod may take an even part of a tick's steps for mods",
-                         {diagnostics::field("mods", std::uint64_t{modFuel_.mods()}),
-                          diagnostics::field("stepsATick", modFuel_.perTick())});
+            emitter_.log(
+                diagnostics::Severity::Info,
+                kModParts,
+                "each mod may take an even part of a tick's steps for mods",
+                {diagnostics::field("mods", std::uint64_t{modFuel_.mods()}),
+                 diagnostics::field("stepsATick", modFuel_.perTick()),
+                 diagnostics::field("heapBytes", modHeapBytes_ != 0 ? modHeapBytes_ : modHeapBytes(modFuel_.perTick())),
+                 // What its handlers may write of it, as it is copied.
+                 diagnostics::field(
+                     "writtenBytesATick",
+                     std::min<std::uint64_t>(modFuel_.perTick() * kCopiedBytesAStep, kMaximumJournalBytes))});
         }
         world::World& world = *simulation_->world();
         // Its queues, empty; a restored World brings its own.
@@ -566,7 +576,7 @@ public:
             emitter_.log(
                 diagnostics::Severity::Warning,
                 kModPutAside,
-                "a mod spent every step it may take, tick after tick, and does not run any more",
+                "a mod left none of the steps it may take, tick after tick, and does not run any more",
                 {diagnostics::field("mod", std::string{mod}), diagnostics::field("ticks", std::uint64_t{ticks})});
         });
         // A process that plays elsewhere reloads the program its present
@@ -1288,6 +1298,8 @@ private:
     std::unique_ptr<KestSystems> systems_;
     /// What each mod has of a tick's steps, which its machine takes from.
     ModFuelPart modFuel_;
+    /// Of each mod's machine; nought for what its steps can walk.
+    std::uint64_t modHeapBytes_ = 0;
     /// Each taken mod's handlers, on its own machine.
     std::vector<std::unique_ptr<KestSystems>> modHandlers_;
     std::size_t modHandlerCount_ = 0;
