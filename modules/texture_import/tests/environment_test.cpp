@@ -214,6 +214,21 @@ RAWFRAME_TEST(AUniformSkyCooksToTheSameLightAtEveryLevel) {
         }
     }
     RAWFRAME_EXPECT(uniform);
+    // Past what the cube holds every level keeps its color, a low sun's: ten times past
+    // it, and as bright as a picture can say, where four texels together have no end.
+    for (const float kRed : {655040.0F, 3e38F}) {
+        const LightImage kSun = picture(32, 16, [kRed](double, double) {
+            return std::array<float, 3>{kRed, 0.61F * kRed, 0.25F * kRed};
+        });
+        const auto kHeld = cookEnvironment(kSun, {.side = 16, .levels = 5, .samples = 32});
+        RAWFRAME_EXPECT(kHeld.has_value());
+        for (std::size_t level = 0; kHeld.has_value() && level < kHeld->levels.size(); ++level) {
+            const std::array<float, 4> kLight = lightAt(*kHeld, level, 0, 0, 0);
+            RAWFRAME_EXPECT(std::abs((kLight[0] / 65504) - 1) < 0.001F &&
+                            std::abs((kLight[1] / kLight[0]) - 0.61F) < 0.001F &&
+                            std::abs((kLight[2] / kLight[0]) - 0.25F) < 0.001F && kLight[3] == 1.0F);
+        }
+    }
     // The encoded cube is a texture its reader takes back.
     const auto kBytes = texture::encode(*kCube);
     RAWFRAME_EXPECT(kBytes.has_value() && texture::decode(*kBytes) == *kCube);

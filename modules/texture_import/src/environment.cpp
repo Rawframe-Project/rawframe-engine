@@ -348,10 +348,12 @@ CubeLevel halve(const CubeLevel& level) {
             for (std::uint32_t x = 0; x < half.side; ++x) {
                 Light& out = half.texels[((std::size_t{face} * half.side + y) * half.side) + x];
                 for (std::size_t channel = 0; channel < 4; ++channel) {
-                    out[channel] =
-                        0.25F * (level.at(face, 2 * x, 2 * y)[channel] + level.at(face, (2 * x) + 1, 2 * y)[channel] +
-                                 level.at(face, 2 * x, (2 * y) + 1)[channel] +
-                                 level.at(face, (2 * x) + 1, (2 * y) + 1)[channel]);
+                    // A quarter of each, then the sum: four of the brightest a
+                    // picture can hold have no end together.
+                    out[channel] = (0.25F * level.at(face, 2 * x, 2 * y)[channel]) +
+                                   (0.25F * level.at(face, (2 * x) + 1, 2 * y)[channel]) +
+                                   (0.25F * level.at(face, 2 * x, (2 * y) + 1)[channel]) +
+                                   (0.25F * level.at(face, (2 * x) + 1, (2 * y) + 1)[channel]);
                 }
             }
         }
@@ -454,10 +456,15 @@ texture::Level bytesOf(const CubeLevel& level) {
         out.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
     };
     for (const Light& kTexel : level.texels) {
-        // Light past the half's range is held at its largest.
-        for (const float kChannel : kTexel) {
-            kPut(std::min(kChannel, 65504.0F));
+        // Light past the half's range is taken down as a whole, as the shaders'
+        // `bounded` does it: each channel held by itself, a low sun's orange
+        // would be yellow or white.
+        constexpr float kMost = 65504;
+        const float kDown = kMost / std::max({kTexel[0], kTexel[1], kTexel[2], kMost});
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            kPut(kTexel[channel] * kDown);
         }
+        kPut(kTexel[3]);
     }
     return out;
 }
