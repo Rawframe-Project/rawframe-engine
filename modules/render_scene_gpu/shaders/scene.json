@@ -74,7 +74,7 @@
                  {"location": 1, "type": "float32", "components": 2}]}
   ],
   "bindings": [
-    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 4160},
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 4176},
     {"table": 0, "slot": 1, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 2, "kind": "sampler", "stages": ["fragment"], "sampler": "comparison"},
@@ -114,7 +114,7 @@
     {"table": 0, "slot": 26, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "cube_array", "multisampled": false},
     {"table": 0, "slot": 27, "kind": "sampled_texture", "stages": ["fragment"],
-     "sample_type": "float", "view_dimension": "2d_array", "multisampled": false},
+     "sample_type": "float", "view_dimension": "3d", "multisampled": false},
     {"table": 0, "slot": 28, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 29, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 4}

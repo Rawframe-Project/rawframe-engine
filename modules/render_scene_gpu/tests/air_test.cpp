@@ -319,6 +319,54 @@ RAWFRAME_TEST(TheAirBeforeTheSunIsWhiteAtADarkExposure) {
     RAWFRAME_EXPECT(kSky[1] > 240 && kWall[1] > 240);
 }
 
+RAWFRAME_TEST(AirInTheShadeHasNoneOfTheSun) {
+    Drawing drawing;
+    if (drawing.renderer == nullptr) {
+        return;
+    }
+    // A wall 100 meters off through air the sun lights more than the sky does, and a
+    // roof ten meters up over all of the way, or over the nearer half of it. The sun is
+    // behind the eye, four meters for each ten that it is up.
+    const auto kSeen = [&](float sun, float roofed) {
+        SceneFrame frame = greyAir();
+        frame.shadows = looking().shadows;
+        frame.lights.sun = {sun, sun / 2, 0};
+        frame.air = render_scene::airOf(render_scene::Fog{.visibility = 500}, 0);
+        render_scene::SceneDraw roof = box(roofed / 2, 60, {0, 0, 0, 1});
+        roof.model[5] = 0.01F;
+        roof.model[10] = roofed / 2;
+        roof.model[13] = 10;
+        roof.model[14] += 4;
+        frame.draws = {wall(100)};
+        if (roofed > 0) {
+            frame.shadows.casters = {roof};
+            for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+                frame.shadows.cascades[at].firstCaster = 0;
+                frame.shadows.cascades[at].casterCount = 1;
+            }
+        }
+        // Level, a row below the middle, on the wall.
+        const std::array<int, 3> kPixel = drawing.pixel(frame, 32, 33);
+        return std::array<float, 2>{lightOf(kPixel[0]), lightOf(kPixel[2])};
+    };
+    const std::array<float, 2> kSkyAlone = kSeen(0, 100);
+    const std::array<float, 2> kSun = kSeen(60000, 0);
+    const std::array<float, 2> kShade = kSeen(60000, 100);
+    const std::array<float, 2> kHalf = kSeen(60000, 50);
+    // What the nearer half adds of all that the 100 meters do.
+    const float kNear = (1 - std::pow(50.0F, -0.1F)) / (1 - std::pow(50.0F, -0.2F));
+    const float kAsked = (kNear * kSkyAlone[0]) + ((1 - kNear) * kSun[0]);
+    std::printf("the sky alone %.3f, in the sun %.3f, in the shade %.3f, half of it %.3f, asked %.3f\n",
+                kSkyAlone[0],
+                kSun[0],
+                kShade[0],
+                kHalf[0],
+                kAsked);
+    RAWFRAME_EXPECT(kSun[0] > 1.2F * kSkyAlone[0] && std::abs(kSun[1] - kSkyAlone[1]) < 0.01F);
+    RAWFRAME_EXPECT(std::abs(kShade[0] - kSkyAlone[0]) < 0.01F && std::abs(kShade[1] - kSkyAlone[1]) < 0.01F);
+    RAWFRAME_EXPECT(std::abs(kHalf[0] - kAsked) < 0.02F);
+}
+
 RAWFRAME_TEST(NoAirChangesNothing) {
     Drawing drawing;
     if (drawing.renderer == nullptr) {

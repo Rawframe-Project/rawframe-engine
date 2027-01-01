@@ -112,6 +112,17 @@ Cooking all of the engine's containers builds eight at once, or as many as `JOBS
 
 **The usual way to cook is on GitHub,** which takes three minutes in all and none of your processor. Cook here only to try something, or without a network. Push the branch as `cook/<name>`, the one name the pre-push hook lets through with containers that do not fit their shaders yet. `gh workflow run cook-shaders.yml --ref cook/<name>` cooks with the pinned tools on Linux, and `gh run download <run> --name shaders --dir <worktree>` lays the containers that changed, and their stamps, into the worktree. Nothing is committed there. Delete the branch afterwards.
 
+**To try a shader, the Mac is fastest:** all containers, the two programs and a picture of a small game took 47 seconds on an M5 Pro with eight jobs, in a tree built before. Name the tools, cook with `--try`, and build, in this order, since a build embeds the containers and links a game's materials with their digest:
+
+```sh
+export RAWFRAME_SLANGC=~/.cache/rawframe/slang-2026.19/bin/slangc
+export PATH=~/.cache/rawframe/vulkan-sdk/sdk/macOS/bin:$PATH
+python3 -B tools/gen_shaders.py --try
+cmake --build out/mac-development --target rawframe_host_arena rawframe_host_cook_tool -j 8
+```
+
+Cook the game with that build, and draw it with `render.offscreen = true` and a `render.capture`. Nothing of it is committed: what goes into a branch is cooked on GitHub, or here on Linux or Windows. It shows Metal's picture alone, so a time or a fault of another driver is still looked for there.
+
 Beside each directory of containers, `containers.stamp` names the flags DXC compiled their DXIL with, and each container's SHA-256 with that of the sources it was built from, imported modules among them, and that of the cook that made it ([what is in it](checks.md#the-shader-containers-stamps)); `tools/gen_shaders.py` writes it. Cook on Linux or Windows: the Mac's DXC writes the same programs in other bytes, so there `tools/gen_shaders.py --try` cooks them for trying and leaves the stamps, and the check refuses them. The check runs `tools/gen_shaders.py --check`, which needs no shader tool and fails when a container is missing, not the bytes its stamp names, or built from sources that have changed since, cooked by other tools than this tree's, when the DXIL was compiled without `-Gis` or with other flags than the vendored `mrhi_dxil.py` passes, when a module's `generated` directory holds a container no source gives, or when a module's CMake files (every `CMakeLists.txt` and `.cmake` under `modules/`) embed one `tools/gen_shaders.py` does not make. Without `-Gis` DXC folds the float math, so D3D12 would compute other than the source and the other drivers, and `tools/gen_shaders.py` refuses to cook, a game's material too, with a Maul RHI that passes no `-Gis`.
 
 ## The shared machine

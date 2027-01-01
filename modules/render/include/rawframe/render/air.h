@@ -33,7 +33,9 @@ inline constexpr std::size_t kMostAirAsked = 64;
 /// much of it goes on ahead; the way to the sun, with how far from the eye
 /// the air begins; its two layers' extinction each meter at their height,
 /// with one over the meters each thins to 1/e across; where the eye is
-/// above that height, and how many rooms there are; those rooms; and the ball
+/// above that height, how many rooms there are, and the row its shade begins at in
+/// its buffer; the light it scatters where the
+/// sun does not reach it, with how much of the sun there is to miss; those rooms; and the ball
 /// round each, its middle relative to the eye with its radius's square.
 struct AirBlock {
     std::array<float, 4> around{};
@@ -41,9 +43,10 @@ struct AirBlock {
     std::array<float, 4> toSun{0, 1, 0, 0};
     std::array<float, 4> layers{};
     std::array<float, 4> eye{};
+    std::array<float, 4> shade{};
     std::array<AirRoom, kMostAirRooms> rooms{};
     std::array<std::array<float, 4>, kMostAirRooms> balls{};
 };
-static_assert(sizeof(AirBlock) == 2640, "the shaders read the air as 2640 bytes");
+static_assert(sizeof(AirBlock) == 2656, "the shaders read the air as 2656 bytes");
 
 } // namespace rawframe::render

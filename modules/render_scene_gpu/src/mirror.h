@@ -96,7 +96,7 @@ public:
     result::Status write(mrhiPassId upload);
     /// Its passes recorded, with what the view draws with, `table` having
     /// white wherever only the view has something, and the sky's table.
-    result::Status record(const Drawing& view, std::array<mrhiBinding, 4> sky);
+    result::Status record(const Drawing& view, std::array<mrhiBinding, 5> sky);
 
     /// What times its passes on the GPU.
     void timeBy(const PassTimer& timer) noexcept {

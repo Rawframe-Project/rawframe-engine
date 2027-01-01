@@ -16,6 +16,7 @@
 #include "meshes.h"
 #include "metering.h"
 #include "mirror.h"
+#include "mist.h"
 #include "models.h"
 #include "motion.h"
 #include "occlusion.h"
@@ -128,6 +129,8 @@ struct SceneRenderer::State {
     /// The far land's shadow, and what reads it with the contact shadows.
     std::optional<LandShadow> land;
     std::optional<ContactPass> contact;
+    /// The shade in the air.
+    std::optional<MistPass> mist;
     /// The soft shadows of the lamps that have a size.
     std::optional<LampShades> shades;
     /// The shadow maps.
@@ -562,6 +565,9 @@ struct SceneRenderer::State {
             now.block.reflections[3] = kSeen->waves;
         }
         RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
+        RAWFRAME_TRY_ASSIGN(const bool kMisting, made(MistPass::wanted(*frame), Effect::Mist));
+        RAWFRAME_TRY(mist->declare(*frame, kMisting, *land, now.block, temporal->reused(), writes));
+        now.sky.air.shade = now.block.air.shade;
         RAWFRAME_TRY_ASSIGN(const bool kShading, made(LampShades::wanted(*frame), Effect::LampShades));
         RAWFRAME_TRY(shades->declare(*frame, kShading && kSurfaces, now.block, open.width, open.height, writes));
         const std::uint32_t kSamples = kSampling ? pipelines->samples : 1;
@@ -663,8 +669,7 @@ struct SceneRenderer::State {
         // the shadow map too, which the scene's table holds for both.
         std::vector<mrhiAccess> shared;
         shared.push_back(wholeOf(decalAtlas->blocks(), mrhi_accessStorageRead));
-        sample(shared, decalAtlas->colors(), decalAtlas->drawn() > 0);
-        sample(shared, decalAtlas->normals(), decalAtlas->bent() > 0);
+        sample(shared, decalAtlas->atlas(), decalAtlas->drawn() > 0);
         shared.push_back(wholeOf(probeAtlas->blocks(), mrhi_accessStorageRead));
         sample(shared, probeAtlas->atlas(), probeAtlas->atlas().index1 != 0);
         sample(shared, skyMix->cube(), skyMix->cube().index1 != 0);
@@ -679,6 +684,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->addPrepass(reads));
         RAWFRAME_TRY(stood->addAsked(open, models->solidDepth()));
         RAWFRAME_TRY(shadows->addLate(ownReads, reads));
+        RAWFRAME_TRY(mist->addPass(shadows->sunMap(), *land, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(contact->addPasses(
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
@@ -698,6 +704,7 @@ struct SceneRenderer::State {
             litReads.push_back(wholeOf(kPane->picture, mrhi_accessSampled));
         }
         sample(litReads, shades->left(), shades->enabled());
+        sample(litReads, mist->gathered(), mist->enabled());
         RAWFRAME_TRY(models->addLitPass(litReads));
         RAWFRAME_TRY(shades->addKeeping(models->motion()));
         // The trails and beams, then the particles, over the models' light before
@@ -844,6 +851,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(reflecting->write(now.upload));
         RAWFRAME_TRY(land->write(now.upload));
         RAWFRAME_TRY(contact->write(now.upload));
+        RAWFRAME_TRY(mist->write(now.upload));
         RAWFRAME_TRY(shades->write(now.upload));
         RAWFRAME_TRY(decalAtlas->write(now.upload));
         RAWFRAME_TRY(probeAtlas->write(now.upload));
@@ -878,8 +886,8 @@ struct SceneRenderer::State {
         // shadows let through, or white; 24 and 25 the decals and
         // their atlas, or white seen as an array where none is drawn;
         // 26 the probes' atlas, or the dark cube seen as an array
-        // where none is drawn; 27 the decals' normals' atlas, or
-        // white seen as an array where none bends the normals; 28
+        // where none is drawn; 27 the shade in the air, for the passes that
+        // light alone, or a volume of nothing that is asked; 28
         // what the opaque models made, which a transmitting model reads,
         // the model passes' own copy where one is drawn, and here what is
         // left of the lamps, which an opaque one reads, or white; 29 each
@@ -913,18 +921,19 @@ struct SceneRenderer::State {
             textureAt(22, reflecting->enabled() ? reflecting->reflected() : resourceOf(textures->resource(0))),
             textureAt(23, contact->enabled() ? contact->lit() : resourceOf(textures->resource(0))),
             bufferAt(24, decalAtlas->blocks(), decalAtlas->blockBytes()),
-            arrayAt(25, decalAtlas->drawn() > 0 ? decalAtlas->colors() : resourceOf(textures->resource(0))),
+            arrayAt(25, decalAtlas->drawn() > 0 ? decalAtlas->atlas() : resourceOf(textures->resource(0))),
             cubesAt(26,
                     probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
                                                     : resourceOf(textures->resource(kNoEnvironment))),
-            arrayAt(27, decalAtlas->bent() > 0 ? decalAtlas->normals() : resourceOf(textures->resource(0))),
+            volumeAt(27, resourceOf(textures->resource(kNoTable))),
             textureAt(28, shades->enabled() ? shades->left() : resourceOf(textures->resource(0))),
             bufferAt(kPaintSlot, {}, 0)};
         now.bind(table);
-        std::array<mrhiBinding, 4> skyBinding = {bufferAt(0, now.skyResource, sizeof(SkyBlock)),
+        std::array<mrhiBinding, 5> skyBinding = {bufferAt(0, now.skyResource, sizeof(SkyBlock)),
                                                  bufferAt(1, metering->exposure(), sizeof(ExposureBlock)),
                                                  kPicture,
-                                                 kPictureSampler};
+                                                 kPictureSampler,
+                                                 volumeAt(4, resourceOf(textures->resource(kNoTable)))};
         skyBinding[2].slot = 2;
         skyBinding[3].slot = 3;
         // The opaque models, their depth first, the masked cut there;
@@ -949,16 +958,22 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->recordPrepass(kDrawing));
         RAWFRAME_TRY(stood->recordAsked());
         RAWFRAME_TRY(shadows->recordLate(castingOf(now), now.placed));
+        RAWFRAME_TRY(mist->record(*pipelines));
         RAWFRAME_TRY(occlusion->record(*pipelines, models->solidDepth()));
         RAWFRAME_TRY(contact->record(*pipelines));
         RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
         sight->record(*pipelines);
         RAWFRAME_TRY(reflecting->record(*pipelines));
-        RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
+        Drawing lit = kDrawing;
+        if (mist->enabled()) {
+            lit.table[27] = volumeAt(27, mist->gathered());
+            skyBinding[4] = volumeAt(4, mist->gathered());
+        }
+        RAWFRAME_TRY(models->recordLit(lit, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(particles->record());
-        RAWFRAME_TRY(models->recordOverSmoke(kDrawing, decalAtlas->drawn() > 0));
+        RAWFRAME_TRY(models->recordOverSmoke(lit, decalAtlas->drawn() > 0));
         RAWFRAME_TRY(capturing->record());
         RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
         RAWFRAME_TRY(temporal->record(*pipelines, models->scene(), models->motion()));
@@ -1039,6 +1054,7 @@ struct SceneRenderer::State {
                                     declared->placed.overSmokeRuns.size() + mirroring->drawn();
         }
         temporal->ended(submitted);
+        mist->ended(submitted);
         shades->ended(submitted);
         decalAtlas->ended(submitted);
         probeAtlas->ended(submitted);
@@ -1131,6 +1147,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     kTimed(state->mirroring);
     kTimed(state->reflecting);
     kTimed(state->contact);
+    kTimed(state->mist);
     kTimed(state->shades);
     kTimed(state->land);
     state->sampleCounts = 0xFF;
