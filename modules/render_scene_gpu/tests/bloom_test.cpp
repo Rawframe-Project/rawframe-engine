@@ -322,13 +322,12 @@ RAWFRAME_TEST(TheSunsGlareStaysAsItsDiscLeavesThePicture) {
     }
     const auto kSchema = *schema::RegistryBuilder{}.freeze();
     auto scene = *render_scene::Scene::create(*kSchema, {});
-    const std::array<float, 3> kToSun = looking().lights.toSun;
     // The light low in the picture, in the dark under a sun so many degrees over its
     // middle: the picture ends at forty-five. With a roof between the eye and the sun,
     // or none.
-    const auto kLook = [&](float over, bool roofed) {
-        SceneFrame frame = scene->queue({.yaw = std::atan2(-kToSun[0], -kToSun[2]),
-                                         .pitch = std::asin(kToSun[1]) - (over * 0.0174533F),
+    const auto kLook = [&](float over, bool roofed, std::array<float, 3> toSun = looking().lights.toSun) {
+        SceneFrame frame = scene->queue({.yaw = std::atan2(-toSun[0], -toSun[2]),
+                                         .pitch = std::asin(toSun[1]) - (over * 0.0174533F),
                                          .fovY = 1.5707964F,
                                          .near = 0.1F,
                                          .exposure = 15,
@@ -337,6 +336,7 @@ RAWFRAME_TEST(TheSunsGlareStaysAsItsDiscLeavesThePicture) {
         frame.tonemapper = render_scene::Tonemapper::Linear;
         frame.dither = false;
         frame.lights.sun = {0, 0, 0};
+        frame.lights.toSun = toSun;
         frame.lights.sky = {0, 0, 0};
         frame.lights.ground = {0, 0, 0};
         frame.lights.sunWidth = 0.2F;
@@ -345,7 +345,7 @@ RAWFRAME_TEST(TheSunsGlareStaysAsItsDiscLeavesThePicture) {
         if (roofed) {
             SceneDraw roof = box(0, 1, {1, 1, 1, 1});
             for (std::size_t axis = 0; axis < 3; ++axis) {
-                roof.model[12 + axis] = kToSun[axis] * 4;
+                roof.model[12 + axis] = toSun[axis] * 4;
             }
             frame.draws = {roof};
             frame.materials = {render_scene::noMaterial()};
@@ -371,14 +371,17 @@ RAWFRAME_TEST(TheSunsGlareStaysAsItsDiscLeavesThePicture) {
     const float kOut = kLook(51, false);
     const float kFar = kLook(65, false);
     const float kRoofed = kLook(51, true);
-    std::printf("the sun in the picture %.3f, leaving %.3f, out %.3f, far out %.3f, under a roof %.3f\n",
+    // A sun that has set, its whole disc under the horizon.
+    const float kSet = kLook(51, false, {0, -0.28F, -0.96F});
+    std::printf("the sun in the picture %.3f, leaving %.3f, out %.3f, far out %.3f, under a roof %.3f, set %.3f\n",
                 kIn,
                 kLeaving,
                 kOut,
                 kFar,
-                kRoofed);
+                kRoofed,
+                kSet);
     RAWFRAME_EXPECT(kIn > 0.1F && kIn < 0.9F);
     // A lens as wide as this draws the disc larger toward the edge, and so its glare.
     RAWFRAME_EXPECT(std::abs(kLeaving - kIn) < 0.4F * kIn && std::abs(kOut - kLeaving) < 0.4F * kIn);
-    RAWFRAME_EXPECT(kFar < 0.8F * kOut && kFar > 0 && kRoofed < 0.05F * kOut);
+    RAWFRAME_EXPECT(kFar < 0.8F * kOut && kFar > 0 && kRoofed < 0.05F * kOut && kSet < 0.05F * kOut);
 }

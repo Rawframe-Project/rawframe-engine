@@ -117,6 +117,10 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
                         .sun = maps,
                         .clouds = sky.clouds,
                         .air = sky.air};
+    // Of a sun that sets, what is left over the horizon.
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        glare_.disc[channel] *= LandShadow::discOf(frame);
+    }
     glares_ = isBeside(glare_);
     if (!glares_) {
         return {};
