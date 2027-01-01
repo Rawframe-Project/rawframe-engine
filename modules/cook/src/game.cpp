@@ -147,7 +147,17 @@ std::optional<animation::Graph> graphOf(std::string_view text, std::string_view 
 
 result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string_view, Reads& reads) {
     const std::string_view kText = textOf(source);
-    RAWFRAME_TRY_ASSIGN(const world_kest::GameDescription kDescription, world_kest::parseGame(kText));
+    std::vector<result::Error> more;
+    auto read = world_kest::parseGame(kText, &more);
+    // The first is the cook's failure, and the others are said under it.
+    for (const result::Error& fault : more) {
+        std::string said{fault.description()};
+        for (const result::ContextField& each : fault.context()) {
+            said += " (" + std::string{each.key} + ": " + std::string{each.value} + ")";
+        }
+        reads.say(said + "\n");
+    }
+    RAWFRAME_TRY_ASSIGN(const world_kest::GameDescription kDescription, std::move(read));
     world_kest::CookedGame game{.text = std::string{kText}};
 
     // Each program: an entry among the project's sources that compiles.

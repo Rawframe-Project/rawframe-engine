@@ -6,6 +6,7 @@
 #include "rawframe/world_kest/game_files.h"
 
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,23 @@
 namespace rawframe::world_kest {
 
 namespace {
+
+constexpr diagnostics::EventIdentity kGameFault{"world_kest", "game_fault"};
+
+/// The faults of a description past the one it is refused by, which the Host
+/// tells.
+void tell(diagnostics::Emitter emitter, std::span<const result::Error> faults) {
+    for (const result::Error& fault : faults) {
+        std::string context;
+        for (const result::ContextField& each : fault.context()) {
+            context += (context.empty() ? "" : "; ") + std::string{each.key} + ": " + std::string{each.value};
+        }
+        emitter.log(diagnostics::Severity::Error,
+                    kGameFault,
+                    fault.description(),
+                    {diagnostics::field("context", std::string_view{context})});
+    }
+}
 
 constexpr std::string_view kProvides[] = {kGameFiles.name};
 constexpr std::string_view kMaybe[] = {game_content::kGameContent.name, kLoadingPlace.name};
@@ -56,6 +74,12 @@ result::Result<composition::ParticipantOwner> make(composition::ParticipantConte
         if (context.has(game_content::kGameContent.name)) {
             RAWFRAME_TRY_ASSIGN(content, context.capability(game_content::kGameContent));
         }
+        std::vector<result::Error> faults;
+        const auto kTaken = [&](result::Result<GameFiles> files) -> result::Status {
+            tell(context.emitter(), faults);
+            RAWFRAME_TRY_ASSIGN(participant->files, std::move(files));
+            return {};
+        };
         // From the files the host holds when it holds some: the
         // description's directory's files.
         if (const composition::HeldFiles* held = context.heldFiles()) {
@@ -68,12 +92,10 @@ result::Result<composition::ParticipantOwner> make(composition::ParticipantConte
                                    std::string{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
             }
             const std::string_view kName = kSlash == std::string_view::npos ? kHeld : kHeld.substr(kSlash + 1);
-            RAWFRAME_TRY_ASSIGN(participant->files,
-                                GameFiles::fromHeld(kName, std::move(files), content, kHelpers, reading));
+            RAWFRAME_TRY(kTaken(GameFiles::fromHeld(kName, std::move(files), content, kHelpers, reading, &faults)));
         } else {
 #if RAWFRAME_FILE_SYSTEM
-            RAWFRAME_TRY_ASSIGN(participant->files,
-                                GameFiles::fromDirectory(std::string{*kPath}, content, reading, kHelpers));
+            RAWFRAME_TRY(kTaken(GameFiles::fromDirectory(std::string{*kPath}, content, reading, kHelpers, &faults)));
 #else
             return result::fail(result::ErrorClass::FailedPrecondition,
                                 kWorldKestDomain,

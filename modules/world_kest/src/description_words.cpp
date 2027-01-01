@@ -113,6 +113,14 @@ std::unexpected<result::Error> Nearest::refuse(std::size_t line, WorldKestError 
                                                            : std::move(refused).withContext("nearest", nearest_)};
 }
 
+void Faults::take(result::Error fault) {
+    if (empty()) {
+        first_ = std::move(fault);
+    } else if (!full()) {
+        more_->push_back(std::move(fault));
+    }
+}
+
 std::unexpected<result::Error> unknownLine(std::size_t line, std::string_view word) {
     return nearestOf(word, kLineWords, std::identity{})
         .refuse(line, WorldKestError::BadGameLine, "no line of a description starts with this word");
