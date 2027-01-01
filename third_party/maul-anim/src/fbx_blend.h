@@ -10,6 +10,7 @@
 #define MAUL_ANIM_SRC_FBX_BLEND_H
 
 #include "fbx_document.h"
+#include "fbx_work.h"
 
 #include "maul-anim/import.h"
 
@@ -31,15 +32,16 @@ MANI_NODISCARD bool maniFbxFromBlender(const maniFbx* fbx);
 // Whether an object is a blend shape channel.
 MANI_NODISCARD bool maniFbxIsBlendChannel(const maniFbx* fbx, uint32_t object);
 
-// A channel's mesh model: its BlendShape deformer's, or MANI_FBX_NONE.
-uint32_t maniFbxBlendChannelModel(const maniFbx* fbx, uint32_t channel);
+// A channel's mesh model: its BlendShape deformer's, or MANI_FBX_NONE
+// for none and where the work runs out.
+uint32_t maniFbxBlendChannelModel(const maniFbx* fbx, uint32_t channel, maniFbxWork* work);
 
 // A channel's shapes (Shape geometries in connection order), counted
 // with shapes NULL, else read with their targets (FullWeights / 100, 1
 // past the array or in files of Blender's binary exporter) and stably
-// sorted by them; Data for a FullWeights value not finite, Capacity when
-// the allocator fails.
-maniImportResult maniFbxReadBlendShapes(const maniFbx* fbx, uint32_t channel,
+// sorted by them; Data for a FullWeights value not finite, as maniFbxStep
+// where the work runs out, Capacity when the allocator fails.
+maniImportResult maniFbxReadBlendShapes(const maniFbx* fbx, uint32_t channel, maniFbxWork* work,
                                         maniFbxBlendShape* shapes, uint32_t* countOut);
 
 // A channel's DeformPercent at rest: its property, or Blender's child
@@ -60,7 +62,8 @@ void maniFbxBlendWeights(const maniFbxBlendShape* shapes, uint32_t count, double
 MANI_NODISCARD bool maniFbxIsShapeOwner(const maniFbx* fbx, uint32_t object);
 
 // A shape owner's mesh model, as an index into fbx->models: the owner
-// (6.x) or its geometry's model; MANI_FBX_NONE for none.
-uint32_t maniFbxShapeOwnerModel(const maniFbx* fbx, uint32_t owner);
+// (6.x) or its geometry's model; MANI_FBX_NONE for none and where
+// the work runs out.
+uint32_t maniFbxShapeOwnerModel(const maniFbx* fbx, uint32_t owner, maniFbxWork* work);
 
 #endif // MAUL_ANIM_SRC_FBX_BLEND_H

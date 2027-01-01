@@ -2,7 +2,7 @@
 
 #include "graph_parts.h"
 #include "rawframe/animation/instance.h"
-#include "rotation.h"
+#include "rig.h"
 #include "text.h"
 
 #include <algorithm>
@@ -370,29 +370,20 @@ void GraphInstance::hold(std::size_t step, std::size_t state) {
             std::ranges::find_first_of(*clips[each], *clips[state]) == clips[each]->end()) {
             continue;
         }
+        if (graph_->bindPose().size() == 0) {
+            return;
+        }
         if (whole.size() == 0) {
             evaluator.evaluate(*this, whole);
         }
-        Pose seen = evaluator.poses_[kInput];
+        const Pose& now = *evaluator.seen_[kInput];
         // Begun anew twice in one fade: what was held then is seen in it yet.
         const double kOld = held.share / machine.leaving[each];
-        for (std::size_t bone = 0; kOld > 0.0 && bone < seen.size(); ++bone) {
-            Transform now = seen.bone(bone);
-            const Transform was = held.pose->bone(bone);
-            double dot = 0.0;
-            for (std::size_t part = 0; part < 4; ++part) {
-                dot += now.rotation[part] * was.rotation[part];
-            }
-            for (std::size_t part = 0; part < 3; ++part) {
-                now.translation[part] += (was.translation[part] - now.translation[part]) * kOld;
-                now.scale[part] += (was.scale[part] - now.scale[part]) * kOld;
-            }
-            for (std::size_t part = 0; part < 4; ++part) {
-                now.rotation[part] =
-                    (now.rotation[part] * (1.0 - kOld)) + (was.rotation[part] * (dot < 0.0 ? -kOld : kOld));
-            }
-            now.rotation = normalized(now.rotation);
-            seen.set(bone, now);
+        Pose seen;
+        if (kOld > 0.0) {
+            Posing::blend(now, *held.pose, kOld, seen);
+        } else {
+            seen = now;
         }
         held = {.pose = std::make_shared<const Pose>(std::move(seen)), .share = machine.leaving[each]};
     }

@@ -160,7 +160,7 @@ MANI_NODISCARD static bool Animate(const maniFbxSampler* s, uint32_t i, double t
     for (uint32_t k = 0; k < maniFbxLocalIntegers; ++k)
     {
         double v[3] = {(double)in->integers[k], 0.0, 0.0};
-        if (!maniFbxAnimateMarked(s->animation, s->fbx, first, count, s->inputs,
+        if (!maniFbxAnimateMarked(s->animation, first, count, s->inputs,
                                   (uint8_t)(maniFbxLocalVectors + k), false, false, time, 0, v))
         {
             continue;
@@ -177,11 +177,21 @@ MANI_NODISCARD static bool Animate(const maniFbxSampler* s, uint32_t i, double t
     uint32_t compose = order == 6 ? 0 : (uint32_t)order;
     for (uint32_t k = 0; k < maniFbxLocalVectors; ++k)
     {
-        (void)maniFbxAnimateMarked(s->animation, s->fbx, first, count, s->inputs, (uint8_t)k,
+        (void)maniFbxAnimateMarked(s->animation, first, count, s->inputs, (uint8_t)k,
                                    k == maniFbxLocalScaling, k == maniFbxLocalRotation, time,
                                    compose, in->vectors[k]);
     }
     return true;
+}
+
+uint64_t maniFbxSamplerWork(const maniFbxSampler* sampler)
+{
+    uint64_t work = sampler->count;
+    for (uint32_t i = 0; i < sampler->count; ++i)
+    {
+        work += sampler->runs[2 * i + 1];
+    }
+    return work;
 }
 
 maniImportResult maniFbxSampleWorlds(const maniFbxSampler* sampler, double time,

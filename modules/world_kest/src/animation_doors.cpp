@@ -99,7 +99,7 @@ void boneDoor(kest::DoorCall& call, void* context) noexcept {
         kFraming ? kQueries->shown(entity) : world_animation::ShownPose{.last = kQueries->pose(entity)};
     const auto kIndex = static_cast<std::uint64_t>(call.integer(1));
     if (kPose.last != nullptr && kIndex < kPose.last->size()) {
-        const animation::Transform bone = kPose.bone(kIndex);
+        const animation::Transform bone = kPose.standing(kIndex);
         answer = BonePose{.posed = true,
                           .x = bone.translation[0],
                           .y = bone.translation[1],

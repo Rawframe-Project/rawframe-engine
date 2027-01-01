@@ -167,6 +167,7 @@ add_library(maul-anim ${MAUL_LIBRARY_KIND}
     src/ragdoll_getup.c
     src/spring.c
     src/spring_state.c
+    src/spring_rate.c
     src/spring_step.c
     src/spring_apply.c
     src/spring_shape.c
@@ -185,7 +186,7 @@ add_library(maul-anim ${MAUL_LIBRARY_KIND}
 # the runtime from using it.
 if(MAUL_ANIM_OFFLINE)
     target_sources(maul-anim PRIVATE src/allocator.c src/builder.c src/host_code.c src/clip_build.c src/quat64.c src/root_motion_build.c
-                                     src/clip_build_named.c src/clip_compress.c src/clip_measure.c src/clip_plan.c src/clip_search.c src/clip_shell.c src/decimal.c src/decimal_format.c src/inflate.c
+                                     src/clip_build_named.c src/clip_compress.c src/clip_grid_error.c src/clip_measure.c src/clip_plan.c src/clip_search.c src/clip_shell.c src/clip_shell_lanes.c src/decimal.c src/decimal_format.c src/inflate.c
                                      src/arena.c src/gltf.c src/gltf_animation.c src/basis.c src/gltf_basis.c
                                      src/gltf_clip.c src/gltf_mesh.c
                                      src/gltf_buffer.c src/gltf_layout.c src/gltf_meshopt.c
@@ -194,7 +195,7 @@ if(MAUL_ANIM_OFFLINE)
                                      src/gltf_draco_transform.c src/gltf_draco_traverse.c src/gltf_draco_import.c
                                      src/gltf_names.c src/hierarchy.c src/names.c src/gltf_node.c src/gltf_property.c
                                      src/gltf_rest.c src/gltf_skeleton.c src/gltf_spring.c src/gltf_ragdoll.c src/gltf_ragdoll_joint.c src/json.c src/skeleton_build.c
-                                     src/fbx.c src/fbx_anim.c src/fbx_ascii.c src/fbx_binary.c src/fbx_blend.c src/fbx_clip.c src/fbx_clip_state.c src/fbx_curve.c src/fbx_helpers.c src/fbx_influences.c src/fbx_morph.c src/fbx_keys.c src/fbx_legacy.c src/fbx_model.c src/fbx_object.c src/fbx_options.c src/fbx_sample.c src/fbx_skeleton.c src/fbx_skin.c src/fbx_take.c src/fbx_tracks.c src/fbx_transform.c src/fbx_units.c src/fbx_value.c src/fbx_world.c src/sort.c
+                                     src/fbx.c src/fbx_anim.c src/fbx_ascii.c src/fbx_binary.c src/fbx_blend.c src/fbx_clip.c src/fbx_clip_state.c src/fbx_curve.c src/fbx_helpers.c src/fbx_influences.c src/fbx_morph.c src/fbx_keys.c src/fbx_legacy.c src/fbx_model.c src/fbx_object.c src/fbx_options.c src/fbx_sample.c src/fbx_skeleton.c src/fbx_skin.c src/fbx_take.c src/fbx_tracks.c src/fbx_transform.c src/fbx_units.c src/fbx_value.c src/fbx_work.c src/fbx_world.c src/sort.c
                                      src/skin_build.c src/influences_build.c src/centers_build.c
                                      src/morph_build.c src/graph_check.c src/graph_body_check.c src/graph_space_check.c src/graph_machine_check.c src/graph_match_check.c src/graph_learned_check.c src/exact.c src/triangulate.c src/graph_build.c src/graph_build_ik.c src/graph_mirror.c src/graph_inline.c src/graph_json.c src/graph_json_write.c src/graph_json_read.c src/graph_json_graph.c src/graph_json_machine.c src/graph_json_search.c src/graph_json_space.c src/graph_json_ik.c src/graph_json_modify.c src/graph_json_body.c
                                      src/match_sample.c src/match_build.c src/match_tree.c src/learned_build.c src/spring_build.c src/spring_frame.c src/ragdoll_build.c src/retarget_build.c src/retarget_roles.c src/clip_bake.c src/retarget_bake.c src/mirror_build.c src/mirror_bake.c src/map_json.c src/retarget_json.c src/mirror_json.c
@@ -233,9 +234,8 @@ endif()
 if(MAUL_ANIM_BUILD_TESTS)
     enable_testing()
     # maul_add_dense(<name> <argument>): test_<name> run with the argument
-    # as <name>_<argument>, a suite's full random sweeps labeled dense.
-    # Every cell runs them but the AddressSanitizer one, the pull
-    # request's slowest, which runs the suite's shorter sweeps alone.
+    # as <name>_<argument>, a suite's full random sweeps labeled dense, which
+    # `ctest -LE dense` leaves out.
     function(maul_add_dense name argument)
         if(TARGET test_${name})
             add_test(NAME ${name}_${argument} COMMAND test_${name} ${argument})
@@ -319,6 +319,7 @@ if(MAUL_ANIM_BUILD_TESTS)
         maul_add_test(graph_learned_file WHITEBOX)
         maul_add_test(spring WHITEBOX)
         maul_add_test(spring_motion WHITEBOX)
+        maul_add_test(spring_rates WHITEBOX)
         maul_add_test(spring_state WHITEBOX)
         maul_add_test(spring_force WHITEBOX)
         maul_add_test(ragdoll WHITEBOX)
@@ -344,6 +345,13 @@ if(MAUL_ANIM_BUILD_TESTS)
         maul_add_test(retarget_roles)
         maul_add_test(graph_retarget WHITEBOX)
         maul_add_test(graph_mirror WHITEBOX)
+        maul_add_test(graph_laws)
+        # The longest suite starts first. It has one thread, in which
+        # ThreadSanitizer finds nothing, so there it tries fewer cases.
+        set_tests_properties(graph_laws PROPERTIES COST 100)
+        if(MAUL_ANIM_TSAN)
+            target_compile_definitions(test_graph_laws PRIVATE GRAPH_LAWS_CASES=1000)
+        endif()
         maul_add_test(graph_inspect)
         maul_add_test(guide)
         maul_add_test(graph_subset WHITEBOX)
@@ -371,6 +379,7 @@ if(MAUL_ANIM_BUILD_TESTS)
         maul_add_test(gltf WHITEBOX)
         maul_add_test(gltf_skeleton WHITEBOX)
         maul_add_test(gltf_clip WHITEBOX)
+        maul_add_test(gltf_rate)
         maul_add_test(gltf_spring WHITEBOX)
         maul_add_test(gltf_ragdoll)
         maul_add_test(gltf_spring_extensions WHITEBOX)
@@ -379,6 +388,7 @@ if(MAUL_ANIM_BUILD_TESTS)
         maul_add_test(fbx_object WHITEBOX)
         maul_add_test(fbx_transform WHITEBOX)
         maul_add_test(fbx_model WHITEBOX)
+        maul_add_test(fbx_work WHITEBOX)
         maul_add_test(fbx_world WHITEBOX)
         maul_add_test(fbx_units WHITEBOX)
         maul_add_test(fbx_skeleton WHITEBOX)
@@ -464,7 +474,7 @@ if(MAUL_ANIM_FUZZ)
     target_compile_options(maul-anim PRIVATE -fsanitize=fuzzer-no-link,address,undefined
                                              -fno-sanitize-recover=all)
     target_link_options(maul-anim PUBLIC -fsanitize=address,undefined)
-    foreach(area skeleton skin influences morph clip graph graph_state graph_play graph_json match learned checkpoint spring ragdoll retarget mirror map_json json gltf meshopt draco fbx)
+    foreach(area skeleton skin influences morph clip graph graph_state graph_play graph_laws graph_json match learned checkpoint spring ragdoll retarget mirror map_json json gltf meshopt draco fbx)
         add_executable(fuzz_${area} test/fuzz_${area}.c)
         target_link_libraries(fuzz_${area} PRIVATE maul-anim)
         # Internal readers (JSON) are fuzzed through their own headers.

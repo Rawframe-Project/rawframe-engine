@@ -24,6 +24,7 @@
 #include "fbx_object.h"
 #include "fbx_transform.h"
 #include "fbx_value.h"
+#include "fbx_work.h"
 #include "quat64.h"
 #include "scalar.h"
 #include "sort.h"
@@ -223,7 +224,7 @@ static maniFbxLayer ReadLayer(const maniFbx* fbx, uint32_t object)
     uint32_t mode = blend == 0.0   ? maniFbxBlendAdditive
                     : blend == 2.0 ? maniFbxBlendPassthrough
                                    : maniFbxBlendOverride;
-    return (maniFbxLayer){object, mode, weight, rotation == 0.0, scale == 0.0};
+    return (maniFbxLayer){object, mode, weight, rotation == 0.0, scale == 0.0, MANI_FBX_NONE};
 }
 
 MANI_NODISCARD static bool NameIs(const maniFbx* fbx, uint32_t property, const char* name)
@@ -260,11 +261,13 @@ static maniImportResult NodeValues(const maniFbx* fbx, uint32_t node, double val
 // A channel's curves: each AnimationCurve connected to a property of the
 // node, the property's own value its component's static value; a later
 // curve on a component replaces an earlier.
-static maniImportResult NodeCurves(const maniFbx* fbx, uint32_t node, maniFbxChannel* channel)
+static maniImportResult NodeCurves(const maniFbx* fbx, uint32_t node, maniFbxWork* work,
+                                   maniFbxChannel* channel)
 {
     const uint32_t* list = NULL;
     uint32_t n = maniFbxChildConnections(fbx, node, &list);
-    maniImportResult r = maniFbxSuccess();
+    maniImportResult r = maniFbxStep(work, n);
+    uint64_t properties = maniFbxPropertySteps(fbx, node);
     for (uint32_t i = 0; r.result == mani_success && i < n; ++i)
     {
         const maniFbxConnection* c = &fbx->connections[list[i]];
@@ -272,6 +275,11 @@ static maniImportResult NodeCurves(const maniFbx* fbx, uint32_t node, maniFbxCha
             !maniFbxObjectKindIs(fbx, c->child, "AnimationCurve", 14))
         {
             continue;
+        }
+        r = maniFbxStep(work, properties);
+        if (r.result != mani_success)
+        {
+            break;
         }
         uint32_t k = Component(fbx, c->parentProperty);
         // The channel's own value, by its decoded name (a longer name than
@@ -285,7 +293,7 @@ static maniImportResult NodeCurves(const maniFbx* fbx, uint32_t node, maniFbxCha
                                fbx->nodes[fbx->objects[node].node].nameOffset, node);
         }
         maniFbxReleaseCurve(fbx, &channel->curves[k]);
-        r = maniFbxReadCurve(fbx, c->child, &channel->curves[k]);
+        r = maniFbxReadCurve(fbx, c->child, work, &channel->curves[k]);
     }
     return r;
 }
@@ -302,11 +310,12 @@ typedef struct Only
 // a layer, never past capacity. A node under several layers binds once
 // in each, so the count can pass 32 bits: it is kept in 64.
 static maniImportResult Bind(const maniFbx* fbx, uint32_t node, uint32_t layer, Only only,
-                             maniFbxChannel* out, uint64_t capacity, uint64_t* count)
+                             maniFbxWork* work, maniFbxChannel* out, uint64_t capacity,
+                             uint64_t* count)
 {
     const uint32_t* list = NULL;
     uint32_t n = maniFbxParentConnections(fbx, node, &list);
-    maniImportResult r = maniFbxSuccess();
+    maniImportResult r = maniFbxStep(work, n);
     for (uint32_t i = 0; r.result == mani_success && i < n; ++i)
     {
         const maniFbxConnection* c = &fbx->connections[list[i]];
@@ -327,8 +336,10 @@ static maniImportResult Bind(const maniFbx* fbx, uint32_t node, uint32_t layer, 
             channel->layer = layer;
             channel->item = node;
             channel->source = fbx->objects[node].node;
-            r = NodeValues(fbx, node, channel->values);
-            r = r.result == mani_success ? NodeCurves(fbx, node, channel) : r;
+            r = maniFbxStep(work, maniFbxPropertySteps(fbx, node) +
+                                      maniFbxNameSteps(fbx, c->parentProperty));
+            r = r.result == mani_success ? NodeValues(fbx, node, channel->values) : r;
+            r = r.result == mani_success ? NodeCurves(fbx, node, work, channel) : r;
         }
         ++*count;
     }
@@ -362,11 +373,18 @@ void maniFbxReleaseAnimation(const maniFbx* fbx, maniFbxAnimation* animation)
 
 // Every layer's curve nodes bound: counted (out NULL) or read.
 static maniImportResult EachNode(const maniFbx* fbx, const maniFbxAnimation* a, Only only,
-                                 maniFbxChannel* out, uint64_t capacity, uint64_t* count)
+                                 maniFbxWork* work, maniFbxChannel* out, uint64_t capacity,
+                                 uint64_t* count)
 {
     maniImportResult r = maniFbxSuccess();
     for (uint32_t l = 0; r.result == mani_success && l < a->layerCount; ++l)
     {
+        const uint32_t* connections = NULL;
+        r = maniFbxStep(work, 1 + maniFbxChildConnections(fbx, a->layers[l].object, &connections));
+        if (r.result != mani_success)
+        {
+            break;
+        }
         Children nodes = {"AnimationCurveNode", 18, NULL, 0};
         maniFbxEachChild(fbx, a->layers[l].object, VisitChild, &nodes);
         uint32_t all = nodes.count;
@@ -379,15 +397,22 @@ static maniImportResult EachNode(const maniFbx* fbx, const maniFbxAnimation* a, 
         maniFbxEachChild(fbx, a->layers[l].object, VisitChild, &nodes);
         for (uint32_t i = 0; r.result == mani_success && i < nodes.count; ++i)
         {
-            r = Bind(fbx, nodes.objects[i], l, only, out, capacity, count);
+            r = Bind(fbx, nodes.objects[i], l, only, work, out, capacity, count);
         }
         maniRelease(&fbx->allocator, nodes.objects, (size_t)all + 1, sizeof(uint32_t), 4);
     }
     return r;
 }
 
-static maniImportResult ReadLayers(const maniFbx* fbx, uint32_t stack, maniFbxAnimation* a)
+static maniImportResult ReadLayers(const maniFbx* fbx, uint32_t stack, maniFbxWork* work,
+                                   maniFbxAnimation* a)
 {
+    const uint32_t* connections = NULL;
+    maniImportResult r = maniFbxStep(work, maniFbxChildConnections(fbx, stack, &connections));
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     Children layers = {"AnimationLayer", 14, NULL, 0};
     maniFbxEachChild(fbx, stack, VisitChild, &layers);
     a->layers = maniAllocate(&fbx->allocator, (size_t)layers.count + 1, sizeof(maniFbxLayer), 8);
@@ -401,13 +426,14 @@ static maniImportResult ReadLayers(const maniFbx* fbx, uint32_t stack, maniFbxAn
         layers.objects = objects;
         layers.count = 0;
         maniFbxEachChild(fbx, stack, VisitChild, &layers);
-        for (uint32_t l = 0; l < all; ++l)
+        for (uint32_t l = 0; r.result == mani_success && l < all; ++l)
         {
+            r = maniFbxStep(work, maniFbxPropertySteps(fbx, objects[l]));
             a->layers[l] = ReadLayer(fbx, objects[l]);
         }
     }
     maniRelease(&fbx->allocator, objects, (size_t)all + 1, sizeof(uint32_t), 4);
-    return a->layers != NULL && objects != NULL ? maniFbxSuccess() : Capacity();
+    return a->layers != NULL && objects != NULL ? r : Capacity();
 }
 
 // The channels in the order given.
@@ -472,9 +498,25 @@ MANI_NODISCARD static bool SameSlot(const maniFbxChannel* a, const maniFbxChanne
     return a->target == b->target && a->layer == b->layer && a->nameHash == b->nameHash;
 }
 
+// Each blending layer's weight channel, as ufbx reads it: the one on the
+// layer's own Weight in that layer.
+static void FindWeights(const maniFbx* fbx, maniFbxAnimation* a)
+{
+    for (uint32_t i = 0; i < a->channelCount; ++i)
+    {
+        const maniFbxChannel* c = &a->channels[i];
+        maniFbxLayer* l = &a->layers[c->layer];
+        if (c->target == l->object && l->blend != maniFbxBlendOverride &&
+            l->weightChannel == MANI_FBX_NONE && maniFbxChannelNameIs(fbx, c, "Weight", 6))
+        {
+            l->weightChannel = i;
+        }
+    }
+}
+
 // Sorted, then a property driven twice in one layer refused: equal names
 // share a hash, so they lie together.
-maniImportResult maniFbxSortChannels(const maniFbx* fbx, maniFbxAnimation* a)
+maniImportResult maniFbxSortChannels(const maniFbx* fbx, maniFbxWork* work, maniFbxAnimation* a)
 {
     maniImportResult r = SortChannels(fbx, a);
     for (uint32_t i = 0; r.result == mani_success && i < a->channelCount; ++i)
@@ -482,6 +524,12 @@ maniImportResult maniFbxSortChannels(const maniFbx* fbx, maniFbxAnimation* a)
         for (uint32_t j = i + 1; j < a->channelCount && SameSlot(&a->channels[i], &a->channels[j]);
              ++j)
         {
+            // Names that differ may share a hash: each pair is a step.
+            r = maniFbxStep(work, 1);
+            if (r.result != mani_success)
+            {
+                return r;
+            }
             if (maniFbxSameChannelName(fbx, &a->channels[i], &a->channels[j]))
             {
                 const maniFbxChannel* c = &a->channels[j];
@@ -489,6 +537,10 @@ maniImportResult maniFbxSortChannels(const maniFbx* fbx, maniFbxAnimation* a)
                                    c->item);
             }
         }
+    }
+    if (r.result == mani_success)
+    {
+        FindWeights(fbx, a);
     }
     return r;
 }
@@ -551,15 +603,20 @@ void maniFbxKeySpan(const maniFbxAnimation* a, int64_t* start, int64_t* stop)
     }
 }
 
+// Whether a stack has no properties of its own.
+MANI_NODISCARD static bool Bare(const maniFbx* fbx, uint32_t stack)
+{
+    uint32_t list = fbx->objects[stack].properties;
+    return list == MANI_FBX_NONE || fbx->nodes[list].firstChild == MANI_FBX_NONE;
+}
+
 // The stack's times, as ufbx finds them: its LocalStart and LocalStop,
 // else ReferenceStart and ReferenceStop, each its own or its template's;
 // a stack with no properties of its own takes its take's LocalTime and
 // ReferenceTime as its own, ahead of the template. Else its key span.
 static void Range(const maniFbx* fbx, uint32_t stack, maniFbxAnimation* a)
 {
-    uint32_t list = fbx->objects[stack].properties;
-    bool bare = list == MANI_FBX_NONE || fbx->nodes[list].firstChild == MANI_FBX_NONE;
-    uint32_t take = bare ? FindTake(fbx, stack) : MANI_FBX_NONE;
+    uint32_t take = Bare(fbx, stack) ? FindTake(fbx, stack) : MANI_FBX_NONE;
     bool timed =
         take != MANI_FBX_NONE && maniFbxTakeTimes(fbx, take, "LocalTime", &a->start, &a->stop);
     timed = timed || Pair(fbx, stack, "LocalStart", "LocalStop", &a->start, &a->stop);
@@ -572,19 +629,25 @@ static void Range(const maniFbx* fbx, uint32_t stack, maniFbxAnimation* a)
     }
 }
 
-maniImportResult maniFbxReadAnimation(const maniFbx* fbx, uint32_t stack, maniFbxAnimation* out)
+maniImportResult maniFbxReadAnimation(const maniFbx* fbx, uint32_t stack, maniFbxWork* work,
+                                      maniFbxAnimation* out)
 {
-    return maniFbxReadAnimationOf(fbx, stack, NULL, 0, out);
+    return maniFbxReadAnimationOf(fbx, stack, NULL, 0, work, out);
 }
 
 maniImportResult maniFbxReadAnimationOf(const maniFbx* fbx, uint32_t stack, const char* name,
-                                        size_t length, maniFbxAnimation* out)
+                                        size_t length, maniFbxWork* work, maniFbxAnimation* out)
 {
     Only only = {name, length};
     memset(out, 0, sizeof *out);
-    maniImportResult r = ReadLayers(fbx, stack, out);
+    // The stack's own times, and its take's for one with none.
+    maniImportResult r = maniFbxStep(
+        work,
+        maniFbxPropertySteps(fbx, stack) +
+            (Bare(fbx, stack) ? maniFbxChildSteps(fbx, maniFbxFindChild(fbx, 0, "Takes", 5)) : 0));
+    r = r.result == mani_success ? ReadLayers(fbx, stack, work, out) : r;
     uint64_t count = 0;
-    r = r.result == mani_success ? EachNode(fbx, out, only, NULL, 0, &count) : r;
+    r = r.result == mani_success ? EachNode(fbx, out, only, work, NULL, 0, &count) : r;
     // Indices and the sort's keys stay within 32 bits.
     r = r.result == mani_success && count >= UINT32_MAX ? Capacity() : r;
     if (r.result == mani_success)
@@ -598,9 +661,9 @@ maniImportResult maniFbxReadAnimationOf(const maniFbx* fbx, uint32_t stack, cons
         memset(out->channels, 0, ((size_t)count + 1) * sizeof(maniFbxChannel));
         out->channelCount = (uint32_t)count;
         uint64_t filled = 0;
-        r = EachNode(fbx, out, only, out->channels, count, &filled);
+        r = EachNode(fbx, out, only, work, out->channels, count, &filled);
     }
-    r = r.result == mani_success ? maniFbxSortChannels(fbx, out) : r;
+    r = r.result == mani_success ? maniFbxSortChannels(fbx, work, out) : r;
     if (r.result != mani_success)
     {
         maniFbxReleaseAnimation(fbx, out);
@@ -643,36 +706,16 @@ static void Evaluate(const maniFbxChannel* c, double time, double out[3])
     }
 }
 
-// The channel of a run on a property in a layer, or NULL.
-static const maniFbxChannel* Find(const maniFbxAnimation* a, const maniFbx* fbx, uint32_t first,
-                                  uint32_t count, uint32_t layer, const char* name, size_t length)
-{
-    for (uint32_t i = first; i < first + count; ++i)
-    {
-        const maniFbxChannel* c = &a->channels[i];
-        if (c->layer == layer && maniFbxChannelNameIs(fbx, c, name, length))
-        {
-            return c;
-        }
-    }
-    return NULL;
-}
-
-// A layer's weight at a time: its own Weight's channel in that layer for
-// a blending layer, as ufbx reads it.
-static double Weight(const maniFbxAnimation* a, const maniFbx* fbx, uint32_t layer, double time)
+// A layer's weight at a time.
+static double Weight(const maniFbxAnimation* a, uint32_t layer, double time)
 {
     const maniFbxLayer* l = &a->layers[layer];
-    uint32_t first = 0;
-    uint32_t count = maniFbxAnimatedRun(a, l->object, &first);
-    const maniFbxChannel* c =
-        l->blend != maniFbxBlendOverride ? Find(a, fbx, first, count, layer, "Weight", 6) : NULL;
-    if (c == NULL)
+    if (l->weightChannel == MANI_FBX_NONE)
     {
         return l->weight;
     }
     double v[3];
-    Evaluate(c, time, v);
+    Evaluate(&a->channels[l->weightChannel], time, v);
     double w = v[0] / 100.0;
     return w < 0.0 ? 0.0 : (w > 0.99999 ? 1.0 : w);
 }
@@ -787,8 +830,8 @@ size_t maniFbxChannelName(const maniFbx* fbx, const maniFbxChannel* channel, uin
 
 // A channel's value at a time applied: the base layer's taken, a later
 // layer's combined.
-static void Apply(const maniFbxAnimation* animation, const maniFbx* fbx, const maniFbxChannel* c,
-                  double time, bool scale, bool rotation, uint32_t order, double value[3])
+static void Apply(const maniFbxAnimation* animation, const maniFbxChannel* c, double time,
+                  bool scale, bool rotation, uint32_t order, double value[3])
 {
     double v[3];
     Evaluate(c, time, v);
@@ -798,54 +841,54 @@ static void Apply(const maniFbxAnimation* animation, const maniFbx* fbx, const m
     }
     else
     {
-        Combine(&animation->layers[c->layer], Weight(animation, fbx, c->layer, time), scale,
-                rotation, order, value, v);
+        Combine(&animation->layers[c->layer], Weight(animation, c->layer, time), scale, rotation,
+                order, value, v);
     }
 }
 
-// A property's value through a run of channels of one side: the model's
-// own or (6.x) its attribute's.
+MANI_NODISCARD static bool IsScale(const char* name, size_t length)
+{
+    return length == 11 && memcmp(name, "Lcl Scaling", 11) == 0;
+}
+
+MANI_NODISCARD static bool IsRotation(const char* name, size_t length)
+{
+    return length == 12 && memcmp(name, "Lcl Rotation", 12) == 0;
+}
+
+// A property's value through an object's run of channels.
 MANI_NODISCARD static bool AnimateRun(const maniFbxAnimation* animation, const maniFbx* fbx,
                                       uint32_t first, uint32_t count, const char* name,
                                       size_t length, uint64_t hash, double time, uint32_t order,
-                                      bool attribute, double value[3])
+                                      double value[3])
 {
-    bool scale = length == 11 && memcmp(name, "Lcl Scaling", 11) == 0;
-    bool rotation = length == 12 && memcmp(name, "Lcl Rotation", 12) == 0;
+    bool scale = IsScale(name, length);
+    bool rotation = IsRotation(name, length);
     bool animated = false;
     // The run is in layer order: one pass applies each layer's channel.
     for (uint32_t i = first; i < first + count; ++i)
     {
         const maniFbxChannel* c = &animation->channels[i];
-        if (c->nameHash == hash && c->attribute == attribute &&
-            maniFbxChannelNameIs(fbx, c, name, length))
+        if (c->nameHash == hash && !c->attribute && maniFbxChannelNameIs(fbx, c, name, length))
         {
-            Apply(animation, fbx, c, time, scale, rotation, order, value);
+            Apply(animation, c, time, scale, rotation, order, value);
             animated = true;
         }
     }
     return animated;
 }
 
-MANI_NODISCARD static bool Animate(const maniFbxAnimation* animation, const maniFbx* fbx,
-                                   uint32_t object, const char* name, size_t length, double time,
-                                   uint32_t order, bool attribute, double value[3])
-{
-    uint32_t first = 0;
-    uint32_t count = maniFbxAnimatedRun(animation, object, &first);
-    return AnimateRun(animation, fbx, first, count, name, length, maniFbxNameHash(name, length),
-                      time, order, attribute, value);
-}
-
 uint32_t maniFbxMatchChannels(const maniFbxAnimation* animation, const maniFbx* fbx, uint32_t first,
-                              uint32_t count, const char* name, size_t length, uint32_t* out)
+                              uint32_t count, bool attribute, const char* name, size_t length,
+                              uint32_t* out)
 {
     uint64_t hash = maniFbxNameHash(name, length);
     uint32_t n = 0;
     for (uint32_t i = first; i < first + count; ++i)
     {
         const maniFbxChannel* c = &animation->channels[i];
-        if (c->nameHash == hash && !c->attribute && maniFbxChannelNameIs(fbx, c, name, length))
+        if (c->nameHash == hash && c->attribute == attribute &&
+            maniFbxChannelNameIs(fbx, c, name, length))
         {
             out[n++] = i;
         }
@@ -853,26 +896,29 @@ uint32_t maniFbxMatchChannels(const maniFbxAnimation* animation, const maniFbx* 
     return n;
 }
 
-bool maniFbxAnimateChannels(const maniFbxAnimation* animation, const maniFbx* fbx,
-                            const uint32_t* channels, uint32_t count, double time, double value[3])
+bool maniFbxAnimateChannels(const maniFbxAnimation* animation, const uint32_t* channels,
+                            uint32_t count, const char* name, size_t length, double time,
+                            double value[3])
 {
+    bool scale = IsScale(name, length);
+    bool rotation = IsRotation(name, length);
     for (uint32_t k = 0; k < count; ++k)
     {
-        Apply(animation, fbx, &animation->channels[channels[k]], time, false, false, 0, value);
+        Apply(animation, &animation->channels[channels[k]], time, scale, rotation, 0, value);
     }
     return count > 0;
 }
 
-bool maniFbxAnimateMarked(const maniFbxAnimation* animation, const maniFbx* fbx, uint32_t first,
-                          uint32_t count, const uint8_t* marks, uint8_t mark, bool scale,
-                          bool rotation, double time, uint32_t order, double value[3])
+bool maniFbxAnimateMarked(const maniFbxAnimation* animation, uint32_t first, uint32_t count,
+                          const uint8_t* marks, uint8_t mark, bool scale, bool rotation,
+                          double time, uint32_t order, double value[3])
 {
     bool animated = false;
     for (uint32_t i = first; i < first + count; ++i)
     {
         if (marks[i] == mark)
         {
-            Apply(animation, fbx, &animation->channels[i], time, scale, rotation, order, value);
+            Apply(animation, &animation->channels[i], time, scale, rotation, order, value);
             animated = true;
         }
     }
@@ -883,11 +929,8 @@ bool maniFbxAnimateProperty(const maniFbxAnimation* animation, const maniFbx* fb
                             const char* name, size_t length, double time, uint32_t order,
                             double value[3])
 {
-    return Animate(animation, fbx, object, name, length, time, order, false, value);
-}
-
-bool maniFbxAnimateAttribute(const maniFbxAnimation* animation, const maniFbx* fbx, uint32_t model,
-                             const char* name, size_t length, double time, double value[3])
-{
-    return Animate(animation, fbx, model, name, length, time, 0, true, value);
+    uint32_t first = 0;
+    uint32_t count = maniFbxAnimatedRun(animation, object, &first);
+    return AnimateRun(animation, fbx, first, count, name, length, maniFbxNameHash(name, length),
+                      time, order, value);
 }

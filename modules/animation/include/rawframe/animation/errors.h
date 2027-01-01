@@ -42,6 +42,8 @@ enum class AnimationError : std::uint32_t {
     /// A springs document that is not one, or not in its one form: no chain, a bone in
     /// two, a collider it has not, a number past its bounds.
     SpringsInvalid = 9,
+    /// A processor without the vector instructions that poses are made with.
+    ProcessorUnsupported = 10,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(AnimationError error) noexcept {

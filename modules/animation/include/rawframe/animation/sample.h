@@ -6,6 +6,7 @@
 // events on every machine, with no platform trigonometry in them.
 
 #include "rawframe/animation/clip.h"
+#include "rawframe/animation/pose.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/result/result.h"
@@ -20,79 +21,53 @@
 
 namespace rawframe::animation {
 
-/// The transforms of a skeleton's bones, in its order: the one pose
-/// representation. How they are kept is its own: a bone is read and written whole.
-class Pose {
-public:
-    Pose() = default;
-    /// Of so many bones, none of them moved.
-    explicit Pose(std::size_t bones) : bones_(bones) {
-    }
-
-    [[nodiscard]] std::size_t size() const noexcept {
-        return bones_.size();
-    }
-    void resize(std::size_t bones) {
-        bones_.resize(bones);
-    }
-    [[nodiscard]] Transform bone(std::size_t at) const noexcept {
-        return bones_[at];
-    }
-    void set(std::size_t at, const Transform& transform) noexcept {
-        bones_[at] = transform;
-    }
-
-    friend bool operator==(const Pose&, const Pose&) = default;
-
-private:
-    std::vector<Transform> bones_;
-};
-
-/// The skeleton's bind pose.
-[[nodiscard]] Pose bindPose(const Skeleton& skeleton);
-
-/// A local pose in model space: each bone composed onto its parent's, in
-/// the skeleton's order, parents first (translation rotated and scaled by
-/// the parent, rotations multiplied, scales multiplied).
-void toModelSpace(std::span<const std::optional<BoneIndex>> parents, const Pose& local, Pose& model);
-
 /// `a`, then `b` from where `a` left: `b`'s translation turned by `a`'s
 /// rotation and added on, and the rotations multiplied. For moves, whose
 /// scale is one; the result's is.
 [[nodiscard]] Transform composed(const Transform& a, const Transform& b) noexcept;
 
-/// A clip with each track's bone found in one skeleton.
+/// A clip on one skeleton, its bones' tracks sampled at an even rate for Maul Anim to
+/// play: the one their keys lie on, or so many times it that no bone turns far from one
+/// sample to the next. Between two samples a bone goes the straight way, and the samples
+/// are compressed: a point a meter from its joint lies within some tenth of a millimeter
+/// of its curve by each of the two. A track that steps has no samples and is played from
+/// its keys, so that nobody sees a bone on the way of a step.
 class BoundClip {
 public:
-    /// What is worked out of the clip once: the arc from each key to the next.
-    struct Arcs;
+    /// The samples.
+    struct Built;
 
-    /// Refuses (`BindingInvalid`) a clip of another skeleton than
-    /// `skeletonId`, a track of a bone `skeleton` lacks, or a drift on a
-    /// bone other than its root.
+    /// `rest` is the bind pose of `skeleton`. Refuses
+    /// (`BindingInvalid`) a clip of another skeleton than `skeletonId`, a track of a bone
+    /// `skeleton` lacks, a drift on a bone other than its root, or a clip whose numbers
+    /// single precision cannot hold.
     [[nodiscard]] static result::Result<BoundClip>
-    bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base::Bits128 skeletonId);
+    bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base::Bits128 skeletonId, const Pose& rest);
 
+    /// The clip with the tracks that are played from keys alone: its properties', its
+    /// root's and those that step.
     [[nodiscard]] const Clip& clip() const noexcept {
         return *clip_;
     }
-    /// The bone the clip's track at `track` animates.
+    /// The bone that `clip()`'s track at `track` animates.
     [[nodiscard]] BoneIndex bone(std::size_t track) const noexcept {
         return (*bones_)[track];
     }
 
-    /// Writes the channels the clip animates at `time` (wrapped when the
-    /// clip loops, held at its ends when it does not) over `pose`, which
-    /// has the skeleton's bones; the others keep what `pose` had. Given
-    /// `only` (a byte for each bone), bones whose byte is 0 are left alone.
-    void sample(double time, Pose& pose, std::span<const std::uint8_t> only = {}) const;
+    /// Writes the skeleton as the clip has it at `time` (wrapped when the clip loops,
+    /// held at its ends when it does not) into `pose`, one of the skeleton: what the clip
+    /// does not animate is at rest, and all of an additive clip's are differences. Given
+    /// `only`, bones in the library's order, every other bone of a clip that is not
+    /// additive is at rest. `pose` does not stand after it.
+    void sample(double time, Pose& pose, std::span<const std::uint32_t> only = {}) const;
 
 private:
     std::shared_ptr<const Clip> clip_;
     /// Shared by its copies: every node of a graph that plays the clip.
     std::shared_ptr<const std::vector<BoneIndex>> bones_;
-    std::shared_ptr<const Arcs> arcs_;
-    std::size_t boneCount_ = 0;
+    std::shared_ptr<const Built> built_;
+    /// Which of `clip()`'s tracks step; null for none.
+    std::shared_ptr<const std::vector<std::size_t>> steps_;
 };
 
 /// A curve's value at `time`: one track's keys, as its clip wraps or holds

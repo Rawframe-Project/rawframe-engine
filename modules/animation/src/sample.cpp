@@ -1,12 +1,15 @@
 #include "rawframe/animation/sample.h"
 
 #include "rawframe/animation/errors.h"
-#include "rawframe/base/assert.h"
+#include "rawframe/base/elementary.h"
+#include "rig.h"
 #include "rotation.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <numbers>
 #include <tuple>
 
 namespace rawframe::animation {
@@ -30,8 +33,7 @@ double wrapped(double time, double duration) noexcept {
 
 /// From `from` into `to` at `at` in [0, 1], over `span` seconds, as the
 /// channel turns or moves.
-std::array<double, 4>
-between(Channel channel, const Key& from, const Key& to, double at, double span, const Arc* arc = nullptr) {
+std::array<double, 4> between(Channel channel, const Key& from, const Key& to, double at, double span) {
     switch (from.interpolation) {
     case Interpolation::Step:
         return from.value;
@@ -55,7 +57,7 @@ between(Channel channel, const Key& from, const Key& to, double at, double span,
     }
     }
     if (channel == Channel::Rotation) {
-        return arc != nullptr ? slerp(from.value, to.value, at, *arc) : slerp(from.value, to.value, at);
+        return slerp(from.value, to.value, at);
     }
     std::array<double, 4> made{};
     for (std::size_t each = 0; each < widthOf(channel); ++each) {
@@ -89,9 +91,8 @@ double placed(const Clip& clip, double time) noexcept {
 
 /// The track at `time`, one `placed` gives. `place` is how many keys the track read
 /// before had up to `time`, and becomes how many this one has: tracks of one clip
-/// are mostly keyed alike. `arcs`, where given, has the arc after each key.
-std::array<double, 4>
-sampledAt(const Clip& clip, const Track& track, double time, std::size_t& place, std::span<const Arc> arcs) {
+/// are mostly keyed alike.
+std::array<double, 4> sampledAt(const Clip& clip, const Track& track, double time, std::size_t& place) {
     const double kDuration = clip.duration;
     const std::vector<Key>& keys = track.keys;
     const Key& first = keys.front();
@@ -130,60 +131,152 @@ sampledAt(const Clip& clip, const Track& track, double time, std::size_t& place,
     } else {
         const Key& from = *(kAfter - 1);
         const double kSpan = kAfter->time - from.time;
-        made = between(
-            track.channel, from, *kAfter, (time - from.time) / kSpan, kSpan, arcs.empty() ? nullptr : &arcs[place - 1]);
+        made = between(track.channel, from, *kAfter, (time - from.time) / kSpan, kSpan);
     }
     return track.channel == Channel::Rotation ? normalized(made) : made;
 }
 
-} // namespace
-
-/// Each track's arcs from its first on; none for one that does not turn.
-struct BoundClip::Arcs {
-    std::vector<std::size_t> firsts;
-    std::vector<Arc> arcs;
-};
-
-Pose bindPose(const Skeleton& skeleton) {
-    Pose pose(skeleton.bones.size());
-    for (std::size_t bone = 0; bone < pose.size(); ++bone) {
-        pose.set(bone, skeleton.bones[bone].bind);
-    }
-    return pose;
+/// Whether a bone's track steps from one value to another somewhere.
+bool steps(const Track& track) {
+    return !track.property.has_value() && std::ranges::contains(track.keys, Interpolation::Step, &Key::interpolation) &&
+           (track.drift.has_value() || !std::ranges::all_of(track.keys, [&track](const Key& key) {
+                return key.value == track.keys.front().value;
+            }));
 }
 
-void toModelSpace(std::span<const std::optional<BoneIndex>> parents, const Pose& local, Pose& model) {
-    RAWFRAME_CHECK(parents.size() == local.size(), "a pose of the skeleton");
-    model.resize(local.size());
-    for (std::size_t at = 0; at < local.size(); ++at) {
-        const Transform bone = local.bone(at);
-        if (!parents[at].has_value()) {
-            model.set(at, bone);
+/// Whether all a track comes to, on its keys and between them, is a number in single
+/// precision, as a pose has it. Of a track with samples the library asks it.
+bool single(const Track& track, double duration) {
+    // A curve adds two keys and their tangents over the time between them at the most.
+    constexpr double kMost = std::numeric_limits<float>::max() / 8.0;
+    return std::ranges::all_of(track.keys, [&](const Key& key) {
+        for (std::size_t each = 0; each < widthOf(track.channel); ++each) {
+            const double kDrift = track.drift.has_value() ? std::abs((*track.drift)[each]) : 0.0;
+            if (!(std::abs(key.value[each]) + kDrift +
+                      (duration * (std::abs(key.in[each]) + std::abs(key.out[each]))) <=
+                  kMost)) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
+std::unexpected<result::Error> pastSingle() {
+    return unbound("a clip's bones have places and turns that single precision holds");
+}
+
+/// The farthest a bone turns from one sample to the next. The straight way between two
+/// turns this far apart leaves their arc by 0.005 degrees: a tenth of a millimeter, a
+/// meter from the joint.
+constexpr double kTurn = 16 * std::numbers::pi / 180;
+/// The most samples a second, and what a curve is given at the least.
+constexpr int kMostRate = 240;
+constexpr int kCurvedRate = 120;
+/// How near a sample a key is to lie, in seconds.
+constexpr double kOnSample = 1e-4;
+/// The most samples of all the clip's bones together, which compressing takes some seconds
+/// for: a hundred bones at 30 a second for eleven minutes. A clip past it, such as one of
+/// two keys a year apart, has fewer a second instead.
+constexpr double kMostSamples = 1U << 21U;
+
+/// How far compressing may move a point this far from a bone, through all the bones above
+/// it, in meters both: the tip of what a hand holds, and no more than is lost between two
+/// samples.
+constexpr float kPrecision = 0.0001F;
+constexpr float kReach = 1.0F;
+
+/// When a clip is sampled: `rate` times a second from its beginning, and at its end.
+std::vector<double> sampleTimes(const Clip& clip, double rate) {
+    const double kWhole = clip.duration * rate;
+    const double kNear = std::round(kWhole);
+    // As the library counts them.
+    const double kSteps = std::abs(kWhole - kNear) <= kNear * 0x1p-22 ? kNear : std::ceil(kWhole);
+    std::vector<double> times;
+    for (double step = 0; step < std::max(kSteps, 1.0); ++step) {
+        times.push_back(step / rate);
+    }
+    times.push_back(clip.duration);
+    return times;
+}
+
+/// A bone's track at each of `times`, the last of which is the clip's end.
+std::vector<std::array<double, 4>> valuesAt(const Clip& clip, const Track& track, std::span<const double> times) {
+    std::vector<std::array<double, 4>> made;
+    made.reserve(times.size());
+    std::size_t place = 0;
+    for (const double kTime : times.first(times.size() - 1)) {
+        made.push_back(sampledAt(clip, track, kTime, place));
+    }
+    made.push_back(sampleTrackAtEnd(clip, track));
+    return made;
+}
+
+/// Whether the library plays the track, which takes samples of it.
+bool sampled(const Track& track) {
+    return !track.property.has_value() && !steps(track);
+}
+
+/// How often a second the clip's bones, `bones` of them, are sampled.
+double rateOf(const Clip& clip, std::size_t bones) {
+    const double kMost = std::min<double>(kMostRate, kMostSamples / static_cast<double>(bones + 1) / clip.duration);
+    std::vector<double> keyed;
+    bool curved = false;
+    for (const Track& track : clip.tracks) {
+        for (const Key& key : sampled(track) ? std::span{track.keys} : std::span<const Key>{}) {
+            keyed.push_back(key.time);
+            curved = curved || (key.interpolation == Interpolation::Cubic && track.keys.size() > 1);
+        }
+    }
+    std::ranges::sort(keyed);
+    const auto kRepeated = std::ranges::unique(keyed);
+    keyed.erase(kRepeated.begin(), kRepeated.end());
+    int rate = 1;
+    while (rate < kMostRate && !std::ranges::all_of(
+                                   keyed,
+                                   [rate](double time) {
+                                       return std::abs((time * rate) - std::round(time * rate)) <= kOnSample * rate;
+                                   })) {
+        ++rate;
+    }
+    if (rate == kMostRate || rate > kMost) {
+        // Keys on no even rate, or too many samples: as fine as may be.
+        return kMost;
+    }
+    double most = 0;
+    const std::vector<double> kTimes = sampleTimes(clip, rate);
+    for (const Track& track : clip.tracks) {
+        if (!sampled(track) || track.channel != Channel::Rotation) {
             continue;
         }
-        const Transform parent = model.bone(parents[at]->value);
-        const std::array<double, 4>& q = parent.rotation;
-        // v + 2w (q x v) + 2 q x (q x v), of the scaled translation.
-        const std::array<double, 3> kV{parent.scale[0] * bone.translation[0],
-                                       parent.scale[1] * bone.translation[1],
-                                       parent.scale[2] * bone.translation[2]};
-        const std::array<double, 3> kC{
-            (q[1] * kV[2]) - (q[2] * kV[1]), (q[2] * kV[0]) - (q[0] * kV[2]), (q[0] * kV[1]) - (q[1] * kV[0])};
-        const std::array<double, 3> kCc{
-            (q[1] * kC[2]) - (q[2] * kC[1]), (q[2] * kC[0]) - (q[0] * kC[2]), (q[0] * kC[1]) - (q[1] * kC[0])};
-        Transform made;
-        for (std::size_t each = 0; each < 3; ++each) {
-            made.translation[each] = parent.translation[each] + kV[each] + (2.0 * q[3] * kC[each]) + (2.0 * kCc[each]);
-            made.scale[each] = parent.scale[each] * bone.scale[each];
+        const std::vector<std::array<double, 4>> kTurned = valuesAt(clip, track, kTimes);
+        for (std::size_t at = 1; at < kTurned.size(); ++at) {
+            double along = 0;
+            double apart = 0;
+            for (std::size_t each = 0; each < 4; ++each) {
+                along += (kTurned[at][each] + kTurned[at - 1][each]) * (kTurned[at][each] + kTurned[at - 1][each]);
+                apart += (kTurned[at][each] - kTurned[at - 1][each]) * (kTurned[at][each] - kTurned[at - 1][each]);
+            }
+            // The turn between two unit rotations, by the nearer of their signs.
+            most = std::max(most, 4 * base::atan(std::sqrt(std::min(along, apart) / std::max(along, apart))));
         }
-        const std::array<double, 4>& r = bone.rotation;
-        made.rotation = {(q[3] * r[0]) + (q[0] * r[3]) + (q[1] * r[2]) - (q[2] * r[1]),
-                         (q[3] * r[1]) - (q[0] * r[2]) + (q[1] * r[3]) + (q[2] * r[0]),
-                         (q[3] * r[2]) + (q[0] * r[1]) - (q[1] * r[0]) + (q[2] * r[3]),
-                         (q[3] * r[3]) - (q[0] * r[0]) - (q[1] * r[1]) - (q[2] * r[2])};
-        model.set(at, made);
     }
+    int times = std::max(1, static_cast<int>(std::ceil(most / kTurn)));
+    if (curved) {
+        times = std::max(times, (kCurvedRate + rate - 1) / rate);
+    }
+    while (times > 1 && rate * times > kMost) {
+        --times;
+    }
+    return rate * times;
 }
+
+} // namespace
+
+struct BoundClip::Built {
+    Bytes file{0};
+    maniClip clip{};
+};
 
 Transform composed(const Transform& a, const Transform& b) noexcept {
     const std::array<double, 3> kMoved = rotated(a.rotation, b.translation);
@@ -192,8 +285,10 @@ Transform composed(const Transform& a, const Transform& b) noexcept {
         .rotation = normalized(multiplied(a.rotation, b.rotation))};
 }
 
-result::Result<BoundClip>
-BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base::Bits128 skeletonId) {
+result::Result<BoundClip> BoundClip::bind(std::shared_ptr<const Clip> clip,
+                                          const Skeleton& skeleton,
+                                          base::Bits128 skeletonId,
+                                          const Pose& rest) {
     if (clip->skeleton.has_value() && *clip->skeleton != skeletonId) {
         return unbound("a clip binds to the skeleton it names");
     }
@@ -219,63 +314,169 @@ BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base
         if (track.drift.has_value() && std::get<1>(*kFound) != 0) {
             return unbound("only the skeleton's root drifts");
         }
+        if (steps(track) && !single(track, clip->duration)) {
+            return pastSingle();
+        }
         bones.push_back(BoneIndex{std::get<1>(*kFound)});
     }
-    auto arcs = std::make_shared<Arcs>();
-    for (const Track& track : clip->tracks) {
-        arcs->firsts.push_back(arcs->arcs.size());
-        for (std::size_t key = 1; key < track.keys.size() && track.channel == Channel::Rotation; ++key) {
-            arcs->arcs.push_back(arcOf(track.keys[key - 1].value, track.keys[key].value));
+    // What is played from keys: the fields it animates, what steps, and the way its root
+    // goes, which is taken in doubles.
+    Clip kept{.skeleton = clip->skeleton,
+              .duration = clip->duration,
+              .loop = clip->loop,
+              .additive = clip->additive,
+              .tracks = {},
+              .events = clip->events,
+              .syncMarkers = clip->syncMarkers};
+    std::vector<BoneIndex> keptBones;
+    std::vector<std::size_t> stepped;
+    for (std::size_t at = 0; at < clip->tracks.size(); ++at) {
+        if (!sampled(clip->tracks[at]) || bones[at].value == 0) {
+            if (steps(clip->tracks[at])) {
+                stepped.push_back(kept.tracks.size());
+            }
+            kept.tracks.push_back(clip->tracks[at]);
+            keptBones.push_back(bones[at]);
         }
     }
-    arcs->firsts.push_back(arcs->arcs.size());
     BoundClip made;
-    made.arcs_ = std::move(arcs);
-    made.bones_ = std::make_shared<const std::vector<BoneIndex>>(std::move(bones));
-    made.clip_ = std::move(clip);
-    made.boneCount_ = skeleton.bones.size();
+    made.bones_ = std::make_shared<const std::vector<BoneIndex>>(std::move(keptBones));
+    made.clip_ = std::make_shared<const Clip>(std::move(kept));
+    if (!stepped.empty()) {
+        made.steps_ = std::make_shared<const std::vector<std::size_t>>(std::move(stepped));
+    }
+    if (rest.size() == 0) {
+        // Nothing of it but properties and events.
+        return made;
+    }
+    const double kRate = rateOf(*clip, skeleton.bones.size());
+    const std::vector<double> kTimes = sampleTimes(*clip, kRate);
+    std::vector<float> times;
+    for (const double kTime : kTimes) {
+        times.push_back(static_cast<float>(kTime));
+    }
+    std::vector<std::vector<float>> values(clip->tracks.size());
+    std::vector<maniBoneTrackSource> tracks;
+    std::vector<std::optional<std::size_t>> tracked(skeleton.bones.size());
+    for (std::size_t at = 0; at < clip->tracks.size(); ++at) {
+        const Track& track = clip->tracks[at];
+        if (!sampled(track)) {
+            continue;
+        }
+        const std::uint32_t kBone = bones[at].value;
+        if (!tracked[kBone].has_value()) {
+            tracked[kBone] = tracks.size();
+            tracks.push_back(
+                {.bone = Posing::rig(rest)->places[kBone], .translation = {}, .rotation = {}, .scale = {}});
+        }
+        const Transform kRest = rest.bone(kBone);
+        for (std::array<double, 4> value : valuesAt(*clip, track, kTimes)) {
+            if (clip->additive.has_value()) {
+                // Its values are differences. The library takes poses, and the rest out of
+                // them.
+                if (track.channel == Channel::Rotation) {
+                    value = multiplied(kRest.rotation, value);
+                }
+                for (std::size_t axis = 0; axis < 3 && track.channel != Channel::Rotation; ++axis) {
+                    value[axis] = track.channel == Channel::Scale ? value[axis] * kRest.scale[axis]
+                                                                  : value[axis] + kRest.translation[axis];
+                }
+            }
+            for (std::size_t each = 0; each < widthOf(track.channel); ++each) {
+                values[at].push_back(static_cast<float>(value[each]));
+            }
+        }
+        const maniChannelSource kChannel{.times = times.data(),
+                                         .values = values[at].data(),
+                                         .keyCount = static_cast<std::uint32_t>(times.size()),
+                                         .interpolation = maniInterpolationLinear};
+        maniBoneTrackSource& bone = tracks[*tracked[kBone]];
+        (track.channel == Channel::Rotation ? bone.rotation
+         : track.channel == Channel::Scale  ? bone.scale
+                                            : bone.translation) = kChannel;
+    }
+    const Builder kBuilder = builderOf();
+    maniClipSource source{};
+    source.skeleton = &Posing::rig(rest)->skeleton;
+    source.boneTracks = tracks.data();
+    source.boneTrackCount = static_cast<std::uint32_t>(tracks.size());
+    source.loop = clip->loop == Loop::Loop ? maniLoopRepeat : maniLoopClamp;
+    source.sampleRate = static_cast<float>(kRate);
+    source.duration = static_cast<float>(clip->duration);
+    source.additive = clip->additive.has_value() ? maniAdditiveRest : maniAdditiveNone;
+    if (kBuilder == nullptr || maniBuildClip(kBuilder.get(), &source).result != mani_success) {
+        return pastSingle();
+    }
+    const std::optional<Bytes> kWhole = built(kBuilder);
+    maniClip whole{};
+    if (!kWhole.has_value() || maniOpenClip(kWhole->data(), kWhole->size(), &whole).result != mani_success) {
+        return pastSingle();
+    }
+    maniCompressOptions options = maniDefaultCompressOptions();
+    options.precision = kPrecision;
+    options.shellDistance = kReach;
+    if (maniCompressClip(kBuilder.get(), &whole, source.skeleton, &options, nullptr) != mani_success) {
+        return pastSingle();
+    }
+    auto samples = std::make_shared<Built>();
+    std::optional<Bytes> file = built(kBuilder);
+    if (!file.has_value()) {
+        return pastSingle();
+    }
+    samples->file = std::move(*file);
+    if (maniOpenClip(samples->file.data(), samples->file.size(), &samples->clip).result != mani_success) {
+        return pastSingle();
+    }
+    made.built_ = std::move(samples);
     return made;
 }
 
-void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> only) const {
-    RAWFRAME_CHECK(pose.size() == boneCount_, "a pose of the clip's skeleton");
-    RAWFRAME_CHECK(only.empty() || only.size() == boneCount_, "a subset of the clip's skeleton");
-    const std::vector<BoneIndex>& kBones = *bones_;
+void BoundClip::sample(double time, Pose& pose, std::span<const std::uint32_t> only) const {
+    if (built_ == nullptr) {
+        return;
+    }
+    const maniSkeleton* const kSkeleton = &Posing::rig(pose)->skeleton;
+    maniPose* const kPose = Posing::theirs(pose);
+    auto at = static_cast<float>(placed(*clip_, time));
+    if (clip_->loop == Loop::Loop) {
+        // Single precision may round up to the end, which is the beginning again.
+        at = std::min(at, std::nextafter(static_cast<float>(clip_->duration), 0.0F));
+    }
+    const bool kAll = only.empty() || clip_->additive.has_value();
+    if (kAll) {
+        must(maniClip_Sample(&built_->clip, kSkeleton, at, kPose));
+    } else {
+        must(maniPose_SetRest(kPose, kSkeleton));
+        must(maniClip_SampleBones(
+            &built_->clip, kSkeleton, at, only.data(), static_cast<std::uint32_t>(only.size()), kPose));
+    }
+    if (steps_ == nullptr) {
+        return;
+    }
     const double kTime = placed(*clip_, time);
     std::size_t place = 0;
-    for (std::size_t at = 0; at < kBones.size(); ++at) {
-        if (clip_->tracks[at].property.has_value() || (!only.empty() && only[kBones[at].value] == 0)) {
+    for (const std::size_t kStep : *steps_) {
+        const Track& track = clip_->tracks[kStep];
+        const std::size_t kBone = (*bones_)[kStep].value;
+        if (!kAll && !std::ranges::binary_search(only, Posing::rig(pose)->places[kBone])) {
             continue;
         }
-        const Track& track = clip_->tracks[at];
-        const std::array<double, 4> kValue =
-            sampledAt(*clip_,
-                      track,
-                      kTime,
-                      place,
-                      std::span{arcs_->arcs}.subspan(arcs_->firsts[at], arcs_->firsts[at + 1] - arcs_->firsts[at]));
-        Transform bone = pose.bone(kBones[at].value);
-        switch (track.channel) {
-        case Channel::Translation:
-            bone.translation = {kValue[0], kValue[1], kValue[2]};
-            break;
-        case Channel::Rotation:
+        // An additive clip's values are the differences the library has.
+        const std::array<double, 4> kValue = sampledAt(*clip_, track, kTime, place);
+        Transform bone = pose.bone(kBone);
+        if (track.channel == Channel::Rotation) {
             bone.rotation = kValue;
-            break;
-        case Channel::Scale:
-            bone.scale = {kValue[0], kValue[1], kValue[2]};
-            break;
-        case Channel::Float:
-        case Channel::Discrete:
-            break;
+        } else {
+            std::array<double, 3>& moved = track.channel == Channel::Scale ? bone.scale : bone.translation;
+            moved = {kValue[0], kValue[1], kValue[2]};
         }
-        pose.set(kBones[at].value, bone);
+        pose.set(kBone, bone);
     }
 }
 
 std::array<double, 4> sampleTrack(const Clip& clip, const Track& track, double time) {
     std::size_t place = 0;
-    return sampledAt(clip, track, placed(clip, time), place, {});
+    return sampledAt(clip, track, placed(clip, time), place);
 }
 
 std::array<double, 4> sampleTrackAtEnd(const Clip& clip, const Track& track) {

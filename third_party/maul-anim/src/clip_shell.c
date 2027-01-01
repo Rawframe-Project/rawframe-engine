@@ -14,6 +14,7 @@
 #include "clip_shell.h"
 
 #include "additive.h"
+#include "skeleton_view.h"
 
 #include <math.h>
 
@@ -68,22 +69,9 @@ maniTransform maniShellAbsolute(const maniSkeleton* skeleton, uint32_t bone, boo
     {
         return t;
     }
-    maniTransform rest = maniSkeleton_GetRest(skeleton, bone);
+    maniTransform rest = maniSkeletonRestOf(skeleton, bone);
     maniAddTransform(&rest, &t, 1.0f);
     return rest;
-}
-
-void maniShellModels(const maniSkeleton* skeleton, const maniPose* pose, maniShellMatrix* out)
-{
-    uint32_t n = maniSkeleton_GetBoneCount(skeleton);
-    bool additive = maniPose_IsDifference(pose);
-    for (uint32_t b = 0; b < n; ++b)
-    {
-        maniShellMatrix local =
-            maniShellLocal(maniShellAbsolute(skeleton, b, additive, maniPose_GetLocal(pose, b)));
-        uint32_t parent = maniSkeleton_GetParent(skeleton, b);
-        out[b] = parent == MANI_NO_BONE ? local : maniShellMul(&out[parent], &local);
-    }
 }
 
 double maniShellError(const maniShellMatrix* a, const maniShellMatrix* b, double distance)

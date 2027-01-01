@@ -63,17 +63,12 @@ std::shared_ptr<const SpringSet> tail(const animation::SpringJoint& joint,
 
 /// The body as it stands, its tail's second bone scaled to `middle`.
 animation::Pose standing(double middle = 1) {
-    std::vector<std::optional<animation::BoneIndex>> parents;
-    for (const animation::Bone& bone : body().bones) {
-        parents.push_back(bone.parent);
-    }
-    animation::Pose local = animation::bindPose(body());
-    animation::Transform second = local.bone(kSecond);
+    animation::Pose made = *animation::bindPose(body());
+    animation::Transform second = made.bone(kSecond);
     second.scale = {middle, middle, middle};
-    local.set(kSecond, second);
-    animation::Pose model;
-    animation::toModelSpace(parents, local, model);
-    return model;
+    made.set(kSecond, second);
+    made.stand();
+    return made;
 }
 
 double apart(const animation::Transform& one, const animation::Transform& other) {
@@ -103,18 +98,19 @@ RAWFRAME_TEST(ATailStreamsBackAlikeAtEveryRateAndKeepsItsLength) {
     const animation::Pose kSlow = after(kSet, 2, 60, 4, 0);
     const animation::Pose kFast = after(kSet, 2, 144, 4, 0);
     std::printf("the tip hangs %.1f cm behind at 60 pictures a second, %.1f at 144\n",
-                -100 * kSlow.bone(kTip).translation[2],
-                -100 * kFast.bone(kTip).translation[2]);
-    RAWFRAME_EXPECT(kSlow.bone(kTip).translation[2] < -0.05);
-    RAWFRAME_EXPECT(apart(kSlow.bone(kTip), kFast.bone(kTip)) < 0.002);
-    RAWFRAME_EXPECT(std::abs(apart(kSlow.bone(kTip), kSlow.bone(kSecond)) - 0.2) < 1e-6);
+                -100 * kSlow.standing(kTip).translation[2],
+                -100 * kFast.standing(kTip).translation[2]);
+    RAWFRAME_EXPECT(kSlow.standing(kTip).translation[2] < -0.05);
+    RAWFRAME_EXPECT(apart(kSlow.standing(kTip), kFast.standing(kTip)) < 0.002);
+    RAWFRAME_EXPECT(std::abs(apart(kSlow.standing(kTip), kSlow.standing(kSecond)) - 0.2) < 1e-6);
     // What is tied to it goes with it, as far off as ever and no other way round.
-    RAWFRAME_EXPECT(apart(kSlow.bone(kRibbon), kSlow.bone(kTip)) < 1e-6 && kSlow.bone(kRibbon).translation[2] < -0.05);
+    RAWFRAME_EXPECT(apart(kSlow.standing(kRibbon), kSlow.standing(kTip)) < 1e-6 &&
+                    kSlow.standing(kRibbon).translation[2] < -0.05);
 }
 
 RAWFRAME_TEST(WindCarriesATailItsWay) {
     const auto kSet = tail({.stiffness = 0.3, .drag = 0.4, .gravity = {0, -0.3, 0}});
-    RAWFRAME_EXPECT(after(kSet, 2, 60, 0, 5).bone(kTip).translation[0] > 0.05);
+    RAWFRAME_EXPECT(after(kSet, 2, 60, 0, 5).standing(kTip).translation[0] > 0.05);
     // As fast as the air, it feels none.
     Swing swing{kSet};
     animation::Pose shown;
@@ -122,7 +118,7 @@ RAWFRAME_TEST(WindCarriesATailItsWay) {
         shown = standing();
         swing.hang({.position = {5.0 * picture / 60, 0, 0}, .wind = {5, 0, 0}}, 1.0 / 60, 1, shown);
     }
-    RAWFRAME_EXPECT(apart(shown.bone(kTip), standing().bone(kTip)) < 0.005);
+    RAWFRAME_EXPECT(apart(shown.standing(kTip), standing().standing(kTip)) < 0.005);
 }
 
 RAWFRAME_TEST(AFigureThatGrowsWhereItStandsIsNotThrownThroughTheAir) {
@@ -132,7 +128,7 @@ RAWFRAME_TEST(AFigureThatGrowsWhereItStandsIsNotThrownThroughTheAir) {
     for (int picture = 0; picture <= 60; ++picture) {
         shown = standing();
         swing.hang({.position = {100, 0, -100}, .scale = 1 + (picture / 60.0)}, 1.0 / 60, 1, shown);
-        RAWFRAME_EXPECT(apart(shown.bone(kTip), standing().bone(kTip)) < 1e-6);
+        RAWFRAME_EXPECT(apart(shown.standing(kTip), standing().standing(kTip)) < 1e-6);
     }
 }
 
@@ -144,20 +140,20 @@ RAWFRAME_TEST(WhatHangsOnABoneScaledToNoughtIsAtItsPlace) {
         shown = standing(kHidden ? 0 : 1);
         swing.hang({.position = {0, 0, picture / 15.0}}, 1.0 / 60, 1, shown);
         if (kHidden) {
-            RAWFRAME_EXPECT(apart(shown.bone(kTip), shown.bone(kSecond)) < 1e-9);
-            RAWFRAME_EXPECT(apart(shown.bone(kRibbon), shown.bone(kSecond)) < 1e-9);
-            RAWFRAME_EXPECT(shown.bone(kRibbon).scale == (std::array<double, 3>{}));
+            RAWFRAME_EXPECT(apart(shown.standing(kTip), shown.standing(kSecond)) < 1e-9);
+            RAWFRAME_EXPECT(apart(shown.standing(kRibbon), shown.standing(kSecond)) < 1e-9);
+            RAWFRAME_EXPECT(shown.standing(kRibbon).scale == (std::array<double, 3>{}));
         }
     }
     // It swings on, as long as ever.
-    RAWFRAME_EXPECT(shown.bone(kTip).translation[2] < -0.03);
-    RAWFRAME_EXPECT(std::abs(apart(shown.bone(kTip), shown.bone(kSecond)) - 0.2) < 1e-6);
+    RAWFRAME_EXPECT(shown.standing(kTip).translation[2] < -0.03);
+    RAWFRAME_EXPECT(std::abs(apart(shown.standing(kTip), shown.standing(kSecond)) - 0.2) < 1e-6);
 }
 
 RAWFRAME_TEST(ATailTurnsNoFartherThanItsLimit) {
     const auto kSet = tail({.stiffness = 0, .drag = 0.9, .limit = animation::SpringLimit{.angle = 20}});
     const animation::Pose kShown = after(kSet, 1, 60, 20, 0);
-    const double kBack = -(kShown.bone(kSecond).translation[2] - kShown.bone(1).translation[2]);
+    const double kBack = -(kShown.standing(kSecond).translation[2] - kShown.standing(1).translation[2]);
     RAWFRAME_EXPECT(kBack > 0.2 * std::sin(0.30) && kBack < 0.2 * std::sin(0.36));
 }
 
@@ -165,8 +161,8 @@ RAWFRAME_TEST(ALockOfOneBoneSwingsByItsTip) {
     // The tail's tip, which no chain of bones alone could swing.
     const auto kSet = tail({.stiffness = 0.3, .drag = 0.4}, {.bones = {{1, 4}}, .tip = {{0, -0.2, 0}}});
     const animation::Pose kShown = after(kSet, 1, 60, 4, 0);
-    const animation::Transform tip = kShown.bone(kTip);
-    RAWFRAME_EXPECT(apart(tip, standing().bone(kTip)) < 1e-6);
+    const animation::Transform tip = kShown.standing(kTip);
+    RAWFRAME_EXPECT(apart(tip, standing().standing(kTip)) < 1e-6);
     // It hangs down, so what it turned about the left is how far its end went back.
     RAWFRAME_EXPECT(tip.rotation[0] > 0.1);
 }
@@ -185,16 +181,16 @@ RAWFRAME_TEST(ATailHangsAtRestWhereItWasNotSeenAndWhereItLeapt) {
         for (int picture = 0; picture < 30; ++picture) {
             shown = kHung(0.1 * picture, 1.0 / 60, 1);
         }
-        return apart(shown.bone(kTip), kRest.bone(kTip)) > 0.02;
+        return apart(shown.standing(kTip), kRest.standing(kTip)) > 0.02;
     };
-    RAWFRAME_EXPECT(apart(kHung(0, 1.0 / 60, 1).bone(kTip), kRest.bone(kTip)) < 1e-6);
+    RAWFRAME_EXPECT(apart(kHung(0, 1.0 / 60, 1).standing(kTip), kRest.standing(kTip)) < 1e-6);
     RAWFRAME_EXPECT(kSwings());
-    RAWFRAME_EXPECT(apart(kHung(900, 1.0 / 60, 1).bone(kTip), kRest.bone(kTip)) < 1e-6);
+    RAWFRAME_EXPECT(apart(kHung(900, 1.0 / 60, 1).standing(kTip), kRest.standing(kTip)) < 1e-6);
     RAWFRAME_EXPECT(kSwings());
-    RAWFRAME_EXPECT(apart(kHung(3, 1, 1).bone(kTip), kRest.bone(kTip)) < 1e-6);
+    RAWFRAME_EXPECT(apart(kHung(3, 1, 1).standing(kTip), kRest.standing(kTip)) < 1e-6);
     // Set down a step away, which no distance tells.
     RAWFRAME_EXPECT(kSwings());
-    RAWFRAME_EXPECT(apart(kHung(3, 1.0 / 60, 1, 1).bone(kTip), kRest.bone(kTip)) < 1e-6);
+    RAWFRAME_EXPECT(apart(kHung(3, 1.0 / 60, 1, 1).standing(kTip), kRest.standing(kTip)) < 1e-6);
     // By no weight the pose is left to the bit.
     RAWFRAME_EXPECT(kHung(3.1, 1.0 / 60, 0, 1) == kRest);
 }

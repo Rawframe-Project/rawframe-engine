@@ -6,6 +6,7 @@
 #include "rawframe/animation/variant.h"
 #include "rawframe/test/test.h"
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -106,24 +107,28 @@ RAWFRAME_TEST(AnInstanceGoesOnInAVariantOfItsGraph) {
         evaluator.evaluate(instance, pose);
         return pose.bone(0).translation[0];
     };
+    // A clip's samples are compressed, to a tenth of a millimeter.
+    const auto kIsAt = [&kAt](double seconds, double place) {
+        return std::abs(kAt(seconds) - place) < 2e-4;
+    };
     RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, {1.0, 0.0}).has_value());
-    RAWFRAME_EXPECT(kAt(0.0) == 0.0 && kAt(0.5) == 4.0 && events.size() == 1);
+    RAWFRAME_EXPECT(kIsAt(0.0, 0.0) && kIsAt(0.5, 4.0) && events.size() == 1);
     // Half through its blow with the sword, it is half through with the bow, and what the
     // sword's clip was in has its end.
     events.clear();
     RAWFRAME_EXPECT(instance.become(kBow, events) && events.size() == 1 && events[0].edge == EventEdge::End);
-    RAWFRAME_EXPECT(kAt(0.0) == 2.0 && events.empty() && instance.state(2) == 0);
-    RAWFRAME_EXPECT(kAt(0.5) == 3.0);
+    RAWFRAME_EXPECT(kIsAt(0.0, 2.0) && events.empty() && instance.state(2) == 0);
+    RAWFRAME_EXPECT(kIsAt(0.5, 3.0));
     // The clip that both have is as it was, and back it goes the same way.
-    RAWFRAME_EXPECT(instance.become(kSword, events) && kAt(0.0) == 6.0);
+    RAWFRAME_EXPECT(instance.become(kSword, events) && kIsAt(0.0, 6.0));
     // Another graph is not gone on in.
     Graph other = fighter();
     std::get<StateMachineNode>(other.nodes[2].node).entry = "fights";
-    RAWFRAME_EXPECT(!instance.become(kCompiled(other), events) && kAt(0.0) == 6.0);
+    RAWFRAME_EXPECT(!instance.become(kCompiled(other), events) && kIsAt(0.0, 6.0));
     // Ended with one clip it has ended with the next, whose event at its end was heard.
     instance = GraphInstance{kCompiled(*varied(fighter(), {.graph = "a", .clips = {{2, kJabId}}}))};
     RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, {1.0, 0.0}).has_value());
-    RAWFRAME_EXPECT(kAt(0.0) == 0.0 && kAt(1.0) == 1.0 && events.size() == 1);
+    RAWFRAME_EXPECT(kIsAt(0.0, 0.0) && kIsAt(1.0, 1.0) && events.size() == 1);
     RAWFRAME_EXPECT(instance.become(kCompiled(*varied(fighter(), {.graph = "a", .clips = {{2, kPokeId}}})), events));
-    RAWFRAME_EXPECT(kAt(0.25) == 1.0 && events.empty());
+    RAWFRAME_EXPECT(kIsAt(0.25, 1.0) && events.empty());
 }

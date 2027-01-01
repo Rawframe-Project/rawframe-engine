@@ -22,6 +22,9 @@
 //       transform (translation 3, rotation 4, scale 3) in model space
 //       per spring MANI_SPRING_BONE_WORDS: its center's, likewise (0s
 //       for none)
+//       per joint, in a set whose step rate is not its reference rate,
+//       MANI_SPRING_WENT_WORDS: its head at the last step (3) and at the
+//       one before (3), in the simulation's space
 //
 // A call works in an area of its own after the block (no part of it or
 // of a saved state; a graph instance's room holds a node's): each bone
@@ -72,6 +75,7 @@ enum
 
 #define MANI_SPRING_JOINT_WORDS 17u
 #define MANI_SPRING_BONE_WORDS  10u
+#define MANI_SPRING_WENT_WORDS  6u
 
 // A joint's words in the work area.
 enum
@@ -143,6 +147,18 @@ static inline uint64_t maniSpringCenterAt(const maniSpringSet* set, uint32_t spr
 {
     return maniSpringColliderAt(set, set->colliderCount) +
            (uint64_t)spring * MANI_SPRING_BONE_WORDS;
+}
+
+// Whether a set steps at another rate than its values were tuned at.
+MANI_NODISCARD static inline bool maniSpringConverts(const maniSpringSet* set)
+{
+    return set->stepRate != set->referenceRate;
+}
+
+// Where a joint's head was, in a set that converts.
+static inline uint64_t maniSpringWentAt(const maniSpringSet* set, uint32_t joint)
+{
+    return maniSpringCenterAt(set, set->springCount) + (uint64_t)joint * MANI_SPRING_WENT_WORDS;
 }
 
 // The words of a set's work area.

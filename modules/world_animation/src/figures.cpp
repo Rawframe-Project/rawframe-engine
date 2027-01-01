@@ -12,15 +12,13 @@
 namespace rawframe::world_animation {
 
 std::size_t Poser::pose(const animation::GraphInstance& instance, PosedFor to, bool rooted, animation::Pose& into) {
-    evaluator_.evaluate(instance, local_, to.subset);
+    evaluator_.evaluate(instance, into, to.subset);
     if (rooted) {
-        animation::removeRootMotion(instance.graph(), local_);
+        animation::removeRootMotion(instance.graph(), into);
     }
     // The graph's stages, on the pose where the entity is; a server runs only
     // the simulation's.
-    const std::size_t kStages = evaluator_.modify(instance, local_, to.simulationOnly);
-    animation::toModelSpace(instance.graph().parents(), local_, into);
-    return kStages;
+    return evaluator_.modify(instance, into, to.simulationOnly);
 }
 
 namespace {
@@ -36,46 +34,37 @@ constexpr double kSudden = 3;
 constexpr std::uint32_t kWariest = 8;
 
 /// How sharply three poses, `first` and `second` ticks apart, bend: of all bones the
-/// most, a point `reach` from each turned and scaled along with it.
+/// most, a point `reach` from each turned and scaled along with it. They stand. `stands` is room for
+/// where their bones stand.
 double bendOf(const animation::Pose& was,
               const animation::Pose& begin,
               const animation::Pose& end,
               double first,
               double second,
-              double reach) {
+              double reach,
+              std::array<std::vector<std::array<float, 12>>, 3>& stands) {
+    for (const auto& [kPose, kAt] : {std::pair{&was, 0U}, std::pair{&begin, 1U}, std::pair{&end, 2U}}) {
+        stands.at(kAt).resize(kPose->size());
+        kPose->standing(stands.at(kAt));
+    }
     double most = 0;
     for (std::size_t bone = 0; bone < end.size(); ++bone) {
-        const animation::Transform kWas = was.bone(bone);
-        const animation::Transform kBegin = begin.bone(bone);
-        const animation::Transform kEnd = end.bone(bone);
-        double moved = 0;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            const double kThrown = ((kEnd.translation.at(axis) - kBegin.translation.at(axis)) / second) -
-                                   ((kBegin.translation.at(axis) - kWas.translation.at(axis)) / first);
-            moved += kThrown * kThrown;
+        // How its axes and its place are thrown off the straight way.
+        std::array<double, 12> thrown{};
+        for (std::size_t each = 0; each < thrown.size(); ++each) {
+            const double kMiddle = stands[1][bone].at(each);
+            thrown.at(each) =
+                ((stands[2][bone].at(each) - kMiddle) / second) - ((kMiddle - stands[0][bone].at(each)) / first);
         }
-        // Each turn by its nearer sign to the middle one.
-        double alongWas = 0;
-        double alongEnd = 0;
-        for (std::size_t each = 0; each < 4; ++each) {
-            alongWas += kWas.rotation.at(each) * kBegin.rotation.at(each);
-            alongEnd += kEnd.rotation.at(each) * kBegin.rotation.at(each);
-        }
+        // By how much a turn throws a point one from it: each of the two axes that it
+        // moves goes as far.
         double turned = 0;
-        for (std::size_t each = 0; each < 4; ++each) {
-            const double kMiddle = kBegin.rotation.at(each);
-            const double kThrown =
-                (((alongEnd < 0 ? -kEnd.rotation.at(each) : kEnd.rotation.at(each)) - kMiddle) / second) -
-                ((kMiddle - (alongWas < 0 ? -kWas.rotation.at(each) : kWas.rotation.at(each))) / first);
-            turned += kThrown * kThrown;
+        for (std::size_t each = 0; each < 9; ++each) {
+            turned += thrown.at(each) * thrown.at(each);
         }
-        double grown = 0;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            grown = std::max(grown,
-                             std::abs(((kEnd.scale.at(axis) - kBegin.scale.at(axis)) / second) -
-                                      ((kBegin.scale.at(axis) - kWas.scale.at(axis)) / first)));
-        }
-        most = std::max(most, std::sqrt(moved) + (reach * ((2 * std::sqrt(turned)) + grown)));
+        const double kMoved =
+            std::sqrt((thrown[9] * thrown[9]) + (thrown[10] * thrown[10]) + (thrown[11] * thrown[11]));
+        most = std::max(most, kMoved + (reach * std::sqrt(turned / 2)));
     }
     return most / ((first + second) / 2);
 }
@@ -128,10 +117,13 @@ std::optional<animation::GraphInstance> FiguresState::foretell(const Figure& fig
 }
 
 bool FiguresState::goalsStay(const Figure& figure, const Nearly& to) {
-    const Way& way = *figure.way;
+    Way& way = *figure.way;
     goalsOf(figure.last.instance, goals);
     if (goals == way.goals) {
         return true;
+    }
+    if (goals.size() != way.goals.size()) {
+        return false;
     }
     const std::span<const animation::CompiledGraph::Stage> kStages = figure.last.instance.graph().stages();
     for (std::size_t each = 0; each < kStages.size(); ++each) {
@@ -143,7 +135,8 @@ bool FiguresState::goalsStay(const Figure& figure, const Nearly& to) {
         // and all that hangs on it with it, as far off as the figure is wide.
         double far = std::max(kMoved(0), kMoved(3));
         if (kStages[each].lookAt) {
-            const animation::Transform kBone = way.end.bone(kStages[each].bones[0].value);
+            way.end.stand();
+            const animation::Transform kBone = way.end.standing(kStages[each].bones[0].value);
             const double kAway = apart(&goals[each * 7], kBone.translation.data());
             far = far > 0 ? far * 4 * to.reach / kAway : 0;
         }
@@ -190,10 +183,8 @@ void FiguresState::cutShort(Way& way) const {
     } else if (kUntil < way.to) {
         const ShownPose kShown{
             .last = &way.end, .before = &way.begin, .share = (kUntil - way.from) / (way.to - way.from)};
-        animation::Pose stood(way.end.size());
-        for (std::size_t bone = 0; bone < way.end.size(); ++bone) {
-            stood.set(bone, kShown.bone(bone));
-        }
+        animation::Pose stood;
+        kShown.into(stood);
         way.end = std::move(stood);
         way.to = kUntil;
     }
@@ -211,10 +202,14 @@ bool FiguresState::leadOn(world::EntityHandle entity, Figure& figure, const Near
         figure.way->to = -1;
     }
     Way& way = *figure.way;
-    // Far behind, as one that was not seen a while: it begins anew, a tick long.
-    if (now - way.to >= static_cast<double>(kMost) || way.end.size() != figure.last.instance.graph().bones().size()) {
-        way.begin = posed(figure, *figure.before);
+    // Far behind, as one that was not seen a while, or another skeleton's: it begins
+    // anew, a tick long.
+    if (now - way.to >= static_cast<double>(kMost) || !way.end.alike(figure.last.instance.graph().bindPose())) {
         way.end = posed(figure, figure.last);
+        way.begin = posed(figure, *figure.before);
+        if (!way.begin.alike(way.end)) {
+            way.begin = way.end;
+        }
         way.from = kLast - 1;
         way.to = kLast;
         way.first = true;
@@ -267,7 +262,10 @@ bool FiguresState::leadOn(world::EntityHandle entity, Figure& figure, const Near
         }
         poser.pose(*kThere, {.subset = figure.subset, .simulationOnly = simulationOnly}, figure.last.rooted, way.end);
         ++made;
-        way.bend = bendOf(way.was, way.begin, way.end, way.before, static_cast<double>(ticks), to.reach);
+        way.was.stand();
+        way.begin.stand();
+        way.end.stand();
+        way.bend = bendOf(way.was, way.begin, way.end, way.before, static_cast<double>(ticks), to.reach, stands);
         // One that bends more than the last foretold goes a shorter way: where by much,
         // as a foot that turns back at once, it may be a corner, off by four times as
         // much as a curve.

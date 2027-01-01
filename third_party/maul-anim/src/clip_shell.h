@@ -31,9 +31,6 @@ maniTransform maniShellAbsolute(const maniSkeleton* skeleton, uint32_t bone, boo
                                 maniTransform t);
 maniShellMatrix maniShellMul(const maniShellMatrix* a, const maniShellMatrix* b);
 
-// Every bone's matrix of a pose, parents first.
-void maniShellModels(const maniSkeleton* skeleton, const maniPose* pose, maniShellMatrix* out);
-
 // The farthest one of the three points at distance d on a bone's axes
 // lies apart in two of its matrices.
 double maniShellError(const maniShellMatrix* a, const maniShellMatrix* b, double distance);

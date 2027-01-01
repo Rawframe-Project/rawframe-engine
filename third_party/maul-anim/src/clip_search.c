@@ -28,8 +28,9 @@
 #include "clip_codec.h"
 #include "clip_file.h"
 #include "clip_plan.h"
-#include "clip_shell.h"
+#include "clip_shell_lanes.h"
 #include "clip_view.h"
+#include "skeleton_view.h"
 
 #include "maul-anim/pose.h"
 #include "maul-anim/skeleton.h"
@@ -41,6 +42,16 @@
 #include <stdint.h>
 #include <string.h>
 
+enum
+{
+    // The blocks of lanes a segment takes.
+    kBlocks = (MANI_CLIP_SEGMENT_MAX + MANI_SHELL_LANES - 1) / MANI_SHELL_LANES,
+};
+
+// Where a channel's components are in maniShellParts.
+static const uint32_t kPartOf[3] = {4, 0, 7};
+static const uint32_t kPartSize[3] = {3, 4, 3};
+
 typedef struct Shell
 {
     double own;
@@ -51,6 +62,23 @@ typedef struct Shell
     double reach;
 } Shell;
 
+// Where the full clip has the points of a bone's two shells.
+typedef struct Goal
+{
+    maniShellPoints own;
+    maniShellPoints dominant;
+} Goal;
+
+// What the channels of the bone searched play at each rate, each worked out
+// once: its combinations share them.
+typedef struct Played
+{
+    // The channels' own values, a rotation's three kept.
+    float raw[3][kBlocks][3][MANI_SHELL_LANES];
+    bool ready[3][MANI_CODEC_RAW_RATE + 1][kBlocks];
+    double values[3][MANI_CODEC_RAW_RATE + 1][kBlocks][4][MANI_SHELL_LANES];
+} Played;
+
 // Rate combinations for 1, 2 and 3 sub-tracks, by increasing size.
 #define TABLE_SIZES (25u + 625u + 15625u)
 
@@ -59,23 +87,30 @@ typedef struct Search
     maniCompressPlan* plan;
     uint32_t bones;
     Shell* shells;
-    // A pose, in a block aligned by hand.
+    // A pose, in a block aligned by hand, and its locals.
     uint8_t* poseBlock;
     size_t poseBlockSize;
     maniPose* pose;
-    // Per sample of a segment (or the one sample folding looks at), per
-    // bone: the full clip's locals and matrices, the decoded locals and
-    // matrices, and matrices relative to the bone searched.
-    size_t cells;
-    maniTransform* raw;
-    maniTransform* decoded;
-    maniShellMatrix* rawModels;
-    maniShellMatrix* decodedModels;
-    maniShellMatrix* relative;
+    maniTransform* sample;
+    // The full clip's locals and matrices at eight samples from a multiple of
+    // eight, and which eight.
+    uint32_t rawBlock;
+    maniShellParts* rawParts;
+    maniShellLanes* rawModels;
+    // Of the current segment, kBlocks blocks a bone, a block past its last
+    // sample filled with that one: where the full clip has the points, the
+    // decoded locals, their matrices, their models' and those relative to
+    // the bone searched.
+    Goal* goals;
+    maniShellParts* decoded;
+    maniShellLanes* locals;
+    maniShellLanes* models;
+    maniShellLanes* relative;
     // Per sub-track of the current segment: range bytes and the 16-bit
     // values of rate 0, six each.
     uint8_t* ranges;
     uint8_t* table;
+    Played* played;
 } Search;
 
 static const uint32_t kTableStart[3] = {0, 25, 25 + 2 * 625};
@@ -119,55 +154,121 @@ static void FillTables(uint8_t* table)
     }
 }
 
+static size_t SegmentCells(const Search* s)
+{
+    return (size_t)kBlocks * s->bones;
+}
+
 static void Release(Search* s)
 {
     const maniAllocator* a = s->plan->allocator;
+    size_t cells = SegmentCells(s);
     maniRelease(a, s->shells, s->bones, sizeof(Shell), alignof(Shell));
     maniRelease(a, s->poseBlock, s->poseBlockSize, 1, 8);
-    maniRelease(a, s->raw, 2 * s->cells, sizeof(maniTransform), alignof(maniTransform));
-    maniRelease(a, s->rawModels, 3 * s->cells, sizeof(maniShellMatrix), alignof(maniShellMatrix));
+    maniRelease(a, s->sample, s->bones, sizeof(maniTransform), alignof(maniTransform));
+    maniRelease(a, s->rawParts, s->bones, sizeof(maniShellParts), alignof(maniShellParts));
+    maniRelease(a, s->rawModels, s->bones, sizeof(maniShellLanes), alignof(maniShellLanes));
+    maniRelease(a, s->goals, cells, sizeof(Goal), alignof(Goal));
+    maniRelease(a, s->locals, 3 * cells, sizeof(maniShellLanes), alignof(maniShellLanes));
+    maniRelease(a, s->decoded, cells, sizeof(maniShellParts), alignof(maniShellParts));
     maniRelease(a, s->ranges, 12 * (size_t)s->plan->subCount + 1, 1, 1);
     maniRelease(a, s->table, TABLE_SIZES * 3, 1, 1);
+    maniRelease(a, s->played, 1, sizeof(Played), alignof(Played));
 }
 
 static maniResult Make(maniCompressPlan* p, Search* s)
 {
     const maniAllocator* a = p->allocator;
-    *s = (Search){.plan = p, .bones = maniSkeleton_GetBoneCount(p->skeleton)};
+    *s = (Search){
+        .plan = p, .bones = maniSkeleton_GetBoneCount(p->skeleton), .rawBlock = UINT32_MAX};
     size_t pose = maniSkeleton_GetPoseSize(p->skeleton);
     s->poseBlockSize = pose + MANI_POSE_ALIGNMENT;
-    s->cells = (size_t)MANI_CLIP_SEGMENT_MAX * s->bones;
+    size_t cells = SegmentCells(s);
     s->shells = maniAllocate(a, s->bones, sizeof(Shell), alignof(Shell));
     s->poseBlock = maniAllocate(a, s->poseBlockSize, 1, 8);
-    s->raw = maniAllocate(a, 2 * s->cells, sizeof(maniTransform), alignof(maniTransform));
-    s->rawModels = maniAllocate(a, 3 * s->cells, sizeof(maniShellMatrix), alignof(maniShellMatrix));
+    s->sample = maniAllocate(a, s->bones, sizeof(maniTransform), alignof(maniTransform));
+    s->rawParts = maniAllocate(a, s->bones, sizeof(maniShellParts), alignof(maniShellParts));
+    s->rawModels = maniAllocate(a, s->bones, sizeof(maniShellLanes), alignof(maniShellLanes));
+    s->goals = maniAllocate(a, cells, sizeof(Goal), alignof(Goal));
+    s->locals = maniAllocate(a, 3 * cells, sizeof(maniShellLanes), alignof(maniShellLanes));
+    s->decoded = maniAllocate(a, cells, sizeof(maniShellParts), alignof(maniShellParts));
     s->ranges = maniAllocate(a, 12 * (size_t)p->subCount + 1, 1, 1);
     s->table = maniAllocate(a, TABLE_SIZES * 3, 1, 1);
-    if (s->shells == NULL || s->poseBlock == NULL || s->raw == NULL || s->rawModels == NULL ||
-        s->ranges == NULL || s->table == NULL)
+    s->played = maniAllocate(a, 1, sizeof(Played), alignof(Played));
+    if (s->shells == NULL || s->poseBlock == NULL || s->sample == NULL || s->rawParts == NULL ||
+        s->rawModels == NULL || s->goals == NULL || s->locals == NULL || s->decoded == NULL ||
+        s->ranges == NULL || s->table == NULL || s->played == NULL)
     {
         return mani_errorCapacity;
     }
-    s->decoded = s->raw + s->cells;
-    s->decodedModels = s->rawModels + s->cells;
-    s->relative = s->rawModels + 2 * s->cells;
+    s->models = s->locals + cells;
+    s->relative = s->locals + 2 * cells;
     uint8_t* at = s->poseBlock;
     at += (MANI_POSE_ALIGNMENT - (uintptr_t)at % MANI_POSE_ALIGNMENT) % MANI_POSE_ALIGNMENT;
     FillTables(s->table);
     return maniInitPose(p->skeleton, at, pose, &s->pose);
 }
 
-// The full clip's sample k into row j: its locals and matrices.
-static void LoadRaw(Search* s, uint32_t k, uint32_t j)
+// Whether a bone has one shell, its own, which nothing on it outgrew.
+MANI_NODISCARD static bool OneShell(const Shell* shell)
+{
+    return shell->dominant == shell->own && shell->dominantPrecision == shell->ownPrecision;
+}
+
+static void GoalOf(const Shell* shell, const maniShellLanes* m, Goal* out)
+{
+    maniShellPointLanes(m, shell->dominant, &out->dominant);
+    if (!OneShell(shell))
+    {
+        maniShellPointLanes(m, shell->own, &out->own);
+    }
+}
+
+// How far matrices miss a goal by a bone's shells, a lane: the larger of the
+// two errors less their precisions (at most 0 within both).
+static void Excess(const Shell* shell, const Goal* goal, const maniShellLanes* m,
+                   double out[restrict MANI_SHELL_LANES])
+{
+    maniShellErrorLanes(&goal->dominant, m, shell->dominant, shell->dominantPrecision, out);
+    if (!OneShell(shell))
+    {
+        double own[MANI_SHELL_LANES];
+        maniShellErrorLanes(&goal->own, m, shell->own, shell->ownPrecision, own);
+        for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+        {
+            out[l] = own[l] > out[l] ? own[l] : out[l];
+        }
+    }
+}
+
+// The full clip's samples of a block into the raw locals and matrices, where
+// they do not hold it yet.
+static void LoadRaw(Search* s, uint32_t block)
 {
     const maniCompressPlan* p = s->plan;
-    maniSampleClipAt(p->clip, p->skeleton, k, s->pose, NULL);
-    maniTransform* raw = s->raw + (size_t)j * s->bones;
+    if (s->rawBlock == block)
+    {
+        return;
+    }
+    s->rawBlock = block;
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        uint32_t k = block * MANI_SHELL_LANES + l;
+        uint32_t last = p->clip->sampleCount - 1;
+        maniSampleClipAt(p->clip, p->skeleton, k < last ? k : last, s->pose, NULL);
+        (void)maniPose_ReadLocals(s->pose, 0, s->bones, s->sample);
+        for (uint32_t b = 0; b < s->bones; ++b)
+        {
+            maniShellSetPart(&s->rawParts[b], l, &s->sample[b]);
+        }
+    }
     for (uint32_t b = 0; b < s->bones; ++b)
     {
-        raw[b] = maniPose_GetLocal(s->pose, b);
+        maniShellLanes local;
+        maniShellBoneLanes(s->plan->skeleton, b, s->plan->clip->additive != 0, &s->rawParts[b],
+                           &local);
+        maniShellUnderLanes(s->plan->skeleton, s->rawModels, b, &local, &s->rawModels[b]);
     }
-    maniShellModels(p->skeleton, s->pose, s->rawModels + (size_t)j * s->bones);
 }
 
 // Each bone's shells: its own from the options, its dominant grown
@@ -182,25 +283,29 @@ static void Shells(Search* s)
         double precision = (double)maniPlanPrecision(p, b);
         s->shells[b] = (Shell){own, precision, own, precision, 0.0};
     }
-    for (uint32_t k = 0; k < p->clip->sampleCount; ++k)
+    for (uint32_t k = 0; k < p->clip->sampleCount; k += MANI_SHELL_LANES)
     {
-        LoadRaw(s, k, 0);
+        LoadRaw(s, k / MANI_SHELL_LANES);
         for (uint32_t b = 0; b < s->bones; ++b)
         {
-            maniVec3 t =
-                maniShellAbsolute(p->skeleton, b, p->clip->additive != 0, s->raw[b]).translation;
-            double x = (double)t.x;
-            double y = (double)t.y;
-            double z = (double)t.z;
-            double reach = sqrt(x * x + y * y + z * z);
-            s->shells[b].reach = reach > s->shells[b].reach ? reach : s->shells[b].reach;
+            for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+            {
+                maniVec3 t = maniShellAbsolute(p->skeleton, b, p->clip->additive != 0,
+                                               maniShellGetPart(&s->rawParts[b], l))
+                                 .translation;
+                double x = (double)t.x;
+                double y = (double)t.y;
+                double z = (double)t.z;
+                double reach = sqrt(x * x + y * y + z * z);
+                s->shells[b].reach = reach > s->shells[b].reach ? reach : s->shells[b].reach;
+            }
         }
     }
     // Children come after their parents: walking back, a bone's children
     // have all grown it before it grows its parent.
     for (uint32_t b = s->bones; b-- > 0;)
     {
-        uint32_t parent = maniSkeleton_GetParent(p->skeleton, b);
+        uint32_t parent = maniSkeletonParentInline(p->skeleton, b);
         double reach = s->shells[b].dominant + s->shells[b].reach;
         if (parent != MANI_NO_BONE && reach > s->shells[parent].dominant)
         {
@@ -210,112 +315,121 @@ static void Shells(Search* s)
     }
 }
 
-// How far a matrix misses a reference by a bone's shells: the larger of
-// the two errors less their precisions (at most 0 within both).
-static double Excess(const Shell* shell, const maniShellMatrix* reference, const maniShellMatrix* m)
+// A sub-track's folded value in every lane of its bone's locals.
+static void SetFolded(const Search* s, const maniSubTrack* t, maniShellParts* out)
 {
-    double own = maniShellError(reference, m, shell->own) - shell->ownPrecision;
-    double dominant = maniShellError(reference, m, shell->dominant) - shell->dominantPrecision;
-    return own > dominant ? own : dominant;
-}
-
-// A bone's matrix from a local, under its parent's matrix in a row.
-static maniShellMatrix Under(const Search* s, const maniShellMatrix* row, uint32_t bone,
-                             maniTransform local)
-{
-    const maniCompressPlan* p = s->plan;
-    maniShellMatrix m =
-        maniShellLocal(maniShellAbsolute(p->skeleton, bone, p->clip->additive != 0, local));
-    uint32_t parent = maniSkeleton_GetParent(p->skeleton, bone);
-    return parent == MANI_NO_BONE ? m : maniShellMul(&row[parent], &m);
-}
-
-// A bone's local of row 0 with its sub-tracks before `before` set as
-// decided (folded ones to their value, animated ones to themselves).
-static maniTransform Folded(const Search* s, uint32_t bone, uint32_t before)
-{
-    const maniCompressPlan* p = s->plan;
-    maniTransform local = s->raw[bone];
-    for (uint32_t i = p->boneSubs[bone]; i < before; ++i)
+    maniTransform local = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
+    maniPlanSetChannel(s->plan, t, 0, MANI_CODEC_RAW_RATE, NULL, &local);
+    maniShellParts one;
+    maniShellSetPart(&one, 0, &local);
+    for (uint32_t i = 0; i < kPartSize[t->channel]; ++i)
     {
-        if (p->subs[i].form != maniClipFormAnimated)
+        for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
         {
-            maniPlanSetChannel(p, &p->subs[i], 0, MANI_CODEC_RAW_RATE, NULL, &local);
+            out->v[kPartOf[t->channel] + i][l] = one.v[kPartOf[t->channel] + i][0];
         }
     }
-    return local;
 }
 
-// Folding one channel of every bone track over the clip: for each, whether
-// the rest and whether the first value keep the bone within its shells.
-static void FoldChannel(Search* s, uint32_t channel, bool* restOk, bool* firstOk)
+// Whether a sub-track's folding to a form keeps its bone within its shells
+// at the samples loaded, its sub-tracks before as decided.
+MANI_NODISCARD static bool Holds(const Search* s, const maniShellParts* base, maniSubTrack t,
+                                 uint32_t form)
 {
-    maniCompressPlan* p = s->plan;
+    maniShellParts parts = *base;
+    t.form = form;
+    SetFolded(s, &t, &parts);
+    maniShellLanes local;
+    maniShellLanes m;
+    maniShellBoneLanes(s->plan->skeleton, t.bone, s->plan->clip->additive != 0, &parts, &local);
+    maniShellUnderLanes(s->plan->skeleton, s->rawModels, t.bone, &local, &m);
+    double e[MANI_SHELL_LANES];
+    Goal goal;
+    GoalOf(&s->shells[t.bone], &s->rawModels[t.bone], &goal);
+    Excess(&s->shells[t.bone], &goal, &m, e);
+    bool holds = true;
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        holds = holds && e[l] <= 0.0;
+    }
+    return holds;
+}
+
+// For each sub-track marked in holds, whether its folding to a form keeps
+// its bone within its shells over the whole clip.
+static void FoldTo(Search* s, uint32_t form, bool* holds)
+{
+    const maniCompressPlan* p = s->plan;
+    uint32_t left = 0;
     for (uint32_t i = 0; i < p->subCount; ++i)
     {
-        restOk[i] = p->subs[i].channel == channel;
-        firstOk[i] = restOk[i];
+        left += holds[i] ? 1 : 0;
     }
-    for (uint32_t k = 0; k < p->clip->sampleCount; ++k)
+    for (uint32_t k = 0; k < p->clip->sampleCount && left > 0; k += MANI_SHELL_LANES)
     {
-        LoadRaw(s, k, 0);
+        LoadRaw(s, k / MANI_SHELL_LANES);
         for (uint32_t i = 0; i < p->subCount; ++i)
         {
-            maniSubTrack t = p->subs[i];
-            if (!restOk[i] && !firstOk[i])
+            if (!holds[i])
             {
                 continue;
             }
-            maniTransform base = Folded(s, t.bone, i);
-            const Shell* shell = &s->shells[t.bone];
-            const maniShellMatrix* reference = &s->rawModels[t.bone];
-            maniTransform local = base;
-            t.form = maniClipFormDefault;
-            maniPlanSetChannel(p, &t, 0, MANI_CODEC_RAW_RATE, NULL, &local);
-            maniShellMatrix m = Under(s, s->rawModels, t.bone, local);
-            restOk[i] = restOk[i] && Excess(shell, reference, &m) <= 0.0;
-            local = base;
-            t.form = maniClipFormConstant;
-            maniPlanSetChannel(p, &t, 0, MANI_CODEC_RAW_RATE, NULL, &local);
-            m = Under(s, s->rawModels, t.bone, local);
-            firstOk[i] = firstOk[i] && Excess(shell, reference, &m) <= 0.0;
-        }
-    }
-    for (uint32_t i = 0; i < p->subCount; ++i)
-    {
-        if (p->subs[i].channel == channel)
-        {
-            p->subs[i].form = restOk[i]    ? maniClipFormDefault
-                              : firstOk[i] ? maniClipFormConstant
-                                           : maniClipFormAnimated;
+            const maniSubTrack* t = &p->subs[i];
+            maniShellParts parts = s->rawParts[t->bone];
+            for (uint32_t before = p->boneSubs[t->bone]; before < i; ++before)
+            {
+                if (p->subs[before].form != maniClipFormAnimated)
+                {
+                    SetFolded(s, &p->subs[before], &parts);
+                }
+            }
+            holds[i] = Holds(s, &parts, *t, form);
+            left -= holds[i] ? 0 : 1;
         }
     }
 }
 
-maniResult maniSearchFold(maniCompressPlan* p)
+// Folding one channel of every bone track: to the rest where that holds,
+// else to its first value where that does.
+static void FoldChannel(Search* s, uint32_t channel, bool* holds)
 {
-    Search s;
-    maniResult r = Make(p, &s);
-    size_t flags = 2 * (size_t)p->subCount + 1;
-    bool* ok = r == mani_success ? maniAllocate(p->allocator, flags, sizeof(bool), 1) : NULL;
-    r = r == mani_success && ok == NULL ? mani_errorCapacity : r;
-    if (r == mani_success)
+    static const uint32_t kForms[2] = {maniClipFormDefault, maniClipFormConstant};
+    maniCompressPlan* p = s->plan;
+    for (uint32_t f = 0; f < 2; ++f)
     {
-        // Animated until decided, so Folded leaves undecided ones alone.
         for (uint32_t i = 0; i < p->subCount; ++i)
         {
-            p->subs[i].form =
-                p->subs[i].channel == maniSubFloat ? p->subs[i].form : maniClipFormAnimated;
+            holds[i] = p->subs[i].channel == channel && p->subs[i].form == maniClipFormAnimated;
         }
-        Shells(&s);
-        for (uint32_t channel = 0; channel < 3; ++channel)
+        FoldTo(s, kForms[f], holds);
+        for (uint32_t i = 0; i < p->subCount; ++i)
         {
-            FoldChannel(&s, channel, ok, ok + p->subCount);
+            p->subs[i].form = holds[i] ? kForms[f] : p->subs[i].form;
         }
     }
-    maniRelease(p->allocator, ok, flags, sizeof(bool), 1);
-    Release(&s);
-    return r;
+}
+
+static maniResult Fold(Search* s)
+{
+    maniCompressPlan* p = s->plan;
+    size_t flags = (size_t)p->subCount + 1;
+    bool* holds = maniAllocate(p->allocator, flags, sizeof(bool), 1);
+    if (holds == NULL)
+    {
+        return mani_errorCapacity;
+    }
+    // Animated until decided, so that undecided ones are left alone.
+    for (uint32_t i = 0; i < p->subCount; ++i)
+    {
+        p->subs[i].form =
+            p->subs[i].channel == maniSubFloat ? p->subs[i].form : maniClipFormAnimated;
+    }
+    for (uint32_t channel = 0; channel < 3; ++channel)
+    {
+        FoldChannel(s, channel, holds);
+    }
+    maniRelease(p->allocator, holds, flags, sizeof(bool), 1);
+    return mani_success;
 }
 
 // The bone being searched in a segment: its animated sub-tracks and the
@@ -328,6 +442,11 @@ typedef struct Bone
     uint32_t subs[3];
     uint32_t first;
     uint32_t samples;
+    uint32_t blocks;
+    // The block and the bone of the subtree that turned down the last rates:
+    // the likeliest to turn down the next.
+    uint32_t hardBlock;
+    uint32_t hardBone;
 } Bone;
 
 static const uint8_t* RangeOf(const Search* s, uint32_t sub, uint32_t rate)
@@ -339,33 +458,203 @@ static const uint8_t* RangeOf(const Search* s, uint32_t sub, uint32_t rate)
     return s->plan->segmentCount > 1 ? s->ranges + 12 * (size_t)sub : NULL;
 }
 
-// Row j's decoded local of the bone with the given rates.
-static maniTransform Candidate(const Search* s, const Bone* b, const uint8_t* rates, uint32_t j)
+// The sample of a lane: the segment's last past its end.
+static uint32_t SampleOf(const Bone* b, uint32_t block, uint32_t lane)
 {
-    const maniCompressPlan* p = s->plan;
-    maniTransform local = s->decoded[(size_t)j * s->bones + b->bone];
+    uint32_t j = block * MANI_SHELL_LANES + lane;
+    return b->first + (j < b->samples ? j : b->samples - 1);
+}
+
+// maniPlanPlayed a lane, for the rates from 1 to 23.
+static void PlayLanes(const maniSubTrack* t, uint32_t c, const float v[restrict MANI_SHELL_LANES],
+                      uint32_t rate, const uint8_t* range, float out[restrict MANI_SHELL_LANES])
+{
+    float minimum = t->minimum[c];
+    float extent = t->extent[c];
+    float low = range != NULL ? maniCodecRangeByte(range[c]) : 0.0f;
+    float size = range != NULL ? maniCodecRangeByte(range[3 + c]) : 1.0f;
+    float most = (float)((1u << rate) - 1u);
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        float n = extent > 0.0f ? (v[l] - minimum) / extent : 0.0f;
+        n = range == NULL ? n : size > 0.0f ? (n - low) / size : 0.0f;
+        // maniCodecPack, its whole number left in binary32, which holds it.
+        float q = n * most + 0.5f;
+        q = q > 0.0f ? q : 0.0f;
+        q = q < most ? (float)(int32_t)q : most;
+        q = q * maniCodecInverse[rate];
+        q = range == NULL ? q : low + q * size;
+        out[l] = q * extent + minimum;
+    }
+}
+
+// A rotation's four components a lane from the three kept, as
+// maniCodecRotation and maniCodecNormalize.
+static void RotationLanes(float kept[3][MANI_SHELL_LANES], uint32_t dropped,
+                          double out[4][MANI_SHELL_LANES])
+{
+    float q[4][MANI_SHELL_LANES];
+    float squared[MANI_SHELL_LANES];
+    for (uint32_t i = 0, k = 0; i < 4; ++i)
+    {
+        if (i != dropped)
+        {
+            memcpy(q[i], kept[k++], sizeof q[i]);
+        }
+    }
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        q[dropped][l] = maniCodecRebuild(kept[0][l], kept[1][l], kept[2][l]);
+    }
+    bool usual = true;
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        squared[l] =
+            ((q[0][l] * q[0][l] + q[1][l] * q[1][l]) + q[2][l] * q[2][l]) + q[3][l] * q[3][l];
+        usual = usual && squared[l] >= FLT_MIN && squared[l] <= FLT_MAX;
+    }
+    for (uint32_t l = 0; l < MANI_SHELL_LANES && !usual; ++l)
+    {
+        float one[4] = {q[0][l], q[1][l], q[2][l], q[3][l]};
+        maniCodecNormalize(one);
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            out[i][l] = (double)one[i];
+        }
+    }
+    for (uint32_t i = 0; i < 4 && usual; ++i)
+    {
+        for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+        {
+            out[i][l] = (double)(q[i][l] * (1.0f / sqrtf(squared[l])));
+        }
+    }
+}
+
+// What sub-track i of the bone plays in a block at a rate.
+static const double (*PlayedAt(const Search* s, const Bone* b, uint32_t i, uint32_t rate,
+                               uint32_t block)) [MANI_SHELL_LANES]
+{
+    double (*out)[MANI_SHELL_LANES] = s->played->values[i][rate][block];
+    if (!s->played->ready[i][rate][block])
+    {
+        const maniSubTrack* t = &s->plan->subs[b->subs[i]];
+        const uint8_t* range = RangeOf(s, b->subs[i], rate);
+        float v[3][MANI_SHELL_LANES];
+        for (uint32_t c = 0; c < 3; ++c)
+        {
+            const float* raw = s->played->raw[i][block][c];
+            if (rate > 0 && rate < MANI_CODEC_RAW_RATE)
+            {
+                PlayLanes(t, c, raw, rate, range, v[c]);
+                continue;
+            }
+            for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+            {
+                v[c][l] = maniPlanPlayed(t, c, raw[l], rate, range);
+            }
+        }
+        if (t->channel == maniSubRotation)
+        {
+            RotationLanes(v, t->dropped, out);
+        }
+        for (uint32_t c = 0; c < 3 && t->channel != maniSubRotation; ++c)
+        {
+            for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+            {
+                out[c][l] = (double)v[c][l];
+            }
+        }
+        s->played->ready[i][rate][block] = true;
+    }
+    return (const double (*)[MANI_SHELL_LANES])out;
+}
+
+// Begins on a bone: its channels' own values, and none played yet.
+static void BeginPlayed(const Search* s, const Bone* b)
+{
+    memset(s->played->ready, 0, sizeof s->played->ready);
     for (uint32_t i = 0; i < b->count; ++i)
     {
-        maniPlanSetChannel(p, &p->subs[b->subs[i]], b->first + j, rates[i],
-                           RangeOf(s, b->subs[i], rates[i]), &local);
+        for (uint32_t j = 0; j < b->blocks * MANI_SHELL_LANES; ++j)
+        {
+            float v[3];
+            maniPlanValue(s->plan, &s->plan->subs[b->subs[i]],
+                          SampleOf(b, j / MANI_SHELL_LANES, j % MANI_SHELL_LANES), v);
+            for (uint32_t c = 0; c < 3; ++c)
+            {
+                s->played->raw[i][j / MANI_SHELL_LANES][c][j % MANI_SHELL_LANES] = v[c];
+            }
+        }
     }
-    return local;
+}
+
+// A block's decoded locals of the bone with the given rates.
+static void Candidate(const Search* s, const Bone* b, const uint8_t* rates, uint32_t block,
+                      maniShellParts* out)
+{
+    *out = s->decoded[(size_t)block * s->bones + b->bone];
+    for (uint32_t i = 0; i < b->count; ++i)
+    {
+        uint32_t channel = s->plan->subs[b->subs[i]].channel;
+        memcpy(out->v[kPartOf[channel]], PlayedAt(s, b, i, rates[i], block),
+               kPartSize[channel] * sizeof out->v[0]);
+    }
+}
+
+// The bone's matrices in a block at the rates.
+static void Top(const Search* s, const Bone* b, const uint8_t* rates, uint32_t block,
+                maniShellLanes* out)
+{
+    maniShellParts parts;
+    maniShellLanes local;
+    Candidate(s, b, rates, block, &parts);
+    maniShellBoneLanes(s->plan->skeleton, b->bone, s->plan->clip->additive != 0, &parts, &local);
+    maniShellUnderLanes(s->plan->skeleton, s->models + (size_t)block * s->bones, b->bone, &local,
+                        out);
+}
+
+// How far a bone of the subtree misses its shells in a block at worst, the
+// searched bone at top. An error that is no number counts for none.
+static double Miss(const Search* s, const Bone* b, const maniShellLanes* top, uint32_t block,
+                   uint32_t c)
+{
+    size_t at = (size_t)block * s->bones + c;
+    maniShellLanes m;
+    if (c != b->bone)
+    {
+        maniShellMulLanes(top, &s->relative[at], &m);
+    }
+    double e[MANI_SHELL_LANES];
+    Excess(&s->shells[c], &s->goals[at], c == b->bone ? top : &m, e);
+    double worst = -DBL_MAX;
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        worst = e[l] > worst ? e[l] : worst;
+    }
+    return worst;
 }
 
 // How far the bone and its subtree miss their shells at the rates, worst
-// over the segment; stops once past the bound.
-static double Evaluate(const Search* s, const Bone* b, const uint8_t* rates, double bound)
+// over the segment. Past the bound it is any miss that is past it: where
+// the last rates failed is looked at first, as most rates fail there too.
+static double Evaluate(const Search* s, Bone* b, const uint8_t* rates, double bound)
 {
-    double worst = -DBL_MAX;
-    for (uint32_t j = 0; j < b->samples && worst <= bound; ++j)
+    maniShellLanes top;
+    Top(s, b, rates, b->hardBlock, &top);
+    double worst = Miss(s, b, &top, b->hardBlock, b->hardBone);
+    for (uint32_t block = 0; block < b->blocks && worst <= bound; ++block)
     {
-        size_t row = (size_t)j * s->bones;
-        maniShellMatrix top = Under(s, s->decodedModels + row, b->bone, Candidate(s, b, rates, j));
+        Top(s, b, rates, block, &top);
         for (uint32_t c = b->bone; c < b->end && worst <= bound; ++c)
         {
-            maniShellMatrix m = c == b->bone ? top : maniShellMul(&top, &s->relative[row + c]);
-            double e = Excess(&s->shells[c], &s->rawModels[row + c], &m);
-            worst = e > worst ? e : worst;
+            double e = Miss(s, b, &top, block, c);
+            if (e > worst)
+            {
+                worst = e;
+                b->hardBlock = block;
+                b->hardBone = c;
+            }
         }
     }
     return worst;
@@ -394,7 +683,7 @@ static uint32_t Bits(const uint8_t* rates, uint32_t count)
 }
 
 // The chosen combination's index in the bone's table.
-static uint32_t Choose(const Search* s, const Bone* b)
+static uint32_t Choose(const Search* s, Bone* b)
 {
     const uint8_t* table = s->table + kTableStart[b->count - 1];
     uint32_t total = kTableCount[b->count - 1];
@@ -436,27 +725,58 @@ static uint32_t Choose(const Search* s, const Bone* b)
     return best;
 }
 
-// A segment's rows: the full clip's and the decoded (rates at raw),
-// locals and matrices, and each sub-track's ranges.
+// Sample k of the full clip into a lane of a segment's block: its matrices,
+// gathered where the relative ones go later, and the decoded locals, each
+// channel as it plays at the raw rate.
+static void LoadLane(Search* s, uint32_t k, size_t at, uint32_t lane)
+{
+    const maniCompressPlan* p = s->plan;
+    LoadRaw(s, k / MANI_SHELL_LANES);
+    uint32_t from = k % MANI_SHELL_LANES;
+    for (uint32_t b = 0; b < s->bones; ++b)
+    {
+        for (uint32_t i = 0; i < 10; ++i)
+        {
+            s->decoded[at + b].v[i][lane] = s->rawParts[b].v[i][from];
+        }
+        for (uint32_t i = 0; i < 12; ++i)
+        {
+            s->relative[at + b].m[i][lane] = s->rawModels[b].m[i][from];
+        }
+    }
+    for (uint32_t i = 0; i < p->subCount; ++i)
+    {
+        const maniSubTrack* t = &p->subs[i];
+        if (t->channel != maniSubFloat)
+        {
+            maniTransform local = maniShellGetPart(&s->decoded[at + t->bone], lane);
+            maniPlanSetChannel(p, t, k, MANI_CODEC_RAW_RATE, NULL, &local);
+            maniShellSetPart(&s->decoded[at + t->bone], lane, &local);
+        }
+    }
+}
+
+// A segment's blocks: the full clip's points, the decoded locals and their
+// matrices, and each sub-track's ranges.
 static void LoadSegment(Search* s, uint32_t segment)
 {
     const maniCompressPlan* p = s->plan;
-    uint32_t first = p->firsts[segment];
-    uint32_t samples = p->firsts[segment + 1] - first;
-    for (uint32_t j = 0; j < samples; ++j)
+    Bone all = {.first = p->firsts[segment],
+                .samples = p->firsts[segment + 1] - p->firsts[segment]};
+    for (uint32_t block = 0; block * MANI_SHELL_LANES < all.samples; ++block)
     {
-        LoadRaw(s, first + j, j);
-        size_t row = (size_t)j * s->bones;
+        size_t at = (size_t)block * s->bones;
+        for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+        {
+            LoadLane(s, SampleOf(&all, block, l), at, l);
+        }
         for (uint32_t b = 0; b < s->bones; ++b)
         {
-            maniTransform local = s->raw[row + b];
-            for (uint32_t i = p->boneSubs[b];
-                 i < p->subCount && p->subs[i].bone == b && p->subs[i].channel != maniSubFloat; ++i)
-            {
-                maniPlanSetChannel(p, &p->subs[i], first + j, MANI_CODEC_RAW_RATE, NULL, &local);
-            }
-            s->decoded[row + b] = local;
-            s->decodedModels[row + b] = Under(s, s->decodedModels + row, b, local);
+            GoalOf(&s->shells[b], &s->relative[at + b], &s->goals[at + b]);
+            maniShellBoneLanes(p->skeleton, b, p->clip->additive != 0, &s->decoded[at + b],
+                               &s->locals[at + b]);
+            maniShellUnderLanes(p->skeleton, s->models + at, b, &s->locals[at + b],
+                                &s->models[at + b]);
         }
     }
     for (uint32_t i = 0; i < p->subCount; ++i)
@@ -474,9 +794,11 @@ static Bone BoneAt(const Search* s, uint32_t bone, uint32_t segment)
 {
     const maniCompressPlan* p = s->plan;
     Bone b = {.bone = bone,
+              .hardBone = bone,
               .end = maniSkeleton_GetSubtreeEnd(p->skeleton, bone),
               .first = p->firsts[segment],
               .samples = p->firsts[segment + 1] - p->firsts[segment]};
+    b.blocks = (b.samples + MANI_SHELL_LANES - 1) / MANI_SHELL_LANES;
     for (uint32_t i = p->boneSubs[bone];
          i < p->subCount && p->subs[i].bone == bone && p->subs[i].channel != maniSubFloat; ++i)
     {
@@ -491,16 +813,21 @@ static Bone BoneAt(const Search* s, uint32_t bone, uint32_t segment)
 // The subtree's matrices relative to the bone, from the decoded locals.
 static void Relative(Search* s, const Bone* b)
 {
-    for (uint32_t j = 0; j < b->samples; ++j)
+    for (uint32_t block = 0; block < b->blocks; ++block)
     {
-        maniShellMatrix* row = s->relative + (size_t)j * s->bones;
-        const maniTransform* decoded = s->decoded + (size_t)j * s->bones;
+        size_t at = (size_t)block * s->bones;
         for (uint32_t c = b->bone + 1; c < b->end; ++c)
         {
-            maniShellMatrix local = maniShellLocal(
-                maniShellAbsolute(s->plan->skeleton, c, s->plan->clip->additive != 0, decoded[c]));
-            uint32_t parent = maniSkeleton_GetParent(s->plan->skeleton, c);
-            row[c] = parent == b->bone ? local : maniShellMul(&row[parent], &local);
+            uint32_t parent = maniSkeletonParentInline(s->plan->skeleton, c);
+            if (parent == b->bone)
+            {
+                s->relative[at + c] = s->locals[at + c];
+            }
+            else
+            {
+                maniShellMulLanes(&s->relative[at + parent], &s->locals[at + c],
+                                  &s->relative[at + c]);
+            }
         }
     }
 }
@@ -518,34 +845,52 @@ static void Keep(Search* s, const Bone* b, const uint8_t* rates, uint32_t segmen
         memcpy(p->segmentRanges + 6 * at,
                s->ranges + 12 * (size_t)b->subs[i] + (rates[i] == 0 ? 6 : 0), 6);
     }
-    for (uint32_t j = 0; j < b->samples; ++j)
+    for (uint32_t block = 0; block < b->blocks; ++block)
     {
-        s->decoded[(size_t)j * s->bones + b->bone] = Candidate(s, b, rates, j);
+        size_t at = (size_t)block * s->bones + b->bone;
+        maniShellParts parts;
+        Candidate(s, b, rates, block, &parts);
+        s->decoded[at] = parts;
+        maniShellBoneLanes(s->plan->skeleton, b->bone, s->plan->clip->additive != 0, &parts,
+                           &s->locals[at]);
     }
 }
 
-maniResult maniSearchRates(maniCompressPlan* p)
+static void Rates(Search* s)
+{
+    maniCompressPlan* p = s->plan;
+    for (uint32_t segment = 0; segment < p->segmentCount; ++segment)
+    {
+        LoadSegment(s, segment);
+        for (uint32_t bone = s->bones; bone-- > 0;)
+        {
+            Bone b = BoneAt(s, bone, segment);
+            if (b.count == 0)
+            {
+                continue;
+            }
+            BeginPlayed(s, &b);
+            Relative(s, &b);
+            uint32_t e = Choose(s, &b);
+            Keep(s, &b, s->table + kTableStart[b.count - 1] + (size_t)e * b.count, segment);
+        }
+    }
+}
+
+maniResult maniSearchPlan(maniCompressPlan* p)
 {
     Search s;
     maniResult r = Make(p, &s);
     if (r == mani_success)
     {
         Shells(&s);
-        for (uint32_t segment = 0; segment < p->segmentCount; ++segment)
-        {
-            LoadSegment(&s, segment);
-            for (uint32_t bone = s.bones; bone-- > 0;)
-            {
-                Bone b = BoneAt(&s, bone, segment);
-                if (b.count == 0)
-                {
-                    continue;
-                }
-                Relative(&s, &b);
-                uint32_t e = Choose(&s, &b);
-                Keep(&s, &b, s.table + kTableStart[b.count - 1] + (size_t)e * b.count, segment);
-            }
-        }
+        r = Fold(&s);
+    }
+    if (r == mani_success)
+    {
+        maniPlanNumber(p);
+        maniPlanFloatRates(p);
+        Rates(&s);
     }
     Release(&s);
     return r;

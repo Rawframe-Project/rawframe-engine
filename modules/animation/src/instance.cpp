@@ -5,6 +5,7 @@
 #include "graph_parts.h"
 #include "rawframe/animation/errors.h"
 #include "rawframe/base/assert.h"
+#include "rig.h"
 #include "root_motion.h"
 #include "rotation.h"
 #include "text.h"
@@ -220,8 +221,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     }
     auto made = std::make_shared<CompiledGraph>();
     made->parameters_ = graph.parameters;
-    made->bind_ = animation::bindPose(skeleton);
-    made->unchanged_ = Pose(skeleton.bones.size());
+    RAWFRAME_TRY_ASSIGN(made->bind_, animation::bindPose(skeleton));
     for (const Bone& bone : skeleton.bones) {
         made->parents_.push_back(bone.parent);
         made->bones_.push_back(bone.target);
@@ -259,19 +259,30 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     // and the clips each input of a machine reaches.
     BoundClips own;
     BoundClips& binds = bound != nullptr ? *bound : own;
-    std::map<base::Bits128, Shared<double>> weights;
+    std::map<base::Bits128, std::pair<Shared<float>, Shared<float>>> weights;
     std::map<std::size_t, Shared<std::size_t>> reaches;
-    const auto kMaskOf = [&](base::Bits128 id) -> result::Result<Shared<double>> {
+    const auto kMaskTo = [&](base::Bits128 id, Step& step) -> result::Status {
         const auto kNamed = std::ranges::find(masks, id, &NamedMask::id);
         if (kNamed == masks.end() || kNamed->mask == nullptr) {
             return unbound("a node's mask is among those the graph is compiled with");
         }
-        Shared<double>& mask = weights[id];
-        if (mask == nullptr) {
-            RAWFRAME_TRY_ASSIGN(std::vector<double> each, boneWeights(*kNamed->mask, skeleton, skeletonId));
-            mask = std::make_shared<const std::vector<double>>(std::move(each));
+        std::pair<Shared<float>, Shared<float>>& mask = weights[id];
+        if (mask.first == nullptr) {
+            RAWFRAME_TRY_ASSIGN(const std::vector<double> kWeights, boneWeights(*kNamed->mask, skeleton, skeletonId));
+            // As the library has the bones.
+            std::vector<float> inside(kWeights.size(), 0.0F);
+            std::vector<float> outside(kWeights.size(), 1.0F);
+            for (std::size_t bone = 0; bone < kWeights.size(); ++bone) {
+                const std::uint32_t kPlace = Posing::rig(made->bind_)->places[bone];
+                inside[kPlace] = static_cast<float>(kWeights[bone]);
+                outside[kPlace] = 1.0F - inside[kPlace];
+            }
+            mask = {std::make_shared<const std::vector<float>>(std::move(inside)),
+                    std::make_shared<const std::vector<float>>(std::move(outside))};
         }
-        return mask;
+        step.mask = mask.first;
+        step.unmasked = mask.second;
+        return {};
     };
     const auto kCompiled = [&](const GraphNode* node) -> result::Status {
         Step step;
@@ -296,17 +307,18 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             const std::pair<base::Bits128, const Clip*> kBind{skeletonId, clip.get()};
             auto known = binds.find(kBind);
             if (known == binds.end()) {
-                RAWFRAME_TRY_ASSIGN(BoundClip fresh, BoundClip::bind(clip, skeleton, skeletonId));
+                RAWFRAME_TRY_ASSIGN(BoundClip fresh, BoundClip::bind(clip, skeleton, skeletonId, made->bind_));
                 known = binds.emplace(kBind, std::move(fresh)).first;
             }
             const BoundClip& played = known->second;
-            for (std::size_t track = 0; track < clip->tracks.size() && skeleton.rootMotion.has_value(); ++track) {
+            const std::vector<Track>& tracks = played.clip().tracks;
+            for (std::size_t track = 0; track < tracks.size() && skeleton.rootMotion.has_value(); ++track) {
                 if (played.bone(track).value != 0) {
                     continue;
                 }
-                if (clip->tracks[track].channel == Channel::Translation) {
+                if (tracks[track].channel == Channel::Translation) {
                     step.rootTranslation = track;
-                } else if (clip->tracks[track].channel == Channel::Rotation) {
+                } else if (tracks[track].channel == Channel::Rotation) {
                     step.rootRotation = track;
                 }
             }
@@ -370,7 +382,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             }
             syncOf(kPlane->phaseSync, kPlane->points, step);
         } else if (const auto* kMask = std::get_if<MaskNode>(&node->node)) {
-            RAWFRAME_TRY_ASSIGN(step.mask, kMaskOf(kMask->mask));
+            RAWFRAME_TRY(kMaskTo(kMask->mask, step));
             step.inputs.push_back(steps.at(kMask->inside.node));
             step.inputs.push_back(steps.at(kMask->outside.node));
         } else if (const auto* kOneShot = std::get_if<OneShotNode>(&node->node)) {
@@ -384,7 +396,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 shot.whichParameter = kParameter(std::get<ParameterRef>(kOneShot->which));
             }
             if (kOneShot->mask.has_value()) {
-                RAWFRAME_TRY_ASSIGN(step.mask, kMaskOf(*kOneShot->mask));
+                RAWFRAME_TRY(kMaskTo(*kOneShot->mask, step));
             }
             step.inputs.push_back(steps.at(kOneShot->base.node));
             for (const State& each : kOneShot->shots) {
@@ -570,7 +582,11 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             stage.bones = {*kBone, *kBone, *kBone};
             stage.lookAt = true;
             stage.goal = kNumbers(look.goal);
-            stage.axis = look.axis;
+            // Of length one, as it is solved with: by its largest first, whose square fits.
+            const double kLargest = std::max({std::abs(look.axis[0]), std::abs(look.axis[1]), std::abs(look.axis[2])});
+            std::array<double, 3> axis{look.axis[0] / kLargest, look.axis[1] / kLargest, look.axis[2] / kLargest};
+            const double kLength = std::sqrt((axis[0] * axis[0]) + (axis[1] * axis[1]) + (axis[2] * axis[2]));
+            stage.axis = {axis[0] / kLength, axis[1] / kLength, axis[2] / kLength};
         }
         made->stages_.push_back(stage);
     }

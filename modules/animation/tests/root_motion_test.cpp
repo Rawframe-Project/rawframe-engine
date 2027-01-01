@@ -15,9 +15,12 @@ using namespace rawframe::animation;
 
 namespace {
 
-bool near(double a, double b) {
-    return std::abs(a - b) <= 1e-9;
+bool near(double a, double b, double tolerance = 1e-7) {
+    return std::abs(a - b) <= tolerance;
 }
+
+/// What compressing a clip may move, in meters or in half a turn's sine.
+constexpr double kCompressed = 1e-4;
 
 constexpr base::Bits128 kSkeletonId{7, 7};
 constexpr base::Bits128 kRoot{1, 1};
@@ -136,6 +139,28 @@ RAWFRAME_TEST(AnAdvanceSaysHowTheRootMoved) {
     RAWFRAME_EXPECT(advanced(kept, 0.25) == Transform{});
 }
 
+RAWFRAME_TEST(TheRootMovesWhereverItsTrackStands) {
+    constexpr base::Bits128 kArm{1, 0};
+    Skeleton armed = rig();
+    armed.bones.push_back(
+        Bone{.target = kArm, .name = "arm", .parent = BoneIndex{0}, .bind = {.translation = {1, 0, 0}}});
+    Clip clip = *stroll();
+    clip.tracks.insert(
+        clip.tracks.begin(),
+        Track{.bone = kArm, .channel = Channel::Translation, .keys = {Key{.time = 0.0, .value = {1, 0, 0}}}});
+    const Graph kGraph{.parameters = {},
+                       .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kStrollId}},
+                                 GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
+                       .presentation = {}};
+    const std::vector<NamedClip> kClips{{kStrollId, std::make_shared<const Clip>(clip)}};
+    const auto kCompiled = CompiledGraph::compile(kGraph, armed, kSkeletonId, kClips);
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    if (kCompiled.has_value()) {
+        GraphInstance instance{*kCompiled};
+        RAWFRAME_EXPECT(near(advanced(instance, 0.25).translation[0], 0.5));
+    }
+}
+
 RAWFRAME_TEST(MotionIsInTheCharactersOwnFrame) {
     // A period: two meters ahead and a quarter turn. Two periods in one
     // advance: the second's two meters are along the first's turn.
@@ -181,8 +206,8 @@ RAWFRAME_TEST(ThePoseIsDrawnWithItsMotionTakenOut) {
     evaluator.evaluate(instance, pose);
     // A meter along x and an eighth turn in the clip; the root stays where
     // the bind is, keeping the z it was not asked to give.
-    RAWFRAME_EXPECT(near(pose.bone(0).translation[0], 1.0) &&
-                    near(pose.bone(0).rotation[2], aboutZ(0.785398163397448)[2]));
+    RAWFRAME_EXPECT(near(pose.bone(0).translation[0], 1.0, kCompressed) &&
+                    near(pose.bone(0).rotation[2], aboutZ(0.785398163397448)[2], kCompressed));
     removeRootMotion(instance.graph(), pose);
     RAWFRAME_EXPECT(pose.bone(0).translation == (std::array<double, 3>{0, 0, 1}));
     RAWFRAME_EXPECT(near(pose.bone(0).rotation[2], 0.0) && near(pose.bone(0).rotation[3], 1.0));
@@ -191,5 +216,5 @@ RAWFRAME_TEST(ThePoseIsDrawnWithItsMotionTakenOut) {
     RAWFRAME_EXPECT(kept.advance(0.5, events));
     evaluator.evaluate(kept, pose);
     removeRootMotion(kept.graph(), pose);
-    RAWFRAME_EXPECT(near(pose.bone(0).translation[0], 1.0));
+    RAWFRAME_EXPECT(near(pose.bone(0).translation[0], 1.0, kCompressed));
 }

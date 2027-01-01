@@ -14,25 +14,6 @@ constexpr std::size_t kMostJointMaps = 256;
 
 } // namespace
 
-Matrix matrixOf(const animation::Transform& transform) noexcept {
-    const auto& [kX, kY, kZ, kW] = transform.rotation;
-    // The rotation's columns, each then scaled by its axis's scale.
-    const std::array<std::array<double, 3>, 3> kColumns = {{
-        {1 - (2 * ((kY * kY) + (kZ * kZ))), 2 * ((kX * kY) + (kZ * kW)), 2 * ((kX * kZ) - (kY * kW))},
-        {2 * ((kX * kY) - (kZ * kW)), 1 - (2 * ((kX * kX) + (kZ * kZ))), 2 * ((kY * kZ) + (kX * kW))},
-        {2 * ((kX * kZ) + (kY * kW)), 2 * ((kY * kZ) - (kX * kW)), 1 - (2 * ((kX * kX) + (kY * kY)))},
-    }};
-    Matrix out{};
-    for (std::size_t column = 0; column < 3; ++column) {
-        for (std::size_t row = 0; row < 3; ++row) {
-            out[(column * 4) + row] = static_cast<float>(kColumns[column][row] * transform.scale[column]);
-        }
-        out[12 + column] = static_cast<float>(transform.translation[column]);
-    }
-    out[15] = 1;
-    return out;
-}
-
 bool paletteInto(std::span<const Matrix> now,
                  std::span<const Matrix> before,
                  std::size_t room,
@@ -53,8 +34,8 @@ bool paletteInto(std::span<const Matrix> now,
     return true;
 }
 
-const std::vector<std::uint32_t>*
-Skinning::bonesOf(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones) {
+Skinning::Joined*
+Skinning::joinedTo(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones) {
     // Found once; checked each time, as another skeleton's bones may come
     // to lie where a list that went lay. A skin naming a bone the skeleton
     // lacks is found again each time, and drawn unposed.
@@ -71,19 +52,19 @@ Skinning::bonesOf(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::
         }
         return true;
     };
-    if (found == joints_.end() || !kStill(found->second)) {
+    if (found == joints_.end() || !kStill(found->second.bones)) {
         if (found == joints_.end() && joints_.size() == kMostJointMaps) {
             joints_.clear();
         }
-        std::vector<std::uint32_t> made;
-        made.reserve(joints.size());
+        Joined made;
+        made.bones.reserve(joints.size());
         for (const mesh::Joint& kJoint : joints) {
             const auto kBone = std::ranges::find(bones, kJoint.bone);
-            made.push_back(static_cast<std::uint32_t>(kBone - bones.begin()));
+            made.bones.push_back(static_cast<std::uint32_t>(kBone - bones.begin()));
         }
         found = joints_.insert_or_assign(kKey, std::move(made)).first;
     }
-    const bool kAll = std::ranges::all_of(found->second, [&](std::uint32_t bone) {
+    const bool kAll = std::ranges::all_of(found->second.bones, [&](std::uint32_t bone) {
         return bone < bones.size();
     });
     return kAll ? &found->second : nullptr;
@@ -94,26 +75,24 @@ bool Skinning::pose(std::uint64_t mesh,
                     std::span<const base::Bits128> bones,
                     const animation::Pose& pose,
                     std::vector<Matrix>& palette) {
-    const std::vector<std::uint32_t>* const kBones =
-        pose.size() == bones.size() ? bonesOf(mesh, joints, bones) : nullptr;
-    if (kBones == nullptr) {
+    Joined* const kJoined = pose.size() == bones.size() ? joinedTo(mesh, joints, bones) : nullptr;
+    if (kJoined == nullptr) {
         return false;
     }
-    for (std::size_t joint = 0; joint < joints.size(); ++joint) {
-        const Matrix kPosed = matrixOf(pose.bone((*kBones)[joint]));
-        const std::array<float, 16>& kInverse = joints[joint].inverseBind;
-        Matrix made{};
-        for (std::size_t column = 0; column < 4; ++column) {
-            for (std::size_t row = 0; row < 4; ++row) {
-                double sum = 0;
-                for (std::size_t at = 0; at < 4; ++at) {
-                    sum += static_cast<double>(kPosed[(at * 4) + row]) * kInverse[(column * 4) + at];
-                }
-                made[(column * 4) + row] = static_cast<float>(sum);
-            }
+    if (kJoined->skin == nullptr || !kJoined->skin->fits(pose)) {
+        std::vector<animation::SkinJoint> named;
+        named.reserve(joints.size());
+        for (std::size_t joint = 0; joint < joints.size(); ++joint) {
+            named.push_back({.bone = kJoined->bones[joint], .inverseBind = joints[joint].inverseBind});
         }
-        palette.push_back(made);
+        kJoined->skin = animation::Skin::make(pose, named);
     }
+    if (kJoined->skin == nullptr) {
+        return false;
+    }
+    const std::size_t kFirst = palette.size();
+    palette.resize(kFirst + joints.size());
+    kJoined->skin->palette(pose, std::span{palette}.subspan(kFirst));
     return true;
 }
 

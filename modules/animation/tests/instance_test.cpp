@@ -26,7 +26,7 @@ bool refusedWith(const auto& outcome, AnimationError error) {
 }
 
 bool near(double a, double b) {
-    return std::abs(a - b) <= 1e-12;
+    return std::abs(a - b) <= 1e-6;
 }
 
 constexpr base::Bits128 kSkeletonId{7, 7};
@@ -156,11 +156,14 @@ RAWFRAME_TEST(AGraphCompilesOnlyAgainstItsClips) {
     const auto kClamped = compiled(clamped);
     const Clip& first = kClamped->steps()[0].clip->clip();
     RAWFRAME_EXPECT(first.loop == Loop::Clamp && &first == &kClamped->steps()[1].clip->clip());
-    // Graphs share the one they are given.
+    // Graphs share the one they are given, and what is made of it.
     const std::shared_ptr<const Clip> kHeld = walk();
     const std::array<NamedClip, 1> kShared{NamedClip{.id = kWalkId, .clip = kHeld, .other = *otherLoop(*kHeld)}};
-    const auto kSharing = CompiledGraph::compile(clamped, rig(), kSkeletonId, kShared);
-    RAWFRAME_EXPECT(kSharing.has_value() && &(*kSharing)->steps()[0].clip->clip() == kShared[0].other.get());
+    BoundClips bound;
+    const auto kSharing = CompiledGraph::compile(clamped, rig(), kSkeletonId, kShared, {}, {}, &bound);
+    const auto kAlso = CompiledGraph::compile(clamped, rig(), kSkeletonId, kShared, {}, {}, &bound);
+    RAWFRAME_EXPECT(kSharing.has_value() && kAlso.has_value() &&
+                    &(*kSharing)->steps()[0].clip->clip() == &(*kAlso)->steps()[0].clip->clip());
     // What a script and replication name resolve; what they do not, does not.
     const auto kGraph = compiled();
     RAWFRAME_EXPECT(kGraph->parameter("move") == ParameterIndex{1});
@@ -412,6 +415,9 @@ RAWFRAME_TEST(AMaskTakesItsBonesFromInsideAndTheRestFromOutside) {
         const std::vector<std::uint8_t> kRootOnly{1, 0};
         PoseEvaluator{}.evaluate(instance, pose, kRootOnly);
         RAWFRAME_EXPECT(pose.bone(1).translation[0] == 1.0 && pose.bone(1).translation[1] == 0.0);
+        // None at all is none, and not every one.
+        PoseEvaluator{}.evaluate(instance, pose, std::vector<std::uint8_t>{0, 0});
+        RAWFRAME_EXPECT(pose == instance.graph().bindPose());
     }
     // Without its mask, or with another skeleton's, the graph does not
     // compile.

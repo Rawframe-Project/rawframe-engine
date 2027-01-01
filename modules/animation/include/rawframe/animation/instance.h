@@ -123,13 +123,9 @@ public:
     [[nodiscard]] std::size_t parameterCount() const noexcept {
         return parameters_.size();
     }
+    /// It stands.
     [[nodiscard]] const Pose& bindPose() const noexcept {
         return bind_;
-    }
-    /// A difference of nothing for every bone: where an additive clip's
-    /// sampling starts.
-    [[nodiscard]] const Pose& unchangedPose() const noexcept {
-        return unchanged_;
     }
     /// Each bone's parent, in the skeleton's order; none for the root.
     [[nodiscard]] std::span<const std::optional<BoneIndex>> parents() const noexcept {
@@ -243,8 +239,10 @@ public:
         /// that one's inputs.
         std::optional<std::pair<std::size_t, std::size_t>> shotOf;
         /// A mask's weight for each bone, its inputs inside then outside, or a
-        /// one-shot's, where its shots show; none for any other step.
-        Shared<double> mask;
+        /// one-shot's, where its shots show, and what is left of one, as the library
+        /// has the bones; none for any other step.
+        Shared<float> mask;
+        Shared<float> unmasked;
         /// A blend space's place for each input (a line's uses the first
         /// number), empty for any other step; a plane's triangles, by
         /// their points' places; and its position, `positionParameter`'s
@@ -339,7 +337,6 @@ private:
     std::optional<Hung> hung_;
     std::vector<Property> properties_;
     Pose bind_;
-    Pose unchanged_;
     std::vector<std::optional<BoneIndex>> parents_;
     std::vector<base::Bits128> bones_;
     std::optional<RootMotionSource> rootMotion_;
@@ -603,7 +600,7 @@ public:
     /// Writes the instance's pose: the bind pose where nothing weighs, and
     /// before its first advance. Given `only` (a byte for each bone, as
     /// `boneSubset` makes it), bones whose byte is 0 keep their bind pose
-    /// and cost nothing.
+    /// and cost next to nothing. `pose` does not stand after it.
     void evaluate(const GraphInstance& instance, Pose& pose, std::span<const std::uint8_t> only = {});
 
     /// Each of the graph's properties as the instance plays it, in
@@ -616,18 +613,20 @@ public:
     /// The modifier stages on a local pose the instance evaluated,
     /// in their declared order: all of them, or with `simulationOnly` only
     /// those of `Simulation` relevance. Goals are in the entity's own frame.
-    /// Says how many stages turned something.
+    /// Says how many stages turned something. `local` may not stand after it.
     std::size_t modify(const GraphInstance& instance, Pose& local, bool simulationOnly = false);
 
 private:
     friend class GraphInstance;
 
+    /// Each step's pose, and where it is: a step that only hands on another's has no
+    /// pose of its own.
     std::vector<Pose> poses_;
-    /// The poses one step reads.
-    std::vector<const Pose*> taken_;
+    std::vector<const Pose*> seen_;
     /// What a shot fades over from.
     Pose over_;
-    Pose model_;
+    /// The bones of a subset, in the library's order.
+    std::vector<std::uint32_t> only_;
     std::vector<std::pair<double, double>> sums_;
 };
 

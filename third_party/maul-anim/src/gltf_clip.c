@@ -11,6 +11,8 @@
 #include "builder.h"
 #include "clip_build.h"
 #include "clip_file.h"
+#include "clip_grid_error.h"
+#include "clip_shell.h"
 #include "decompose.h"
 #include "fpenv.h"
 #include "gltf_animation.h"
@@ -31,7 +33,26 @@
 #include "maul-anim/pose.h"
 #include "maul-anim/skeleton.h"
 
+#include <float.h>
+#include <math.h>
 #include <string.h>
+
+// What the rate is raised for when the keys lie on none, in the metres of
+// glTF.
+static const double kError = 0.001;
+enum
+{
+    kHighestRate = 240,
+    // The keys after 0 that speak for a rate few use: fewer meet one by
+    // chance.
+    kEnoughKeys = 8,
+    // The samples of bones a rate is measured over: a few seconds of work.
+    // A small file can name a clip of any length.
+    kMostMeasured = 1 << 22,
+    // The steps from the scene to the root, samples times nodes, a folded
+    // clip may take: one node moves for as many samples as a clip may have.
+    kMostComposed = MANI_MAX_SAMPLES
+};
 
 // A channel the clip holds, or one above the root it composes in.
 typedef struct Bound
@@ -45,6 +66,15 @@ typedef struct Bound
     float* values;
 } Bound;
 
+// A node on the way from the scene to the root's bone: its rest, and its
+// channels as a run of the build's links.
+typedef struct Step
+{
+    maniTransform rest;
+    uint32_t first;
+    uint32_t count;
+} Step;
+
 typedef struct Build
 {
     maniArena arena;
@@ -56,6 +86,15 @@ typedef struct Build
     uint32_t boundCount;
     // The node whose name is the skeleton's root bone's.
     uint32_t rootNode;
+    // Where the skeleton stands at rest, the identity where it is folded in.
+    maniAffine above;
+    // Once the root's track is folded: what the outermost nodes without a
+    // channel come to, then the steps from the first with one to the root,
+    // and the channels the steps name.
+    maniAffine still;
+    Step* steps;
+    uint32_t stepCount;
+    uint32_t* links;
     float duration;
     float rate;
     maniBoneTrackSource* tracks;
@@ -275,35 +314,30 @@ static maniImportResult BoneTracks(Build* b)
     return maniImportSuccess();
 }
 
-// A node's local transform at a time: its channels among the bound ones,
-// its rest elsewhere.
-static maniImportResult LocalAt(const Build* b, uint32_t node, double time, maniTransform* out)
+// A step's local transform at a time: its rest where nothing animates it.
+static maniTransform LocalAt(const Build* b, const Step* step, double time)
 {
-    maniImportResult r = maniGltfNodeRest(b->gltf, node, b->options, out);
-    for (uint32_t i = 0; r.result == mani_success && i < b->boundCount; ++i)
+    maniTransform out = step->rest;
+    for (uint32_t i = 0; i < step->count; ++i)
     {
-        const Bound* x = &b->bound[i];
-        if (x->c.node != node || x->c.target > maniGltfTargetScale)
-        {
-            continue;
-        }
+        const Bound* x = &b->bound[b->links[step->first + i]];
         maniChannelSource source = Source(x);
         double v[4];
         maniEvaluateChannel(&source, x->c.target == maniGltfTargetRotation ? 4 : 3, time, v);
         if (x->c.target == maniGltfTargetTranslation)
         {
-            out->translation = (maniVec3){(float)v[0], (float)v[1], (float)v[2]};
+            out.translation = (maniVec3){(float)v[0], (float)v[1], (float)v[2]};
         }
         else if (x->c.target == maniGltfTargetRotation)
         {
-            out->rotation = (maniQuat){(float)v[0], (float)v[1], (float)v[2], (float)v[3]};
+            out.rotation = (maniQuat){(float)v[0], (float)v[1], (float)v[2], (float)v[3]};
         }
         else
         {
-            out->scale = (maniVec3){(float)v[0], (float)v[1], (float)v[2]};
+            out.scale = (maniVec3){(float)v[0], (float)v[1], (float)v[2]};
         }
     }
-    return r;
+    return out;
 }
 
 static maniAffine AffineOf(const maniTransform* t)
@@ -337,41 +371,115 @@ static uint32_t FoldChannel(const Build* b)
     return 0;
 }
 
+// The root with the placement above it, at a time.
+static maniAffine ComposedAt(const Build* b, double time)
+{
+    maniAffine out = b->still;
+    for (uint32_t i = 0; i < b->stepCount; ++i)
+    {
+        maniTransform local = LocalAt(b, &b->steps[i], time);
+        maniAffine a = AffineOf(&local);
+        out = maniAffineMul(&out, &a);
+    }
+    return out;
+}
+
+// Lists each step's channels, in the animation's order.
+static maniImportResult LinkSteps(Build* b, Step* steps, uint32_t count)
+{
+    // A node's step and one, 0 for a node off the way.
+    uint32_t* at = maniArenaTake(&b->arena, b->gltf->nodeCount, sizeof(uint32_t));
+    b->links = maniArenaTake(&b->arena, b->boundCount, sizeof(uint32_t));
+    if (at == NULL || b->links == NULL)
+    {
+        return Capacity();
+    }
+    memset(at, 0, b->gltf->nodeCount * sizeof(uint32_t));
+    uint32_t v = b->rootNode;
+    for (uint32_t k = count; k > 0; v = b->gltf->nodeParents[v])
+    {
+        at[v] = k--;
+    }
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (uint32_t i = 0; i < b->boundCount; ++i)
+        {
+            const maniGltfChannel* c = &b->bound[i].c;
+            if (c->target > maniGltfTargetScale || at[c->node] == 0)
+            {
+                continue;
+            }
+            Step* step = &steps[at[c->node] - 1];
+            if (pass == 1)
+            {
+                b->links[step->first + step->count] = i;
+            }
+            step->count += 1;
+        }
+        uint32_t first = 0;
+        for (uint32_t k = 0; pass == 0 && k < count; ++k)
+        {
+            steps[k].first = first;
+            first += steps[k].count;
+            steps[k].count = 0;
+        }
+    }
+    return maniImportSuccess();
+}
+
+// The way from the scene to the root's bone, read once for every sample.
+static maniImportResult ReadSteps(Build* b)
+{
+    uint32_t count = b->gltf->hierarchy.depths[b->rootNode] + 1;
+    Step* steps = maniArenaTake(&b->arena, count, sizeof(Step));
+    if (steps == NULL)
+    {
+        return Capacity();
+    }
+    memset(steps, 0, count * sizeof(Step));
+    maniImportResult r = LinkSteps(b, steps, count);
+    uint32_t v = b->rootNode;
+    for (uint32_t k = count; r.result == mani_success && k-- > 0; v = b->gltf->nodeParents[v])
+    {
+        r = maniGltfNodeRest(b->gltf, v, b->options, &steps[k].rest);
+    }
+    b->still = maniGltfIdentityAffine();
+    uint32_t still = 0;
+    for (; r.result == mani_success && still < count && steps[still].count == 0; ++still)
+    {
+        maniAffine a = AffineOf(&steps[still].rest);
+        b->still = maniAffineMul(&b->still, &a);
+    }
+    b->steps = steps + still;
+    b->stepCount = count - still;
+    return r;
+}
+
 // The root's track replaced by the placement composed in, sampled on the
 // clip's grid with linear keys the clip reproduces at its samples.
 static maniImportResult FoldRoot(Build* b, uint32_t samples)
 {
-    uint32_t depth = b->gltf->hierarchy.depths[b->rootNode];
-    uint32_t* path = maniArenaTake(&b->arena, (size_t)depth + 1, sizeof(uint32_t));
+    if ((uint64_t)samples * b->stepCount > kMostComposed)
+    {
+        return maniImportFail(maniImportReasonBuild, 0, maniBuildReasonTiming);
+    }
     float* times = maniArenaTake(&b->arena, samples, sizeof(float));
     float* t = maniArenaTake(&b->arena, (size_t)samples * 3, sizeof(float));
     float* q = maniArenaTake(&b->arena, (size_t)samples * 4, sizeof(float));
     float* s = maniArenaTake(&b->arena, (size_t)samples * 3, sizeof(float));
-    if (path == NULL || times == NULL || t == NULL || q == NULL || s == NULL)
+    if (times == NULL || t == NULL || q == NULL || s == NULL)
     {
         return Capacity();
-    }
-    uint32_t v = b->gltf->nodeParents[b->rootNode];
-    for (uint32_t k = depth; k-- > 0; v = b->gltf->nodeParents[v])
-    {
-        path[k] = v;
     }
     maniImportResult r = maniImportSuccess();
     for (uint32_t k = 0; r.result == mani_success && k < samples; ++k)
     {
         double time = maniClipSampleTime(k, samples, b->rate, b->duration);
-        maniAffine composed = maniGltfIdentityAffine();
-        maniTransform local;
-        for (uint32_t i = 0; r.result == mani_success && i <= depth; ++i)
-        {
-            r = LocalAt(b, i < depth ? path[i] : b->rootNode, time, &local);
-            maniAffine a = AffineOf(&local);
-            composed = maniAffineMul(&composed, &a);
-        }
+        maniAffine composed = ComposedAt(b, time);
         maniTransform d;
         // Shear from a non-uniform scale above a turning child cannot be
         // a track: refused rather than dropped.
-        if (r.result == mani_success && !maniDecomposeExact(&composed, &d))
+        if (!maniDecomposeExact(&composed, &d))
         {
             r = ChannelFail(b, maniImportReasonMatrix, FoldChannel(b));
         }
@@ -586,6 +694,169 @@ static maniImportResult FromBuild(const Build* b, maniBuildResult r)
     return ChannelFail(b, name ? maniImportReasonName : maniImportReasonData, channel);
 }
 
+static maniClipSource BoneSource(const Build* b)
+{
+    return (maniClipSource){.skeleton = b->skeleton,
+                            .boneTracks = b->tracks,
+                            .boneTrackCount = b->trackCount,
+                            .sampleRate = b->rate,
+                            .duration = b->duration};
+}
+
+static maniShellMatrix Wide(const maniAffine* a)
+{
+    maniShellMatrix out;
+    for (int k = 0; k < 12; ++k)
+    {
+        out.m[k] = (double)a->m[k];
+    }
+    return out;
+}
+
+static void RootAt(const void* context, double time, maniShellMatrix* out)
+{
+    // Folding the root refused what cannot be composed.
+    maniAffine composed = ComposedAt(context, time);
+    *out = Wide(&composed);
+}
+
+// How far the bones stray at the build's rate, up to enough; none for keys
+// the clip builder refuses, which names them itself.
+static maniImportResult Stray(Build* b, double enough, maniGridError* out)
+{
+    *out = (maniGridError){0.0, 0.0, 0};
+    maniClipSource source = BoneSource(b);
+    maniClipTiming timing;
+    uint32_t* seen =
+        maniArenaTake(&b->arena, maniSkeleton_GetBoneCount(b->skeleton), sizeof(uint32_t));
+    if (seen == NULL)
+    {
+        return Capacity();
+    }
+    if (maniCheckClipSource(&source, seen, &timing).result != mani_success)
+    {
+        return maniImportSuccess();
+    }
+    const maniGridPlace place = {Wide(&b->above), b->stepCount > 0 ? RootAt : NULL, b};
+    return maniMeasureGrid(&b->arena, &source, timing.sampleCount, &place, enough, out)
+               ? maniImportSuccess()
+               : Capacity();
+}
+
+// The bone tracks at the build's rate, the root's folded where asked.
+static maniImportResult AtRate(Build* b, bool fold)
+{
+    uint32_t samples = 0;
+    if (!fold)
+    {
+        return maniImportSuccess();
+    }
+    return maniClipSampleCountFor(b->duration, b->rate, &samples)
+               ? FoldRoot(b, samples)
+               : maniImportFail(maniImportReasonBuild, 0, maniBuildReasonTiming);
+}
+
+// Whether every key lies within slack seconds of a frame of a rate; a
+// thousandth of a frame and the rounding of its time to binary32 are
+// always allowed.
+MANI_NODISCARD static bool KeysLieOn(const Build* b, double rate, double slack)
+{
+    for (uint32_t i = 0; i < b->boundCount; ++i)
+    {
+        for (uint32_t k = 0; k < b->bound[i].c.keys; ++k)
+        {
+            double frame = (double)b->bound[i].times[k] * rate;
+            if (fabs(frame - floor(frame + 0.5)) > 0.001 + slack * rate + frame * 0x1p-21)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The most keys after 0 a channel has.
+static uint32_t KeysThatSpeak(const Build* b)
+{
+    uint32_t most = 0;
+    for (uint32_t i = 0; i < b->boundCount; ++i)
+    {
+        const Bound* x = &b->bound[i];
+        uint32_t keys = x->c.keys - (x->times[0] == 0.0f ? 1u : 0u);
+        most = keys > most ? keys : most;
+    }
+    return most;
+}
+
+// The rate the keys were made at, as far as they show it: one of those in
+// use, else with enough keys any whole one; 0 for none.
+static float KeyRate(const Build* b, double slack)
+{
+    static const double kUsual[12] = {30.0,
+                                      24.0,
+                                      25.0,
+                                      60.0,
+                                      50.0,
+                                      48.0,
+                                      120.0,
+                                      24000.0 / 1001.0,
+                                      30000.0 / 1001.0,
+                                      48000.0 / 1001.0,
+                                      60000.0 / 1001.0,
+                                      120000.0 / 1001.0};
+    for (uint32_t i = 0; i < 12; ++i)
+    {
+        if (KeysLieOn(b, kUsual[i], slack))
+        {
+            return (float)kUsual[i];
+        }
+    }
+    for (int rate = 24; rate <= kHighestRate && KeysThatSpeak(b) >= kEnoughKeys; ++rate)
+    {
+        if (KeysLieOn(b, (double)rate, slack))
+        {
+            return (float)rate;
+        }
+    }
+    return 0.0f;
+}
+
+// Whether the bones may be measured at a rate.
+MANI_NODISCARD static bool Measurable(const Build* b, int rate)
+{
+    uint32_t samples = 0;
+    return maniClipSampleCountFor(b->duration, (float)rate, &samples) &&
+           (uint64_t)samples * ((uint64_t)b->trackCount + b->stepCount) <= kMostMeasured;
+}
+
+// The rate when none is asked for: the keys' own, also of times written in
+// whole milliseconds, or for keys without one the first of 30 and its
+// doubles at which no bone strays too far.
+static maniImportResult ChooseRate(Build* b, bool fold)
+{
+    float own = KeyRate(b, 0.0);
+    own = own > 0.0f ? own : KeyRate(b, 0.0005);
+    b->rate = own > 0.0f ? own : 30.0f;
+    maniImportResult r = AtRate(b, fold);
+    if (own > 0.0f)
+    {
+        return r;
+    }
+    for (int rate = 30; r.result == mani_success && rate < kHighestRate && Measurable(b, rate);
+         rate *= 2)
+    {
+        maniGridError stray;
+        r = Stray(b, kError, &stray);
+        if (r.result != mani_success || stray.error <= kError || !Measurable(b, 2 * rate))
+        {
+            break;
+        }
+        b->rate = (float)(2 * rate);
+        r = AtRate(b, fold);
+    }
+    return r;
+}
+
 static maniImportResult Run(maniBuilder* builder, Build* b, const maniImportClipOptions* clip)
 {
     maniImportResult r = ReadChannels(b);
@@ -593,19 +864,21 @@ static maniImportResult Run(maniBuilder* builder, Build* b, const maniImportClip
     {
         r = BoneTracks(b);
     }
+    bool fold = false;
     maniAffine placement = maniGltfIdentityAffine();
     if (r.result == mani_success && b->rootNode != MANI_JSON_NONE)
     {
         r = maniGltfPlacement(b->gltf, b->rootNode, b->options, &placement);
     }
-    uint32_t samples = 0;
-    if (r.result == mani_success && NeedsFold(b, &placement))
+    if (r.result == mani_success)
     {
-        if (!maniClipSampleCountFor(b->duration, b->rate, &samples))
-        {
-            return maniImportFail(maniImportReasonBuild, 0, maniBuildReasonTiming);
-        }
-        r = FoldRoot(b, samples);
+        fold = NeedsFold(b, &placement);
+        b->above = b->options->foldPlacement == 0 ? placement : maniGltfIdentityAffine();
+        r = fold ? ReadSteps(b) : r;
+    }
+    if (r.result == mani_success)
+    {
+        r = b->rate > 0.0f ? AtRate(b, fold) : ChooseRate(b, fold);
     }
     if (r.result == mani_success)
     {
@@ -615,28 +888,27 @@ static maniImportResult Run(maniBuilder* builder, Build* b, const maniImportClip
     {
         return r;
     }
-    maniClipSource source = {.skeleton = b->skeleton,
-                             .boneTracks = b->tracks,
-                             .floatTracks = b->floats,
-                             .boneTrackCount = b->trackCount,
-                             .floatTrackCount = b->floatCount,
-                             .sampleRate = b->rate,
-                             .duration = b->duration};
+    maniClipSource source = BoneSource(b);
+    source.floatTracks = b->floats;
+    source.floatTrackCount = b->floatCount;
     maniApplyImportClipOptions(clip, &source);
     return FromBuild(b, maniBuildClip(builder, &source));
 }
 
-static MANI_NOINLINE maniImportResult GltfBuildClipWork(
-    maniBuilder* builder, const maniGltf* gltf, uint32_t animation, const maniSkeleton* skeleton,
-    const maniGltfOptions* options, const maniImportClipOptions* clipOptions, uint32_t* boundOut)
+static MANI_NOINLINE maniImportResult GltfBuildClipWork(maniBuilder* builder, const maniGltf* gltf,
+                                                        uint32_t animation,
+                                                        const maniSkeleton* skeleton,
+                                                        const maniGltfOptions* options,
+                                                        const maniImportClipOptions* clipOptions,
+                                                        maniGltfClipReport* reportOut)
 {
     if (maniBuilderCalledBack(builder))
     {
         return (maniImportResult){mani_errorBusy, maniImportReasonNone, 0, 0};
     }
-    if (boundOut != NULL)
+    if (reportOut != NULL)
     {
-        *boundOut = 0;
+        memset(reportOut, 0, sizeof *reportOut);
     }
     if (builder == NULL)
     {
@@ -654,24 +926,32 @@ static MANI_NOINLINE maniImportResult GltfBuildClipWork(
                .skeleton = skeleton,
                .options = options,
                .animation = animation,
-               .rate = clipOptions->sampleRate == 0.0f ? 30.0f : clipOptions->sampleRate};
+               .rate = clipOptions->sampleRate};
     b.rootNode = RootNode(&b);
     maniImportResult r = Run(builder, &b, clipOptions);
-    maniArenaRelease(&b.arena);
-    if (r.result == mani_success && boundOut != NULL)
+    maniGridError stray = {0.0, 0.0, 0};
+    if (r.result == mani_success && reportOut != NULL)
     {
-        *boundOut = b.boundCount;
+        r = Stray(&b, HUGE_VAL, &stray);
+    }
+    maniArenaRelease(&b.arena);
+    if (r.result == mani_success && reportOut != NULL)
+    {
+        double error = stray.error < (double)FLT_MAX ? stray.error : (double)FLT_MAX;
+        *reportOut =
+            (maniGltfClipReport){b.boundCount, b.rate, (float)error, (float)stray.time, stray.bone};
     }
     return r;
 }
 
 maniImportResult maniBuildGltfClip(maniBuilder* builder, const maniGltf* gltf, uint32_t animation,
                                    const maniSkeleton* skeleton, const maniGltfOptions* options,
-                                   const maniImportClipOptions* clipOptions, uint32_t* boundOut)
+                                   const maniImportClipOptions* clipOptions,
+                                   maniGltfClipReport* reportOut)
 {
     uint64_t env = maniFloatEnvEnter();
     maniImportResult result =
-        GltfBuildClipWork(builder, gltf, animation, skeleton, options, clipOptions, boundOut);
+        GltfBuildClipWork(builder, gltf, animation, skeleton, options, clipOptions, reportOut);
     maniFloatEnvLeave(env);
     return result;
 }

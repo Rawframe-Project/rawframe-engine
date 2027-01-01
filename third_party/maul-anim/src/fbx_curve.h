@@ -10,6 +10,7 @@
 #define MAUL_ANIM_SRC_FBX_CURVE_H
 
 #include "fbx_document.h"
+#include "fbx_work.h"
 
 #include "maul-anim/import.h"
 
@@ -96,8 +97,10 @@ maniFbxExtrapolation maniFbxReadExtrapolation(const maniFbx* fbx, uint32_t node,
 // Reads an AnimationCurve object; refused (Property, item: the object)
 // for arrays missing, of the wrong kinds or sizes, run lengths that do
 // not cover the keys or times that decrease, Data for values not
-// finite; Capacity when the allocator fails.
-maniImportResult maniFbxReadCurve(const maniFbx* fbx, uint32_t object, maniFbxCurve* out);
+// finite; as maniFbxStep where the work runs out; Capacity when the
+// allocator fails.
+maniImportResult maniFbxReadCurve(const maniFbx* fbx, uint32_t object, maniFbxWork* work,
+                                  maniFbxCurve* out);
 
 void maniFbxReleaseCurve(const maniFbx* fbx, maniFbxCurve* curve);
 

@@ -14,7 +14,7 @@
 #include "clip_file.h"
 #include "clip_plan.h"
 #include "clip_search.h"
-#include "clip_shell.h"
+#include "clip_shell_lanes.h"
 #include "clip_view.h"
 #include "container.h"
 #include "fpenv.h"
@@ -85,35 +85,6 @@ static void Gather(maniCompressPlan* p)
             maniPlanChooseDropped(p, &p->subs[i]);
         }
         maniPlanRanges(p, &p->subs[i]);
-    }
-}
-
-// The animated sub-tracks numbered, bone channels first, and the
-// constants counted.
-static void Number(maniCompressPlan* p)
-{
-    for (uint32_t i = 0; i < p->subCount; ++i)
-    {
-        maniSubTrack* t = &p->subs[i];
-        bool channel = t->channel != maniSubFloat;
-        if (t->form == maniClipFormConstant)
-        {
-            p->constantChannels += channel ? 1 : 0;
-            p->constantFloats += channel ? 0 : 1;
-        }
-        if (t->form == maniClipFormAnimated)
-        {
-            t->animated = channel ? p->animatedChannels++ : p->animatedFloats++;
-        }
-    }
-    MANI_ASSERT(p->constantChannels + p->constantFloats + p->animatedChannels + p->animatedFloats <=
-                p->subCount);
-    for (uint32_t i = 0; i < p->subCount; ++i)
-    {
-        p->subs[i].animated +=
-            p->subs[i].channel == maniSubFloat && p->subs[i].form == maniClipFormAnimated
-                ? p->animatedChannels
-                : 0;
     }
 }
 
@@ -534,24 +505,31 @@ static maniResult Emit(maniBuilder* builder, const maniCompressPlan* p)
     return mani_success;
 }
 
-// Scratch for measuring: two poses (in one block, aligned by hand, as
-// allocators promise 8 bytes), each pose's matrices, two float rows.
+// Scratch for measuring: a pose (aligned by hand, as allocators promise 8
+// bytes) and its locals, each clip's locals and matrices over eight samples,
+// the bones' errors, and two float rows.
 typedef struct Measure
 {
-    uint8_t* poses;
-    size_t posesSize;
-    maniShellMatrix* models;
-    size_t modelCount;
+    uint32_t bones;
+    uint8_t* poseBlock;
+    size_t poseBlockSize;
+    maniPose* pose;
+    maniTransform* sample;
+    maniShellParts* parts;
+    maniShellLanes* models;
+    double (*errors)[MANI_SHELL_LANES];
     float* floats;
     size_t floatCount;
-    maniPose* full;
-    maniPose* packed;
 } Measure;
 
 static void ReleaseMeasure(const maniAllocator* a, Measure* m)
 {
-    maniRelease(a, m->poses, m->posesSize, 1, 8);
-    maniRelease(a, m->models, m->modelCount, sizeof(maniShellMatrix), alignof(maniShellMatrix));
+    maniRelease(a, m->poseBlock, m->poseBlockSize, 1, 8);
+    maniRelease(a, m->sample, m->bones, sizeof(maniTransform), alignof(maniTransform));
+    maniRelease(a, m->parts, m->bones, sizeof(maniShellParts), alignof(maniShellParts));
+    maniRelease(a, m->models, 2 * (size_t)m->bones, sizeof(maniShellLanes),
+                alignof(maniShellLanes));
+    maniRelease(a, m->errors, m->bones, sizeof *m->errors, alignof(double));
     maniRelease(a, m->floats, m->floatCount, sizeof(float), alignof(float));
 }
 
@@ -559,20 +537,68 @@ static maniResult MakeMeasure(const maniAllocator* a, const maniSkeleton* skelet
                               Measure* m)
 {
     size_t pose = maniSkeleton_GetPoseSize(skeleton);
-    m->posesSize = 2 * pose + MANI_POSE_ALIGNMENT;
-    m->modelCount = 2 * (size_t)maniSkeleton_GetBoneCount(skeleton);
+    m->bones = maniSkeleton_GetBoneCount(skeleton);
+    m->poseBlockSize = pose + MANI_POSE_ALIGNMENT;
     m->floatCount = 2 * ((size_t)floats + 1);
-    m->poses = maniAllocate(a, m->posesSize, 1, 8);
-    m->models = maniAllocate(a, m->modelCount, sizeof(maniShellMatrix), alignof(maniShellMatrix));
+    m->poseBlock = maniAllocate(a, m->poseBlockSize, 1, 8);
+    m->sample = maniAllocate(a, m->bones, sizeof(maniTransform), alignof(maniTransform));
+    m->parts = maniAllocate(a, m->bones, sizeof(maniShellParts), alignof(maniShellParts));
+    m->models =
+        maniAllocate(a, 2 * (size_t)m->bones, sizeof(maniShellLanes), alignof(maniShellLanes));
+    m->errors = maniAllocate(a, m->bones, sizeof *m->errors, alignof(double));
     m->floats = maniAllocate(a, m->floatCount, sizeof(float), alignof(float));
-    if (m->poses == NULL || m->models == NULL || m->floats == NULL)
+    if (m->poseBlock == NULL || m->sample == NULL || m->parts == NULL || m->models == NULL ||
+        m->errors == NULL || m->floats == NULL)
     {
         return mani_errorCapacity;
     }
-    uint8_t* at = m->poses;
+    uint8_t* at = m->poseBlock;
     at += (MANI_POSE_ALIGNMENT - (uintptr_t)at % MANI_POSE_ALIGNMENT) % MANI_POSE_ALIGNMENT;
-    maniResult r = maniInitPose(skeleton, at, pose, &m->full);
-    return r == mani_success ? maniInitPose(skeleton, at + pose, pose, &m->packed) : r;
+    return maniInitPose(skeleton, at, pose, &m->pose);
+}
+
+// A clip's matrices over the eight samples from first on, those past its
+// last that one.
+static void Models(const maniClip* clip, const maniSkeleton* skeleton, uint32_t first, Measure* m,
+                   maniShellLanes* out)
+{
+    for (uint32_t l = 0; l < MANI_SHELL_LANES; ++l)
+    {
+        uint32_t k = first + l < clip->sampleCount ? first + l : clip->sampleCount - 1;
+        maniSampleClipAt(clip, skeleton, k, m->pose, NULL);
+        (void)maniPose_ReadLocals(m->pose, 0, m->bones, m->sample);
+        for (uint32_t b = 0; b < m->bones; ++b)
+        {
+            maniShellSetPart(&m->parts[b], l, &m->sample[b]);
+        }
+    }
+    for (uint32_t b = 0; b < m->bones; ++b)
+    {
+        maniShellLanes local;
+        maniShellBoneLanes(skeleton, b, clip->additive != 0, &m->parts[b], &local);
+        maniShellUnderLanes(skeleton, out, b, &local, &out[b]);
+    }
+}
+
+// The largest float error of sample k.
+static void ReportFloats(const maniClip* full, const maniClip* packed, uint32_t k, Measure* m,
+                         maniCompressReport* report)
+{
+    float* fullFloats = m->floats;
+    float* packedFloats = m->floats + m->floatCount / 2;
+    maniClipPair pair = {.first = k, .second = k};
+    maniSampleClipPairFloats(full, &pair, fullFloats);
+    maniSampleClipPairFloats(packed, &pair, packedFloats);
+    for (uint32_t i = 0; i < full->floatTrackCount; ++i)
+    {
+        double e = fabs((double)fullFloats[i] - (double)packedFloats[i]);
+        if (e > report->floatError)
+        {
+            report->floatError = e;
+            report->floatSample = k;
+            report->floatTrack = i;
+        }
+    }
 }
 
 // The largest shell and float errors of the compressed clip against the
@@ -580,39 +606,34 @@ static maniResult MakeMeasure(const maniAllocator* a, const maniSkeleton* skelet
 static void Report(const maniClip* full, const maniClip* packed, const maniSkeleton* skeleton,
                    const maniCompressOptions* o, Measure* m, maniCompressReport* report)
 {
-    uint32_t bones = maniSkeleton_GetBoneCount(skeleton);
-    maniShellMatrix* fullModels = m->models;
-    maniShellMatrix* packedModels = m->models + bones;
-    float* fullFloats = m->floats;
-    float* packedFloats = m->floats + m->floatCount / 2;
+    maniShellLanes* fullModels = m->models;
+    maniShellLanes* packedModels = m->models + m->bones;
     for (uint32_t k = 0; k < full->sampleCount; ++k)
     {
-        maniSampleClipAt(full, skeleton, k, m->full, fullFloats);
-        maniSampleClipAt(packed, skeleton, k, m->packed, packedFloats);
-        maniShellModels(skeleton, m->full, fullModels);
-        maniShellModels(skeleton, m->packed, packedModels);
-        for (uint32_t b = 0; b < bones; ++b)
+        uint32_t l = k % MANI_SHELL_LANES;
+        if (l == 0)
         {
-            double shell = o->boneShellDistances != NULL ? (double)o->boneShellDistances[b]
-                                                         : (double)o->shellDistance;
-            double e = maniShellError(&fullModels[b], &packedModels[b], shell);
-            if (e > report->shellError)
+            Models(full, skeleton, k, m, fullModels);
+            Models(packed, skeleton, k, m, packedModels);
+            for (uint32_t b = 0; b < m->bones; ++b)
             {
-                *report = (maniCompressReport){
-                    report->bytes,     e, k, b, report->floatError, report->floatSample,
-                    report->floatTrack};
+                double shell = o->boneShellDistances != NULL ? (double)o->boneShellDistances[b]
+                                                             : (double)o->shellDistance;
+                maniShellPoints goal;
+                maniShellPointLanes(&fullModels[b], shell, &goal);
+                maniShellErrorLanes(&goal, &packedModels[b], shell, 0.0, m->errors[b]);
             }
         }
-        for (uint32_t i = 0; i < full->floatTrackCount; ++i)
+        for (uint32_t b = 0; b < m->bones; ++b)
         {
-            double e = fabs((double)fullFloats[i] - (double)packedFloats[i]);
-            if (e > report->floatError)
+            if (m->errors[b][l] > report->shellError)
             {
-                report->floatError = e;
-                report->floatSample = k;
-                report->floatTrack = i;
+                report->shellError = m->errors[b][l];
+                report->shellSample = k;
+                report->shellBone = b;
             }
         }
+        ReportFloats(full, packed, k, m, report);
     }
 }
 
@@ -764,13 +785,7 @@ static MANI_NOINLINE maniResult CompressClipWork(maniBuilder* builder, const man
                 maniPlanFoldFloat(&p, &p.subs[i]);
             }
         }
-        r = maniSearchFold(&p);
-    }
-    if (r == mani_success)
-    {
-        Number(&p);
-        maniPlanFloatRates(&p);
-        r = maniSearchRates(&p);
+        r = maniSearchPlan(&p);
     }
     r = r == mani_success ? Emit(builder, &p) : r;
     ReleasePlan(&p, subs);

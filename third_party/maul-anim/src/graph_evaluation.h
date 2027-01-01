@@ -76,6 +76,10 @@ maniPose* maniGraphEvalSlot(const maniGraphEvaluation* e, uint32_t slot);
 maniRootMove maniGraphEvalPlace(const maniGraphEvaluation* e, const uint8_t* record,
                                 uint32_t position, uint32_t rotation);
 
+// The vec3 parameter a node's data word names, zero for none, as the node
+// has to see it: mirrored beneath a mirror.
+maniVec3 maniGraphEvalVector(const maniGraphEvaluation* e, const uint8_t* record, uint32_t at);
+
 // Whether the node lies beneath an odd number of mirror nodes.
 MANI_NODISCARD static inline bool maniGraphEvalMirrored(const uint8_t* record)
 {

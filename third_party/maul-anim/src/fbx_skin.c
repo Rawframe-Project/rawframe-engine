@@ -64,7 +64,7 @@ static void FreeBlock(const maniFbx* fbx, void* block, size_t count, size_t size
 
 static uint32_t MeshModel(const maniFbx* fbx, uint32_t skin)
 {
-    return maniFbxDeformerModel(fbx, fbx->skins[skin]);
+    return maniFbxDeformerModel(fbx, fbx->skins[skin], NULL);
 }
 
 uint32_t maniFbx_GetSkinModel(const maniFbx* fbx, uint32_t skin)
@@ -154,6 +154,7 @@ uint32_t maniFbxSkinClusters(const maniFbx* fbx, uint32_t skin, uint32_t* cluste
 typedef struct Within
 {
     const maniSkeleton* skeleton;
+    maniFbxWork* work;
     uint32_t count;
     bool all;
 } Within;
@@ -161,6 +162,14 @@ typedef struct Within
 static void VisitWithin(const maniFbx* fbx, uint32_t child, void* context)
 {
     Within* w = context;
+    const uint32_t* connections = NULL;
+    uint32_t links =
+        child < fbx->objectCount ? maniFbxChildConnections(fbx, child, &connections) : 0;
+    if (!maniFbxSpend(w->work, 1 + (uint64_t)links))
+    {
+        w->all = false;
+        return;
+    }
     uint32_t model =
         maniFbxDeformerIs(fbx, child, "Cluster", 7) ? LinkedModel(fbx, child) : MANI_FBX_NONE;
     if (model == MANI_FBX_NONE)
@@ -173,9 +182,10 @@ static void VisitWithin(const maniFbx* fbx, uint32_t child, void* context)
     ++w->count;
 }
 
-bool maniFbxSkinWithin(const maniFbx* fbx, uint32_t skin, const maniSkeleton* skeleton)
+bool maniFbxSkinWithin(const maniFbx* fbx, uint32_t skin, maniFbxWork* work,
+                       const maniSkeleton* skeleton)
 {
-    Within w = {skeleton, 0, true};
+    Within w = {skeleton, work, 0, true};
     maniFbxEachChild(fbx, fbx->skins[skin], VisitWithin, &w);
     return w.count > 0 && w.all;
 }

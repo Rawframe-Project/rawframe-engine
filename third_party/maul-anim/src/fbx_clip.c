@@ -189,6 +189,12 @@ static maniImportResult Timing(Clip* c, float sampleRate)
     {
         return maniFbxFail(maniImportReasonBuild, 0, maniBuildReasonTiming);
     }
+    maniFbxAllowStored(c, MANI_FBX_BONE_STEPS * ((uint64_t)c->boneCount + 1));
+    maniImportResult r = maniFbxStep(&c->work, maniFbxSamplerWork(&c->sampler) * c->sampleCount);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     size_t poses = 0;
     if (ckd_mul(&poses, (size_t)c->sampleCount, (size_t)c->boneCount))
     {
@@ -410,7 +416,11 @@ static maniImportResult FloatTracks(Clip* c)
     // At most three tracks a channel, and one a blend shape.
     size_t most = 0;
     size_t shapes = 0;
-    (void)maniFbxBlendTracks(c, true, &shapes);
+    maniImportResult r = maniFbxBlendTracks(c, true, &shapes);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     if (ckd_mul(&most, (size_t)c->animation.channelCount, (size_t)3) ||
         ckd_add(&most, most, shapes))
     {
@@ -422,7 +432,6 @@ static maniImportResult FloatTracks(Clip* c)
     {
         return Capacity();
     }
-    maniImportResult r = maniFbxSuccess();
     for (uint32_t b = 0; r.result == mani_success && b < c->boneCount; ++b)
     {
         if (c->rule[b] == kNone || c->rule[b] == kHelper)
@@ -492,10 +501,10 @@ static maniImportResult Prepare(Clip* c, uint32_t clip)
     }
     Rules(c);
     Need(c);
-    r = maniFbxReadStack(fbx, clip, &c->animation);
+    r = maniFbxReadStack(fbx, clip, &c->work, &c->animation);
     // A refusal names the stack's object; the clip is the item a caller
-    // knows.
-    r.item = r.result == mani_errorFormat ? clip : r.item;
+    // knows. One of the work keeps its build reason.
+    r.item = r.result == mani_errorFormat && r.reason != maniImportReasonBuild ? clip : r.item;
     return r.result == mani_success
                ? maniFbxStartSampler(fbx, &c->animation, c->needed, &c->sampler)
                : r;
@@ -552,7 +561,8 @@ static MANI_NOINLINE maniImportResult FbxBuildClipWork(maniBuilder* builder, con
               .skeleton = skeleton,
               .options = options,
               .basis = maniFbxBasis(fbx, options),
-              .arena = maniArenaMake(&fbx->allocator)};
+              .arena = maniArenaMake(&fbx->allocator),
+              .work = maniFbxWorkOf(fbx)};
     maniImportResult r = Run(builder, &c, clip, clipOptions);
     if (r.result == mani_success && boundOut != NULL)
     {

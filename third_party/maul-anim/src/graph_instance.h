@@ -264,8 +264,12 @@ struct maniGraphInstance
     size_t posesAt;
     size_t roomAt;
     size_t cachesAt;
-    maniGraphCell cells[];
+    // What follows is laid out in multiples of 8 from here, also where a
+    // double needs only 4 (32-bit x86): the cursors want 8.
+    _Alignas(8) maniGraphCell cells[];
 };
+static_assert(offsetof(maniGraphInstance, cells) % 8 == 0 && sizeof(maniGraphCell) % 8 == 0,
+              "what follows the cells is aligned to 8");
 
 // A parameter read from the graph's bytes: its value among the cells;
 // NULL past the count (the bytes changed since the open), which every

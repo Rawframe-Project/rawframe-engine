@@ -312,7 +312,7 @@ static int64_t KeyVersion(const maniFbx* fbx, uint32_t node)
 }
 
 maniImportResult maniFbxReadKeys(const maniFbx* fbx, uint32_t node, uint32_t item,
-                                 maniFbxCurve* out)
+                                 maniFbxWork* work, maniFbxCurve* out)
 {
     *out = (maniFbxCurve){NULL, 0, 0, {0, -1}, {0, -1}, (double)fbx->settings.ticksPerSecond, 0, 0};
     uint32_t list = maniFbxFindChild(fbx, node, "Key", 3);
@@ -334,9 +334,14 @@ maniImportResult maniFbxReadKeys(const maniFbx* fbx, uint32_t node, uint32_t ite
     {
         return refused;
     }
+    maniImportResult r = maniFbxStep(work, values);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     double* data = maniAllocate(&fbx->allocator, (size_t)values + 1, sizeof(double), 8);
     out->keys = maniAllocate(&fbx->allocator, (size_t)count + 1, sizeof(maniFbxKey), 8);
-    maniImportResult r = data != NULL && out->keys != NULL ? maniFbxSuccess() : Capacity();
+    r = data != NULL && out->keys != NULL ? maniFbxSuccess() : Capacity();
     r = r.result == mani_success ? maniFbxReadValues(fbx, list, data, &values) : r;
     r.item = r.result == mani_errorFormat ? item : r.item;
     out->count = (uint32_t)count;

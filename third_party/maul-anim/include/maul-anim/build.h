@@ -134,7 +134,8 @@ extern "C"
         maniBuildReasonKeyCount = 12,
         // A sample rate or duration not finite, a rate not above 0, a
         // duration below 0, or more than MANI_MAX_SAMPLES samples (at the
-        // limit).
+        // limit). From maniBuildFbxClip also a clip that takes more steps
+        // than it may.
         maniBuildReasonTiming = 13,
         // An interpolation, loop policy or additive basis the library does not
         // know; Bezier keys on a bone's channel.
@@ -686,8 +687,9 @@ extern "C"
         maniClipError sampleRotation;
         maniClipError sampleScale;
         maniClipError sampleFloat;
-        // Halfway between samples: playback against the source curve;
-        // what raising the rate lowers. Step channels are left out.
+        // Between samples, at a quarter, a half and three quarters of the
+        // way: playback against the source curve; what raising the rate
+        // lowers. Step channels are left out.
         maniClipError midTranslation;
         maniClipError midRotation;
         maniClipError midScale;
@@ -699,7 +701,7 @@ extern "C"
     } maniClipReport;
 
     /// Measures a clip against the source it was built from, at every
-    /// sample time and halfway between samples, through the clip's own
+    /// sample time and at three times between any two, through the clip's own
     /// sampling, against the source evaluated in binary64. Rotations are
     /// compared by the angle between them.
     ///
@@ -878,7 +880,10 @@ extern "C"
     // A skeleton's spring bones: colliders, collider groups, springs;
     // the rate its joints' values are per frame of (0 for 60 Hz) and the
     // rate it steps at (0 for the reference rate), both up to
-    // MANI_MAX_SPRING_RATE.
+    // MANI_MAX_SPRING_RATE. At another step rate the springs swing as at
+    // the reference rate: as wide, as often and as long, and they hang
+    // alike. A step then costs more, as each joint's share of its motion is
+    // worked out anew, and a state holds six words more a joint.
     typedef struct maniSpringSetSource
     {
         const maniSkeleton* skeleton;

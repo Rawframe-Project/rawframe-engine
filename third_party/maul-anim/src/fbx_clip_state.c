@@ -31,6 +31,11 @@ double maniFbxClipStackTime(const maniFbxClipState* c, uint32_t k)
     return maniFbxGridTime(c->fbx, &c->animation, c->exactRate, c->sampleCount, k);
 }
 
+void maniFbxAllowStored(maniFbxClipState* c, uint64_t stepsASample)
+{
+    maniFbxAllow(&c->work, stepsASample * c->sampleCount);
+}
+
 double maniFbxDefaultRate(const maniFbx* fbx)
 {
     const maniFbxGlobalSettings* s = &fbx->settings;

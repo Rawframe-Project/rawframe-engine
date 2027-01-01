@@ -19,7 +19,16 @@ Every document is read and written within named limits (`SkeletonLimits`, `ClipL
 
 ## Evaluation
 
-Sampling is pure and deterministic: the same clip, time and advance give the same pose and events on every machine, with no platform trigonometry in them. A graph is compiled once against its skeleton and clips and shared by every entity that plays it; each entity keeps its own instance, advanced then posed. An instance goes on in another compiled graph where the two are the same but for their clips, which a digest of each says.
+Sampling is pure and deterministic: the same clip, time and advance give the same pose and events on every machine, with no platform trigonometry in them.
+
+**Maul Anim makes the poses.** The engine keeps what is time and place, in doubles: playheads, weights, machines, events, root motion and the fields clips animate. What is a pose is the library's, in single precision and with the same bits on every platform, compiler and backend: a clip's samples, the blend of them, limbs that reach and heads that look, where each bone stands, and a skin's matrices. `animation::Pose` is that pose from the clip to the skin. No step between makes another form of it, and no header outside the module shows the library. Its bones are in the skeleton's order, though the library works limb by limb. It uses AVX2 on x86-64 and NEON on arm64; on a processor without AVX2 a graph is refused (`ProcessorUnsupported`).
+
+- **A clip is sampled as it is bound to its skeleton:** at the even rate its keys lie on, or so many times that rate that no bone turns by more than 16 degrees from one sample to the next. Between two samples the library turns a bone the straight way and not along the arc, which at that angle is 0.1 mm off at a meter from the joint. A fixed rate would not do: 30 samples a second of a run keyed 24 times cut its corners by 52 mm at the foot. A track with curves gets at least 120 samples a second. One that steps has none: it is played from its keys, so that a hand that flips is never seen half way. Keys on no even rate get 240, and a clip has 2,097,152 samples of bones at the most, so a long one has fewer a second.
+- **The samples are compressed,** so that a point a meter from a bone, such as the tip of what a hand holds, moves by 0.1 mm at the most. Seven real clips of a person take 183 KB so, where their keys took 961 KB and plain samples take 3,060. Sampling them costs a third more than plain samples with those clips, and three times as much where every bone turns all the time: 0.6 ms for a thousand poses of 66 bones, where plain ones take 0.2. The keys of a clip's bones are let go of once it is bound, but for the tracks that step; the root's stay, since root motion is taken from them.
+- **A pose stands** once it is worked out where each bone is in the model, which is half of what it costs. Most are only blended into the picture between two of them, so `stand` is called for what somebody asks of.
+- **Between two poses** each bone turns on its own joint, so a limb keeps its length.
+
+A graph is compiled once against its skeleton and clips and shared by every entity that plays it; each entity keeps its own instance, advanced then posed. An instance goes on in another compiled graph where the two are the same but for their clips, which a digest of each says.
 
 ## In the World
 

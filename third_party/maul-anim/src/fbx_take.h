@@ -9,6 +9,7 @@
 
 #include "fbx_anim.h"
 #include "fbx_document.h"
+#include "fbx_work.h"
 
 #include "maul-anim/import.h"
 
@@ -28,12 +29,14 @@ double maniFbxChannelDefault(const maniFbx* fbx, uint32_t component);
 // properties; a property not the model's own marked as its
 // attribute's). Refused (Property) for a take, model or Transform
 // channel without its name, a property driven twice, or as its keys
-// are; Capacity when the allocator fails.
-maniImportResult maniFbxReadStack(const maniFbx* fbx, uint32_t k, maniFbxAnimation* out);
+// are, or as maniFbxStep where the work runs out; Capacity when the
+// allocator fails.
+maniImportResult maniFbxReadStack(const maniFbx* fbx, uint32_t k, maniFbxWork* work,
+                                  maniFbxAnimation* out);
 // The same with only the channels of the property named from a 7.x
 // stack (a 6.x take is read whole); refused only where the whole read
 // is.
 maniImportResult maniFbxReadStackOf(const maniFbx* fbx, uint32_t k, const char* name, size_t length,
-                                    maniFbxAnimation* out);
+                                    maniFbxWork* work, maniFbxAnimation* out);
 
 #endif // MAUL_ANIM_SRC_FBX_TAKE_H

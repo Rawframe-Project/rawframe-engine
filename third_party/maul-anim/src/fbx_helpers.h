@@ -28,6 +28,8 @@ MANI_NODISCARD bool maniFbxCompensate(const maniFbxWorld* worlds, uint32_t child
 // stack's default clip grid, the worlds of the models marked in needed
 // (a needed model's parent is needed too) sampled. A stack refused, or
 // refused at a sample, is skipped: its clips are refused on their own.
+// The look at the stacks has a bound over the whole document; where it ends
+// early, the parents of all the children given are marked.
 // Capacity when the allocator fails.
 maniImportResult maniFbxAnimatedHelpers(const maniFbx* fbx, const uint8_t* needed,
                                         const uint32_t* children, uint32_t count, uint8_t* helper);

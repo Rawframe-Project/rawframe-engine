@@ -79,8 +79,8 @@ static float Scalar(const Update* u, uint32_t at)
     return maniGraphUpdateScalar(u, at);
 }
 
-// What a parent hands an input: shares of its weights, and its time
-// factor and seek when the input has none yet.
+// What a parent hands an input: shares of its weights, its time factor,
+// and its seek when the input has none yet.
 typedef struct Share
 {
     float weight;
@@ -96,9 +96,13 @@ static float Finite(float value)
     return isfinite(value) ? value : 0.0f;
 }
 
-// The one place a node takes its weights, time factor and seek. The
-// opener lets no share be other than finite; one that is not (the bytes
-// changed since the open) is 0, so every playhead stays finite.
+// The one place a node takes its weights, time factor and seek. Parents that
+// differ in the factor have a say in it by the weight they give, so one that
+// is not heard has none, and the speed does not jump as weights change; equal
+// factors stay as they are, bit for bit. The inertialize node that eases the
+// node's transitions is that of the parent that gives the most weight. The opener
+// lets no share be other than finite; one that is not (the bytes changed
+// since the open) is 0, so every playhead stays finite.
 static void Give(const Update* u, uint32_t input, Share share)
 {
     if (input == MANI_GRAPH_NO_NODE)
@@ -106,15 +110,26 @@ static void Give(const Update* u, uint32_t input, Share share)
         return;
     }
     maniGraphNodeState* s = Node(u, input);
-    float weight = Finite(s->weight + share.weight);
+    float before = s->weight;
+    float weight = Finite(before + share.weight);
     s->weight = weight > 0.0f ? weight : 0.0f;
     s->rootWeight = Finite(s->rootWeight + share.rootWeight);
     if ((s->flags & MANI_GRAPH_REACHED) == 0)
     {
         s->factor = Finite(share.factor);
         s->seekTo = Finite(share.seekTo);
-        s->inertia = share.inertia;
         s->flags = MANI_GRAPH_REACHED | (share.flags & (MANI_GRAPH_SEEKING | MANI_GRAPH_PHASE));
+    }
+    else if (share.factor != s->factor && weight > before)
+    {
+        float part = before > 0.0f ? share.weight / weight : 1.0f;
+        s->factor = Finite(s->factor * (1.0f - part) + share.factor * part);
+    }
+    // More than all before it together: of two parents the heavier, and never
+    // one without weight, which has none to give.
+    if (share.weight > before)
+    {
+        s->inertia = share.inertia;
     }
 }
 

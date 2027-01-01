@@ -116,8 +116,8 @@ uint32_t maniFbx_GetMorphModel(const maniFbx* fbx, uint32_t morph)
     uint32_t object = fbx != NULL ? SetObject(fbx, morph) : MANI_FBX_NONE;
     uint32_t model = object == MANI_FBX_NONE
                          ? MANI_FBX_NONE
-                         : (IsBlendShape(fbx, object) ? maniFbxDeformerModel(fbx, object)
-                                                      : maniFbxShapeOwnerModel(fbx, object));
+                         : (IsBlendShape(fbx, object) ? maniFbxDeformerModel(fbx, object, NULL)
+                                                      : maniFbxShapeOwnerModel(fbx, object, NULL));
     return model != MANI_FBX_NONE ? model : UINT32_MAX;
 }
 
@@ -163,14 +163,15 @@ static maniImportResult ReadShapes(const maniFbx* fbx, maniArena* arena, uint32_
 {
     *out = NULL;
     *countOut = 0;
-    maniImportResult r = maniFbxReadBlendShapes(fbx, channel, NULL, countOut);
+    maniImportResult r = maniFbxReadBlendShapes(fbx, channel, NULL, NULL, countOut);
     *out = r.result == mani_success ? maniArenaTake(arena, *countOut, sizeof(maniFbxBlendShape))
                                     : NULL;
     if (r.result == mani_success && *out == NULL && *countOut > 0)
     {
         return Capacity();
     }
-    return r.result == mani_success ? maniFbxReadBlendShapes(fbx, channel, *out, countOut) : r;
+    return r.result == mani_success ? maniFbxReadBlendShapes(fbx, channel, NULL, *out, countOut)
+                                    : r;
 }
 
 // Whether the k-th of sorted shapes is a target: the first of its

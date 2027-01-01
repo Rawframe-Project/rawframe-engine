@@ -11,6 +11,7 @@
 
 #include "fbx_curve.h"
 #include "fbx_document.h"
+#include "fbx_work.h"
 
 #include "maul-anim/import.h"
 
@@ -35,6 +36,9 @@ typedef struct maniFbxLayer
     // composed as rotations, scales multiplied.
     bool composeRotation;
     bool composeScale;
+    // The channel on the layer's own Weight in that layer, for one that
+    // blends; MANI_FBX_NONE for none.
+    uint32_t weightChannel;
 } maniFbxLayer;
 
 // A binding to one property a stack drives: the object, the property's
@@ -88,21 +92,24 @@ uint32_t maniFbxStackCount(const maniFbx* fbx);
 uint32_t maniFbxStackSource(const maniFbx* fbx, uint32_t k);
 
 // Reads an AnimationStack object; refused (Property, item: the curve node) for a property
-// driven twice in one layer, or as its curves are; Capacity when the
-// allocator fails. Channels come sorted by target, then layer, then
-// name hash.
-maniImportResult maniFbxReadAnimation(const maniFbx* fbx, uint32_t stack, maniFbxAnimation* out);
+// driven twice in one layer, or as its curves are, or as maniFbxStep
+// where the work runs out; Capacity when the allocator fails. Channels come sorted by target, then
+// layer, then name hash.
+maniImportResult maniFbxReadAnimation(const maniFbx* fbx, uint32_t stack, maniFbxWork* work,
+                                      maniFbxAnimation* out);
 // The same with only the channels of the property named (all for name
 // NULL); refused only where the whole read is.
 maniImportResult maniFbxReadAnimationOf(const maniFbx* fbx, uint32_t stack, const char* name,
-                                        size_t length, maniFbxAnimation* out);
+                                        size_t length, maniFbxWork* work, maniFbxAnimation* out);
 
 void maniFbxReleaseAnimation(const maniFbx* fbx, maniFbxAnimation* animation);
 
-// Sorts read channels by target, layer and name hash; refused (Property,
+// Sorts read channels by target, layer and name hash, and finds each
+// layer's weight channel; refused (Property,
 // at the source, the item) for a property driven twice in one layer;
 // Capacity when the allocator fails.
-maniImportResult maniFbxSortChannels(const maniFbx* fbx, maniFbxAnimation* animation);
+maniImportResult maniFbxSortChannels(const maniFbx* fbx, maniFbxWork* work,
+                                     maniFbxAnimation* animation);
 
 // A channel's name: whether it is the bytes given; whether two channels
 // share it; it decoded into out (the bytes it may need with out NULL).
@@ -129,31 +136,29 @@ uint32_t maniFbxAnimatedRun(const maniFbxAnimation* animation, uint32_t object, 
 // first sets, later ones combine by their weight and blend mode; a
 // composed Lcl Rotation goes through quaternions in the order given, 0
 // to 5, and back). Whether any channel drives it. A 6.x model's attribute's
-// properties are animated through maniFbxAnimateAttribute.
+// properties are not its own.
 MANI_NODISCARD bool maniFbxAnimateProperty(const maniFbxAnimation* animation, const maniFbx* fbx,
                                            uint32_t object, const char* name, size_t length,
                                            double time, uint32_t order, double value[3]);
+// The channels of a run (maniFbxAnimatedRun) on a property of the
+// object's own, or of its 6.x attribute's, in run order, into out (as
+// many as the run's); their count.
+uint32_t maniFbxMatchChannels(const maniFbxAnimation* animation, const maniFbx* fbx, uint32_t first,
+                              uint32_t count, bool attribute, const char* name, size_t length,
+                              uint32_t* out);
+// maniFbxAnimateProperty through channels already matched
+// (maniFbxMatchChannels) on the property named, in the order XYZ.
+MANI_NODISCARD bool maniFbxAnimateChannels(const maniFbxAnimation* animation,
+                                           const uint32_t* channels, uint32_t count,
+                                           const char* name, size_t length, double time,
+                                           double value[3]);
 // maniFbxAnimateProperty through the object's run already found
 // (maniFbxAnimatedRun), its channels' names already matched: those
 // whose mark (one a channel of the animation) is the one given, the
 // property scale (Lcl Scaling) or rotation (Lcl Rotation) as said.
-// The channels of a run (maniFbxAnimatedRun) on a property of the
-// object's own (not its 6.x attribute's), in run order, into out (as
-// many as the run's); their count.
-uint32_t maniFbxMatchChannels(const maniFbxAnimation* animation, const maniFbx* fbx, uint32_t first,
-                              uint32_t count, const char* name, size_t length, uint32_t* out);
-// maniFbxAnimateProperty through channels already matched
-// (maniFbxMatchChannels) on a property neither Lcl Scaling nor Lcl
-// Rotation.
-MANI_NODISCARD bool maniFbxAnimateChannels(const maniFbxAnimation* animation, const maniFbx* fbx,
-                                           const uint32_t* channels, uint32_t count, double time,
-                                           double value[3]);
-MANI_NODISCARD bool maniFbxAnimateMarked(const maniFbxAnimation* animation, const maniFbx* fbx,
-                                         uint32_t first, uint32_t count, const uint8_t* marks,
-                                         uint8_t mark, bool scale, bool rotation, double time,
-                                         uint32_t order, double value[3]);
-MANI_NODISCARD bool maniFbxAnimateAttribute(const maniFbxAnimation* animation, const maniFbx* fbx,
-                                            uint32_t model, const char* name, size_t length,
-                                            double time, double value[3]);
+MANI_NODISCARD bool maniFbxAnimateMarked(const maniFbxAnimation* animation, uint32_t first,
+                                         uint32_t count, const uint8_t* marks, uint8_t mark,
+                                         bool scale, bool rotation, double time, uint32_t order,
+                                         double value[3]);
 
 #endif // MAUL_ANIM_SRC_FBX_ANIM_H

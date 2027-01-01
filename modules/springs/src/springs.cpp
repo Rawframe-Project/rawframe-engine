@@ -81,20 +81,6 @@ Transform within(const Transform& parent, const Transform& child) noexcept {
     return made;
 }
 
-/// The way back from `within`.
-Transform onto(const Transform& parent, const Transform& child) noexcept {
-    Transform made{.translation = turned(parent.rotation,
-                                         {parent.scale[0] * child.translation[0],
-                                          parent.scale[1] * child.translation[1],
-                                          parent.scale[2] * child.translation[2]}),
-                   .rotation = multiplied(parent.rotation, child.rotation)};
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        made.translation[axis] += parent.translation[axis];
-        made.scale[axis] = parent.scale[axis] * child.scale[axis];
-    }
-    return made;
-}
-
 /// Some of the way from `from` to `to`, along the shorter arc; unit.
 Rotation toward(const Rotation& from, const Rotation& to, double share) noexcept {
     double along = 0;
@@ -217,14 +203,15 @@ struct SpringSet::Made {
         std::optional<maniTransform> tip;
     };
     std::vector<Kept> kept;
-    /// Every bone that goes with the chains, parents first: the nearest kept one above,
-    /// and for a bone that swings its place in the library's order.
-    struct Carried {
+    /// Every bone that swings: its parent, the nearest kept one above, and its place in
+    /// the library's order.
+    struct Swung {
         std::size_t bone = 0;
+        std::optional<std::size_t> parent;
         std::optional<std::size_t> above;
-        std::optional<std::uint32_t> swings;
+        std::uint32_t at = 0;
     };
-    std::vector<Carried> carried;
+    std::vector<Swung> swung;
     std::size_t bones = 0;
 };
 
@@ -257,11 +244,9 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
     }
     auto made = std::make_unique<Made>();
     made->bones = kBones.size();
-    animation::Pose model;
-    animation::toModelSpace(kParents, graph.bindPose(), model);
-    // The nearest kept bone above each, and whether one that swings is above it.
+    const animation::Pose& model = graph.bindPose();
+    // The nearest kept bone above each.
     std::vector<std::optional<std::size_t>> above(kBones.size());
-    std::vector<bool> goes(kBones.size(), false);
     std::vector<std::size_t> source(kBones.size(), 0);
     std::vector<std::string> names;
     std::vector<maniBoneSource> bones;
@@ -269,7 +254,6 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
         if (kParents[bone].has_value()) {
             const std::size_t kParent = kParents[bone]->value;
             above[bone] = keeps[kParent] ? std::optional{kParent} : above[kParent];
-            goes[bone] = goes[kParent] || swings[kParent];
         }
         if (!keeps[bone]) {
             continue;
@@ -277,7 +261,7 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
         source[bone] = bones.size();
         names.push_back(std::to_string(bone));
         const Transform kRest =
-            above[bone].has_value() ? within(model.bone(*above[bone]), model.bone(bone)) : model.bone(bone);
+            above[bone].has_value() ? within(model.standing(*above[bone]), model.standing(bone)) : model.standing(bone);
         bones.push_back(
             maniBoneSource{.name = nullptr,
                            .nameLength = names.back().size(),
@@ -326,10 +310,13 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
             placed[bone] = maniSkeleton_FindBone(&made->skeleton, kName.data(), kName.size());
             made->kept[placed[bone]] = {.bone = bone, .above = above[bone], .tip = std::nullopt};
         }
-        if (goes[bone] || swings[bone]) {
-            made->carried.push_back({.bone = bone,
-                                     .above = above[bone],
-                                     .swings = swings[bone] ? std::optional{placed[bone]} : std::nullopt});
+        if (swings[bone]) {
+            made->swung.push_back({.bone = bone,
+                                   .parent = kParents[bone].has_value()
+                                                 ? std::optional<std::size_t>{kParents[bone]->value}
+                                                 : std::nullopt,
+                                   .above = above[bone],
+                                   .at = placed[bone]});
         }
     }
     std::vector<maniColliderSource> colliders;
@@ -415,8 +402,7 @@ struct Swing::State {
     maniPose* pose = nullptr;
     maniSpringState* state = nullptr;
     std::vector<maniTransform> bones;
-    /// The pose's as they were, by their place among the carried.
-    std::vector<Transform> were;
+    std::vector<Transform> turned;
     /// Where it was last, and how far it went since it last hung at rest, in its own
     /// measure as it was on the way: the library counts in binary32 from there.
     std::optional<Vector> last;
@@ -430,10 +416,10 @@ Swing::~Swing() = default;
 Swing::Swing(Swing&&) noexcept = default;
 Swing& Swing::operator=(Swing&&) noexcept = default;
 
-void Swing::hang(const Around& around, double seconds, double weight, animation::Pose& model) {
+void Swing::hang(const Around& around, double seconds, double weight, animation::Pose& shown) {
     State& state = *state_;
     const SpringSet::Made& made = *state.set->made_;
-    RAWFRAME_CHECK(model.size() == made.bones, "a pose of the springs' skeleton");
+    RAWFRAME_CHECK(shown.size() == made.bones, "a pose of the springs' skeleton");
     RAWFRAME_CHECK(around.scale > 0, "a figure with a size");
     // The way is divided and not the place, or one that grows far from the origin would
     // fly off while it stands.
@@ -466,8 +452,8 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
             state.bones[each] = *kept.tip;
             continue;
         }
-        const Transform bone = model.bone(kept.bone);
-        state.bones[each] = asTheirs(kept.above.has_value() ? within(model.bone(*kept.above), bone) : bone);
+        const Transform bone = shown.standing(kept.bone);
+        state.bones[each] = asTheirs(kept.above.has_value() ? within(shown.standing(*kept.above), bone) : bone);
     }
     const auto kCount = static_cast<std::uint32_t>(state.bones.size());
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -485,28 +471,29 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
         state.last.reset();
         return;
     }
-    state.were.clear();
-    for (const SpringSet::Made::Carried& carried : made.carried) {
-        state.were.push_back(model.bone(carried.bone));
-    }
-    // Each bone as it stood to the one above, put onto that as it stands now.
+    // Each bone's turn, from the nearest kept one above to its own parent, which stands to
+    // that one as it did: nothing between them swings. What is below goes with it.
     const double kShare = std::min(weight, 1.0);
-    const auto kWas = [&](std::size_t bone) -> Transform {
-        const auto kFound = std::ranges::lower_bound(made.carried, bone, {}, &SpringSet::Made::Carried::bone);
-        return kFound != made.carried.end() && kFound->bone == bone
-                   ? state.were[static_cast<std::size_t>(kFound - made.carried.begin())]
-                   : model.bone(bone);
-    };
-    for (std::size_t each = 0; each < made.carried.size(); ++each) {
-        const SpringSet::Made::Carried& carried = made.carried[each];
-        Transform stands =
-            carried.above.has_value() ? within(kWas(*carried.above), state.were[each]) : state.were[each];
-        if (carried.swings.has_value()) {
-            const maniQuat& kSwung = state.bones[*carried.swings].rotation;
-            stands.rotation = toward(stands.rotation, {kSwung.x, kSwung.y, kSwung.z, kSwung.w}, kShare);
+    std::vector<animation::Transform>& turned = state.turned;
+    turned.clear();
+    for (const SpringSet::Made::Swung& swung : made.swung) {
+        const maniQuat& kSwung = state.bones[swung.at].rotation;
+        Rotation turn{kSwung.x, kSwung.y, kSwung.z, kSwung.w};
+        if (swung.parent != swung.above) {
+            const Rotation kParent = shown.standing(*swung.parent).rotation;
+            turn = multiplied(swung.above.has_value()
+                                  ? multiplied(inverted(kParent), shown.standing(*swung.above).rotation)
+                                  : inverted(kParent),
+                              turn);
         }
-        model.set(carried.bone, carried.above.has_value() ? onto(model.bone(*carried.above), stands) : stands);
+        Transform stands = shown.bone(swung.bone);
+        stands.rotation = toward(stands.rotation, turn, kShare);
+        turned.push_back(stands);
     }
+    for (std::size_t each = 0; each < made.swung.size(); ++each) {
+        shown.set(made.swung[each].bone, turned[each]);
+    }
+    shown.stand();
 }
 
 } // namespace rawframe::springs

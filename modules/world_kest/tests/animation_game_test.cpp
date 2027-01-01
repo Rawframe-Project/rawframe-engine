@@ -222,7 +222,7 @@ RAWFRAME_TEST(AGameAnimatesItsEntities) {
     const auto kHalf = play(kGame, composition::TargetRole::Client, 30);
     RAWFRAME_EXPECT(kHalf.has_value() && kHalf->size() == 3);
     if (kHalf.has_value() && kHalf->size() == 3) {
-        RAWFRAME_EXPECT(std::abs((*kHalf)[0].gait.reach - (2.0 / 3.0)) < 1e-9 && (*kHalf)[0].gait.ticks == 0);
+        RAWFRAME_EXPECT(std::abs((*kHalf)[0].gait.reach - (2.0 / 3.0)) < 1e-6 && (*kHalf)[0].gait.ticks == 0);
         RAWFRAME_EXPECT((*kHalf)[2].gait.reach == 0);
     }
     // Three seconds: the swing at full speed ticks at 0.5, 1.5, and 2.5, and
@@ -454,7 +454,7 @@ RAWFRAME_TEST(AnAnimatorMayPlayAVariantOfAGraph) {
     writeText(kGame / "swing.game", game);
     const auto kHalf = play(kGame, composition::TargetRole::Client, 30);
     RAWFRAME_EXPECT(kHalf.has_value() && kHalf->size() == 3 && (*kHalf)[2].gait.reach == 0.25 &&
-                    std::abs((*kHalf)[0].gait.reach - (2.0 / 3.0)) < 1e-9);
+                    std::abs((*kHalf)[0].gait.reach - (2.0 / 3.0)) < 1e-6);
     // Not of a node the graph has no clip at, of itself, or of what lies outside the game.
     for (const auto& [kGraph, kNode] : {std::pair<std::string_view, std::uint64_t>{"../swinging.rfanim", 2},
                                         {"standing.rfanim", 1},
@@ -512,7 +512,7 @@ RAWFRAME_TEST(AGamesRootMotionMovesItsEntityNotItsPose) {
     const auto kPlayed = play(kGame, composition::TargetRole::Client, 40);
     RAWFRAME_EXPECT(kPlayed.has_value() && kPlayed->size() == 4);
     if (kPlayed.has_value() && kPlayed->size() == 4) {
-        RAWFRAME_EXPECT(std::abs((*kPlayed)[0].gait.reach - (8.0 / 9.0)) < 1e-9 && (*kPlayed)[0].gait.ticks == 1);
+        RAWFRAME_EXPECT(std::abs((*kPlayed)[0].gait.reach - (8.0 / 9.0)) < 1e-6 && (*kPlayed)[0].gait.ticks == 1);
         RAWFRAME_EXPECT((*kPlayed)[3].gait.reach == 0.0 && (*kPlayed)[3].gait.ticks == 1);
     }
     std::filesystem::remove_all(kGame);
