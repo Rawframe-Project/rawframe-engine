@@ -50,7 +50,12 @@ What a mod takes of a tick is bounded too, in steps of its program:
 
 **What the engine does for a mod** is paid in its steps too. A handler is called once for each group of entities with the same components, which takes one step and one more for each component it is lent. What it may write is copied, which takes one step for each 2 KiB. One that cannot pay for this is not called and takes the steps the mod has left, so a mod to which that happens tick after tick is put aside like one that runs out.
 
-**A World that grows** can take a mod over its part. Of sixteen mods each has 1,000 steps, and a handler that writes a pose of 40 bytes stops at about 51,000 entities. Only the log tells of it (`system_failed`), so look at `writtenBytesATick` of `mod_fuel` beforehand: it is what the handlers of one mod may write in a tick, in bytes. Let a point `write` no more than its mods need.
+**A World that grows** can take a mod over its part. A turn of a loop is a step, so a handler that goes over its entities one by one gets through fewer than 16,000 of them in a tick where its mod is the only one, and fewer than 1,000 where there are sixteen. Two things help:
+
+- **The mod spreads its work:** it takes a slice of its entities in each tick, and goes on with the next slice in the tick after.
+- **Who runs the server gives more** where the World is large: `kest.all_mods_fuel_per_tick`.
+
+The log warns in the first tick in which a handler is refused (`system_failed`), long before its mod is put aside. What a handler may write is copied whether it writes it or not, so let a point `write` no more than its mods need: `writtenBytesATick` of `mod_fuel` is what the handlers of one mod may write in a tick, in bytes.
 
 A mod's own code has a fixed amount of work in each tick, and what it asks of the game counts too: a mod that runs past it is stopped, and one that does so again and again is put aside. It reaches no file and no network. It can still spoil the game it is for, by what the game lets it write and by the scenes it adds: run mods of people you trust.
 

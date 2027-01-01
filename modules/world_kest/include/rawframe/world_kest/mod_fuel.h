@@ -40,7 +40,8 @@ inline constexpr std::size_t kCopiedBytesAStep = 2048;
 /// The heap of a mod's machine that has `steps` a tick, unless the host is told
 /// otherwise. Kest walks a full heap for a step for each 64 bytes of it, so
 /// that a walk takes half of them at the most, and no mod loses a tick for
-/// what it held.
+/// what it held. One of more than some sixty mods has fewer steps than that
+/// for the least heap, and may lose one.
 [[nodiscard]] constexpr std::size_t modHeapBytes(std::uint64_t steps) noexcept {
     constexpr std::uint64_t kLeast = std::uint64_t{8} << 10U;
     constexpr std::uint64_t kMost = std::uint64_t{4} << 20U;
