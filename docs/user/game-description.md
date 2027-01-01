@@ -32,7 +32,7 @@ spawn 3 game.position x=0 y=0 game.velocity dx=1 dy=2
 | Line | Meaning |
 |---|---|
 | `program <file.kest>` | The game's Kest program, compiled through the `kest.project` beside it. |
-| `component <uuid> <name> <Kest type>` | A component: its durable identity, its name, and the Kest type that lays it out. Every component may be inserted and removed by the program. |
+| `component <uuid> <name> <Kest type>` | A component: its durable identity, its name, and the Kest type that lays it out. `rawframe-author component <name> <Kest type>` writes the line with a new identity. Every component may be inserted and removed by the program. |
 | `entity <component> <field>` | A field that holds a `rawframe.world.Entity`, written by checkpoints and saves as a reference. |
 | `field <component> <field> ...` | Hints for editors and agents: `range <least> <most>`, `unit <unit>`, `color`, `labels ...`, `asset <kind>`. Hints only: any value of the field's type stays valid. |
 

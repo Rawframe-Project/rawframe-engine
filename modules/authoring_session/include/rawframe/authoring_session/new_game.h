@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 namespace rawframe::authoring_session {
@@ -19,6 +20,15 @@ struct NewGame {
     /// The identities made fresh.
     std::size_t identities = 0;
 };
+
+/// An identity no other has, as a description, a request or a scene writes one:
+/// a UUID of version 4, of the operating system's random bytes.
+[[nodiscard]] std::string mintedIdentity();
+
+/// A new component's line for a description, its identity minted:
+/// `component <uuid> <name> <Kest type>`. Refused where a description would
+/// not read it.
+[[nodiscard]] result::Result<std::string> componentLine(std::string_view name, std::string_view kestType);
 
 /// Whether `name` can name a game: a lowercase letter, then lowercase
 /// letters, digits, and `_`, at most 64 in all, as a Kest project's name.

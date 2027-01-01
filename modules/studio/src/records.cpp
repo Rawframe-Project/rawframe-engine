@@ -1093,29 +1093,6 @@ std::array<double, 3> viewTarget(const Value* view) {
     return at;
 }
 
-std::string mintedIdentity() {
-    std::array<std::uint8_t, 16> bytes{};
-    for (std::size_t each = 0; each < bytes.size(); each += 8) {
-        const std::uint64_t kWord = base::secureRandomWord();
-        for (std::size_t part = 0; part < 8; ++part) {
-            bytes[each + part] = static_cast<std::uint8_t>(kWord >> (8U * part));
-        }
-    }
-    // Version 4, variant 1 (RFC 9562).
-    bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0FU) | 0x40U);
-    bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3FU) | 0x80U);
-    constexpr std::string_view kDigits = "0123456789abcdef";
-    std::string text;
-    for (std::size_t each = 0; each < bytes.size(); ++each) {
-        if (each == 4 || each == 6 || each == 8 || each == 10) {
-            text += '-';
-        }
-        text += kDigits[bytes[each] >> 4U];
-        text += kDigits[bytes[each] & 0x0FU];
-    }
-    return text;
-}
-
 std::string mintedHexIdentity() {
     std::uint64_t made = 0;
     while (made == 0) {

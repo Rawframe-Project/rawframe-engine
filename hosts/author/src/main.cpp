@@ -4,6 +4,7 @@
 //
 //   rawframe-author describe [<game description>]
 //   rawframe-author new <template directory> <new game directory>
+//   rawframe-author component <name> <Kest type>
 //   rawframe-author apply <game description> <scene> <request> [--dry-run]
 //   rawframe-author read <game description> <scene> <queries>
 //   rawframe-author migrate <game description> <scene>... [--dry-run]
@@ -26,6 +27,9 @@
 // its description and Kest project named after that directory, and every
 // identity its sidecars and component lines mint made fresh. It writes the
 // new description's path.
+//
+// `component` writes the line that declares a new component in a description,
+// its identity minted. It writes to standard output and changes no file.
 //
 // `read` answers a query document against the scene: the document's
 // generation read, and per query its answer or the one error record, each
@@ -271,6 +275,15 @@ int makeGame(const std::filesystem::path& from, const std::filesystem::path& dir
     made.add("files", Value::integer(static_cast<std::int64_t>(kMade->files)));
     made.add("identities", Value::integer(static_cast<std::int64_t>(kMade->identities)));
     std::fputs(rawframe::document::write(made).c_str(), stdout);
+    return 0;
+}
+
+int writeComponent(std::string_view name, std::string_view kestType) {
+    const auto kLine = rawframe::authoring_session::componentLine(name, kestType);
+    if (!kLine.has_value()) {
+        return refused(kLine.error());
+    }
+    std::printf("%s\n", kLine->c_str());
     return 0;
 }
 
@@ -593,6 +606,9 @@ int main(int argc, char** argv) {
     if (kVerb == "new" && argc == 4) {
         return makeGame(argv[2], argv[3]);
     }
+    if (kVerb == "component" && argc == 4) {
+        return writeComponent(argv[2], argv[3]);
+    }
     if (kVerb == "read" && argc == 5) {
         return answerQueries(argv[2], argv[3], argv[4]);
     }
@@ -686,6 +702,7 @@ int main(int argc, char** argv) {
     }
     std::fputs("usage: rawframe-author describe [<game description>]\n"
                "       rawframe-author new <template directory> <new game directory>\n"
+               "       rawframe-author component <name> <Kest type>\n"
                "       rawframe-author apply <game description> <scene> <request> [--dry-run]\n"
                "       rawframe-author read <game description> <scene> <queries>\n"
                "       rawframe-author migrate <game description> <scene>... [--dry-run]\n"

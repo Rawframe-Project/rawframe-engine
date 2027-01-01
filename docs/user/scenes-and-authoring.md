@@ -70,7 +70,7 @@ With `--join <endpoint> <pin file> <token file>` the agent joins a shared sessio
 
 ## New games
 
-`rawframe-author new <template> <directory>` makes a game from a template, as Studio's start screen does. `rawframe-scene from-spawns <game> <scene>` turns a description's `spawn` lines into a scene.
+`rawframe-author new <template> <directory>` makes a game from a template, as Studio's start screen does. `rawframe-scene from-spawns <game> <scene>` turns a description's `spawn` lines into a scene. `rawframe-author component <name> <Kest type>` writes the line that declares a new component, its identity made for it.
 
 ## Working together
 
