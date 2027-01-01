@@ -205,7 +205,7 @@ result::Status checkModApi(GameDescription& game, const ModLines& lines) {
             continue;
         }
         const auto kDeclared = [&game, kLine](const std::string& name) -> result::Status {
-            if (std::ranges::contains(game.components, name, &GameComponent::name)) {
+            if (componentNamed(game, name) != nullptr) {
                 return {};
             }
             return nearestOf(name, game.components, &GameComponent::name)

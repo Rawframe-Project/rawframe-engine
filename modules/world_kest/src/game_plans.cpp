@@ -62,8 +62,8 @@ interestOf(const GameDescription& game, std::span<const kest::TypeLayout> layout
     }
     const GameInterest& interest = *game.interest;
     // parseGame has checked the name.
-    const auto kComponent = std::ranges::find(game.components, interest.component, &GameComponent::name);
-    const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
+    const GameComponent* const kComponent = componentNamed(game, interest.component);
+    const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.data())];
     world_replication::InterestSettings settings{
         .position = kComponent->id, .axes = {}, .radius = interest.radius, .leaveRadius = interest.radius * 1.125};
     for (const std::string& axis : interest.axes) {
@@ -90,8 +90,8 @@ result::Result<std::vector<schema::ComponentTypeId>>
 replicatedAmong(const GameDescription& game, std::span<const std::string> names, std::string_view why) {
     std::vector<schema::ComponentTypeId> made;
     for (const std::string& name : names) {
-        const auto kComponent = std::ranges::find(game.components, name, &GameComponent::name);
-        if (!std::ranges::contains(game.replicated, name) || kComponent == game.components.end()) {
+        const GameComponent* const kComponent = componentNamed(game, name);
+        if (!std::ranges::contains(game.replicated, name) || kComponent == nullptr) {
             return std::unexpected<result::Error>{
                 result::fail(
                     result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::BadGameLine), why)
@@ -122,7 +122,7 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
     };
     // parseGame has checked every name.
     const auto kId = [&game](const std::string& name) {
-        return std::ranges::find(game.components, name, &GameComponent::name)->id;
+        return componentNamed(game, name)->id;
     };
     if (game.input.empty()) {
         return kRefuse("a game that predicts needs input to predict from", "input");
@@ -199,11 +199,12 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
     return plan;
 }
 
-bool clientCanHave(const GameDescription& game, std::string_view component) {
-    return std::ranges::contains(game.replicated, component) ||
-           std::ranges::any_of(game.presentation, [&](const GamePresentation& presentation) {
-               return std::ranges::contains(presentation.components, component);
-           });
+std::set<std::string_view> clientComponents(const GameDescription& game) {
+    std::set<std::string_view> reaching{game.replicated.begin(), game.replicated.end()};
+    for (const GamePresentation& presentation : game.presentation) {
+        reaching.insert(presentation.components.begin(), presentation.components.end());
+    }
+    return reaching;
 }
 
 } // namespace rawframe::world_kest

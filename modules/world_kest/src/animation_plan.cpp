@@ -266,10 +266,10 @@ result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFil
     if (animator.parameters.empty()) {
         return settings;
     }
-    const auto kComponent = std::ranges::find(game.components, animator.parameters, &GameComponent::name);
+    const GameComponent* const kComponent = componentNamed(game, animator.parameters);
     settings.parameters = kComponent->id;
     RAWFRAME_TRY_ASSIGN(ParameterFields read,
-                        parameterFields(layouts[static_cast<std::size_t>(kComponent - game.components.begin())],
+                        parameterFields(layouts[static_cast<std::size_t>(kComponent - game.components.data())],
                                         known.document,
                                         animator.path));
     settings.fields = std::move(read.fields);
@@ -318,7 +318,7 @@ result::Result<std::vector<std::pair<std::uint64_t, std::string>>> checkAnimator
     if (animator.parameters.empty()) {
         return std::vector<std::pair<std::uint64_t, std::string>>{};
     }
-    const auto kComponent = std::ranges::find(game.components, animator.parameters, &GameComponent::name);
+    const GameComponent* const kComponent = componentNamed(game, animator.parameters);
     RAWFRAME_TRY_ASSIGN(const kest::TypeLayout kLayout, componentLayout(game, program, *kComponent));
     RAWFRAME_TRY_ASSIGN(ParameterFields read, parameterFields(kLayout, graph, animator.path));
     return std::move(read.unsaid);

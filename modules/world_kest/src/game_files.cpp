@@ -66,7 +66,7 @@ namespace {
 constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
 /// The largest description: the lines one may have, 128 bytes each, where a
 /// line naming a mesh takes some 40.
-constexpr std::size_t kLargestDescription = kMaximumGameLines * 128;
+constexpr std::size_t kLargestDescription = kMaximumGameBytes;
 static_assert(kLargestDescription == std::size_t{8} << 20U);
 /// The largest document, a scene or a terrain: what its own reader takes, as
 /// the cook does, so that a game that cooks can be opened.

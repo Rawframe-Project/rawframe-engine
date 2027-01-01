@@ -107,6 +107,61 @@ RAWFRAME_TEST(ADescriptionsFaultsAreToldTogether) {
     RAWFRAME_EXPECT(refusedAt(kText, WorldKestError::BadGameLine, "2"));
 }
 
+RAWFRAME_TEST(ANameIsFoundInStepsOfTheLogarithm) {
+    std::vector<std::string> names;
+    for (int each = 0; each < 4096; ++each) {
+        names.push_back("game.part" + std::to_string(each * 7919 % 4096));
+    }
+    names.emplace_back("game.part5");
+    world_kest::NameIndex index;
+    index.make(names, std::identity{});
+    for (const std::string& name : names) {
+        std::size_t looked = 0;
+        const std::string* const kFound = index.find(names, std::identity{}, name, &looked);
+        RAWFRAME_EXPECT(kFound != nullptr && *kFound == name && looked <= 14);
+    }
+    // Of two the first, and none for a name that is not there.
+    RAWFRAME_EXPECT(index.find(names, std::identity{}, "game.part5") != &names.back());
+    RAWFRAME_EXPECT(index.find(names, std::identity{}, "game.part4096") == nullptr);
+    // One that grew is still searched whole.
+    names.emplace_back("game.late");
+    RAWFRAME_EXPECT(index.find(names, std::identity{}, "game.late") == &names.back());
+}
+
+RAWFRAME_TEST(ADescriptionIsBounded) {
+    const auto kComponents = [](std::size_t count) {
+        std::string text = "program p.kest\n";
+        for (std::size_t each = 1; each <= count; ++each) {
+            std::array<char, 64> line{};
+            std::snprintf(line.data(), line.size(), "component 0d3f8a3e-7c55-4b8e-9d0e-%012zx a.c%zu A\n", each, each);
+            text += line.data();
+        }
+        return text;
+    };
+    RAWFRAME_EXPECT(parseGame(kComponents(world_kest::kMaximumGameComponents)).has_value());
+    // A bound is told once, by the first line past it, and the other faults beside it.
+    std::vector<result::Error> more;
+    const auto kPast = parseGame(kComponents(world_kest::kMaximumGameComponents + 40) + "sytem\n", &more);
+    RAWFRAME_EXPECT(!kPast.has_value() &&
+                    kPast.error().context()[0].value == std::to_string(world_kest::kMaximumGameComponents + 2));
+    RAWFRAME_EXPECT(more.size() == 1);
+    std::string messages = "program p.kest\n";
+    for (int each = 0; each < 84; ++each) {
+        messages += "message m" + std::to_string(each) + " M\n";
+    }
+    more.clear();
+    RAWFRAME_EXPECT(!parseGame(messages + "sytem\n", &more).has_value() && more.size() == 1);
+    // A line's words, a description's bytes, and a word a save has already.
+    std::string line = "save w.save";
+    for (std::size_t each = 2; each < world_kest::kMaximumGameWords; ++each) {
+        line += " a" + std::to_string(each);
+    }
+    RAWFRAME_EXPECT(refusedAt("program p.kest\n" + line + " again a2\n", WorldKestError::BadGameLine, "2"));
+    RAWFRAME_EXPECT(refusedAt("program p.kest\n" + line + "\n", WorldKestError::UnknownName, "2"));
+    RAWFRAME_EXPECT(refusedAt(
+        "program p.kest\n" + std::string(world_kest::kMaximumGameBytes, '\n'), WorldKestError::BadGameLine, "1"));
+}
+
 RAWFRAME_TEST(AGameDescriptionParses) {
     auto game = parseGame("# movers\n"
                           "program movers.kest\n"

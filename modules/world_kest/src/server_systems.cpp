@@ -22,7 +22,7 @@ void ServerSystems::plan(const GameDescription& game,
                          std::span<const kest::TypeLayout> layouts) {
     // The parser made sure that each name is a component's.
     const auto kNamed = [&game](std::string_view name) -> const GameComponent& {
-        return *std::ranges::find(game.components, name, &GameComponent::name);
+        return *componentNamed(game, name);
     };
     columns_.resize(game.systems.size());
     for (std::size_t index = 0; index < game.systems.size(); ++index) {

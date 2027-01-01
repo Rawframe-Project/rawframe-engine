@@ -52,8 +52,8 @@ world_save::SaveDeclaration
 declaredSave(const GameDescription& game, std::span<const kest::TypeLayout> layouts, const GameSave& line) {
     world_save::SaveDeclaration save{.document = line.document, .components = {}};
     for (const std::string& name : line.components) {
-        const auto kComponent = std::ranges::find(game.components, name, &GameComponent::name);
-        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
+        const GameComponent* const kComponent = componentNamed(game, name);
+        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.data())];
         save.components.push_back(world_save::SavedComponent{
             .id = kComponent->id, .mark = layout.mark, .fields = savedFields(game, *kComponent, layout)});
     }
@@ -65,8 +65,8 @@ declaredSave(const GameDescription& game, std::span<const kest::TypeLayout> layo
 result::Result<GamePersistence> planPersistence(const GameDescription& game,
                                                 std::span<const kest::TypeLayout> layouts) {
     for (const GameEntityField& field : game.entityFields) {
-        const auto kComponent = std::ranges::find(game.components, field.component, &GameComponent::name);
-        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
+        const GameComponent* const kComponent = componentNamed(game, field.component);
+        const kest::TypeLayout& layout = layouts[static_cast<std::size_t>(kComponent - game.components.data())];
         const auto kPiece = [&](std::string_view suffix) -> const kest::Field* {
             for (const kest::Field& piece : layout.fields) {
                 if (piece.name == field.field + std::string{suffix} && piece.kind == kest::FieldKind::U32) {

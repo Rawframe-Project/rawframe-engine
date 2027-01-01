@@ -43,8 +43,8 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
         // Its types of the game's components are the game's shapes: the
         // World holds the game's values, and the mod reads and writes them.
         const auto kSameShape = [&](const std::string& name) -> result::Result<const GameComponent*> {
-            const auto kComponent = std::ranges::find(game.components, name, &GameComponent::name);
-            const kest::TypeLayout& expected = layouts[static_cast<std::size_t>(kComponent - game.components.begin())];
+            const GameComponent* const kComponent = componentNamed(game, name);
+            const kest::TypeLayout& expected = layouts[static_cast<std::size_t>(kComponent - game.components.data())];
             const auto kLayout = (*program)->layout(kComponent->kestType);
             if (!kLayout.has_value() || kLayout->mark != expected.mark) {
                 return refused("a mod's Kest type of a component is not shaped as the game's", mod.mod, name);
@@ -86,7 +86,7 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
                 }
                 // A filter lends nothing, so the mod need not name its type.
                 if (column.access != world::Access::Read && column.access != world::Access::Write) {
-                    const auto kFilter = std::ranges::find(game.components, column.component, &GameComponent::name);
+                    const GameComponent* const kFilter = componentNamed(game, column.component);
                     systemColumns.push_back(
                         KestColumn{.component = kFilter->id, .element = {}, .access = column.access});
                     continue;

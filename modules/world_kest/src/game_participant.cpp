@@ -1162,13 +1162,9 @@ private:
     }
 
     [[nodiscard]] const GameComponent* componentNamed(std::string_view name) const noexcept {
-        for (const GameComponent& component : game_.components) {
-            if (component.name == name) {
-                return &component;
-            }
-        }
-        // parseGame has checked every name, so this is not reached.
-        return game_.components.data();
+        // parseGame has checked every name.
+        const GameComponent* const kFound = world_kest::componentNamed(game_, name);
+        return kFound != nullptr ? kFound : game_.components.data();
     }
 
     world_runtime::Simulation* simulation_ = nullptr;

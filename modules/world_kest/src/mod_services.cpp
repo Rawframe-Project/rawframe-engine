@@ -85,14 +85,14 @@ ModServices::ModServices(const GameDescription& game, std::span<const std::size_
         if (point.kind != GameExtensionPoint::Kind::Service) {
             continue;
         }
-        const auto kComponent = std::ranges::find(game.components, point.accepts, &GameComponent::name);
+        const GameComponent* const kComponent = componentNamed(game, point.accepts);
         auto& service = *services_.emplace_back(std::make_unique<Service>());
         service.door = "Mods." + point.name;
         service.point = point.name;
         service.kestType = kComponent->kestType;
         service.takes = {kest::Parameter{kest::Slot::Value, service.kestType}};
         service.gives = {kest::Parameter{kest::Slot::Value, service.kestType}};
-        service.value.resize(sizes[static_cast<std::size_t>(kComponent - game.components.begin())]);
+        service.value.resize(sizes[static_cast<std::size_t>(kComponent - game.components.data())]);
     }
 }
 

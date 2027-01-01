@@ -18,6 +18,7 @@
 #include "rawframe/world_replication/server.h"
 
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -69,8 +70,8 @@ struct PredictionPlan {
                                                           std::span<const kest::TypeLayout> layouts,
                                                           const GameFiles& files);
 
-/// Whether a line gives drawing clients a component: one the server sends
-/// them, or presentation state, attached or their own systems' to insert.
-[[nodiscard]] bool clientCanHave(const GameDescription& game, std::string_view component);
+/// The components that some line gives drawing clients: those the server sends
+/// them, and presentation state, attached or their own systems' to insert.
+[[nodiscard]] std::set<std::string_view> clientComponents(const GameDescription& game);
 
 } // namespace rawframe::world_kest

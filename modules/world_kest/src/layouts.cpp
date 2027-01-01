@@ -274,9 +274,9 @@ result::Status checkPhysicsLayouts(const GameDescription& game,
     std::vector<std::pair<const schema::ComponentLayout*, kest::TypeLayout>> checked;
     for (const schema::ComponentLayout& engine : kFacts.components) {
         // parseGame has checked every engine component is one of the game's.
-        const auto kComponent = std::ranges::find(game.components, engine.name, &GameComponent::name);
-        if (kComponent != game.components.end()) {
-            checked.emplace_back(&engine, layouts[static_cast<std::size_t>(kComponent - game.components.begin())]);
+        const GameComponent* const kComponent = componentNamed(game, engine.name);
+        if (kComponent != nullptr) {
+            checked.emplace_back(&engine, layouts[static_cast<std::size_t>(kComponent - game.components.data())]);
         }
     }
     // The queries' answers, those the program uses.

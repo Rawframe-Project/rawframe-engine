@@ -24,6 +24,7 @@
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -61,10 +62,16 @@ std::optional<world::Access> accessNamed(std::string_view name) noexcept {
 /// writes are journaled until its run ends, so the lookup would read what
 /// was there before them.
 bool writesALookup(const GameSystem& system) {
-    return std::ranges::any_of(system.columns, [&system](const GameColumn& column) {
-        return column.access == world::Access::Write && (std::ranges::contains(system.lookups, column.component) ||
-                                                         std::ranges::contains(system.scans, column.component));
-    });
+    std::set<std::string_view> written;
+    for (const GameColumn& column : system.columns) {
+        if (column.access == world::Access::Write) {
+            written.insert(column.component);
+        }
+    }
+    const auto kWritten = [&written](const std::string& component) {
+        return written.contains(component);
+    };
+    return std::ranges::any_of(system.lookups, kWritten) || std::ranges::any_of(system.scans, kWritten);
 }
 
 /// How a message or command line's record travels, from the word at `at`
@@ -81,13 +88,41 @@ world_replication::Delivery deliveryOf(std::span<const std::string_view> words, 
     return world_replication::Delivery::Guaranteed;
 }
 
-bool declared(const GameDescription& game, std::string_view component) {
-    for (const GameComponent& known : game.components) {
-        if (known.name == component) {
-            return true;
-        }
+/// How many of what a line starting with `words[0]` declares `game` holds
+/// already, and how many it may; `areas` are its areas so far.
+struct Held {
+    std::size_t count = 0;
+    std::size_t most = std::numeric_limits<std::size_t>::max();
+};
+
+Held heldOf(const std::vector<std::string_view>& words, const GameDescription& game, std::size_t areas) {
+    const std::array<std::pair<std::string_view, Held>, 18> kHeld = {{
+        {"component", {game.components.size(), kMaximumGameComponents}},
+        {"system", {game.systems.size(), kMaximumGameSystems}},
+        {"present", {game.presented.size() + game.framed.size(), kMaximumGameSystems}},
+        {"frame", {game.presented.size() + game.framed.size(), kMaximumGameSystems}},
+        {"entity", {game.entityFields.size(), kMaximumGameComponents}},
+        {"replicate", {game.replicated.size(), kMaximumGameComponents}},
+        {"player", {game.player.size(), kMaximumGameComponents}},
+        {"predict", {game.predicted.size(), kMaximumGameComponents}},
+        {"interpolate", {game.interpolated.size(), kMaximumGameComponents}},
+        {"nearby", {game.nearby.size(), kMaximumGameComponents}},
+        {"own", {game.own.size(), kMaximumGameComponents}},
+        {"effect", {game.effects.size(), kMaximumEffects}},
+        {"message", {game.messages.size(), kMaximumMessages}},
+        {"queue", {game.queues.size(), kMaximumGameQueues}},
+        {"command", {game.commands.size(), kMaximumCommands}},
+        {"rendertexture", {game.renderTextures.size(), kMaximumRenderTextures}},
+        {"area", {areas, kMaximumGameAreas}},
+        {"extension", {game.mods.points.size(), kMaximumExtensionPoints}},
+    }};
+    // A game's classes are its `collision class` lines, and its rules have no
+    // bound of their own.
+    if (words.size() > 1 && words[0] == "collision" && words[1] == "class") {
+        return {game.collision.classes.size(), physics::kMaximumCollisionClasses};
     }
-    return false;
+    const auto kFound = std::ranges::find(kHeld, words[0], &std::pair<std::string_view, Held>::first);
+    return kFound == kHeld.end() ? Held{} : kFound->second;
 }
 
 } // namespace
@@ -123,10 +158,24 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
     // the textures'.
     struct {
         Taken animators, fonts, labels, materials, meshes, prefabs, scatters, scenes, sequences, sounds, texts,
-            textures, tilemaps;
+            textures, tilemaps, vfx, covers, stands, volumes, analyses, presents;
     } taken;
+    // The words whose bound was told: once each, not for every line past it.
+    std::set<std::string_view> past;
     const auto kReadLine = [&](const std::vector<std::string_view>& kWords) -> result::Status {
         const std::string_view kKeyword = kWords[0];
+        if (kWords.size() > kMaximumGameWords) {
+            return badLine(number, "a line has more words than a description's may");
+        }
+        if (const Held kHeld = heldOf(kWords, game, areas.size()); kHeld.count >= kHeld.most) {
+            if (!past.insert(kKeyword).second) {
+                return {};
+            }
+            return std::unexpected{badLine(number, "a game declares no more by lines of this word")
+                                       .error()
+                                       .withContext("word", kKeyword)
+                                       .withContext("most", std::to_string(kHeld.most))};
+        }
         if (modKeyword(kKeyword)) {
             RAWFRAME_TRY(readModLine(kWords, number, game, modLines));
         } else if (kKeyword == "program") {
@@ -147,8 +196,9 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                                "a game declares one save of each kind, `save [player] <document> <component>...`");
             }
             save.document = kWords[kFirst - 1];
+            std::set<std::string_view> kept;
             for (std::size_t index = kFirst; index < kWords.size(); ++index) {
-                if (std::ranges::contains(save.components, kWords[index])) {
+                if (!kept.insert(kWords[index]).second) {
                     return badLine(number, WorldKestError::BadGameLine, "a save keeps a component once");
                 }
                 save.components.emplace_back(kWords[index]);
@@ -246,8 +296,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                 return badLine(
                     number, WorldKestError::BadGameLine, "a visual effect line is `vfx <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.vfx, *kId, &GameVfx::id) ||
-                std::ranges::contains(game.vfx, kWords[2], &GameVfx::path)) {
+            if (!taken.vfx.take(*kId, kWords[2])) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a visual effect's identity and file are used once");
             }
@@ -257,8 +306,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a cover line is `cover <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.covers, *kId, &GameCover::id) ||
-                std::ranges::contains(game.covers, kWords[2], &GameCover::path)) {
+            if (!taken.covers.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a cover's identity and file are used once");
             }
             game.covers.push_back(GameCover{.id = *kId, .path = std::string{kWords[2]}});
@@ -267,8 +315,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a stand line is `stand <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.stands, *kId, &GameStand::id) ||
-                std::ranges::contains(game.stands, kWords[2], &GameStand::path)) {
+            if (!taken.stands.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a stand's identity and file are used once");
             }
             game.stands.push_back(GameStand{.id = *kId, .path = std::string{kWords[2]}});
@@ -277,8 +324,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             if (!kId || *kId == 0) {
                 return badLine(number, WorldKestError::BadGameLine, "a volume line is `volume <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.volumes, *kId, &GameVolume::id) ||
-                std::ranges::contains(game.volumes, kWords[2], &GameVolume::path)) {
+            if (!taken.volumes.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "a volume's identity and file are used once");
             }
             game.volumes.push_back(GameVolume{.id = *kId, .path = std::string{kWords[2]}});
@@ -288,8 +334,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                 return badLine(
                     number, WorldKestError::BadGameLine, "an analysis line is `analysis <16 hex digits> <file>`");
             }
-            if (std::ranges::contains(game.analyses, *kId, &GameAnalysis::id) ||
-                std::ranges::contains(game.analyses, kWords[2], &GameAnalysis::path)) {
+            if (!taken.analyses.take(*kId, kWords[2])) {
                 return badLine(number, WorldKestError::BadGameLine, "an analysis's identity and file are used once");
             }
             game.analyses.push_back(GameAnalysis{.id = *kId, .path = std::string{kWords[2]}});
@@ -676,8 +721,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                 return badLine(
                     number, WorldKestError::BadGameLine, "a present or frame system looks up a component it writes");
             }
-            if (std::ranges::contains(game.presented, system.identity, &GameSystem::identity) ||
-                std::ranges::contains(game.framed, system.identity, &GameSystem::identity)) {
+            if (!taken.presents.takeFile(system.identity)) {
                 return badLine(number, WorldKestError::BadGameLine, "a present or frame system's identity is its own");
             }
             (kKeyword == "present" ? game.presented : game.framed).push_back(std::move(system));
@@ -1023,6 +1067,9 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
     std::set<std::string_view> refused;
     // Those of component lines: one of them is the name a near one means.
     std::set<std::string_view> meant;
+    if (text.size() > kMaximumGameBytes) {
+        return badLine(1, "a game description has too many bytes");
+    }
     while (!text.empty()) {
         const std::size_t kEnd = text.find('\n');
         std::string_view line = text.substr(0, kEnd);
@@ -1046,7 +1093,9 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
             if (faults.full()) {
                 return faults.first();
             }
-            refused.insert(kWords.begin(), kWords.end());
+            if (kWords.size() <= kMaximumGameWords) {
+                refused.insert(kWords.begin(), kWords.end());
+            }
             if (kWords[0] == "component") {
                 meant.insert(kWords.begin() + 1, kWords.end());
             }
@@ -1128,9 +1177,12 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                 .id = layout.id, .name = std::string{layout.name}, .kestType = std::string{layout.scriptType}});
         }
     }
+    // All are declared now.
+    game.names.components.make(game.components, &GameComponent::name);
     for (const auto& [line, name] : uses) {
         // The engine's own come with a line that may be the one refused.
-        if (declared(game, name) || refused.contains(name) || (!kAllRead && name.starts_with("rawframe."))) {
+        if (componentNamed(game, name) != nullptr || refused.contains(name) ||
+            (!kAllRead && name.starts_with("rawframe."))) {
             continue;
         }
         Nearest nearest = nearestOf(name, game.components, &GameComponent::name);
@@ -1177,8 +1229,9 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
         game.controls = std::move(controls);
     }
     if (!game.playerSave.document.empty()) {
+        const std::set<std::string_view> kPlayers{game.player.begin(), game.player.end()};
         for (const std::string& component : game.playerSave.components) {
-            if (!std::ranges::contains(game.player, component)) {
+            if (!kPlayers.contains(component)) {
                 return badLine(
                     number, WorldKestError::BadGameLine, "a player's save keeps components players start with");
             }
@@ -1247,31 +1300,35 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
     // Presentation state is a client's alone: no server carries,
     // sends, predicts, or runs a system over it, and only present and
     // frame systems write it.
-    std::vector<std::string_view> presentational;
+    std::set<std::string_view> presentational;
     for (const GamePresentation& presentation : game.presentation) {
         for (const std::string& component : presentation.components) {
-            if (std::ranges::contains(presentational, component) || component == presentation.on) {
+            if (component == presentation.on || !presentational.insert(component).second) {
                 return badLine(number, WorldKestError::BadGameLine, "a component is presentation state once");
             }
-            presentational.push_back(component);
+        }
+    }
+    std::set<std::string_view> carried;
+    for (const std::vector<std::string>* const kNames :
+         {&game.replicated, &game.player, &game.predicted, &game.interpolated}) {
+        carried.insert(kNames->begin(), kNames->end());
+    }
+    for (const GameSystem& system : game.systems) {
+        for (const GameColumn& column : system.columns) {
+            carried.insert(column.component);
         }
     }
     for (const std::string_view kComponent : presentational) {
-        const bool kCarried =
-            std::ranges::contains(game.replicated, kComponent) || std::ranges::contains(game.player, kComponent) ||
-            std::ranges::contains(game.predicted, kComponent) || std::ranges::contains(game.interpolated, kComponent) ||
-            std::ranges::any_of(game.systems, [&](const GameSystem& system) {
-                return std::ranges::contains(system.columns, kComponent, &GameColumn::component);
-            });
-        if (kCarried) {
+        if (carried.contains(kComponent)) {
             return badLine(number,
                            WorldKestError::BadGameLine,
                            "presentation state is not replicated, predicted, held by players, or used by a system");
         }
     }
     // What it is attached beside has to reach a client too.
+    const std::set<std::string_view> kReaching = clientComponents(game);
     for (const GamePresentation& presentation : game.presentation) {
-        if (!game.replicated.empty() && presentation.on.has_value() && !clientCanHave(game, *presentation.on)) {
+        if (!game.replicated.empty() && presentation.on.has_value() && !kReaching.contains(*presentation.on)) {
             return std::unexpected<result::Error>{
                 badLine(number,
                         WorldKestError::BadGameLine,
@@ -1283,7 +1340,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
     for (const std::vector<GameSystem>* const kSystems : {&game.presented, &game.framed}) {
         for (const GameSystem& system : *kSystems) {
             for (const GameColumn& column : system.columns) {
-                if (column.access == world::Access::Write && !std::ranges::contains(presentational, column.component)) {
+                if (column.access == world::Access::Write && !presentational.contains(column.component)) {
                     return std::unexpected<result::Error>{
                         badLine(number,
                                 WorldKestError::BadGameLine,
@@ -1294,7 +1351,7 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
                 }
                 // Over one that no client has, it would run over nothing.
                 if (!game.replicated.empty() && !column.entities && column.access != world::Access::Without &&
-                    !clientCanHave(game, column.component)) {
+                    !kReaching.contains(column.component)) {
                     return std::unexpected<result::Error>{
                         badLine(number,
                                 WorldKestError::BadGameLine,
@@ -1319,158 +1376,18 @@ result::Result<GameDescription> parseGame(std::string_view text, std::vector<res
         }
     }
     RAWFRAME_TRY(checkModApi(game, modLines));
+    // For the spawns' values.
+    game.names.meshes.make(game.meshes, &GameMesh::path);
+    game.names.stands.make(game.stands, &GameStand::path);
+    game.names.tilemaps.make(game.tilemaps, &GameTilemap::path);
+    game.names.sequences.make(game.sequences, &GameSequence::path);
+    game.names.vfx.make(game.vfx, &GameVfx::path);
+    game.names.covers.make(game.covers, &GameCover::path);
+    game.names.volumes.make(game.volumes, &GameVolume::path);
+    game.names.textures.make(game.textures, &GameTexture::path);
+    game.names.materials.make(game.materials, &GameMaterial::path);
+    game.names.animators.make(game.animators, &GameAnimator::path);
     return game;
-}
-
-std::string pathBeside(std::string_view document, std::string_view named) {
-    // From a root it is beside nothing, and what reads it refuses it.
-    if (named.starts_with('/')) {
-        return std::string{named};
-    }
-    const std::size_t kSlash = document.rfind('/');
-    const std::string kJoined =
-        (kSlash == std::string_view::npos ? std::string{} : std::string{document.substr(0, kSlash + 1)}) +
-        std::string{named};
-    std::vector<std::string_view> parts;
-    std::size_t at = 0;
-    const std::string_view kWhole = kJoined;
-    while (at <= kWhole.size()) {
-        const std::size_t kEnd = std::min(kWhole.find('/', at), kWhole.size());
-        const std::string_view kPart = kWhole.substr(at, kEnd - at);
-        if (kPart == ".." && !parts.empty() && parts.back() != "..") {
-            parts.pop_back();
-        } else if (!kPart.empty() && kPart != ".") {
-            parts.push_back(kPart);
-        }
-        at = kEnd + 1;
-    }
-    std::string made;
-    for (const std::string_view kPart : parts) {
-        made += (made.empty() ? "" : "/") + std::string{kPart};
-    }
-    return made;
-}
-
-std::vector<std::string> sceneNames(const GameDescription& game) {
-    std::vector<std::string> names = game.scenes;
-    Taken taken;
-    for (const std::string& kScene : names) {
-        static_cast<void>(taken.takeFile(kScene));
-    }
-    for (const GamePrefab& prefab : game.prefabs) {
-        if (taken.takeFile(prefab.path)) {
-            names.push_back(prefab.path);
-        }
-    }
-    return names;
-}
-
-std::string spawnValue(const GameDescription& game, std::string_view component, const GameFieldValue& value) {
-    if (value.field == "collisionClass" &&
-        (component == physics2d::Body2D::kComponentName || component == physics3d::Body3D::kComponentName)) {
-        const auto kClass = std::ranges::find(game.collision.classes, value.value, &GameCollisionClass::name);
-        if (kClass != game.collision.classes.end()) {
-            return std::to_string(kClass->id);
-        }
-    }
-    if (value.field == "mesh" && component == physics3d::Mesh3D::kComponentName) {
-        const auto kMesh = std::ranges::find(game.meshes, value.value, &GameMesh::path);
-        if (kMesh != game.meshes.end()) {
-            return std::to_string(kMesh->id);
-        }
-        // A stand's trunks the same way.
-        const auto kStand = std::ranges::find(game.stands, value.value, &GameStand::path);
-        if (kStand != game.stands.end()) {
-            return std::to_string(kStand->id);
-        }
-    }
-    // A surface's or a volume's area by its name.
-    if (value.field == "area" &&
-        (component == NavigationSurface::kComponentName || component == NavigationVolume::kComponentName) &&
-        game.navigation.has_value()) {
-        const auto kArea = std::ranges::find(game.navigation->areas, value.value, &GameArea::name);
-        if (kArea != game.navigation->areas.end()) {
-            return std::to_string(2 + (kArea - game.navigation->areas.begin()));
-        }
-    }
-    // A tilemap by its file, for a tiles body and for a canvas's tiles.
-    if (value.field == "tilemap") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kTilemap = std::ranges::find(game.tilemaps, value.value, &GameTilemap::path);
-        if (kTilemap != game.tilemaps.end() &&
-            (component == physics2d::Tiles2D::kComponentName ||
-             (kComponent != game.components.end() && ofEngineType(*kComponent, "rawframe.canvas.Tilemap")))) {
-            return std::to_string(kTilemap->id);
-        }
-    }
-    // A sequence by its file, for a player of it.
-    if (value.field == "sequence") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kSequence = std::ranges::find(game.sequences, value.value, &GameSequence::path);
-        if (kSequence != game.sequences.end() && kComponent != game.components.end() &&
-            ofEngineType(*kComponent, "rawframe.sequence.Player")) {
-            return std::to_string(kSequence->id);
-        }
-    }
-    // A visual effect by its file, for a player of it.
-    if (value.field == "vfx") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kVfx = std::ranges::find(game.vfx, value.value, &GameVfx::path);
-        if (kVfx != game.vfx.end() && kComponent != game.components.end() &&
-            ofEngineType(*kComponent, "rawframe.model.Vfx")) {
-            return std::to_string(kVfx->id);
-        }
-    }
-    // A cover by its file, for the entity that shows it.
-    if (value.field == "cover") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kCover = std::ranges::find(game.covers, value.value, &GameCover::path);
-        if (kCover != game.covers.end() && kComponent != game.components.end() &&
-            ofEngineType(*kComponent, "rawframe.model.Cover")) {
-            return std::to_string(kCover->id);
-        }
-    }
-    // And a stand by its file.
-    if (value.field == "stand") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kStand = std::ranges::find(game.stands, value.value, &GameStand::path);
-        if (kStand != game.stands.end() && kComponent != game.components.end() &&
-            ofEngineType(*kComponent, "rawframe.model.Stand")) {
-            return std::to_string(kStand->id);
-        }
-    }
-    // And a volume by its file.
-    if (value.field == "volume") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kVolume = std::ranges::find(game.volumes, value.value, &GameVolume::path);
-        if (kVolume != game.volumes.end() && kComponent != game.components.end() &&
-            ofEngineType(*kComponent, "rawframe.model.LightVolume")) {
-            return std::to_string(kVolume->id);
-        }
-    }
-    if (value.field == "texture") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kTexture = std::ranges::find(game.textures, value.value, &GameTexture::path);
-        if (kComponent != game.components.end() && ofEngineType(*kComponent, "rawframe.canvas.Sprite") &&
-            kTexture != game.textures.end()) {
-            return std::to_string(kTexture->id);
-        }
-    }
-    if (value.field == "material") {
-        const auto kComponent = std::ranges::find(game.components, component, &GameComponent::name);
-        const auto kMaterial = std::ranges::find(game.materials, value.value, &GameMaterial::path);
-        if (kComponent != game.components.end() && ofEngineType(*kComponent, "rawframe.model.Model") &&
-            kMaterial != game.materials.end()) {
-            return std::to_string(kMaterial->id);
-        }
-    }
-    if (value.field == "graph" && component == world_animation::Animator::kComponentName) {
-        const auto kAnimator = std::ranges::find(game.animators, value.value, &GameAnimator::path);
-        if (kAnimator != game.animators.end()) {
-            return std::to_string(kAnimator->id);
-        }
-    }
-    return value.value;
 }
 
 } // namespace rawframe::world_kest
