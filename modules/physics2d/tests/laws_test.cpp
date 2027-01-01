@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <numeric>
 #include <vector>
 
 using namespace rawframe;
@@ -28,6 +29,8 @@ struct Size {
 };
 constexpr std::array<Size, 3> kSizes = {{{0.15F, 0.2F}, {0.35F, 0.55F}, {1.0F, 1.5F}}};
 constexpr float kGravity = 20;
+/// How deep in what it meets a sweep of Maul2D ends.
+constexpr float kSlop = 0.0025F;
 
 /// A Scene ticked at `rate`, with one character of `size` in it.
 struct Place : Scene {
@@ -86,17 +89,59 @@ struct Place : Scene {
                                   way,
                                   kEveryClass);
     }
-    /// Whether `hit` lies on an edge: a thinner capsule meets that elsewhere, and a
-    /// side everywhere alike.
-    bool onEdge(const RayHit2D& hit) {
-        const RayHit2D kThinner = swept(size.radius * 0.8F, walker().stanceHeight, {}, {0, -0.2F});
-        return !kThinner.hit || kThinner.entity != hit.entity || std::abs(kThinner.normalY - hit.normalY) > 0.02F;
+    /// Whether what it says it stands on is there within five centimeters, flat enough
+    /// where the character now is: it settles onto a corner after it was told of it. From
+    /// where it says, each sweep goes toward the point that the one before it met, until
+    /// what it meets faces back along the way: then that is the nearest of it.
+    bool standsAsItSays() {
+        using Way = std::array<float, 2>;
+        const Character2D& said = walker();
+        const float kThin = size.radius - 0.01F;
+        const auto kMet = [&](const Way& up) {
+            std::vector<RayHit2D> met;
+            physics->castShapeEach(Probe2D{.shape = static_cast<std::uint8_t>(Shape::Capsule),
+                                           .width = kThin,
+                                           .height = said.stanceHeight,
+                                           .without = who},
+                                   pose(who),
+                                   {-0.065F * up[0], -0.065F * up[1]},
+                                   kEveryClass,
+                                   met);
+            return met;
+        };
+        const Way kSays = {said.groundNormalX, said.groundNormalY};
+        for (const RayHit2D& first : kMet(kSays)) {
+            Way up = kSays;
+            RayHit2D hit = first;
+            for (int pass = 0; pass < 20 && hit.hit && !hit.inside; ++pass) {
+                const Way kFaces = {hit.normalX, hit.normalY};
+                const float kAlike = (up[0] * kFaces[0]) + (up[1] * kFaces[1]);
+                if (kAlike > 0.999999F) {
+                    if (up[1] >= 0.6998F && hit.fraction * 0.065F < 0.06F) {
+                        return true;
+                    }
+                    break;
+                }
+                float length = 0;
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    up[axis] = (up[axis] * hit.fraction * 0.065F) + (kFaces[axis] * (kThin - kSlop));
+                    length += up[axis] * up[axis];
+                }
+                for (float& part : up) {
+                    part /= std::sqrt(length);
+                }
+                const std::vector<RayHit2D> kNext = kMet(up);
+                const auto kSame = std::ranges::find(kNext, first.entity, &RayHit2D::entity);
+                hit = kSame != kNext.end() ? *kSame : RayHit2D{};
+            }
+        }
+        return false;
     }
-    /// Whether it has something to stand on within ten centimeters: ground that is
-    /// flat enough, or the edge of a step with such ground up to 32 cm below its feet,
-    /// or no way down at all. A way down is two centimeters wider than it, and begins
-    /// up to thirty centimeters beside it. An edge and a steep side look alike from
-    /// below, so flat ground that near under a steep side counts too.
+    /// Whether it has something to stand on within ten centimeters: what it says, or the
+    /// edge of a step with ground that is flat enough up to 32 cm below its feet, or no
+    /// way down at all. A way down is two centimeters wider than it, and begins up to
+    /// thirty centimeters beside it. An edge and a steep side look alike from below, so
+    /// flat ground that near under a steep side counts too.
     bool overSomething() {
         const float kHalf = walker().stanceHeight;
         // Nothing at all: beside a wall it presses against, this begins in the wall,
@@ -107,29 +152,12 @@ struct Place : Scene {
                 return false;
             }
         }
+        if (standsAsItSays()) {
+            return true;
+        }
         const auto kFlat = [](const RayHit2D& hit) {
             return hit.hit && !hit.inside && hit.normalY >= 0.7F;
         };
-        // Nearly as wide as it is, or thinner where it lies a little in something. The
-        // thinner meets an edge that it stands on further out, where that looks steeper.
-        for (const float less : {0.001F, 0.004F, 0.01F}) {
-            const float kOut = 0.7142F * (size.radius + 0.012F) / (size.radius - less);
-            const float kLeast = std::sqrt(1 - (kOut * kOut));
-            std::vector<RayHit2D> met;
-            physics->castShapeEach(Probe2D{.shape = static_cast<std::uint8_t>(Shape::Capsule),
-                                           .width = size.radius - less,
-                                           .height = kHalf,
-                                           .without = who},
-                                   pose(who),
-                                   {0, -0.1F},
-                                   kEveryClass,
-                                   met);
-            if (std::any_of(met.begin(), met.end(), [&](const RayHit2D& hit) {
-                    return kFlat(hit) || (hit.hit && !hit.inside && hit.normalY >= kLeast && onEdge(hit));
-                })) {
-                return true;
-            }
-        }
         const int kWays = 2;
         for (int way = 0; way < kWays; ++way) {
             const double kTurn = way * 2 * 3.14159265 / kWays;
@@ -621,14 +649,48 @@ RAWFRAME_TEST(ACharacterSunkBetweenTwoBoxesIsNotThrownOut) {
     }
 }
 
+RAWFRAME_TEST(TheRoomsAskForACornerThatIsFlatEnough) {
+    // At the corner of a plate whose long side is too steep, and told that it stands
+    // there: where it touches the corner a hair flatter than it may, and a hair steeper.
+    for (const Size& size : kSizes) {
+        for (const float up : {0.71F, 0.701F, 0.699F, 0.689F, 0.67F}) {
+            Place place{60, size};
+            const float kLean = 47.9F;
+            const double kTurn = static_cast<double>(kLean) * 3.14159265 / 180;
+            const double kLong = 3;
+            const double kThick = 0.01;
+            place.box(Motion::Static,
+                      (kLong * std::cos(kTurn)) - (kThick * std::sin(kTurn)),
+                      5 - (kLong * std::sin(kTurn)) - (kThick * std::cos(kTurn)),
+                      static_cast<float>(kLong),
+                      static_cast<float>(kThick),
+                      -kLean);
+            place.enter(0, 20);
+            place.step();
+            const float kAside = std::sqrt(1 - (up * up));
+            const double kAway = static_cast<double>(size.radius) + 0.004;
+            Pose2D& at = place.pose(place.who);
+            at.x = static_cast<double>(kAside) * kAway;
+            at.y = 5 + (static_cast<double>(up) * kAway) + static_cast<double>(size.halfHeight);
+            place.walker().groundNormalX = kAside;
+            place.walker().groundNormalY = up;
+            hold(place.overSomething() == (up > 0.7F), "corner", size, 60, up);
+        }
+    }
+}
+
 RAWFRAME_TEST(ACharacterStaysInAClosedRoomAndIsNeverCaughtInIt) {
     // Always the same two rooms: one that caught many before they stood where they
-    // were held, and one that held one on a slope it was not said to stand on. And each night many that no run had
-    // before.
+    // were held, and one that held one on a slope it was not said to stand on.
+    // At night many that no run had before.
     const std::uint64_t kFirst = numberOf("RAWFRAME_FIRST_ROOM", 4);
     const std::uint64_t kRooms = numberOf("RAWFRAME_ROOMS", 0);
-    for (std::uint64_t room = 0; room < (kRooms == 0 ? 2 : kRooms); ++room) {
-        const std::uint64_t seed = kRooms == 0 && room == 1 ? 80436 : kFirst + room;
+    std::vector<std::uint64_t> rooms = {4, 80436};
+    if (kRooms != 0) {
+        rooms.resize(kRooms);
+        std::iota(rooms.begin(), rooms.end(), kFirst);
+    }
+    for (const std::uint64_t seed : rooms) {
         for (const float most : {6.0F, 25.0F, 80.0F}) {
             for (const Size& size : {kSizes[0], kSizes[1]}) {
                 for (const std::uint32_t rate : {20U, 60U, 120U}) {
