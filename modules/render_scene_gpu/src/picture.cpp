@@ -39,7 +39,11 @@ std::shared_ptr<const texture::Texture> plainTable() {
     return std::make_shared<const texture::Texture>(std::move(made));
 }
 
-PicturePass::PicturePass(mrhiDevice* native) noexcept : native_(native) {
+PicturePass::PicturePass(mrhiDevice* native) noexcept : native_(native), colors_(native) {
+}
+
+void PicturePass::ended(bool submitted) noexcept {
+    colors_.ended(submitted);
 }
 
 result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
@@ -81,6 +85,11 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
             return failed("the graded light could not be declared", kDeclared);
         }
     }
+    // A curve with a corner is not read from between texels: Khronos's, which is held
+    // to its own numbers, and the clip for measuring are worked out at each pixel.
+    using render_scene::Tonemapper;
+    kept_ = frame.tonemapper != Tonemapper::PbrNeutral && frame.tonemapper != Tonemapper::Linear;
+    block_.display[3] = kept_ ? 1.0F : 0.0F;
     for (const auto& [kMade, kWanted] : {std::pair{&blockResource_, true}, std::pair{&gradeResource_, gradedFirst_}}) {
         *kMade = {};
         if (!kWanted) {
@@ -94,7 +103,7 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
         writes.push_back(wholeOf(*kMade, mrhi_accessCopyDestination));
     }
     smoothed_ = frame.fxaa && made;
-    return {};
+    return kept_ ? colors_.declare(block_, blockResource_, table_) : result::Status{};
 }
 
 bool PicturePass::smoothed() const noexcept {
@@ -150,6 +159,9 @@ PicturePass::addGrade(mrhiResourceId shown, mrhiResourceId spread, mrhiResourceI
 
 result::Status PicturePass::addTonemap(
     mrhiResourceId light, mrhiResourceId spread, mrhiResourceId lifts, mrhiResourceId into, bool clears) {
+    if (kept_) {
+        RAWFRAME_TRY(colors_.addPass());
+    }
     light_ = light;
     spread_ = gradedFirst_ ? mrhiResourceId{} : spread;
     lifts_ = gradedFirst_ ? mrhiResourceId{} : lifts;
@@ -160,6 +172,9 @@ result::Status PicturePass::addTonemap(
         if (kAsked.index1 != 0) {
             reads.push_back(wholeOf(kAsked, mrhi_accessSampled));
         }
+    }
+    if (kept_) {
+        reads.push_back(wholeOf(colors_.volume(), mrhi_accessSampled));
     }
     mrhiPassDef tonemapDef = drawingInto(into, clears, reads);
     if (timer_ != nullptr) {
@@ -201,20 +216,23 @@ namespace {
 /// The picture's shader drawn in `pass` with `pipeline`: the light
 /// `light`, the grade `block`, the bloom's `spread` (the light where there
 /// is none, which the shader does not read then), the grading
-/// table, a volume, and the local exposure's lifts, as the spread.
+/// table, a volume, the local exposure's lifts, as the spread, and the
+/// volume of colors (the table where there is none).
 result::Status drawPicture(mrhiDevice* native,
                            mrhiPassId pass,
                            mrhiGraphicsPipelineId pipeline,
                            const Pipelines& pipelines,
-                           std::array<mrhiResourceId, 5> bound) {
-    const auto& [kLight, kBlock, kSpread, kTable, kLifts] = bound;
-    std::array<mrhiBinding, 6> binding = {textureAt(0, kLight),
+                           std::array<mrhiResourceId, 6> bound) {
+    const auto& [kLight, kBlock, kSpread, kTable, kLifts, kColors] = bound;
+    std::array<mrhiBinding, 7> binding = {textureAt(0, kLight),
                                           bufferAt(1, kBlock, sizeof(PictureBlock)),
                                           textureAt(2, kSpread.index1 != 0 ? kSpread : kLight),
                                           samplerAt(3, pipelines.filteredSampler),
                                           textureAt(4, kTable),
-                                          textureAt(5, kLifts.index1 != 0 ? kLifts : kLight)};
+                                          textureAt(5, kLifts.index1 != 0 ? kLifts : kLight),
+                                          textureAt(6, kColors)};
     binding[4].viewKind = mrhi_texture3d;
+    binding[6].viewKind = mrhi_texture3d;
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native, pass)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline)) != mrhi_success ||
@@ -236,15 +254,18 @@ result::Status PicturePass::recordGrade(const Pipelines& pipelines) {
                        gradePass_,
                        pipelines.grade.pipeline,
                        pipelines,
-                       {shown_, gradeResource_, gradeSpread_, table_, gradeLifts_});
+                       {shown_, gradeResource_, gradeSpread_, table_, gradeLifts_, table_});
 }
 
 result::Status PicturePass::recordTonemap(const Pipelines& pipelines) {
+    if (kept_) {
+        RAWFRAME_TRY(colors_.record(pipelines));
+    }
     return drawPicture(native_,
                        tonemapPass_,
                        pipelines.tonemap.pipeline,
                        pipelines,
-                       {light_, blockResource_, spread_, table_, lifts_});
+                       {light_, blockResource_, spread_, table_, lifts_, kept_ ? colors_.volume() : table_});
 }
 
 result::Status PicturePass::recordFxaa(const Pipelines& pipelines) {

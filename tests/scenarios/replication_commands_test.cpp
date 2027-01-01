@@ -5,6 +5,10 @@
 
 #include "replication_scenario.h"
 
+#include <cstdint>
+#include <iterator>
+#include <memory>
+
 using namespace rawframe;
 using namespace rawframe::scenario;
 
@@ -91,9 +95,10 @@ struct Sender {
     Scenario scenario;
     std::vector<world_replication::ReceivedCommand> taken;
 
-    Sender(std::size_t bytes, int count, int latency = 1)
-        : size(bytes), each(count),
-          scenario{{.latency = MonotonicDuration::fromMilliseconds(latency)}, {.commandForms = {{.size = bytes}}}} {
+    using Between = std::function<std::unique_ptr<network::Provider>(std::unique_ptr<network::Provider>)>;
+    Sender(std::size_t bytes, int count, int latency = 1, Between between = {})
+        : size(bytes), each(count), scenario{{.latency = MonotonicDuration::fromMilliseconds(latency)},
+                                             {.between = std::move(between), .commandForms = {{.size = bytes}}}} {
         for (int step = 0; step < 30; ++step) {
             scenario.step(Steer{});
         }
@@ -117,6 +122,82 @@ struct Sender {
 };
 
 } // namespace
+
+namespace {
+
+/// A transport that can have a peer wait, and says for how many streams it does. It
+/// receives by itself (`receive`), as QUIC does while a server stands.
+class Holding final : public Through {
+public:
+    Holding(std::unique_ptr<network::Provider> beneath, int& held) noexcept
+        : Through(std::move(beneath)), held_(&held) {
+    }
+    bool hold(network::ConnectionId, network::StreamId, bool held) noexcept override {
+        *held_ += held ? 1 : -1;
+        return true;
+    }
+    void receive() {
+        static_cast<void>(Through::poll(received_, SIZE_MAX));
+    }
+    std::size_t poll(std::vector<network::Event>& into, std::size_t) override {
+        receive();
+        const std::size_t kCount = received_.size();
+        into.insert(into.end(), std::move_iterator{received_.begin()}, std::move_iterator{received_.end()});
+        received_.clear();
+        return kCount;
+    }
+
+private:
+    int* held_;
+    std::vector<network::Event> received_;
+};
+
+} // namespace
+
+RAWFRAME_TEST(AFullLaneHoldsItsSenderBackButNotWhileTheWorldStands) {
+    // A server that takes 32 a tick is sent 60: what has no room waits, nothing is
+    // lost and nobody is blamed.
+    int held = 0;
+    Holding* transport = nullptr;
+    Sender sender{1, 60, 1, [&](std::unique_ptr<network::Provider> beneath) {
+                      auto made = std::make_unique<Holding>(std::move(beneath), held);
+                      transport = made.get();
+                      return made;
+                  }};
+    const auto kStand = [&](int steps) {
+        sender.step(false, true, false);
+        for (int step = 0; step < steps; ++step) {
+            sender.step(true, false, false);
+            transport->receive();
+        }
+    };
+    for (int step = 0; step < 100; ++step) {
+        sender.step(true);
+    }
+    RAWFRAME_EXPECT(held == 1 && sender.scenario.server->connections() == 1 &&
+                    sender.scenario.server->statistics().commandsLimited == 0 &&
+                    sender.scenario.server->statistics().strikes == 0);
+    // It goes on as soon as there is room again, and every one is taken.
+    for (int step = 0; step < 120; ++step) {
+        sender.step(false);
+    }
+    RAWFRAME_EXPECT(held == 0 && sender.taken.size() == 6000);
+    // Nor is any lost, or anyone blamed, of more than eight pumps read that came
+    // while the server stood, though it wakes to a World that stands a little longer.
+    kStand(200);
+    for (int step = 0; step < 410; ++step) {
+        sender.step(false, true, step >= 10);
+    }
+    RAWFRAME_EXPECT(held == 0 && sender.taken.size() == 18'000 && sender.scenario.server->takeCommandsLost().empty());
+    // A World that stands for long has nobody wait, who would give the lane up: also
+    // then, more than some pumps read strikes nobody.
+    kStand(200);
+    for (int step = 0; step < 3600; ++step) {
+        sender.step(step % 60 == 0, true, false);
+    }
+    RAWFRAME_EXPECT(held == 0 && sender.scenario.server->connections() == 1 &&
+                    sender.scenario.server->takeCommandsLost().size() == 1);
+}
 
 RAWFRAME_TEST(MoreCommandsThanAreTakenEndTheConnection) {
     // A lane that cannot keep its promise for a second ends: by the number that

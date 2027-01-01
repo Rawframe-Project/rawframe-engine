@@ -33,10 +33,20 @@ std::uint16_t listenOnAnyPort(network::Sessions& sessions) {
     return 0;
 }
 
-/// The time from admission until the client has taken every mapping, or,
-/// with `remove`, from destroying every entity but its player after until
-/// the client has let all of them go; none when that did not complete.
-std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
+/// What follows once the client has taken every mapping: nothing more, the end
+/// of every entity but its player, or a server that stands while it sends
+/// kStoodThrough commands of a kibibyte.
+enum class Then : std::uint8_t {
+    Nothing,
+    Remove,
+    Stand
+};
+constexpr std::size_t kStoodThrough = 600;
+
+/// The time from admission until the client has taken every mapping, or from what
+/// follows until that is done: the client has let all of them go, or the server
+/// has taken every command in turn. None when that did not complete.
+std::optional<std::chrono::milliseconds> joinInViewOfTheMost(Then then) {
     const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
     auto serverNetwork = network_quic::QuicNetwork::create(network_quic::QuicSettings{.certificate = kIdentity});
     auto clientNetwork =
@@ -45,10 +55,14 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
     if (!serverNetwork.has_value() || !clientNetwork.has_value()) {
         return std::nullopt;
     }
-    auto serverTransport = *(*serverNetwork)->provider(world_replication::providerProfile(2));
+    network::ProviderProfile bounds = world_replication::providerProfile(2);
+    bounds.receivingWaits = true;
+    auto serverTransport = *(*serverNetwork)->provider(bounds);
     auto clientTransport = *(*clientNetwork)->provider(world_replication::providerProfile(1));
     const execution::SteadyClock kClock;
-    const std::vector<network::EventLaneDeclaration> kLanes = {world_replication::engineLane()};
+    const std::vector<network::EventLaneDeclaration> kLanes = {world_replication::engineLane(),
+                                                               world_replication::gameCommandLane(1024)};
+    const std::vector<world_replication::ValueForm> kCommands = {{.size = 1024}};
 
     const auto kSchema = registry();
     world::World serverWorld{kSchema};
@@ -64,7 +78,8 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
         {.table = {.components = {positionCodec(), steerCodec(), aimCodec()}},
          .playerComponents = {Position::kComponentTypeId, Steer::kComponentTypeId},
          .input = steerCodec(),
-         .maximumMapped = world_replication::kMostMapped});
+         .maximumMapped = world_replication::kMostMapped,
+         .commandForms = kCommands});
     std::vector<world::SystemDeclaration> declarations;
     RAWFRAME_EXPECT(server->declareSystems(*kSchema, declarations).has_value());
     auto schedule = *world::Schedule::compile(declarations, *kSchema);
@@ -99,7 +114,8 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
     // pumps between them as a client's frames do.
     world::TickIndex tick;
     std::optional<std::chrono::steady_clock::time_point> admitted;
-    std::optional<std::chrono::steady_clock::time_point> removed;
+    std::optional<std::chrono::steady_clock::time_point> followed;
+    std::vector<world_replication::ReceivedCommand> taken;
     const auto kDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{60};
     while (std::chrono::steady_clock::now() < kDeadline && !client->ended()) {
         const auto kTickStart = std::chrono::steady_clock::now();
@@ -112,26 +128,42 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
             }
             const Steer kStill{};
             static_cast<void>(client->submitInput(std::as_bytes(std::span{&kStill, 1})));
-            if (!removed.has_value() && kMirrored() == world_replication::kMostMapped) {
-                if (!remove) {
+            server->takeCommands(taken);
+            if (!followed.has_value() && kMirrored() == world_replication::kMostMapped) {
+                if (then == Then::Nothing) {
                     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                                                  *admitted);
                 }
+                followed = std::chrono::steady_clock::now();
                 for (const world::EntityHandle kProp : props) {
-                    static_cast<void>(serverWorld.destroy(kProp));
+                    if (then == Then::Remove) {
+                        static_cast<void>(serverWorld.destroy(kProp));
+                    }
                 }
-                removed = std::chrono::steady_clock::now();
-            } else if (removed.has_value() && kMirrored() == 1) {
+                for (std::size_t sent = 0; then == Then::Stand && sent < kStoodThrough && !client->ended(); ++sent) {
+                    std::vector<std::byte> value(1024, static_cast<std::byte>(sent));
+                    RAWFRAME_EXPECT(client->sendCommand({.kind = 0, .value = std::move(value)}).has_value());
+                    client->pump();
+                    if (sent % 8 == 7) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                    }
+                }
+            } else if (followed.has_value() &&
+                       (then == Then::Remove ? kMirrored() == 1 : taken.size() == kStoodThrough)) {
+                for (std::size_t index = 0; index < taken.size(); ++index) {
+                    RAWFRAME_EXPECT(taken[index].value[0] == static_cast<std::byte>(index));
+                }
                 return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
-                                                                             *removed);
+                                                                             *followed);
             }
         }
         std::this_thread::sleep_until(kTickStart + std::chrono::microseconds{16'667});
     }
     std::fprintf(stderr,
-                 "%s: ended %d, mirrored %zu of %zu\n",
-                 removed.has_value() ? "removal" : "join",
+                 "%s: ended %d, %zu commands taken, mirrored %zu of %zu\n",
+                 followed.has_value() ? "after" : "join",
                  client->ended() ? 1 : 0,
+                 taken.size(),
                  kMirrored(),
                  world_replication::kMostMapped);
     return std::nullopt;
@@ -140,7 +172,7 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
 } // namespace
 
 RAWFRAME_TEST(AJoinInViewOfTheMostEntitiesKeepsItsConnection) {
-    const auto kTook = joinInViewOfTheMost(false);
+    const auto kTook = joinInViewOfTheMost(Then::Nothing);
     RAWFRAME_EXPECT(kTook.has_value());
     if (kTook.has_value()) {
         std::fprintf(
@@ -149,11 +181,18 @@ RAWFRAME_TEST(AJoinInViewOfTheMostEntitiesKeepsItsConnection) {
 }
 
 RAWFRAME_TEST(AMassRemovalAfterTheFullestJoinKeepsItsConnection) {
-    const auto kTook = joinInViewOfTheMost(true);
+    const auto kTook = joinInViewOfTheMost(Then::Remove);
     RAWFRAME_EXPECT(kTook.has_value());
     if (kTook.has_value()) {
         std::fprintf(stderr,
                      "removal: every mapping let go %lld ms after the removal\n",
                      static_cast<long long>(kTook->count()));
     }
+}
+
+RAWFRAME_TEST(AServerThatStandsKeepsItsPlayerAndEveryCommand) {
+    // More than twice what its transport holds unread comes while it reads
+    // nothing, as it loads, and then more than may wait for their turn: the rest
+    // waits with the client, and each is taken.
+    RAWFRAME_EXPECT(joinInViewOfTheMost(Then::Stand).has_value());
 }

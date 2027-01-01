@@ -72,8 +72,8 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
             const auto kPoint = std::ranges::find(game.mods.points, provider.point, &GameExtensionPoint::name);
             RAWFRAME_TRY(kSameShape(kPoint->accepts));
         }
-        // Each replacement takes the game system's place: its identity, phase,
-        // columns, order, and streams, with the mod's function.
+        // Each replacement is run by the game's system in its place: with its
+        // columns and streams, and the mod's function.
         std::vector<const GameSystem*> replaced;
         for (const ModReplacement& replacement : mod.replacements) {
             const auto kPoint = std::ranges::find(game.mods.points, replacement.point, &GameExtensionPoint::name);
@@ -107,12 +107,9 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
                                                          .before = {},
                                                          .randomStreams = {}});
         }
-        std::vector<std::vector<std::string_view>> orders;
-        for (std::size_t at = 0; at < replaced.size(); ++at) {
-            const GameSystem& system = *replaced[at];
-            orders.emplace_back(system.after.begin(), system.after.end());
-            orders.emplace_back(system.before.begin(), system.before.end());
-            orders.emplace_back(system.randomStreams.begin(), system.randomStreams.end());
+        std::vector<std::vector<std::string_view>> streams;
+        for (const GameSystem* const kSystem : replaced) {
+            streams.emplace_back(kSystem->randomStreams.begin(), kSystem->randomStreams.end());
         }
         for (std::size_t at = 0; at < replaced.size(); ++at) {
             const GameSystem& system = *replaced[at];
@@ -120,9 +117,10 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
                                                          .phase = system.phase,
                                                          .entry = mod.replacements[at].function,
                                                          .columns = columns[mod.handlers.size() + at],
-                                                         .after = orders[3 * at],
-                                                         .before = orders[(3 * at) + 1],
-                                                         .randomStreams = orders[(3 * at) + 2]});
+                                                         .after = {},
+                                                         .before = {},
+                                                         .randomStreams = streams[at],
+                                                         .replaces = true});
         }
         kest::DoorTable doors;
         RAWFRAME_TRY(kest::addStandardMath(doors));

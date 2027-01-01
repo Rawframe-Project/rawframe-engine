@@ -359,7 +359,7 @@ public:
                 if (failed_) {
                     return;
                 }
-                ui_->pressAt(x, y);
+                ui_->pressAt(x, y, pointing_->held().finger);
                 followCaret();
             });
             pointing_->onWheel([this](float x, float y, float deltaX, float deltaY) {

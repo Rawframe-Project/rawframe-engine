@@ -78,10 +78,9 @@ struct ProviderProfile {
     /// Whether a stream's bytes wait with the peer that sends them where the
     /// queue has no room, held by QUIC's own flow control until the Runtime has
     /// read on. MsQuic holds as much again of each connection meanwhile.
-    /// Off, they end the connection: a game's server lets a peer go that
-    /// sends more than it is to. On for protocols with long records, whose
-    /// peers are trusted with them. A browser's connection and one on loopback
-    /// end either way.
+    /// Off, they end the connection, as they do on loopback either way. On where
+    /// the owner may stand still while its peers send on, as a game's server that
+    /// loads, and for protocols with long records.
     bool receivingWaits = false;
     /// Whether the owner says whom it has admitted (`Provider::admitted`). Where
     /// every place is taken, the newest then takes the place of the oldest that
@@ -172,6 +171,13 @@ public:
     /// The owner has let a connection in, so it no longer makes room for others
     /// (`ProviderProfile::newestFirst`).
     virtual void admitted(ConnectionId) noexcept {
+    }
+    /// Has the bytes of a stream that have not come yet wait with the peer that
+    /// sends them, until it is let go again (`held` false): its owner has no room
+    /// for more. What has come already is still polled. False where the transport
+    /// cannot have a peer wait, and then nothing changes.
+    virtual bool hold(ConnectionId, StreamId, bool /*held*/) noexcept {
+        return false;
     }
     /// Ends a connection. Both sides see `Closed`; bytes already queued may
     /// still arrive before it.

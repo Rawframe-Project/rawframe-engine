@@ -28,12 +28,17 @@ struct Held {
     /// It is heard only while that one has it, so no context sees a press it did
     /// not see begin, and one begun in the game comes back to the game.
     std::optional<std::size_t> begunUnder;
+    /// And when, in the order of the mapper's changes.
+    std::uint64_t begunAt = 0;
     /// The UI took the press: it reads as rest until it is let go.
     bool taken = false;
     /// A key that went down while a text field took the keyboard:
     /// the field's until it is let go, so no gated action sees it, even
     /// after the field gives the keyboard back.
     bool typed = false;
+    /// A key that was held as a text field took the keyboard: a button that it held is
+    /// let go for good, where a value comes back.
+    bool heldIntoText = false;
 
     [[nodiscard]] bool resting() const noexcept {
         return x == 0 && y == 0;
@@ -60,6 +65,15 @@ struct Live {
     /// are until it turns off, so the node that saw the press sees the
     /// release.
     bool pinned = false;
+    /// What it heard as the contexts last changed, each with when that press began: these
+    /// stay its own until they are let go. Everything else goes where it would go to any
+    /// action: what another context had, and what is pressed later.
+    struct Kept {
+        std::uint32_t device = 0;
+        Control control;
+        std::uint64_t begunAt = 0;
+    };
+    std::vector<Kept> kept;
     /// Whether the context it was last routed through is gated by text
     /// editing.
     bool gated = true;
@@ -84,6 +98,11 @@ struct Player {
     std::deque<ControlEvent> queue;
     bool resetPending = false;
 };
+
+/// A pointer and a pose: nobody holds them.
+bool isPlace(Control control) noexcept {
+    return positional(control) || shapeOf(control) == ControlShape::Pose;
+}
 
 float deadzoned(float magnitude, const Binding& binding) noexcept {
     if (magnitude <= binding.deadzoneLower) {
@@ -122,7 +141,7 @@ struct Mapper::State {
     /// nought: it is let go within its bindings' deadzone. A pointer and a pose are
     /// places, and nobody holds them.
     [[nodiscard]] bool pressed(Control control, const Held& state) const {
-        if (positional(control) || shapeOf(control) == ControlShape::Pose) {
+        if (isPlace(control)) {
             return false;
         }
         const auto kFound = letGoWithin.find(control);
@@ -144,15 +163,23 @@ struct Mapper::State {
             return {};
         }
         const Live& live = player.live[action];
-        if ((textEditing || found->typed) && control.device == DeviceClass::Keyboard && live.gated) {
+        const bool kButton = set.actions[action].type == ValueType::Bool;
+        if ((textEditing || found->typed || (kButton && found->heldIntoText)) &&
+            control.device == DeviceClass::Keyboard && live.gated) {
             return {};
         }
-        if (live.pinned) {
+        if (live.pinned && !found->taken && std::ranges::any_of(live.kept, [&](const Live::Kept& each) {
+                return each.device == device.value && each.control == control &&
+                       (isPlace(control) || each.begunAt == found->begunAt);
+            })) {
             return *found;
         }
         const std::size_t kRank = player.rankOf[action];
+        // A value that nobody had begins as it stands: a stick is pushed before the menu is
+        // quite gone. A button waits for a new press.
         if (kRank == kUnrouted || found->taken ||
-            (pressed(control, *found) && found->begunUnder != claimantOf(player, control))) {
+            (pressed(control, *found) && (kButton || found->begunUnder.has_value()) &&
+             found->begunUnder != claimantOf(player, control))) {
             return {};
         }
         const auto kClaim = player.claims.find(control);
@@ -160,6 +187,29 @@ struct Mapper::State {
             return {};
         }
         return *found;
+    }
+
+    /// The controls that `action` hears now, of those that are held or are places.
+    [[nodiscard]] std::vector<Live::Kept> heardBy(const Player& player, std::uint8_t slot, std::size_t action) const {
+        std::vector<Live::Kept> heard;
+        for (const Binding& binding : set.actions[action].bindings) {
+            for (const Device& device : devices) {
+                if (device.player != slot || device.deviceClass != binding.device) {
+                    continue;
+                }
+                for (const Control kControl : binding.controls) {
+                    const Held* found = kControl.valid() ? heldOf(device.id, kControl) : nullptr;
+                    if (found == nullptr || (!isPlace(kControl) && !pressed(kControl, *found))) {
+                        continue;
+                    }
+                    const Held kSeen = visible(player, action, device.id, kControl);
+                    if (!kSeen.resting() || kSeen.pose.located) {
+                        heard.push_back({.device = device.id.value, .control = kControl, .begunAt = found->begunAt});
+                    }
+                }
+            }
+        }
+        return heard;
     }
 
     /// Modifier bits held on a keyboard, besides the one `except` is.
@@ -284,6 +334,7 @@ struct Mapper::State {
             live.state.on = kOn;
             if (!kOn) {
                 live.pinned = false;
+                live.kept.clear();
             }
             switch (action.type) {
             case ValueType::Bool:
@@ -328,8 +379,12 @@ struct Mapper::State {
     /// The player's routing after a change: ranks and claims.
     void routingChanged(std::uint8_t slot) {
         Player& player = players[slot];
-        for (Live& live : player.live) {
-            live.pinned = live.pinned || live.state.on;
+        for (std::size_t action = 0; action < player.live.size(); ++action) {
+            if (player.live[action].state.on) {
+                std::vector<Live::Kept> heard = heardBy(player, slot, action);
+                player.live[action].pinned = true;
+                player.live[action].kept = std::move(heard);
+            }
         }
         std::vector<const Node*> order;
         for (const Node& node : player.nodes) {
@@ -445,6 +500,7 @@ struct Mapper::State {
         }
         if (state.resting()) {
             state.typed = false;
+            state.heldIntoText = false;
         } else if (kWasResting && textEditing && event.control.device == DeviceClass::Keyboard) {
             state.typed = true;
         }
@@ -453,6 +509,7 @@ struct Mapper::State {
         } else {
             if (!kWasPressed) {
                 state.begunUnder = claimantOf(players[slot], event.control);
+                state.begunAt = ++serial;
             }
             if (kTaken) {
                 // The release is the UI's too.
@@ -646,6 +703,9 @@ void Mapper::setTextEditing(bool editing) {
     // What was submitted before is applied as the gate was.
     state.update();
     state.textEditing = editing;
+    for (auto& [kKey, value] : state.held) {
+        value.heldIntoText = value.heldIntoText || (editing && !value.resting());
+    }
     for (std::size_t slot = 0; slot < state.players.size(); ++slot) {
         state.evaluate(static_cast<std::uint8_t>(slot));
     }

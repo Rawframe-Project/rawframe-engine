@@ -3,6 +3,7 @@
 #include "rawframe/base/assert.h"
 
 #include <array>
+#include <bit>
 #include <cstring>
 #include <mutex>
 #include <string_view>
@@ -246,10 +247,11 @@ QUIC_STATUS streamCallback(HQUIC, void* context, QUIC_STREAM_EVENT* event) noexc
             break;
         }
         auto taken = static_cast<std::size_t>(event->RECEIVE.TotalBufferLength);
-        if (core.profile.receivingWaits && connection->web == nullptr && core.roomToReceive(*connection) < taken) {
+        const std::size_t kRoom = stream->held ? 0 : core.roomToReceive(*connection);
+        if (core.profile.receivingWaits && kRoom < taken) {
             // Taking less has MsQuic keep the rest, and say nothing more of the
             // stream until it is asked to.
-            taken = core.roomToReceive(*connection);
+            taken = kRoom;
             event->RECEIVE.TotalBufferLength = taken;
             stream->waits = true;
             if (taken == 0) {
@@ -290,6 +292,13 @@ QUIC_STATUS streamCallback(HQUIC, void* context, QUIC_STREAM_EVENT* event) noexc
     return QUIC_STATUS_SUCCESS;
 }
 
+/// What MsQuic holds of a stream that waits, as much as the queue does: a power
+/// of two, as it asks.
+std::uint32_t streamWindow(const network::ProviderProfile& profile) noexcept {
+    return std::bit_floor(static_cast<std::uint32_t>(
+        std::clamp<std::size_t>(profile.maximumQueuedBytes, std::size_t{64} << 10U, std::size_t{16} << 20U)));
+}
+
 QUIC_STATUS connectionCallback(HQUIC, void* context, QUIC_CONNECTION_EVENT* event) noexcept {
     auto* connection = static_cast<Connection*>(context);
     Core& core = *connection->core;
@@ -307,6 +316,19 @@ QUIC_STATUS connectionCallback(HQUIC, void* context, QUIC_CONNECTION_EVENT* even
             sendEnabled != 0) {
             connection->datagramsEnabled = true;
             connection->datagramLimit = core.profile.maximumDatagram;
+        }
+        if (core.profile.receivingWaits) {
+            // MsQuic doubles the window of a stream that is read fast while it is
+            // smaller than its connection's, and then one that waits could take all
+            // of it. What the connection has granted by now stays.
+            QUIC_SETTINGS settings{};
+            settings.ConnFlowControlWindow = streamWindow(core.profile);
+            settings.IsSet.ConnFlowControlWindow = 1;
+            if (QUIC_FAILED(
+                    core.api->SetParam(connection->handle, QUIC_PARAM_CONN_SETTINGS, sizeof(settings), &settings))) {
+                core.shutDown(*connection, CloseReason::PeerGone, 0);
+                break;
+            }
         }
         if (connection->open && !connection->connector &&
             std::string_view{reinterpret_cast<const char*>(event->CONNECTED.NegotiatedAlpn),
@@ -466,10 +488,17 @@ HQUIC openConfiguration(const QUIC_API_TABLE& api,
     quic.DatagramReceiveEnabled = 1;
     quic.IsSet.DatagramReceiveEnabled = 1;
     if (profile.receivingWaits) {
-        // What MsQuic holds of a connection meanwhile, as much as the queue does.
-        quic.ConnFlowControlWindow = static_cast<std::uint32_t>(
-            std::clamp<std::size_t>(profile.maximumQueuedBytes, std::size_t{64} << 10U, std::size_t{16} << 20U));
+        // Some more of the connection than of a stream, or one that waits would
+        // stop all others.
+        const std::uint32_t kStream = streamWindow(profile);
+        quic.ConnFlowControlWindow = kStream + (std::uint32_t{64} << 10U);
         quic.IsSet.ConnFlowControlWindow = 1;
+        quic.StreamRecvWindowBidiLocalDefault = kStream;
+        quic.IsSet.StreamRecvWindowBidiLocalDefault = 1;
+        quic.StreamRecvWindowBidiRemoteDefault = kStream;
+        quic.IsSet.StreamRecvWindowBidiRemoteDefault = 1;
+        quic.StreamRecvWindowUnidiDefault = kStream;
+        quic.IsSet.StreamRecvWindowUnidiDefault = 1;
     }
     // A send is released once the peer has acknowledged it, not once MsQuic has
     // copied it: `pendingBytes` says what the peer has not received, which a

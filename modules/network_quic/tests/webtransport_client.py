@@ -2,7 +2,8 @@
 HTTP/3 implementation: it opens a session on the server at the port given,
 sends on a two-way stream and as a datagram, and waits for the server's
 answers on that stream, on a one-way stream of the server's, and as a
-datagram. Prints `webtransport: answered` and exits 0 when all three came.
+datagram. Then it sends 200,000 bytes at once and waits for the server to say
+that all came. Prints `webtransport: answered` and exits 0 when it did.
 It also asks of the server's certificate what a browser pinning it by hash
 asks: a P-256 key, at most 14 days of validity, and extensions. Without its
 packages it says `webtransport: not played` and which is missing.
@@ -51,6 +52,7 @@ class Browser(QuicConnectionProtocol):
         self.status = asyncio.get_event_loop().create_future()
         self.answers = {}
         self.all_answered = asyncio.Event()
+        self.all_taken = asyncio.Event()
 
     def quic_event_received(self, event):
         for http_event in self.http.handle_event(event):
@@ -67,6 +69,8 @@ class Browser(QuicConnectionProtocol):
             and self.answers.get("datagram") == b"back"
         ):
             self.all_answered.set()
+        if self.answers.get("two-way") == b"pongall":
+            self.all_taken.set()
 
 
 async def main(port):
@@ -108,6 +112,11 @@ async def main(port):
         browser.transmit()
         try:
             await asyncio.wait_for(browser.all_answered.wait(), 5)
+            # More than the server holds unread, and it reads none of it at
+            # first: its flow control has this side wait.
+            browser._quic.send_stream_data(stream, bytes(200_000))
+            browser.transmit()
+            await asyncio.wait_for(browser.all_taken.wait(), 10)
         except TimeoutError:
             print(f"webtransport: only {browser.answers}")
             return 1

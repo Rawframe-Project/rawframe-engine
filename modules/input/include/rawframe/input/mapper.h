@@ -135,14 +135,16 @@ public:
     // first. Activating an active context, or enabling an enabled one, moves
     // nothing; `bringToFront` does. A press belongs to the context that had the
     // control as it began: the B that closes a menu is not the game's, and a key
-    // held since before the menu opened is the game's again.
+    // held since before the menu opened is the game's again. An axis that nobody
+    // had is heard as it stands.
     [[nodiscard]] result::Status activate(PlayerSlot player, std::size_t context);
     void deactivate(PlayerSlot player, std::size_t context);
     void setEnabled(PlayerSlot player, std::size_t context, bool enabled);
     void bringToFront(PlayerSlot player, std::size_t context);
 
     /// While a text field has focus, keyboard controls reach no action of a
-    /// context gated by text editing; an action they held is released. A
+    /// context gated by text editing; an action they held is released, and
+    /// after it a value comes back while a button waits for a new press. A
     /// key that goes down meanwhile is the field's until it is let go.
     /// Events submitted before are applied first, as the gate was:
     /// a feed's own record places it among them.

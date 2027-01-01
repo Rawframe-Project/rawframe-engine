@@ -46,6 +46,9 @@ PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept {
     // What middle grey (0.18) is scaled by for each operator to come out
     // as AgX's 0.1865.
     switch (frame.tonemapper) {
+    case render_scene::Tonemapper::Natural:
+        block.tonemapper = {-1, 1, 0, 0};
+        break;
     case render_scene::Tonemapper::Agx:
         block.tonemapper = {0, 1, 0, 0};
         break;

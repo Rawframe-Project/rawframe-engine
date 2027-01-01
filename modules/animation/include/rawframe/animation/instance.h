@@ -194,6 +194,21 @@ public:
         bool added = false;
     };
 
+    /// How a clip that is blended in phase goes round.
+    struct Gait {
+        /// When it passes each sync marker that its fellows have too, beginning with the
+        /// same one; past its end where that one is not its first. Empty where none has
+        /// markers: they go by the share of their length.
+        std::vector<double> marks;
+        /// Whether it plays once, as its fellows do: its beginning and its end are marks of
+        /// it too, the first and the last, and no time lies beyond them.
+        bool once = false;
+        /// How many of its fellows' cycles it holds.
+        std::size_t cycles = 1;
+        /// How far its root goes in a cycle; nought where it stands.
+        double stride = 0.0;
+    };
+
     /// One node as it plays: a clip, a blend of earlier nodes, or a state
     /// machine over them.
     struct Step {
@@ -240,6 +255,7 @@ public:
         std::optional<std::size_t> leader;
         /// A clip following a phase: the step whose sync it follows.
         std::optional<std::size_t> syncedBy;
+        Gait gait;
         /// A clip's property tracks: each track's place in the clip, and
         /// its field's among the graph's properties; none for any other step.
         Shared<std::pair<std::size_t, std::size_t>> propertyTracks;
@@ -475,6 +491,9 @@ private:
     void weigh();
     /// Each synced step's leader, from the shares the advance began with.
     void lead();
+    /// How fast the leader of the synced step at `group` plays, as fast as all it leads
+    /// go by their weights.
+    [[nodiscard]] double paceOf(std::size_t group) const noexcept;
     /// Each blend's and machine's root motion from its inputs', as the
     /// last weigh shares them.
     void blendRootMotion();
@@ -523,6 +542,7 @@ private:
     /// Each synced step's leader in the current advance, and every
     /// playhead as the advance began.
     std::vector<std::size_t> leaders_;
+    std::vector<double> paces_;
     std::vector<double> before_;
     /// Each step's root motion in the last advance, and the output's.
     std::vector<Transform> motions_;

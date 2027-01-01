@@ -38,6 +38,8 @@ using diagnostics::EventIdentity;
 
 constexpr EventIdentity kLoaded{"world_runtime", "save_loaded"};
 constexpr EventIdentity kAbsent{"world_runtime", "save_absent"};
+constexpr EventIdentity kNone{"world_runtime", "save_directory_empty"};
+constexpr EventIdentity kUnread{"world_runtime", "player_save_unread"};
 constexpr EventIdentity kNotHeld{"world_runtime", "save_not_held"};
 constexpr EventIdentity kKept{"world_runtime", "save_kept"};
 constexpr EventIdentity kKeepFailed{"world_runtime", "save_keep_failed"};
@@ -64,6 +66,9 @@ std::unexpected<result::Error> misconfigured(std::string_view why) {
 /// How soon the World is kept again once somebody left, where
 /// `save.every_seconds` is longer.
 constexpr execution::MonotonicDuration kAfterLeaving = execution::MonotonicDuration::fromSeconds(10);
+
+/// Players turned away for a save that cannot be read, told of by name.
+constexpr std::size_t kMostUnread = 256;
 
 /// What a failure was about, as its owner recorded it: a file, a size.
 std::string contextOf(const result::Error& error) {
@@ -121,6 +126,7 @@ public:
         every_ = execution::MonotonicDuration::fromSeconds(static_cast<std::int64_t>(kEvery));
         RAWFRAME_TRY_ASSIGN(simulation_, context.capability(kSimulation));
         RAWFRAME_TRY_ASSIGN(const SavePlan* plan, context.capability(kSavePlan));
+        RAWFRAME_TRY_ASSIGN(expected_, configuration.truth("save.expected", false));
         players_ = plan->playerSaveDeclaration();
         auto world = plan->saveDeclaration();
         declaration_ = world.has_value() ? *world : nullptr;
@@ -138,7 +144,15 @@ public:
             return {};
         }
         io_ = context.blockingIoExecutor();
-        RAWFRAME_TRY(store_->open());
+        RAWFRAME_TRY_ASSIGN(const bool kAny, store_->open(expected_));
+        if (!kAny) {
+            const std::string kWhere = directory_.string();
+            emitter_.log(diagnostics::Severity::Warning,
+                         kNone,
+                         "the save's directory holds no save, so everybody starts fresh; if there should be some, "
+                         "stop the server before it keeps new ones, and set save.expected",
+                         {diagnostics::field("directory", std::string_view{kWhere})});
+        }
         base::clearUnfinished(directory_);
         owner_ = context.owner();
         lastKept_ = context.clock().now();
@@ -177,6 +191,7 @@ public:
             return;
         }
         report();
+        ahead_.clear();
         const execution::MonotonicDuration kWait = left_ ? std::min(every_, kAfterLeaving) : every_;
         if (every_.nanoseconds == 0 || frame.now - lastKept_ < kWait) {
             return;
@@ -213,13 +228,41 @@ public:
         report();
     }
 
+    bool admits(PlayerIdentity identity) noexcept override {
+        if (!started_ || players_ == nullptr) {
+            return true;
+        }
+        const std::string kSlot = playerSlot(identity);
+        auto bytes = newest(kSlot);
+        if (!bytes.has_value() && bytes.error().domain() == world_save::kSaveDomain &&
+            bytes.error().code() == world_save::code(world_save::SaveError::StorageFailed)) {
+            // Once for each, or who asks every second fills the log.
+            if (unread_.size() < kMostUnread && unread_.insert(identity).second) {
+                const std::string kContext = contextOf(bytes.error());
+                emitter_.log(diagnostics::Severity::Error,
+                             kUnread,
+                             "a player's save cannot be read now; they are turned away until it can, and it is not "
+                             "written over",
+                             {diagnostics::field("slot", std::string_view{kSlot}),
+                              diagnostics::field("error", bytes.error().description()),
+                              diagnostics::field("context", std::string_view{kContext})});
+            }
+            return false;
+        }
+        unread_.erase(identity);
+        ahead_.insert_or_assign(identity, std::move(bytes));
+        return true;
+    }
+
     void joined(world::World& world, world::EntityHandle player, PlayerIdentity identity) noexcept override {
         if (!started_ || players_ == nullptr) {
             return;
         }
         const std::string kSlot = playerSlot(identity);
         Here& here = here_[identity] = Here{.entity = player};
-        auto bytes = newest(kSlot);
+        // As it was read when they were let in, or it could be gone since.
+        auto ahead = ahead_.extract(identity);
+        auto bytes = ahead.empty() ? newest(kSlot) : std::move(ahead.mapped());
         if (!bytes.has_value() && bytes.error().domain() == world_save::kSaveDomain &&
             bytes.error().code() == world_save::code(world_save::SaveError::Absent)) {
             return;
@@ -537,7 +580,13 @@ private:
     world::TickIndex startedAt_{};
     /// Whether a checkpoint restore brings the World instead.
     bool restoring_ = false;
+    /// Whether the operator said that saves are there (`save.expected`).
+    bool expected_ = false;
     std::map<PlayerIdentity, Here> here_;
+    /// What was read of those let in who have not joined yet.
+    std::map<PlayerIdentity, result::Result<std::vector<std::byte>>> ahead_;
+    /// Those turned away whose save could not be read since.
+    std::set<PlayerIdentity> unread_;
     std::set<world_save::UnnamedField> told_;
     /// Whether the World's last save was near its limit.
     bool near_ = false;

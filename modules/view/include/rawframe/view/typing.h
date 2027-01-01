@@ -113,7 +113,7 @@ public:
     }
     /// A field holds focus with its caret there, asking for `keyboard`, or
     /// none does. `asked` is another number each time the player asks for the
-    /// keyboard, as by a tap on the field that has the focus already.
+    /// keyboard, as by a finger on the field that has the focus already.
     void
     focus(std::optional<Caret> caret, KeyboardKind keyboard = KeyboardKind::Text, std::uint64_t asked = 0) noexcept {
         caret_ = caret;

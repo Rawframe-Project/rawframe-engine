@@ -160,6 +160,7 @@ struct KestSystems::Declared {
         std::string element;
     };
     std::vector<Term> lifecycle;
+    bool replaces = false;
     [[nodiscard]] std::vector<world::LifecycleKind> lifecycleKinds() const {
         std::vector<world::LifecycleKind> kinds;
         for (const Term& term : lifecycle) {
@@ -243,7 +244,15 @@ public:
         return writes_;
     }
 
+    /// Runs `other` in its place while that one's mod is not put aside.
+    void replacedBy(KestSystem& other) noexcept {
+        instead_ = &other;
+    }
+
     result::Status run(world::SystemContext& context) noexcept override {
+        if (instead_ != nullptr && !instead_->putAside(context.tick.value)) {
+            return instead_->run(context);
+        }
         if (doorway_->timing == nullptr) {
             return runUntimed(context);
         }
@@ -254,6 +263,12 @@ public:
     }
 
 private:
+    /// Whether it does not run in `tick`, nor in any after it.
+    [[nodiscard]] bool putAside(std::uint64_t tick) noexcept {
+        SharedFuel* const kShared = doorway_->sharedFuel.get();
+        return kShared != nullptr && kShared->left(tick) == 0 && kShared->aside();
+    }
+
     [[nodiscard]] result::Status runUntimed(world::SystemContext& context) noexcept {
         RAWFRAME_TRY(watchLifecycle(context));
         std::uint64_t fuel = std::numeric_limits<std::uint64_t>::max();
@@ -572,6 +587,7 @@ private:
 
     kest::Machine* machine_;
     Doorway* doorway_;
+    KestSystem* instead_ = nullptr;
     kest::Entry entry_;
     world::ColumnQuery query_;
     std::vector<DataColumn> columns_;
@@ -605,6 +621,10 @@ KestSystems::KestSystems(std::shared_ptr<const kest::Program> program,
 
 void KestSystems::showTick(std::uint64_t tick) noexcept {
     doorway_->shownTick = tick;
+}
+
+void KestSystems::replacedBy(std::string identity, KestSystems& by) {
+    replacements_.emplace_back(std::move(identity), &by);
 }
 
 SharedFuel* KestSystems::sharedFuel() noexcept {
@@ -823,6 +843,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
                       .lookups = {system.lookups.begin(), system.lookups.end()},
                       .scans = {},
                       .lifecycle = {},
+                      .replaces = system.replaces,
                       .afterViews = {},
                       .beforeViews = {},
                       .streamViews = {}};
@@ -1028,6 +1049,23 @@ result::Status KestSystems::declareSystems(const schema::SchemaRegistry& registr
                                                    std::move(lookups),
                                                    std::move(scans),
                                                    std::move(lifecycleTerms));
+        if (const auto kBy =
+                std::ranges::find(replacements_, declared.identity, &decltype(replacements_)::value_type::first);
+            kBy != replacements_.end()) {
+            KestSystems& by = *kBy->second;
+            const auto kOther = std::ranges::find(by.declared_, declared.identity, &Declared::identity);
+            const auto kPlace = static_cast<std::size_t>(kOther - by.declared_.begin());
+            if (kPlace >= by.systems_.size()) {
+                return refuse(result::ErrorClass::FailedPrecondition,
+                              WorldKestError::EntryMismatch,
+                              "a system is replaced by one that was not made before it");
+            }
+            system->replacedBy(*by.systems_[kPlace]);
+        }
+        if (declared.replaces) {
+            systems_.push_back(std::move(system));
+            continue;
+        }
         systems.push_back(world::SystemDeclaration{.identity = declared.identity,
                                                    .phase = declared.phase,
                                                    .reads = system->reads(),

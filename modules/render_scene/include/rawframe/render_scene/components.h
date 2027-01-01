@@ -118,14 +118,15 @@ struct View {
     std::uint32_t request = 0;
 };
 
-/// The closed tonemapper set, as a camera names it: AgX, the
-/// default; Khronos PBR Neutral; linear, for measuring; and ACES, by
+/// The closed tonemapper set, as a camera names it: AgX with the light's own
+/// color given back, the default; AgX; Khronos PBR Neutral; linear, for measuring; and ACES, by
 /// Stephen Hill's fit of its reference and output transforms.
 enum class Tonemapper : std::uint8_t {
-    Agx = 0,
+    Natural = 0,
     PbrNeutral = 1,
     Linear = 2,
-    Aces = 3
+    Aces = 3,
+    Agx = 4
 };
 
 /// `rawframe.model.AmbientOcclusion` as C++ reads it.

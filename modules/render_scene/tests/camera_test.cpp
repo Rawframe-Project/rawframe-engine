@@ -109,14 +109,16 @@ RAWFRAME_TEST(ACamerasGradeAndTonemapperAreMadeSound) {
     camera.grading = Grading{.slopeR = 2};
     const SceneGrading kGraded = rig.frame(camera).grading;
     RAWFRAME_EXPECT(kGraded.enabled && kGraded.slope[0] == 2);
-    // The camera's tonemapper, AgX for a number outside the set.
-    RAWFRAME_EXPECT(rig.frame(camera).tonemapper == Tonemapper::Agx);
+    // The camera's tonemapper, the default for a number outside the set.
+    RAWFRAME_EXPECT(rig.frame(camera).tonemapper == Tonemapper::Natural);
     camera.tonemapper = 1;
     RAWFRAME_EXPECT(rig.frame(camera).tonemapper == Tonemapper::PbrNeutral);
     camera.tonemapper = 2;
     RAWFRAME_EXPECT(rig.frame(camera).tonemapper == Tonemapper::Linear);
-    camera.tonemapper = 7;
+    camera.tonemapper = 4;
     RAWFRAME_EXPECT(rig.frame(camera).tonemapper == Tonemapper::Agx);
+    camera.tonemapper = 7;
+    RAWFRAME_EXPECT(rig.frame(camera).tonemapper == Tonemapper::Natural);
 }
 
 RAWFRAME_TEST(ACamerasScreenSpaceReflectionsAreMadeSound) {

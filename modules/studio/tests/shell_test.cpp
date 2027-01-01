@@ -217,6 +217,17 @@ public:
         pointing_.pressed(at[0], at[1]);
         run(1);
     }
+    /// A finger put on the first control named `name` and lifted; the keyboard
+    /// a field asks for by then, none where none is edited.
+    std::optional<std::uint64_t> touch(std::string_view name) {
+        const std::optional<Point> kAt = middleOf(name);
+        RAWFRAME_EXPECT(kAt.has_value());
+        for (const auto kTouching : {view::UiPointing::Touching::Down, view::UiPointing::Touching::Up}) {
+            pointing_.touched(kTouching, 1, kAt.value_or(Point{})[0], kAt.value_or(Point{})[1]);
+            run(1);
+        }
+        return typing_.editing() ? std::optional{typing_.asked()} : std::nullopt;
+    }
     void moveTo(Point at) {
         pointing_.pointAt(at[0], at[1]);
         run(1);
@@ -331,6 +342,16 @@ RAWFRAME_TEST(AGameWithNoSceneKeepsItsViewportThroughAnotherLayout) {
     studio.chord("Ctrl+Alt+R");
     studio.run(4);
     RAWFRAME_EXPECT(studio.middleOf("Viewport").has_value());
+}
+
+RAWFRAME_TEST(OnlyAFingerOnTheFieldAsksForItsKeyboardAgain) {
+    Studio studio{false};
+    const auto kFirst = studio.touch("Search assets");
+    RAWFRAME_EXPECT(kFirst.has_value());
+    // One whose press leaves the field edited.
+    RAWFRAME_EXPECT(studio.touch("Handles: World") == kFirst);
+    const auto kAgain = studio.touch("Search assets");
+    RAWFRAME_EXPECT(kAgain.has_value() && kAgain != kFirst);
 }
 
 RAWFRAME_TEST(AMenuOpenInAPanelsWindowClosesWithIt) {

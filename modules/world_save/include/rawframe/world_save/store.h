@@ -57,10 +57,12 @@ public:
     explicit DirectorySaveStore(std::filesystem::path directory) noexcept : directory_(std::move(directory)) {
     }
 
-    /// Makes the directory where there is none, once, before the store is used.
-    /// Nothing makes it later: one that goes while the store lives is a share or a
-    /// disk that is away, and one made in its place would hide what it holds.
-    [[nodiscard]] result::Status open();
+    /// Makes the directory where there is none, once, before the store is used,
+    /// and says whether it holds a save. Nothing makes it later: one that goes
+    /// while the store lives is a share or a disk that is away, and one made in
+    /// its place would hide what it holds. Where a save is `expected`, one that
+    /// holds none is an error, and none is made.
+    [[nodiscard]] result::Result<bool> open(bool expected = false);
     [[nodiscard]] result::Result<std::error_code> hold(std::string_view slot) override;
     [[nodiscard]] result::Result<std::vector<std::byte>> load(std::string_view slot, std::size_t maximumBytes) override;
     [[nodiscard]] result::Status keep(std::string_view slot, std::span<const std::byte> bytes) override;

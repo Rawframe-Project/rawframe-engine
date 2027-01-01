@@ -232,9 +232,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.motionBlur = motionBlurOf(camera.motionBlur);
     frame.depthOfField = depthOfFieldOf(camera.depthOfField);
     frame.contactShadows = contactShadowsOf(camera.contactShadows);
-    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Aces)
+    frame.tonemapper = camera.tonemapper <= static_cast<std::uint32_t>(Tonemapper::Agx)
                            ? static_cast<Tonemapper>(camera.tonemapper)
-                           : Tonemapper::Agx;
+                           : Tonemapper::Natural;
     frame.forward = kForward;
     const ShadowSettings kAsked = shadowsOf(sunShadowsNow, settings.shadows);
     const bool kShadows =

@@ -133,10 +133,12 @@ const GRID: u64 = 0x69141af91800441e
 // Hor+), and `near` the nearest distance drawn, in meters; the far one is
 // unbounded. `roll` leans its head that many radians to its right. `exposure` is the camera's EV100: 15 for a sunny
 // day, lower for dimmer scenes. `tonemapper` maps its light for display:
-// AGX (nought, the default), PBR_NEUTRAL for
+// NATURAL (nought, the default), which bends bright light down and keeps its
+// color, so a sunset stays orange and a noon's sky blue; AGX, softer, and paler
+// the lighter it is, as Blender shows it; PBR_NEUTRAL for
 // colours reproduced as authored, ACES for a film's stronger contrast and
 // color, as many games are graded for, or LINEAR for measuring; each keeps
-// middle grey where AgX puts it, and another value is AgX. A camera with a
+// middle grey at the same place, and another value is NATURAL. A camera with a
 // field of view not above nought draws nothing. Without one, a client's
 // view looks at its player from behind and above.
 struct Camera {
@@ -196,7 +198,8 @@ struct View {
 }
 
 // The tonemappers a camera may map its light with.
-const AGX: u32 = 0
+const NATURAL: u32 = 0
+const AGX: u32 = 4
 const PBR_NEUTRAL: u32 = 1
 const LINEAR: u32 = 2
 const ACES: u32 = 3

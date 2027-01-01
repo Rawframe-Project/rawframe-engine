@@ -562,6 +562,14 @@ int main(int argc, char** argv) {
                 state.c_str());
         }
     }
+    for (const auto& [kGame, kStates] : kReport->unsaidStates) {
+        for (const std::string& state : kStates) {
+            std::printf("%s: the enum that sends a graph has no case for one of its states or shots, graph, node and "
+                        "name %s: the program can neither send a figure there nor stop at it\n",
+                        kGame.c_str(),
+                        state.c_str());
+        }
+    }
     for (const auto& [kGame, kClips] : kReport->soundsElsewhere) {
         for (const std::string& clip : kClips) {
             std::printf("%s: a sound plays %s, which is no sound clip among these sources: another Package has to "

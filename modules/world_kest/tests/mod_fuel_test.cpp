@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <span>
@@ -216,6 +217,47 @@ RAWFRAME_TEST(AModThatSpendsTickAfterTickIsPutAside) {
     RAWFRAME_EXPECT(other.restore(kTaken) == 1);
     other.run(4);
     RAWFRAME_EXPECT(other.spent == 3);
+}
+
+RAWFRAME_TEST(AReplacedSystemRunsAgainOnceItsModIsPutAside) {
+    schema::RegistryBuilder builder;
+    builder.add(schema::ComponentDescriptor{
+        .id = kCountId, .name = "test.count", .size = 4, .alignment = 4, .plainData = true, .operations = {}});
+    const auto kRegistry = *builder.freeze();
+    world::World world{kRegistry};
+    auto program =
+        kest::Program::compile(std::array{kest::SourceFile{.path = "greedy.kest", .text = std::string{kProgram}}}, {});
+    constexpr std::array<world_kest::KestColumn, 1> kCounts = {
+        world_kest::KestColumn{.component = kCountId, .element = "Count", .access = world::Access::Write}};
+    const auto kMade = [&](std::string_view entry, std::shared_ptr<SharedFuel> fuel, bool replaces) {
+        const std::array<world_kest::KestSystemDeclaration, 1> kSystem = {world_kest::KestSystemDeclaration{
+            .identity = "game.count", .entry = entry, .columns = kCounts, .replaces = replaces}};
+        return std::move(*KestSystems::create({.program = *program,
+                                               .limits = {.heapBytes = 1U << 16U, .fuelPerCall = kSteps},
+                                               .sharedFuel = std::move(fuel),
+                                               .systems = kSystem}));
+    };
+    const std::unique_ptr<KestSystems> kMod = kMade("spin", std::make_shared<SharedFuel>(kSteps, 3), true);
+    const std::unique_ptr<KestSystems> kGame = kMade("count", nullptr, false);
+    kGame->replacedBy("game.count", *kMod);
+    std::vector<world::SystemDeclaration> declarations;
+    RAWFRAME_EXPECT(kMod->declareSystems(*kRegistry, declarations).has_value() && declarations.empty());
+    RAWFRAME_EXPECT(kGame->declareSystems(*kRegistry, declarations).has_value() && declarations.size() == 1);
+    auto schedule = world::Schedule::compile(declarations, *kRegistry);
+    const world::EntityHandle kEntity = *world.create();
+    std::uint32_t none = 0;
+    const schema::ComponentRuntimeId kCount = *kRegistry->find(kCountId);
+    RAWFRAME_EXPECT(world.insertErased(kEntity, kCount, &none).has_value());
+    world::TickIndex tick;
+    std::size_t failures = 0;
+    for (int each = 0; each < 5; ++each) {
+        const auto kReport = schedule->runTick(world, tick, *world::TickRate::of(60));
+        failures += kReport.has_value() ? kReport->failures.size() : 0;
+    }
+    // Three ticks in which the mod never ended, and two of the game's own.
+    std::uint32_t counted = 0;
+    std::memcpy(&counted, world.getErased(kEntity, kCount), sizeof counted);
+    RAWFRAME_EXPECT(failures == 3 && counted == 2);
 }
 
 RAWFRAME_TEST(ACheckpointsFuelIsReadAsUntrusted) {

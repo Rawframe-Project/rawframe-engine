@@ -82,6 +82,8 @@ public:
         std::uint64_t failures = 0;
         /// The first failure not told yet.
         std::optional<result::Error> failed;
+        /// Whether its last call failed.
+        bool failing = false;
     };
 
 private:

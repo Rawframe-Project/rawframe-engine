@@ -56,7 +56,7 @@ struct SceneCamera {
     /// The camera's contact shadows, if it asks.
     std::optional<ContactShadows> contactShadows;
     /// The camera's tonemapper, as its component numbers it: another
-    /// number is AgX.
+    /// number is the default.
     std::uint32_t tonemapper = 0;
     /// The camera's post processes, in the game's order.
     std::vector<PostProcess> postProcesses;

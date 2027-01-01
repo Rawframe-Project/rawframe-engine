@@ -261,7 +261,8 @@ reply 6 | grep -q '"code":"conflict","class":"already_exists"'
 reply 7 | grep -q '"entities":\[\]'
 reply 8 | grep -q '"written":true'
 grep -q '"importer": "rawframe.scene"' "$work/runners/crate.scene.rfmeta"
-[ ! -e "$work/outside.scene" ] && [ ! -e "$work/runners/parts" ]
+[ ! -e "$work/outside.scene" ]
+[ ! -e "$work/runners/parts" ]
 resource=$(reply 2 | grep -o '"resource":"[0-9a-f]*"' | cut -d'"' -f4)
 place='{"formatVersion":1,"kind":"authoring.request","batch":"atomic","operations":[{"operation":"scene.add_instance","scene":"'"$resource"'","instance":"'"$crate"'"}]}'
 {

@@ -24,4 +24,17 @@ namespace rawframe::world_kest {
 [[nodiscard]] result::Result<std::optional<world_animation::AnimationSettings>>
 animationSettings(const GameFiles& files, std::span<const kest::TypeLayout> layouts);
 
+/// Where a graph's parameters come from in the component an animator reads them from.
+struct ParameterFields {
+    std::vector<world_animation::ParameterField> fields;
+    /// The states and shots that an enum which sends their node has no case for.
+    std::vector<std::pair<std::uint64_t, std::string>> unsaid;
+};
+
+/// The field of `layout` for each of `graph`'s parameters. Refused, with `path` as the
+/// graph's, for a parameter without one of its type, and an enum's case that names no
+/// state or shot of the node it sends.
+[[nodiscard]] result::Result<ParameterFields>
+parameterFields(const kest::TypeLayout& layout, const animation::Graph& graph, std::string_view path);
+
 } // namespace rawframe::world_kest

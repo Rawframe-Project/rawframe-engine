@@ -103,6 +103,9 @@ struct ReplicationServer::State {
     /// The one the pumps told before it: the same tick is told until the World
     /// has run it, for as long as it stands.
     std::uint64_t tickBefore = 0;
+    /// How long the pumps have found the World at `pumpTick`, and when the last did.
+    execution::MonotonicDuration stood{};
+    execution::MonotonicInstant pumped;
     std::uint32_t lastViewer = 0;
     std::vector<network::SessionEvent> events;
 
@@ -433,6 +436,8 @@ struct ReplicationServer::State {
     void takeWaitingCommands();
     /// A guaranteed command that finds no room to wait is lost.
     void loseCommand(Peer& peer);
+    /// Tells the sessions how many more commands of each connection there is room for.
+    void limitCommands();
     void onUnreliableCommand(Peer& peer, const network::SessionEvent& event);
 
     /// The server's own checksum of the connection's predicted scope at the

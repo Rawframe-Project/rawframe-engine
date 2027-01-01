@@ -957,7 +957,7 @@ struct SceneFrame {
     SceneMotionBlur motionBlur;
     SceneDepthOfField depthOfField;
     SceneContactShadows contactShadows;
-    Tonemapper tonemapper = Tonemapper::Agx;
+    Tonemapper tonemapper = Tonemapper::Natural;
     /// Whether the tonemapped picture is antialiased by FXAA: never
     /// with the temporal inputs, which are then off.
     bool fxaa = false;

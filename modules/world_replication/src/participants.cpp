@@ -91,6 +91,7 @@ public:
         world_runtime::PlayerPresence* presence = nullptr;
         if (context.has(world_runtime::kPlayerPresence.name)) {
             RAWFRAME_TRY_ASSIGN(presence, context.capability(world_runtime::kPlayerPresence));
+            presence_ = presence;
         }
         RAWFRAME_TRY_ASSIGN(network::Transport * transport, context.capability(network::kTransport));
         RAWFRAME_TRY_ASSIGN(ReplicationPlan * plan, context.capability(kReplicationPlan));
@@ -103,6 +104,8 @@ public:
         const auto kPlayers = static_cast<std::size_t>(kConnections);
         network::ProviderProfile profile = providerProfile(kPlayers + admissionRoom(kPlayers));
         profile.newestFirst = true;
+        // A server that stands, as one that loads, keeps its players.
+        profile.receivingWaits = true;
         RAWFRAME_TRY_ASSIGN(provider_, transport->provider(profile));
         RAWFRAME_TRY_ASSIGN(const network::Compatibility kExpected, compatibilityOf(context, *plan));
         RAWFRAME_TRY_ASSIGN(sessions_,
@@ -412,6 +415,13 @@ private:
                                    .message = "the ticket is over its bound"};
         }
         auto refusal = self->plan_->admit(asked, from);
+        // After the game's rule, so that nobody it keeps out makes the server
+        // read a file.
+        if (!refusal.has_value() && kIdentity.has_value() && self->presence_ != nullptr &&
+            !self->presence_->admits(*kIdentity)) {
+            refusal = network::Reject{.reason = network::RejectReason::Unavailable,
+                                      .message = "this player's save cannot be read now"};
+        }
         self->refused_ += refusal.has_value() ? 1 : 0;
         if (!refusal.has_value() && kIdentity.has_value()) {
             // Admitted in this pump, and not yet playing until it ends.
@@ -422,6 +432,7 @@ private:
 
     std::vector<std::byte> own_;
     composition::ParticipantContext* context_ = nullptr;
+    world_runtime::PlayerPresence* presence_ = nullptr;
     std::uint64_t refused_ = 0;
     /// The most players connected at once.
     std::size_t mostConnections_ = 0;

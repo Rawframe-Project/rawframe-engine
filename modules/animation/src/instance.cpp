@@ -1,6 +1,7 @@
 #include "rawframe/animation/instance.h"
 
 #include "blend_space.h"
+#include "gaits.h"
 #include "graph_parts.h"
 #include "rawframe/animation/errors.h"
 #include "rawframe/base/assert.h"
@@ -597,6 +598,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 input.syncedBy = at;
             }
         }
+        RAWFRAME_TRY(fallIn(made->steps_, at, made->rootMotion_, made->bind_));
     }
     return std::shared_ptr<const CompiledGraph>{std::move(made)};
 }
@@ -621,8 +623,8 @@ GraphInstance::GraphInstance(std::shared_ptr<const CompiledGraph> graph)
     : graph_{std::move(graph)}, playheads_(graph_->steps().size(), 0.0), weights_(graph_->steps().size(), 0.0),
       beneath_(graph_->steps().size(), 0.0), within_(graph_->steps().size()), fresh_(graph_->steps().size(), 1),
       shares_(graph_->steps().size()), speeds_(graph_->steps().size(), 0.0), machines_(graph_->steps().size()),
-      shots_(graph_->steps().size()), leaders_(graph_->steps().size(), 0), before_(graph_->steps().size(), 0.0),
-      motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
+      shots_(graph_->steps().size()), leaders_(graph_->steps().size(), 0), paces_(graph_->steps().size(), 0.0),
+      before_(graph_->steps().size(), 0.0), motions_(graph_->rootMotion().has_value() ? graph_->steps().size() : 0) {
     for (std::size_t at = 0; at < graph_->parameterCount(); ++at) {
         values_.push_back(graph_->declaration(ParameterIndex{static_cast<std::uint32_t>(at)}).initial);
     }
@@ -872,6 +874,7 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
         crossed.clear();
         const Clip& clip = step.clip->clip();
         speeds_[at] = valueOf(values_, step.speed, step.speedParameter);
+        std::optional<double> by;
         const std::size_t kLeader = step.syncedBy.has_value() ? leaders_[*step.syncedBy] : at;
         if (kLeader != at) {
             // A follower: at its leader's phase as the advance began (a seek,
@@ -879,17 +882,42 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
             // through its own.
             const CompiledGraph::Step& leading = kSteps[kLeader];
             const double kLength = leading.clip->clip().duration;
-            playheads_[at] = before_[kLeader] / kLength * clip.duration;
+            const double kPace = paces_[*step.syncedBy];
             fresh_[at] = fresh_[kLeader];
-            speeds_[at] = valueOf(values_, leading.speed, leading.speedParameter) * clip.duration / kLength;
+            speeds_[at] = kPace * clip.duration / kLength;
+            if (step.gait.marks.empty()) {
+                playheads_[at] = before_[kLeader] / kLength * clip.duration;
+            } else {
+                // Between the same markers, by the same share: of the clip's own cycles,
+                // the one it is in.
+                const double kPlace = placeOf(leading.gait, kLength, before_[kLeader]);
+                const auto kMarks = static_cast<double>(step.gait.marks.size());
+                const double kCycle = kMarks / static_cast<double>(step.gait.cycles);
+                const double kShift =
+                    step.gait.once
+                        ? 0.0
+                        : std::round((placeOf(step.gait, clip.duration, playheads_[at]) - kPlace) / kCycle) * kCycle;
+                const double kBegan = timeAt(step.gait, clip.duration, kPlace + kShift);
+                const double kEnds =
+                    timeAt(step.gait,
+                           clip.duration,
+                           placeOf(leading.gait, kLength, before_[kLeader] + (delta * kPace)) + kShift);
+                playheads_[at] = step.gait.once
+                                     ? kBegan
+                                     : std::max(0.0, kBegan - (std::floor(kBegan / clip.duration) * clip.duration));
+                by = kEnds - kBegan;
+            }
+        } else if (step.syncedBy.has_value()) {
+            speeds_[at] = paces_[*step.syncedBy];
         }
         if (step.shotOf.has_value() && shots_[step.shotOf->first].playing != step.shotOf->second) {
             // A shot stands at its start until it is pulled.
             speeds_[at] = 0.0;
         }
         const double kFrom = playheads_[at];
+        const double kBy = by.value_or(delta * speeds_[at]);
         const Advance kMoved =
-            animation::advance(clip, kFrom, delta * speeds_[at], crossed, kFires || kHears ? limits.maximumEvents : 0);
+            animation::advance(clip, kFrom, kBy, crossed, kFires || kHears ? limits.maximumEvents : 0);
         if (!motions_.empty() && step.delta) {
             // Differences carry no root motion.
             motions_[at] = {};
@@ -902,7 +930,7 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
                                       *graph_->rootMotion(),
                                       graph_->bindPose().bones.front(),
                                       playheads_[at],
-                                      delta * speeds_[at],
+                                      kBy,
                                       kMoved.time);
         }
         playheads_[at] = kMoved.time;
@@ -1047,17 +1075,60 @@ void GraphInstance::lead() {
         }
         if (step.leader.has_value()) {
             leaders_[at] = step.inputs[*step.leader];
+            paces_[at] = paceOf(at);
             continue;
         }
         std::optional<std::size_t> best;
         for (std::size_t input = 0; input < step.inputs.size(); ++input) {
-            if (kSteps[step.inputs[input]].clip.has_value() &&
+            if (kSteps[step.inputs[input]].syncedBy == at &&
                 (!best.has_value() || shares_[at][input] > shares_[at][*best])) {
                 best = input;
             }
         }
         leaders_[at] = best.has_value() ? step.inputs[*best] : at;
+        paces_[at] = best.has_value() ? paceOf(at) : 0.0;
     }
+}
+
+double GraphInstance::paceOf(std::size_t group) const noexcept {
+    const std::span<const CompiledGraph::Step> kSteps = graph_->steps();
+    const CompiledGraph::Step& step = kSteps[group];
+    const CompiledGraph::Step& leader = kSteps[leaders_[group]];
+    const double kOwn = valueOf(values_, leader.speed, leader.speedParameter);
+    // The cycles a second that each would go alone: weighed by how far each goes in one
+    // where all go somewhere, and the blend's root is then exactly as fast as theirs by
+    // their weights; else the speeds by weight over the lengths by weight.
+    double weighed = 0;
+    double alone = 0;
+    double cycles = 0;
+    double paths = 0;
+    double speeds = 0;
+    double lengths = 0;
+    bool strides = true;
+    for (std::size_t input = 0; input < step.inputs.size(); ++input) {
+        const CompiledGraph::Step& each = kSteps[step.inputs[input]];
+        const double kShare = shares_[group][input];
+        if (each.syncedBy != group) {
+            continue;
+        }
+        strides = strides && each.gait.stride > 0.0;
+        if (!(kShare > 0.0)) {
+            continue;
+        }
+        const double kLength = each.clip->clip().duration / static_cast<double>(each.gait.cycles);
+        const double kSpeed = valueOf(values_, each.speed, each.speedParameter);
+        weighed += kShare;
+        alone += step.inputs[input] == leaders_[group] ? kShare : 0.0;
+        cycles += kShare * each.gait.stride * kSpeed / kLength;
+        paths += kShare * each.gait.stride;
+        speeds += kShare * kSpeed;
+        lengths += kShare * kLength;
+    }
+    if (step.leader.has_value() || alone == weighed) {
+        return kOwn;
+    }
+    const double kLength = leader.clip->clip().duration / static_cast<double>(leader.gait.cycles);
+    return (strides ? cycles / paths : speeds / lengths) * kLength;
 }
 
 void GraphInstance::blendRootMotion() {

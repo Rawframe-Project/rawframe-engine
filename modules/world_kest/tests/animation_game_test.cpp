@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -264,7 +265,7 @@ RAWFRAME_TEST(AnAnimatorsParametersAreItsComponentsFields) {
     std::filesystem::remove_all(kGame);
 }
 
-RAWFRAME_TEST(AProgramSendsAMachineToAStateAndIsToldItByTheSameNumber) {
+RAWFRAME_TEST(AProgramSendsAMachineToAStateByItsNumberOrAsAnEnumsCaseOfItsName) {
     // Away, drawn, and held, by transitions no condition of the game takes: one sword is
     // asked for, one by nobody.
     const std::filesystem::path kGame = writeGame("sent", "speed: f32");
@@ -294,39 +295,63 @@ RAWFRAME_TEST(AProgramSendsAMachineToAStateAndIsToldItByTheSameNumber) {
         .presentation = {}};
     writeText(kGame / "sword.rfanim", *writeGraph(kSword));
     writeText(kGame / "sword.rfanim.rfmeta", sidecar({0, 0xa6}));
-    std::filesystem::copy_file(std::filesystem::path{RAWFRAME_WORLD_KEST_GAMES} / "sword.kest", kGame / "sword.kest");
-    writeText(kGame / "swing.game",
-              "program sword.kest\n"
-              "component 1c0ffee0-0000-4000-8000-00000000a002 sword.arms Arms\n"
-              "system sword.watch simulation watch write sword.arms entities after rawframe.animation.step\n"
-              "animator 5a0000000000a002 sword.rfanim parameters sword.arms\n"
-              "spawn 1 sword.arms stance=3 rawframe.animation.animator graph=sword.rfanim relevance=1\n"
-              "spawn 1 sword.arms rawframe.animation.animator graph=sword.rfanim relevance=1\n");
+    // The game with the program's `stance` of `type`, one arm's spawned as `held`.
+    const auto kWrite = [&kGame](std::string_view type, std::string_view held) {
+        std::string program = readText(std::filesystem::path{RAWFRAME_WORLD_KEST_GAMES} / "sword.kest");
+        program.replace(program.find("stance: u32"), 11, "stance: " + std::string{type});
+        writeText(kGame / "sword.kest", program);
+        writeText(kGame / "swing.game",
+                  "program sword.kest\n"
+                  "component 1c0ffee0-0000-4000-8000-00000000a002 sword.arms Arms\n"
+                  "system sword.watch simulation watch write sword.arms entities after rawframe.animation.step\n"
+                  "animator 5a0000000000a002 sword.rfanim parameters sword.arms\n"
+                  "spawn 1 sword.arms stance=" +
+                      std::string{held} +
+                      " rawframe.animation.animator graph=sword.rfanim relevance=1\n"
+                      "spawn 1 sword.arms rawframe.animation.animator graph=sword.rfanim relevance=1\n");
+    };
     /// sword.Arms as the program lays it out.
     struct Arms {
         std::uint32_t stance = 0;
         std::uint32_t at = 0;
         std::uint32_t ready = 0;
     };
-    std::vector<Arms> arms;
-    const auto kPlayed = play(kGame, composition::TargetRole::DedicatedServer, 60, [&arms](world::World& world) {
-        const auto kComponent =
-            world.registry().find(schema::ComponentTypeId::fromText("1c0ffee0-0000-4000-8000-00000000a002"));
-        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kComponent, world::Access::Read}};
-        world::ColumnQuery::resolve(kTerms, world.registry())
-            ->forEachChunk(world, [&arms](const world::ColumnChunk& chunk) {
-                for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
-                    std::memcpy(&arms.emplace_back(), chunk.columns[0] + (row * sizeof(Arms)), sizeof(Arms));
-                }
-            });
-    });
-    RAWFRAME_EXPECT(kPlayed.has_value() && arms.size() == 2);
-    if (arms.size() == 2) {
-        std::ranges::sort(arms, std::ranges::greater{}, &Arms::stance);
-        RAWFRAME_EXPECT(arms[0].stance == 3 && arms[0].at == 3 && arms[0].ready > 0);
-        // Nobody asked, by a field left as it began: it stands where the machine enters.
-        RAWFRAME_EXPECT(arms[1].stance == 0 && arms[1].at == 1 && arms[1].ready == 0);
+    // By the number, and by the case, whose place among the enum's is not the state's.
+    for (const auto& [kType, kHeld, kStance] :
+         {std::tuple<std::string_view, std::string_view, std::uint32_t>{"u32", "3", 3}, {"Stance", "held", 1}}) {
+        kWrite(kType, kHeld);
+        std::vector<Arms> arms;
+        const auto kPlayed = play(kGame, composition::TargetRole::DedicatedServer, 60, [&arms](world::World& world) {
+            const auto kComponent =
+                world.registry().find(schema::ComponentTypeId::fromText("1c0ffee0-0000-4000-8000-00000000a002"));
+            const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kComponent, world::Access::Read}};
+            world::ColumnQuery::resolve(kTerms, world.registry())
+                ->forEachChunk(world, [&arms](const world::ColumnChunk& chunk) {
+                    for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                        std::memcpy(&arms.emplace_back(), chunk.columns[0] + (row * sizeof(Arms)), sizeof(Arms));
+                    }
+                });
+        });
+        RAWFRAME_EXPECT(kPlayed.has_value() && arms.size() == 2);
+        if (arms.size() == 2) {
+            std::ranges::sort(arms, std::ranges::greater{}, &Arms::stance);
+            RAWFRAME_EXPECT(arms[0].stance == kStance && arms[0].at == 3 && arms[0].ready > 0);
+            // Nobody asked, by a field left as it began: it stands where the machine enters.
+            RAWFRAME_EXPECT(arms[1].stance == 0 && arms[1].at == 1 && arms[1].ready == 0);
+        }
     }
+    // A case of no state's name, which is not the first.
+    std::string program = readText(kGame / "sword.kest");
+    program.replace(program.find("    held\n"), 9, "    hold\n");
+    writeText(kGame / "sword.kest", program);
+    std::string game = readText(kGame / "swing.game");
+    game.replace(game.find("stance=held"), 11, "stance=hold");
+    writeText(kGame / "swing.game", game);
+    std::string said;
+    RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value());
+    std::printf("%s\n", said.c_str());
+    RAWFRAME_EXPECT(
+        said.contains("case=hold node=0000000000000003 names=away, drawn, held field=stance graph=sword.rfanim "));
     std::filesystem::remove_all(kGame);
 }
 

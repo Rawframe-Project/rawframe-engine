@@ -1,10 +1,13 @@
 #include "rawframe/cook/game.h"
 
 #include "carried.h"
+#include "dead_ends.h"
 #include "game_sounds.h"
 #include "material_textures.h"
 #include "project.h"
+#include "rawframe/animation/graph.h"
 #include "rawframe/animation/resources.h"
+#include "rawframe/animation/variant.h"
 #include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
 #include "rawframe/audio/music.h"
@@ -26,6 +29,8 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -122,6 +127,24 @@ result::Status checkLoadingImages(const world_kest::LoadingLayers& loading,
     return {};
 }
 
+/// The graph `text` is at `path`, or that its variant is of, whose nodes and states are
+/// the same; none for one that does not read.
+std::optional<animation::Graph> graphOf(std::string_view text, std::string_view path, Reads& reads) {
+    std::string base;
+    if (animation::documentKind(text) == animation::DocumentKind::Variant) {
+        const auto kVariant = animation::readVariant(text);
+        const auto kBytes = kVariant.has_value() ? reads.file(world_kest::pathBeside(path, kVariant->graph))
+                                                 : std::unexpected<result::Error>{kVariant.error().clone()};
+        if (!kBytes.has_value()) {
+            return std::nullopt;
+        }
+        base = textOf(*kBytes);
+        text = base;
+    }
+    auto graph = animation::readGraph(text);
+    return graph.has_value() ? std::optional{*std::move(graph)} : std::nullopt;
+}
+
 result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string_view, Reads& reads) {
     const std::string_view kText = textOf(source);
     RAWFRAME_TRY_ASSIGN(const world_kest::GameDescription kDescription, world_kest::parseGame(kText));
@@ -134,6 +157,8 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     }
     // Each once: the report is an object by its names.
     std::set<std::string> clips;
+    std::set<std::string> unsaid;
+    std::shared_ptr<const kest::Program> own;
     std::optional<KestProject> project;
     for (const std::string& program : programs) {
         if (std::ranges::contains(game.programs, program, &world_kest::CookedGameProgram::path)) {
@@ -146,6 +171,7 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         RAWFRAME_TRY_ASSIGN(auto made, compiled(reads, *project, program));
         // The game's own is one a server can start, or nobody can play it.
         if (program == kDescription.program) {
+            own = made;
             if (const auto kStarts = world_kest::checkProgram(kDescription, std::move(made)); !kStarts.has_value()) {
                 return unreadable("a server cannot start this game's program", program, kStarts.error());
             }
@@ -383,6 +409,13 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             return refuse("an animator's graph is a graph document, or a variant of one, cooked by rawframe.animation",
                           animator.path);
         }
+        // One that does not read fails by itself, as the document it is.
+        if (const std::optional<animation::Graph> kGraph = graphOf(textOf(*graphBytes), animator.path, reads)) {
+            RAWFRAME_TRY_ASSIGN(const auto kUnsaid, world_kest::checkAnimator(kDescription, *own, animator, *kGraph));
+            for (const auto& [kNode, kName] : kUnsaid) {
+                unsaid.insert(std::string{kUnsaidState} + animator.path + " " + graph::nodeIdText(kNode) + " " + kName);
+            }
+        }
         game.animators.push_back(world_kest::CookedGameAnimator{.path = animator.path, .graph = kSidecar.id.value});
     }
 
@@ -526,6 +559,9 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     std::vector<std::pair<std::string, std::int64_t>> report;
     for (const std::string& clip : clips) {
         report.emplace_back(clip, 1);
+    }
+    for (const std::string& state : unsaid) {
+        report.emplace_back(state, 1);
     }
     return Artifact{.type = content::ResourceTypeId{world_kest::kCookedGameType},
                     .representation = *content::RepresentationId::parse(world_kest::kCookedGameRepresentation),

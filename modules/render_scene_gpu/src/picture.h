@@ -1,6 +1,7 @@
 #pragma once
 
 #include "blocks.h"
+#include "colors.h"
 #include "pipelines.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
@@ -75,14 +76,21 @@ public:
     result::Status recordTonemap(const Pipelines& pipelines);
     result::Status recordFxaa(const Pipelines& pipelines);
 
+    /// The frame ended, and whether it was submitted.
+    void ended(bool submitted) noexcept;
+
     /// What times its passes on the GPU.
     void timeBy(const PassTimer& timer) noexcept {
         timer_ = &timer;
+        colors_.timeBy(timer);
     }
 
 private:
     const PassTimer* timer_ = nullptr;
     mrhiDevice* native_ = nullptr;
+    /// What the camera shows of any light, and whether the open frame reads it.
+    Colors colors_;
+    bool kept_ = false;
     /// The tonemapper's grade, and, graded first, the grade's.
     PictureBlock block_;
     PictureBlock gradeBlock_;

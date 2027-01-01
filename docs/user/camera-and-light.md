@@ -41,7 +41,15 @@ fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [
 | `MotionBlur` | `shutter` | What moves is smeared over that share of a frame's time. A half is a film camera's. |
 | `PostProcess` | `material`, `weight` | The game's own effect: a material of the kind `post_process`, run over the picture `weight` of the way, so a fade is a weight that moves. A camera may have several, a component each, run in the order the game declares them. `games/plaza` has one, `warmth.rfmaterial`. |
 
-`tonemapper` is `model.AGX` (the default), `model.PBR_NEUTRAL` for colors as they were authored, `model.ACES` for a film's stronger contrast, or `model.LINEAR` for measuring.
+`tonemapper` says how light brighter than a screen is brought onto one:
+
+- `model.NATURAL`, the default: bright light is bent down and keeps its color, so a sunset stays orange and a clear sky blue, and only what is far past white goes to white.
+- `model.AGX`: as Blender shows it, paler the lighter it is, and with softer shadows, for a game that grades its picture itself.
+- `model.ACES`: a film's stronger contrast. It turns bright orange to yellow and bright blue pale.
+- `model.PBR_NEUTRAL`: colors as they were authored, for a product or a picture on a wall.
+- `model.LINEAR`: no bend at all, for measuring.
+
+Middle grey comes out the same in all of them, so an `exposure` need not change with it. A game's own `Grading` is made for one of them: look at it again after a change. On a screen with a high range the picture is the same as on any other.
 
 ## A camera that stays out of walls
 
