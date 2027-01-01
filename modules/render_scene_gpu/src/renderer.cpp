@@ -417,6 +417,11 @@ struct SceneRenderer::State {
                 }
             }
         }
+        const UnderClouds kUnder = underClouds(frame->lights, now.block);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            now.block.sky[channel] = kUnder.sky[channel] * frame->lights.skyShare;
+            now.block.above[channel] += kUnder.above[channel] * frame->lights.skyShare;
+        }
         now.block.air = airBlockOf(*frame, now.block, horizon);
         now.sky = skyOf(*frame, now.block, inverseOf(now.block.viewProjection));
         // The upload pass writes what the drawing reads.

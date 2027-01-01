@@ -253,6 +253,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.clusterOverflow = 0;
     lights();
     frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift, frame.lights);
+    lightUnder(frame.lights, frame.clouds);
     candidates.clear();
     sunCandidates.clear();
     frame.shadows.beside.clear();

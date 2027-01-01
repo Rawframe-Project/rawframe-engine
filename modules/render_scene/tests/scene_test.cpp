@@ -466,14 +466,76 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
     // for nought.
     RAWFRAME_EXPECT(kMade.heapsSun == (std::array<float, 3>{0, 0, 0}) && kMade.streaksSun[0] > 2000 &&
                     kMade.streaksSun[1] < kMade.streaksSun[0] / 5 && kMade.streaksSun[2] < kMade.streaksSun[1] / 5);
+    // A sun that stays on under the horizon lights neither them nor the land under them,
+    // with its light above the air or without: half of it is left there a little under.
+    for (const float kAbove : {0.0F, 128000.0F}) {
+        const auto kGivesAt = [&](float degrees) {
+            const float kTurn = degrees * 0.0174533F;
+            SceneLights night{.toSun = {std::cos(kTurn), std::sin(kTurn), 0},
+                              .sun = {100000, 100000, 100000},
+                              .sunWidth = 0.0093F,
+                              .sunAbove = kAbove};
+            lightUnder(night,
+                       cloudsOf(Clouds{.cover = 0.5F, .size = 1000, .height = 1000, .sunlight = 1}, kEye, {}, night));
+            return night.clouds[0];
+        };
+        RAWFRAME_EXPECT(kGivesAt(-30) == 0 && kGivesAt(-5) == 0 && kGivesAt(3) > 0 &&
+                        kGivesAt(-0.5F) < 0.7F * kGivesAt(0.5F));
+    }
+    lights.toSun = {0.99966F, 0.02618F, 0};
     lights.sun = {3, 2, 1};
     lights.sunAbove = 0;
     Clouds plain = kAsked;
     plain.sunlight = 2;
     const SceneClouds kPlain = cloudsOf(plain, kEye, {}, lights);
     plain.sunlight = 0;
-    RAWFRAME_EXPECT(kPlain.heapsSun == (std::array<float, 3>{6, 4, 2}) && kPlain.streaksSun == kPlain.heapsSun &&
+    RAWFRAME_EXPECT(kPlain.streaksSun == (std::array<float, 3>{6, 4, 2}) &&
                     cloudsOf(plain, kEye, {}, lights).heapsSun == (std::array<float, 3>{0, 0, 0}));
+    // Of a sun 15 degrees up a heap by itself has most on its side, and a closed cover
+    // about the sine; right overhead every heap has all of it. Where there are more,
+    // each has some of the others', up to 0.6 as much again.
+    const auto kHeapsShare = [&](float cover, const std::array<float, 3>& toSun) {
+        lights.toSun = toSun;
+        plain.cover = cover;
+        plain.sunlight = 1;
+        return cloudsOf(plain, kEye, {}, lights).heapsSun[2];
+    };
+    RAWFRAME_EXPECT(kHeapsShare(0.01F, {0.96593F, 0.25882F, 0}) > 0.8F &&
+                    near(kHeapsShare(1, {0.96593F, 0.25882F, 0}), 0.444F, 0.01F) &&
+                    near(kHeapsShare(0.5F, {0, 1, 0}), 1.3F));
+    // Under a low sun the edges of half a cover that face it have many times what their
+    // backs have, and with it high up they are nearer to each other.
+    lights.toSun = {0.99863F, 0.05234F, 0};
+    plain.cover = 0.5F;
+    const std::array<float, 2> kLow = cloudsOf(plain, kEye, {}, lights).heapsSides;
+    lights.toSun = {0.5F, 0.86603F, 0};
+    const std::array<float, 2> kHigh = cloudsOf(plain, kEye, {}, lights).heapsSides;
+    RAWFRAME_EXPECT(kLow[0] < 0.1F && kLow[1] > 3 && kHigh[1] < 2.5F * kHigh[0] && kHigh[0] < kHigh[1]);
+    // What level ground has of a clear day's light is what Kasten and Czeplak measured,
+    // 1 - 0.75 N^3.4, within a tenth. A closed cover leaves none of the sun's own and
+    // streaks all of it.
+    float off = 0;
+    for (const float kCover : {0.0F, 0.25F, 0.5F, 0.75F, 1.0F}) {
+        for (const std::array<float, 3> kDay :
+             {std::array{1.0472F, 100000.0F, 14000.0F}, {0.6109F, 88000.0F, 11000.0F}, {0.2618F, 55000.0F, 7000.0F}}) {
+            constexpr float kPi = 3.14159265F;
+            const float kUp = std::sin(kDay[0]);
+            SceneLights day{.toSun = {std::cos(kDay[0]), kUp, 0},
+                            .sun = {kDay[1], kDay[1], kDay[1]},
+                            .sky = {kDay[2] / kPi, kDay[2] / kPi, kDay[2] / kPi},
+                            .ground = {1, 1, 1},
+                            .halo = {8, 8, 8}};
+            const float kClear = (day.sun[1] * kUp) + (day.sky[1] * kPi);
+            lightUnder(day,
+                       cloudsOf(Clouds{.cover = kCover, .streaks = 1, .size = 1000, .sunlight = 1}, kEye, {}, day));
+            const float kLeft = ((day.sun[1] * kUp) + (((day.sky[1] * day.skyThrough) + day.clouds[1]) * kPi)) / kClear;
+            off = std::max(off, std::abs(kLeft - (1 - (0.75F * std::pow(kCover, 3.4F)))));
+            RAWFRAME_EXPECT(near(day.ground[1], kLeft, 0.001F) && near(day.sun[1], kDay[1] * (1 - kCover), 0.1F) &&
+                            near(day.halo[1], 8 * (1 - kCover), 0.001F));
+        }
+    }
+    std::printf("the ground under heaps is off from what was measured by %.3f at the most\n", off);
+    RAWFRAME_EXPECT(off < 0.1F);
     // High up at noon most of it arrives, and at 5,600 meters none four degrees after
     // it set.
     const std::array<float, 3> kNoon = sunArriving(5600, {0, 1, 0});

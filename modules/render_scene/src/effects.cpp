@@ -97,6 +97,70 @@ std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSu
             static_cast<float>(arrives[2] / whole)};
 }
 
+namespace {
+
+/// How much of the light of a sun `up` over the level (the sine of its height) each of
+/// the heaps gets that hide `cover` of the sky, by a surface that faces it. What they
+/// take of it together is what they shade of the level ground: all of it is the sine,
+/// and heaps 0.6 as high as wide throw shadows on what lies between them the farther
+/// the lower the sun. So a heap by itself stands in the sun with its side, and a closed
+/// cover has no sides. It is never quite level, 0.1 on the mean; and a sun beneath it
+/// shines on it from below.
+///
+/// What goes into one of many comes out below or above and not by its sides: those get
+/// it back from the others. So under a closed cover more of the sun comes through each,
+/// as much as a quarter of what fell on it, by any height of the sun.
+///
+/// Both 0.6 here and the 0.65 of `heapsAroundOf` are fitted: with them what a cover
+/// would leave of a clear sky's light on level ground is within 0.07 of the 1 - 0.75 N^3.4
+/// that Kasten and Czeplak measured for a share N of the sky (Solar Energy 24, 1980),
+/// with the sun at 15, 35 and 60 degrees.
+float heapsShareOf(float cover, float up) noexcept {
+    const float kCover = std::clamp(cover, 0.001F, 0.999F);
+    const float kLevel = std::sqrt(std::max(1 - (up * up), 0.0F));
+    const float kRises = std::hypot(up, 0.1F);
+    const float kShaded = 1 - std::pow(1 - kCover, 1 + (0.6F * kLevel / kRises));
+    return std::min(kRises * kShaded / kCover, 1.0F) * (1 + (0.6F * kCover));
+}
+
+/// How much of the sky's light the heaps get that hide `cover` of it. One by itself has
+/// it from all around, and the under side of a closed cover only what comes through, no
+/// more of it than of the sun's. Fitted as above.
+float heapsAroundOf(float cover) noexcept {
+    return 1 - (0.65F * cover * cover * cover);
+}
+
+/// What the shaded side of a heap has and its lit one, as many times what heaps have on
+/// the mean that hide `cover` of the sky and get `share` each. A low sun does not dim all
+/// of them alike: it reaches the few edges that face it past the others, and hardly their
+/// backs. So the lit side has as much as a surface that faces the sun, and a little for
+/// what comes back to it, as long as there is enough for that; and the other the rest.
+///
+/// `clouds.slang` tells how far a place is on either by two looks along the sun's way.
+/// `kReached` is the mean of that over the heaps and `kMean` what they gave on the mean
+/// when the numbers above were fitted, both by the noise's own spread.
+std::array<float, 2> heapsSidesOf(float cover, float share) noexcept {
+    const float kCover2 = cover * cover;
+    const float kReached = 0.42F * std::pow(1 - cover, 1.6F);
+    const float kMean = 0.72F - (0.38F * cover) - (0.06F * kCover2 * kCover2 * kCover2 * kCover2);
+    const float kLit = std::min(1.15F, share * kMean / std::max(kReached, 1e-4F));
+    return {std::max(((share * kMean) - (kLit * kReached)) / (1 - kReached), 0.0F) / share, kLit / share};
+}
+
+/// How much of a sun `up` of whose way is up is seen from `height` meters, where a game
+/// names no light above the air and leaves on what it turned under the ground: all of it
+/// while the ground sees the whole disc, `width` across, and none once it is under the
+/// horizon from there, a degree further down a kilometer up.
+float seenFrom(double height, float up, float width) noexcept {
+    constexpr double kEarth = 6'360'000;
+    const double kHigh = std::clamp(height, 0.0, 59'000.0);
+    const auto kDips = static_cast<float>(std::acos(kEarth / (kEarth + kHigh)));
+    const float kHalf = std::max(std::isfinite(width) ? std::atan(width / 2) : 0.0F, 0.001F);
+    return std::clamp((std::asin(up) + kDips + kHalf) / (kDips + (2 * kHalf)), 0.0F, 1.0F);
+}
+
+} // namespace
+
 SceneClouds cloudsOf(const std::optional<Clouds>& asked,
                      const std::array<double, 3>& eye,
                      const std::array<double, 2>& drift,
@@ -124,10 +188,12 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
     // The sun's light above the air as it comes down to a layer, or what the ground
     // has where the game names none, as many times as asked.
     const float kTimes = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F);
+    const float kUp = std::isfinite(lights.toSun[1]) ? std::clamp(lights.toSun[1], -1.0F, 1.0F) : 0.0F;
     const auto kSunAt = [&](double height) {
         std::array<float, 3> light = lights.sunAbove > 0 ? sunArriving(height, lights.toSun) : lights.sun;
+        const float kSeen = lights.sunAbove > 0 ? lights.sunAbove : seenFrom(height, kUp, lights.sunWidth);
         for (float& channel : light) {
-            channel *= kTimes * (lights.sunAbove > 0 ? lights.sunAbove : 1.0F);
+            channel *= kTimes * kSeen;
         }
         return light;
     };
@@ -140,8 +206,42 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
                      .heapsSun = kSunAt(kHeight),
                      .streaksSun = kSunAt(kHeight * 4),
                      .albedo = colorOf(asked->color)};
+    const float kShare = heapsShareOf(made.cover, kUp);
+    for (float& channel : made.heapsSun) {
+        channel *= kShare;
+    }
+    made.heapsSides = heapsSidesOf(made.cover, kShare);
+    made.heapsAround = heapsAroundOf(made.cover);
     made.enabled = made.cover > 0 || made.streaks > 0;
     return made.enabled ? made : SceneClouds{};
+}
+
+/// One share for all that is lit, and no shadow of one heap: the sun comes past what of
+/// the sky they leave. What they give besides is their light as `clouds.slang` draws it,
+/// summed over the whole sky for level ground: `kGives` times that of one that faces the
+/// sun, and `skyThrough` of the sky's, both fitted by the noise's own spread. All of it
+/// together is within a tenth of Kasten and Czeplak's rule. So the sun's path on the sea,
+/// the shadows and the glow go as its disc goes, and a broken cover leaves the ground
+/// nearly as light as a clear sky.
+void lightUnder(SceneLights& lights, const SceneClouds& clouds) noexcept {
+    if (!clouds.enabled || !(clouds.cover > 0)) {
+        return;
+    }
+    const float kCover = std::min(clouds.cover, 1.0F);
+    const float kCover2 = kCover * kCover;
+    const float kGives = kCover * (0.64F - (0.42F * kCover) - (0.065F * kCover2 * kCover2 * kCover2));
+    const float kOnGround = std::max(lights.toSun[1], 0.0F) / std::numbers::pi_v<float>;
+    lights.sunThrough = 1 - kCover;
+    lights.skyThrough = 1 - (0.16F * kCover) - (0.595F * kCover2 * kCover2);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const float kClear = (lights.sun[channel] * kOnGround) + lights.sky[channel];
+        lights.clouds[channel] = clouds.albedo[channel] * clouds.heapsSun[channel] * kGives / std::numbers::pi_v<float>;
+        lights.sun[channel] *= lights.sunThrough;
+        lights.halo[channel] *= lights.sunThrough;
+        const float kLeft =
+            (lights.sun[channel] * kOnGround) + (lights.sky[channel] * lights.skyThrough) + lights.clouds[channel];
+        lights.ground[channel] *= kClear > 0 ? kLeft / kClear : 1.0F;
+    }
 }
 
 SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcept {

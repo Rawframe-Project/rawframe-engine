@@ -256,6 +256,11 @@ struct SceneLights {
     float skyShown = 1;
     std::array<float, 3> above{0, 0, 0};
     std::array<float, 3> below{0, 0, 0};
+    /// The share of the sky's light that comes through its clouds, that of the
+    /// sun's, which `sun` has lost already, and the clouds' own (`lightUnder`).
+    float skyThrough = 1;
+    float sunThrough = 1;
+    std::array<float, 3> clouds{0, 0, 0};
     /// The sun's disc in the sky: its middle's luminance and its glow's,
     /// nought for none, and the radians the glow falls to 1/e across.
     std::array<float, 3> disc{0, 0, 0};
@@ -305,8 +310,9 @@ struct SceneStars {
 /// The clouds of the sky, made sound: how much of it their heaps and their
 /// streaks cover, nought to one; how far the layer of each is above the eye
 /// and where the eye is among them, in heaps, wound back by their drift; the
-/// level way the streaks are drawn out; the sun's light on the heaps and on the
-/// streaks, in lux; and the share of light they give back.
+/// level way the streaks are drawn out; the sun's light as the heaps get it and the
+/// streaks, on a face turned to it, in lux; how much of the sky's light the heaps
+/// get; and the share of light they give back.
 struct SceneClouds {
     bool enabled = false;
     float cover = 0;
@@ -316,6 +322,9 @@ struct SceneClouds {
     std::array<double, 2> place{0, 0};
     std::array<float, 2> along{1, 0};
     std::array<float, 3> heapsSun{0, 0, 0};
+    float heapsAround = 1;
+    /// How many times `heapsSun` a heap's shaded side has, and its lit one.
+    std::array<float, 2> heapsSides{0.5F, 1};
     std::array<float, 3> streaksSun{0, 0, 0};
     std::array<float, 3> albedo{1, 1, 1};
 
@@ -329,6 +338,9 @@ struct SceneClouds {
                                    const std::array<double, 3>& eye,
                                    const std::array<double, 2>& drift,
                                    const SceneLights& lights) noexcept;
+
+/// Makes `lights` what is left under `clouds`' heaps, with what those give.
+void lightUnder(SceneLights& lights, const SceneClouds& clouds) noexcept;
 
 /// How much of the sun's light above the air, red, green and blue, arrives `height`
 /// meters over the sea toward the way `toSun`: less and redder the lower it stands,
