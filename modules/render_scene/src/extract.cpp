@@ -109,9 +109,9 @@ void Scene::State::posePalette(ModelInstance& instance) {
     if (kShown.last == nullptr) {
         return;
     }
-    shownPose.bones.resize(kShown.last->bones.size());
-    for (std::size_t bone = 0; bone < shownPose.bones.size(); ++bone) {
-        shownPose.bones[bone] = kShown.bone(bone);
+    shownPose.resize(kShown.last->size());
+    for (std::size_t bone = 0; bone < shownPose.size(); ++bone) {
+        shownPose.set(bone, kShown.bone(bone));
     }
     hangOn(instance, kMesh->second.radius);
     const std::size_t kFirst = posed.size();

@@ -127,7 +127,7 @@ RAWFRAME_TEST(LayersAddTheirDifferencesByWeight) {
     Pose pose;
     evaluator.evaluate(instance, pose);
     // Half the lean: half a meter up, an eighth turn, half again as tall.
-    const Transform& root = pose.bones[0];
+    const Transform root = pose.bone(0);
     RAWFRAME_EXPECT(near(root.translation[0], 1.0) && near(root.translation[1], 0.5));
     RAWFRAME_EXPECT(near(root.rotation[2], aboutZ(std::numbers::pi / 4.0)[2]) &&
                     near(root.rotation[3], aboutZ(std::numbers::pi / 4.0)[3]));
@@ -136,8 +136,8 @@ RAWFRAME_TEST(LayersAddTheirDifferencesByWeight) {
     RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, {0.0, 0.0}).has_value());
     RAWFRAME_EXPECT(instance.advance(0.0, events));
     evaluator.evaluate(instance, pose);
-    RAWFRAME_EXPECT(pose.bones[0].translation == (std::array<double, 3>{1, 0, 0}) &&
-                    pose.bones[0].scale == (std::array<double, 3>{1, 1, 1}));
+    RAWFRAME_EXPECT(pose.bone(0).translation == (std::array<double, 3>{1, 0, 0}) &&
+                    pose.bone(0).scale == (std::array<double, 3>{1, 1, 1}));
 }
 
 RAWFRAME_TEST(PosesAndDifferencesNeverMix) {

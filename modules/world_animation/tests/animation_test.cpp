@@ -176,7 +176,7 @@ RAWFRAME_TEST(APoseFollowsTheGamesParameters) {
     RAWFRAME_EXPECT(stage.animation->pose(kWalker) == nullptr);
     stage.run(1);
     const animation::Pose* pose = stage.animation->pose(kWalker);
-    RAWFRAME_EXPECT(pose != nullptr && pose->bones.size() == 2);
+    RAWFRAME_EXPECT(pose != nullptr && pose->size() == 2);
     if (pose == nullptr) {
         return;
     }
@@ -187,13 +187,13 @@ RAWFRAME_TEST(APoseFollowsTheGamesParameters) {
     RAWFRAME_EXPECT(stage.animation->bones(world::EntityHandle{}).empty());
     // Half idle, half walk: a meter along, an eighth turn; the arm a meter
     // out from the root along that turn.
-    RAWFRAME_EXPECT(near(pose->bones[0].translation[0], 1.0));
+    RAWFRAME_EXPECT(near(pose->bone(0).translation[0], 1.0));
     const double kEighth = std::numbers::pi / 4.0;
-    RAWFRAME_EXPECT(near(pose->bones[1].translation[0], 1.0 + std::cos(kEighth)) &&
-                    near(pose->bones[1].translation[1], std::sin(kEighth)));
+    RAWFRAME_EXPECT(near(pose->bone(1).translation[0], 1.0 + std::cos(kEighth)) &&
+                    near(pose->bone(1).translation[1], std::sin(kEighth)));
     stage.stride(kWalker).move = 0.0F;
     stage.run(1);
-    RAWFRAME_EXPECT(stage.animation->pose(kWalker)->bones[0].translation[0] == 0.0);
+    RAWFRAME_EXPECT(stage.animation->pose(kWalker)->bone(0).translation[0] == 0.0);
 }
 
 RAWFRAME_TEST(AWorldLoadedWhileAFigureChangesPaceHasItAtItsPace) {
@@ -204,7 +204,7 @@ RAWFRAME_TEST(AWorldLoadedWhileAFigureChangesPaceHasItAtItsPace) {
     stage.run(2);
     stage.stride(kWalker).move = 1.0F;
     stage.run(6);
-    const double kUnderWay = stage.animation->pose(kWalker)->bones[0].translation[0];
+    const double kUnderWay = stage.animation->pose(kWalker)->bone(0).translation[0];
     RAWFRAME_EXPECT(kUnderWay > 0.5 && kUnderWay < 1.5);
     // A save holds what the game set and nothing of the way there, and is loaded into
     // a World that has not stepped.
@@ -212,7 +212,7 @@ RAWFRAME_TEST(AWorldLoadedWhileAFigureChangesPaceHasItAtItsPace) {
     const world::EntityHandle kLoaded = loaded.walker(stage.stride(kWalker).move);
     for (int tick = 0; tick < 20; ++tick) {
         loaded.run(1);
-        RAWFRAME_EXPECT(loaded.animation->pose(kLoaded)->bones[0].translation[0] == 2.0);
+        RAWFRAME_EXPECT(loaded.animation->pose(kLoaded)->bone(0).translation[0] == 2.0);
     }
 }
 
@@ -455,7 +455,7 @@ RAWFRAME_TEST(AnotherGraphEndsWhatLasted) {
     RAWFRAME_EXPECT(kEdge(EventEdge::Begin) && stage.animation->during(kEntity, kFootstep) == 1.0);
     stage.run(5);
     RAWFRAME_EXPECT(stage.animator(kEntity).events == 0 && stage.animation->during(kEntity, kFootstep) == 1.0);
-    RAWFRAME_EXPECT(stage.animation->pose(kEntity)->bones[0].translation[0] == 1.0);
+    RAWFRAME_EXPECT(stage.animation->pose(kEntity)->bone(0).translation[0] == 1.0);
     // The same graph with another clip: the event that lasted has its end, and the clip goes
     // on where it was, past the beginning of its own.
     stage.animator(kEntity).graph = kLongbow;
@@ -466,7 +466,7 @@ RAWFRAME_TEST(AnotherGraphEndsWhatLasted) {
     for (const world::EntityHandle kEach : {kEntity, kUnasked}) {
         const ShownPose kShown = stage.animation->shown(kEach);
         RAWFRAME_EXPECT(kShown.before != nullptr && kShown.bone(0).translation[0] == 0.5 &&
-                        kShown.last->bones[0].translation[0] == 0.0);
+                        kShown.last->bone(0).translation[0] == 0.0);
     }
     RAWFRAME_EXPECT(stage.animation->statistics().instancesMade == 2 && kEdge(EventEdge::End));
     stage.animator(kEntity).graph = kLocomotion;
@@ -514,8 +514,8 @@ RAWFRAME_TEST(AServerPosesOnlyItsSubset) {
         const world::EntityHandle kEntity = stage.walker(0.0F, 1);
         stage.run(1);
         const animation::Pose* pose = stage.animation->pose(kEntity);
-        RAWFRAME_EXPECT(pose != nullptr && pose->bones.size() == 2);
-        return pose != nullptr ? pose->bones[1].translation[0] : 0.0;
+        RAWFRAME_EXPECT(pose != nullptr && pose->size() == 2);
+        return pose != nullptr ? pose->bone(1).translation[0] : 0.0;
     };
     // The server leaves the arm at its bind; a client poses it whatever
     // the subset says.
@@ -559,8 +559,8 @@ RAWFRAME_TEST(RootMotionMovesTheCharacterNotItsPose) {
     const RootMotion& motion = *stage.world.get(kMoved, *stage.schema->key<RootMotion>());
     RAWFRAME_EXPECT(std::abs(motion.travelX - 1.0) < 1e-9 && std::abs(motion.moveX - (1.0 / 30.0)) < 1e-9);
     RAWFRAME_EXPECT(motion.turnW == 1.0 && motion.facingW == 1.0 && motion.travelY == 0.0);
-    RAWFRAME_EXPECT(stage.animation->pose(kMoved)->bones[0].translation[0] == 0.0);
-    RAWFRAME_EXPECT(std::abs(stage.animation->pose(kKept)->bones[0].translation[0] - 1.0) < 1e-9);
+    RAWFRAME_EXPECT(stage.animation->pose(kMoved)->bone(0).translation[0] == 0.0);
+    RAWFRAME_EXPECT(std::abs(stage.animation->pose(kKept)->bone(0).translation[0] - 1.0) < 1e-9);
     // Playing nothing, it moves nowhere, and the whole stays.
     stage.animator(kMoved).graph = 0x78;
     stage.run(1);
@@ -597,7 +597,7 @@ RAWFRAME_TEST(StagesTurnThePoseWhereItIsDrawn) {
             .simulationOnly = simulationOnly}};
         const world::EntityHandle kEntity = stage.walker(0.0F, 1);
         stage.run(1);
-        return stage.animation->pose(kEntity)->bones[1].translation;
+        return stage.animation->pose(kEntity)->bone(1).translation;
     };
     const std::array<double, 3> kShown = kArmAt(false);
     RAWFRAME_EXPECT(std::abs(kShown[0]) < 1e-12 && std::abs(kShown[1] - 1.0) < 1e-12);
@@ -661,9 +661,9 @@ RAWFRAME_TEST(APoseIsMadeWhenItIsAskedFor) {
                             (kPictured.before != nullptr) == (tick > 0) &&
                             (tick == 0 || *kPictured.before == *kSeen.before));
             // Taken again for the next picture of the same tick, it is posed no more.
-            const animation::Transform* const kBones = kPictured.last->bones.data();
+            const animation::Pose* const kPosed = kPictured.last;
             kHeld->take(*stage.animation);
-            RAWFRAME_EXPECT(kHeld->shown(kUnseen).last->bones.data() == kBones);
+            RAWFRAME_EXPECT(kHeld->shown(kUnseen).last == kPosed);
         }
         // Unseen, it hears its steps all the same, and stands as the other does once seen.
         RAWFRAME_EXPECT(stage.animator(kUnseen).events == stage.animator(kWatched).events);
@@ -752,12 +752,12 @@ RAWFRAME_TEST(AWorldNoScheduleStepsPlaysAsOneThatDoes) {
     }
     const animation::Pose* kPose = (*played)->pose(kMirrored);
     const animation::Pose* kExpected = scheduled.animation->pose(kScheduled);
-    RAWFRAME_EXPECT(kPose != nullptr && kExpected != nullptr && kPose->bones.size() == kExpected->bones.size() &&
+    RAWFRAME_EXPECT(kPose != nullptr && kExpected != nullptr && kPose->size() == kExpected->size() &&
                     (*played)->statistics().steps == 45 &&
                     (*played)->statistics().eventsFired == scheduled.animation->statistics().eventsFired);
-    for (std::size_t bone = 0; kPose != nullptr && kExpected != nullptr && bone < kPose->bones.size(); ++bone) {
-        RAWFRAME_EXPECT(kPose->bones[bone].translation == kExpected->bones[bone].translation &&
-                        kPose->bones[bone].rotation == kExpected->bones[bone].rotation);
+    for (std::size_t bone = 0; kPose != nullptr && kExpected != nullptr && bone < kPose->size(); ++bone) {
+        RAWFRAME_EXPECT(kPose->bone(bone).translation == kExpected->bone(bone).translation &&
+                        kPose->bone(bone).rotation == kExpected->bone(bone).rotation);
     }
     // A registry without the Animator cannot be bound.
     schema::RegistryBuilder bare;
@@ -773,7 +773,7 @@ RAWFRAME_TEST(ParametersNotOfTheirTypeAreRefused) {
     stage.run(2);
     RAWFRAME_EXPECT(stage.animation->statistics().parametersRefused == 4);
     // The rest still plays.
-    RAWFRAME_EXPECT(near(stage.animation->pose(kWalker)->bones[0].translation[0], 1.0));
+    RAWFRAME_EXPECT(near(stage.animation->pose(kWalker)->bone(0).translation[0], 1.0));
 }
 
 RAWFRAME_TEST(AnAnimatorsRequestTakesATransitionForOneStep) {

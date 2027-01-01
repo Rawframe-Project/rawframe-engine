@@ -277,7 +277,7 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
         source[bone] = bones.size();
         names.push_back(std::to_string(bone));
         const Transform kRest =
-            above[bone].has_value() ? within(model.bones[*above[bone]], model.bones[bone]) : model.bones[bone];
+            above[bone].has_value() ? within(model.bone(*above[bone]), model.bone(bone)) : model.bone(bone);
         bones.push_back(
             maniBoneSource{.name = nullptr,
                            .nameLength = names.back().size(),
@@ -433,7 +433,7 @@ Swing& Swing::operator=(Swing&&) noexcept = default;
 void Swing::hang(const Around& around, double seconds, double weight, animation::Pose& model) {
     State& state = *state_;
     const SpringSet::Made& made = *state.set->made_;
-    RAWFRAME_CHECK(model.bones.size() == made.bones, "a pose of the springs' skeleton");
+    RAWFRAME_CHECK(model.size() == made.bones, "a pose of the springs' skeleton");
     RAWFRAME_CHECK(around.scale > 0, "a figure with a size");
     // The way is divided and not the place, or one that grows far from the origin would
     // fly off while it stands.
@@ -466,8 +466,8 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
             state.bones[each] = *kept.tip;
             continue;
         }
-        const Transform& bone = model.bones[kept.bone];
-        state.bones[each] = asTheirs(kept.above.has_value() ? within(model.bones[*kept.above], bone) : bone);
+        const Transform bone = model.bone(kept.bone);
+        state.bones[each] = asTheirs(kept.above.has_value() ? within(model.bone(*kept.above), bone) : bone);
     }
     const auto kCount = static_cast<std::uint32_t>(state.bones.size());
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -487,15 +487,15 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
     }
     state.were.clear();
     for (const SpringSet::Made::Carried& carried : made.carried) {
-        state.were.push_back(model.bones[carried.bone]);
+        state.were.push_back(model.bone(carried.bone));
     }
     // Each bone as it stood to the one above, put onto that as it stands now.
     const double kShare = std::min(weight, 1.0);
-    const auto kWas = [&](std::size_t bone) -> const Transform& {
+    const auto kWas = [&](std::size_t bone) -> Transform {
         const auto kFound = std::ranges::lower_bound(made.carried, bone, {}, &SpringSet::Made::Carried::bone);
         return kFound != made.carried.end() && kFound->bone == bone
                    ? state.were[static_cast<std::size_t>(kFound - made.carried.begin())]
-                   : model.bones[bone];
+                   : model.bone(bone);
     };
     for (std::size_t each = 0; each < made.carried.size(); ++each) {
         const SpringSet::Made::Carried& carried = made.carried[each];
@@ -505,7 +505,7 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
             const maniQuat& kSwung = state.bones[*carried.swings].rotation;
             stands.rotation = toward(stands.rotation, {kSwung.x, kSwung.y, kSwung.z, kSwung.w}, kShare);
         }
-        model.bones[carried.bone] = carried.above.has_value() ? onto(model.bones[*carried.above], stands) : stands;
+        model.set(carried.bone, carried.above.has_value() ? onto(model.bone(*carried.above), stands) : stands);
     }
 }
 

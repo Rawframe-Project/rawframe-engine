@@ -20,12 +20,32 @@
 
 namespace rawframe::animation {
 
-/// Local transforms of a skeleton's bones, in its order: the one pose
-/// representation.
-struct Pose {
-    std::vector<Transform> bones;
+/// The transforms of a skeleton's bones, in its order: the one pose
+/// representation. How they are kept is its own: a bone is read and written whole.
+class Pose {
+public:
+    Pose() = default;
+    /// Of so many bones, none of them moved.
+    explicit Pose(std::size_t bones) : bones_(bones) {
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept {
+        return bones_.size();
+    }
+    void resize(std::size_t bones) {
+        bones_.resize(bones);
+    }
+    [[nodiscard]] Transform bone(std::size_t at) const noexcept {
+        return bones_[at];
+    }
+    void set(std::size_t at, const Transform& transform) noexcept {
+        bones_[at] = transform;
+    }
 
     friend bool operator==(const Pose&, const Pose&) = default;
+
+private:
+    std::vector<Transform> bones_;
 };
 
 /// The skeleton's bind pose.

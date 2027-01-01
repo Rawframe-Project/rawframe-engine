@@ -95,12 +95,12 @@ bool Skinning::pose(std::uint64_t mesh,
                     const animation::Pose& pose,
                     std::vector<Matrix>& palette) {
     const std::vector<std::uint32_t>* const kBones =
-        pose.bones.size() == bones.size() ? bonesOf(mesh, joints, bones) : nullptr;
+        pose.size() == bones.size() ? bonesOf(mesh, joints, bones) : nullptr;
     if (kBones == nullptr) {
         return false;
     }
     for (std::size_t joint = 0; joint < joints.size(); ++joint) {
-        const Matrix kPosed = matrixOf(pose.bones[(*kBones)[joint]]);
+        const Matrix kPosed = matrixOf(pose.bone((*kBones)[joint]));
         const std::array<float, 16>& kInverse = joints[joint].inverseBind;
         Matrix made{};
         for (std::size_t column = 0; column < 4; ++column) {

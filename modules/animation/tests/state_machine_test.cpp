@@ -125,7 +125,7 @@ struct Player {
         RAWFRAME_EXPECT(instance.advance(seconds, events));
         Pose pose;
         evaluator.evaluate(instance, pose);
-        return pose.bones[0].translation[0];
+        return pose.bone(0).translation[0];
     }
 
     /// The machine's step, the last; its clips are idle, jump, then walk.

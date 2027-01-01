@@ -145,24 +145,23 @@ struct BoundClip::Arcs {
 };
 
 Pose bindPose(const Skeleton& skeleton) {
-    Pose pose;
-    pose.bones.reserve(skeleton.bones.size());
-    for (const Bone& bone : skeleton.bones) {
-        pose.bones.push_back(bone.bind);
+    Pose pose(skeleton.bones.size());
+    for (std::size_t bone = 0; bone < pose.size(); ++bone) {
+        pose.set(bone, skeleton.bones[bone].bind);
     }
     return pose;
 }
 
 void toModelSpace(std::span<const std::optional<BoneIndex>> parents, const Pose& local, Pose& model) {
-    RAWFRAME_CHECK(parents.size() == local.bones.size(), "a pose of the skeleton");
-    model.bones.resize(local.bones.size());
-    for (std::size_t at = 0; at < local.bones.size(); ++at) {
-        const Transform& bone = local.bones[at];
+    RAWFRAME_CHECK(parents.size() == local.size(), "a pose of the skeleton");
+    model.resize(local.size());
+    for (std::size_t at = 0; at < local.size(); ++at) {
+        const Transform bone = local.bone(at);
         if (!parents[at].has_value()) {
-            model.bones[at] = bone;
+            model.set(at, bone);
             continue;
         }
-        const Transform& parent = model.bones[parents[at]->value];
+        const Transform parent = model.bone(parents[at]->value);
         const std::array<double, 4>& q = parent.rotation;
         // v + 2w (q x v) + 2 q x (q x v), of the scaled translation.
         const std::array<double, 3> kV{parent.scale[0] * bone.translation[0],
@@ -172,7 +171,7 @@ void toModelSpace(std::span<const std::optional<BoneIndex>> parents, const Pose&
             (q[1] * kV[2]) - (q[2] * kV[1]), (q[2] * kV[0]) - (q[0] * kV[2]), (q[0] * kV[1]) - (q[1] * kV[0])};
         const std::array<double, 3> kCc{
             (q[1] * kC[2]) - (q[2] * kC[1]), (q[2] * kC[0]) - (q[0] * kC[2]), (q[0] * kC[1]) - (q[1] * kC[0])};
-        Transform& made = model.bones[at];
+        Transform made;
         for (std::size_t each = 0; each < 3; ++each) {
             made.translation[each] = parent.translation[each] + kV[each] + (2.0 * q[3] * kC[each]) + (2.0 * kCc[each]);
             made.scale[each] = parent.scale[each] * bone.scale[each];
@@ -182,6 +181,7 @@ void toModelSpace(std::span<const std::optional<BoneIndex>> parents, const Pose&
                          (q[3] * r[1]) - (q[0] * r[2]) + (q[1] * r[3]) + (q[2] * r[0]),
                          (q[3] * r[2]) + (q[0] * r[1]) - (q[1] * r[0]) + (q[2] * r[3]),
                          (q[3] * r[3]) - (q[0] * r[0]) - (q[1] * r[1]) - (q[2] * r[2])};
+        model.set(at, made);
     }
 }
 
@@ -238,7 +238,7 @@ BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base
 }
 
 void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> only) const {
-    RAWFRAME_CHECK(pose.bones.size() == boneCount_, "a pose of the clip's skeleton");
+    RAWFRAME_CHECK(pose.size() == boneCount_, "a pose of the clip's skeleton");
     RAWFRAME_CHECK(only.empty() || only.size() == boneCount_, "a subset of the clip's skeleton");
     const std::vector<BoneIndex>& kBones = *bones_;
     const double kTime = placed(*clip_, time);
@@ -254,7 +254,7 @@ void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> on
                       kTime,
                       place,
                       std::span{arcs_->arcs}.subspan(arcs_->firsts[at], arcs_->firsts[at + 1] - arcs_->firsts[at]));
-        Transform& bone = pose.bones[kBones[at].value];
+        Transform bone = pose.bone(kBones[at].value);
         switch (track.channel) {
         case Channel::Translation:
             bone.translation = {kValue[0], kValue[1], kValue[2]};
@@ -269,6 +269,7 @@ void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> on
         case Channel::Discrete:
             break;
         }
+        pose.set(kBones[at].value, bone);
     }
 }
 

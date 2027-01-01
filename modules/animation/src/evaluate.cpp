@@ -24,18 +24,19 @@ void addLayer(const Pose& layer,
               std::span<const std::uint8_t> only,
               const std::vector<double>* mask = nullptr) {
     constexpr std::array<double, 4> kNone{0.0, 0.0, 0.0, 1.0};
-    for (std::size_t bone = 0; bone < pose.bones.size(); ++bone) {
+    for (std::size_t bone = 0; bone < pose.size(); ++bone) {
         if (!only.empty() && only[bone] == 0) {
             continue;
         }
         const double weight = mask != nullptr ? whole * (*mask)[bone] : whole;
-        const Transform& difference = layer.bones[bone];
-        Transform& made = pose.bones[bone];
+        const Transform difference = layer.bone(bone);
+        Transform made = pose.bone(bone);
         for (std::size_t each = 0; each < 3; ++each) {
             made.translation[each] += weight * difference.translation[each];
             made.scale[each] *= 1.0 + (weight * (difference.scale[each] - 1.0));
         }
         made.rotation = normalized(multiplied(made.rotation, slerp(kNone, difference.rotation, weight)));
+        pose.set(bone, made);
     }
 }
 
@@ -43,7 +44,7 @@ void addLayer(const Pose& layer,
 
 void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::span<const std::uint8_t> only) {
     const CompiledGraph& graph = instance.graph();
-    RAWFRAME_CHECK(only.empty() || only.size() == graph.bindPose().bones.size(), "a subset of the graph's skeleton");
+    RAWFRAME_CHECK(only.empty() || only.size() == graph.bindPose().size(), "a subset of the graph's skeleton");
     const std::span<const CompiledGraph::Step> kSteps = graph.steps();
     poses_.resize(kSteps.size());
     for (std::size_t at = 0; at < kSteps.size(); ++at) {
@@ -109,7 +110,7 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
                 shares[each] = std::max(0.0, shares[each] - shares.back());
             }
         }
-        for (std::size_t bone = 0; bone < made.bones.size(); ++bone) {
+        for (std::size_t bone = 0; bone < made.size(); ++bone) {
             if (!only.empty() && only[bone] == 0) {
                 continue;
             }
@@ -120,15 +121,15 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
                 shares = {(*step.mask)[bone], 1.0 - (*step.mask)[bone]};
             }
             Transform sum{.translation = {}, .rotation = {0.0, 0.0, 0.0, 0.0}, .scale = {0.0, 0.0, 0.0}};
-            const std::array<double, 4>* first = nullptr;
+            std::optional<std::array<double, 4>> first;
             for (std::size_t input = 0; input < taken_.size(); ++input) {
                 const double kShare = shares[input];
                 if (kShare == 0.0) {
                     continue;
                 }
-                const Transform& from = taken_[input]->bones[bone];
-                if (first == nullptr) {
-                    first = &from.rotation;
+                const Transform from = taken_[input]->bone(bone);
+                if (!first.has_value()) {
+                    first = from.rotation;
                 }
                 const double kDot = (from.rotation[0] * (*first)[0]) + (from.rotation[1] * (*first)[1]) +
                                     (from.rotation[2] * (*first)[2]) + (from.rotation[3] * (*first)[3]);
@@ -142,7 +143,7 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
                 }
             }
             sum.rotation = normalized(sum.rotation);
-            made.bones[bone] = sum;
+            made.set(bone, sum);
         }
     }
     pose = poses_.back();
@@ -153,15 +154,16 @@ void removeRootMotion(const CompiledGraph& graph, Pose& local) {
     if (!source.has_value()) {
         return;
     }
-    RAWFRAME_CHECK(local.bones.size() == graph.bindPose().bones.size(), "a pose of the graph's skeleton");
-    const Transform& bind = graph.bindPose().bones.front();
-    Transform& root = local.bones.front();
+    RAWFRAME_CHECK(local.size() == graph.bindPose().size(), "a pose of the graph's skeleton");
+    const Transform bind = graph.bindPose().bone(0);
+    Transform root = local.bone(0);
     for (std::size_t axis = 0; axis < 3; ++axis) {
         if (source->translation[axis]) {
             root.translation[axis] = bind.translation[axis];
         }
     }
     root.rotation = normalized(multiplied(inverted(twistOf(*source, root.rotation, bind.rotation)), root.rotation));
+    local.set(0, root);
 }
 
 void PoseEvaluator::evaluateProperties(const GraphInstance& instance, std::vector<std::optional<double>>& values) {

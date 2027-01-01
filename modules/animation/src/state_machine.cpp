@@ -370,15 +370,15 @@ void GraphInstance::hold(std::size_t step, std::size_t state) {
             std::ranges::find_first_of(*clips[each], *clips[state]) == clips[each]->end()) {
             continue;
         }
-        if (whole.bones.empty()) {
+        if (whole.size() == 0) {
             evaluator.evaluate(*this, whole);
         }
         Pose seen = evaluator.poses_[kInput];
         // Begun anew twice in one fade: what was held then is seen in it yet.
         const double kOld = held.share / machine.leaving[each];
-        for (std::size_t bone = 0; kOld > 0.0 && bone < seen.bones.size(); ++bone) {
-            Transform& now = seen.bones[bone];
-            const Transform& was = held.pose->bones[bone];
+        for (std::size_t bone = 0; kOld > 0.0 && bone < seen.size(); ++bone) {
+            Transform now = seen.bone(bone);
+            const Transform was = held.pose->bone(bone);
             double dot = 0.0;
             for (std::size_t part = 0; part < 4; ++part) {
                 dot += now.rotation[part] * was.rotation[part];
@@ -392,6 +392,7 @@ void GraphInstance::hold(std::size_t step, std::size_t state) {
                     (now.rotation[part] * (1.0 - kOld)) + (was.rotation[part] * (dot < 0.0 ? -kOld : kOld));
             }
             now.rotation = normalized(now.rotation);
+            seen.set(bone, now);
         }
         held = {.pose = std::make_shared<const Pose>(std::move(seen)), .share = machine.leaving[each]};
     }
