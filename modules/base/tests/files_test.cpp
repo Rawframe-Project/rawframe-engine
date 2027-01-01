@@ -49,18 +49,22 @@ RAWFRAME_TEST(AFileIsReplacedWhole) {
     // left beside it.
     const std::string kOne(std::size_t{1} << 18U, 'a');
     const std::string kOther(std::size_t{1} << 18U, 'b');
-    std::atomic<int> failed{0};
+    // Not read by a stream, which cannot open on Windows what another thread
+    // has just moved into place and still holds.
+    std::atomic<int> notPut{0};
+    std::atomic<int> notRead{0};
     const auto kPut = [&](const std::string& text) {
         for (int each = 0; each < 40; ++each) {
-            failed += base::replaceFile(kPath, bytesOf(text)) ? 0 : 1;
-            const std::string kNow = contentsOf(kPath);
-            failed += kNow == kOne || kNow == kOther ? 0 : 1;
+            notPut += base::replaceFile(kPath, bytesOf(text)) ? 0 : 1;
+            const auto kNow = base::readWholeFile(kPath);
+            notRead += kNow == kOne || kNow == kOther ? 0 : 1;
         }
     };
     std::thread beside{kPut, kOne};
     kPut(kOther);
     beside.join();
-    RAWFRAME_EXPECT(failed == 0);
+    RAWFRAME_EXPECT(notPut == 0);
+    RAWFRAME_EXPECT(notRead == 0);
     RAWFRAME_EXPECT(std::distance(std::filesystem::directory_iterator{kDirectory}, {}) == 1);
     // What a process left that ended in the middle goes after an hour, and
     // nothing else that is old.
