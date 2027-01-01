@@ -352,11 +352,16 @@ RAWFRAME_TEST(AFieldTakesWhatItsInputSaysAndKeepsClearOfTheKeyboard) {
     RAWFRAME_EXPECT(rig.ui->press(110, 60) == std::optional<std::int64_t>{7});
     RAWFRAME_EXPECT(rig.frame() && rig.ui->keyboard() == view::KeyboardKind::Number);
     RAWFRAME_EXPECT(rig.ui->caret().has_value() && (*rig.ui->caret())[1] == 55);
-    // Pressed again while it has the keyboard, it asks for it again: a player
-    // who closed the one on a phone's screen has no other way to it.
+    // Touched or chosen by a gamepad while it has the keyboard, it asks for it
+    // again: who closed the one on the screen has no other way to it. A mouse's
+    // press does not.
     const std::uint64_t kAsked = rig.ui->keyboardAsked();
     rig.ui->pressAt(110, 60);
-    RAWFRAME_EXPECT(rig.ui->keyboardAsked() != kAsked);
+    RAWFRAME_EXPECT(rig.ui->keyboardAsked() == kAsked);
+    rig.ui->pressAt(110, 60, true);
+    RAWFRAME_EXPECT(rig.ui->keyboardAsked() == kAsked + 1);
+    static_cast<void>(rig.ui->activate());
+    RAWFRAME_EXPECT(rig.ui->keyboardAsked() == kAsked + 2);
     // Only the digits of what is typed.
     rig.ui->type(view::Typing{.kind = view::Typing::Kind::Text, .text = "a1b-2"});
     // The keyboard covering from 60 down: the field's bottom, 75, and a
