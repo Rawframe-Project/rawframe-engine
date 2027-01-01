@@ -81,6 +81,68 @@ template <typename Column> bool carriesData(const Column& column) noexcept {
     return column.entities || column.access == world::Access::Read || column.access == world::Access::Write;
 }
 
+/// `error` with the parameters `system`'s line gives its function, as they are
+/// declared, for who wrote others: the names say what each is, and may be any.
+result::Error withParameters(result::Error error, const KestSystemDeclaration& system) {
+    std::vector<std::string> takes{"count: i32"};
+    const auto kNamed = [](std::string_view type) {
+        std::string name{type.substr(type.rfind('.') + 1)};
+        if (!name.empty() && name[0] >= 'A' && name[0] <= 'Z') {
+            name[0] = static_cast<char>(name[0] - 'A' + 'a');
+        }
+        return name;
+    };
+    const auto kMany = [](std::string name) {
+        if (name.ends_with('y')) {
+            name.replace(name.size() - 1, 1, "ie");
+        }
+        return name + "s";
+    };
+    // A module's type goes by the module's last name: `world.Entity`.
+    const auto kArray = [&takes](const std::string& name, std::string_view type) {
+        const std::size_t kLast = type.rfind('.');
+        const std::size_t kModule = kLast == std::string_view::npos || kLast == 0 ? kLast : type.rfind('.', kLast - 1);
+        takes.push_back(name + ": [" + std::string{type.substr(kModule + 1)} + "]");
+    };
+    for (const KestColumn& column : system.columns) {
+        if (carriesData(column)) {
+            kArray(column.entities ? "entities" : kMany(kNamed(column.element)),
+                   column.entities ? kEntityType : column.element);
+        }
+    }
+    for (const KestScan& scan : system.scans) {
+        takes.push_back(kNamed(scan.kestType) + "Count: i32");
+        kArray("all" + kMany(std::string{scan.kestType.substr(scan.kestType.rfind('.') + 1)}), scan.kestType);
+        kArray(kNamed(scan.kestType) + "Entities", kEntityType);
+    }
+    for (const KestLifecycleTerm& term : system.lifecycle) {
+        const std::string kWhat = std::string{term.kind == world::LifecycleKind::Added     ? "added"
+                                              : term.kind == world::LifecycleKind::Removed ? "removed"
+                                                                                           : "destroyed"} +
+                                  std::string{term.kestType.substr(term.kestType.rfind('.') + 1)};
+        takes.push_back(kWhat + "Count: i32");
+        if (term.kind == world::LifecycleKind::Removed) {
+            kArray(kMany(kWhat), term.kestType);
+        }
+        kArray(kWhat + "Entities", kEntityType);
+    }
+    // As many to a field as its bound holds, and two fields left for the
+    // system and its function.
+    std::string line;
+    std::size_t fields = 0;
+    for (const std::string& parameter : takes) {
+        if (!line.empty() && line.size() + 2 + parameter.size() > result::kMaximumContextValueBytes) {
+            if (++fields == result::kMaximumContextFields - 2) {
+                return error;
+            }
+            error = std::move(error).withContext(fields == 1 ? "takes" : "and", line);
+            line.clear();
+        }
+        line += (line.empty() ? "" : ", ") + parameter;
+    }
+    return std::move(error).withContext(fields == 0 ? "takes" : "and", line);
+}
+
 /// The slots one lifecycle term takes: a count, then a removal's values,
 /// then entities.
 std::size_t termSlots(world::LifecycleKind kind) noexcept {
@@ -884,15 +946,13 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
         const std::vector<world::LifecycleKind> kTerms = copy.lifecycleKinds();
         if (kEntry.frameSlots != 1 + data + (3 * kScans) + slotsOf(kTerms) ||
             !machine->checkArguments(kEntry, systemArguments(data, kScans, kTerms)).has_value()) {
-            return ofSystem(
-                refuse(result::ErrorClass::InvalidArgument,
-                       WorldKestError::EntryMismatch,
-                       "a Kest system takes a count and one array per lent column, then a count, values, and "
-                       "entities per scan, then a count and entities per added or destroyed term and a count, "
-                       "values, and entities per removed one")
-                    .error(),
-                system.identity,
-                system.entry);
+            return ofSystem(withParameters(refuse(result::ErrorClass::InvalidArgument,
+                                                  WorldKestError::EntryMismatch,
+                                                  "a system's function does not take what the system gives it")
+                                               .error(),
+                                           system),
+                            system.identity,
+                            system.entry);
         }
         declared.push_back(std::move(copy));
     }

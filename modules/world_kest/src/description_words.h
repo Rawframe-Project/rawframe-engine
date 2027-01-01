@@ -55,4 +55,36 @@ private:
 [[nodiscard]] std::unexpected<result::Error> badLine(std::size_t line, WorldKestError error, std::string_view why);
 [[nodiscard]] std::unexpected<result::Error> badLine(std::size_t line, std::string_view why);
 
+/// Keeps the one of the names it is shown that is spelled most like a word
+/// that names nothing, for who wrote the word. One that shares too little with
+/// it is none.
+class Nearest {
+public:
+    explicit Nearest(std::string_view word);
+
+    void show(std::string_view name);
+
+    /// Line `line` refused for the word: what it read, and the nearest name.
+    [[nodiscard]] std::unexpected<result::Error>
+    refuse(std::size_t line, WorldKestError error, std::string_view why) const;
+
+private:
+    std::string word_;
+    std::string nearest_;
+    std::size_t steps_;
+};
+
+/// `names`, each by `name`, asked for the one nearest to `word`.
+template <typename Names, typename Name>
+[[nodiscard]] Nearest nearestOf(std::string_view word, const Names& names, Name name) {
+    Nearest nearest{word};
+    for (const auto& each : names) {
+        nearest.show(std::invoke(name, each));
+    }
+    return nearest;
+}
+
+/// Line `line`, which starts with no word a description has.
+[[nodiscard]] std::unexpected<result::Error> unknownLine(std::size_t line, std::string_view word);
+
 } // namespace rawframe::world_kest

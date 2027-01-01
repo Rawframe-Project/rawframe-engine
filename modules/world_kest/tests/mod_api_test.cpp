@@ -77,6 +77,32 @@ RAWFRAME_TEST(AModApiDeclaredWrongIsRefused) {
     RAWFRAME_EXPECT(refused("modapi raid 1\nextension enemies data raid.enemy multi optional\n"));
 }
 
+RAWFRAME_TEST(AWrongPointIsToldByItsOwnLineAndName) {
+    // After a right point on line 6, each wrong line: what it read, and the nearest there is.
+    const std::string kHead = "system raid.fight simulation fight write raid.enemy\nmodapi raid 1\n"
+                              "extension rules data raid.rules exclusive\n";
+    struct Wrong {
+        std::string_view line;
+        std::string_view read;
+        std::string_view nearest;
+    };
+    for (const Wrong& kWrong :
+         {Wrong{"extension enemies data raid.enmy multi\n", "raid.enmy", "raid.enemy"},
+          Wrong{"extension hits event raid.enemy after raid.fight write raid.rule multi\n", "raid.rule", "raid.rules"},
+          Wrong{"extension hits event raid.enemy after raid.figt multi\n", "raid.figt", "raid.fight"},
+          Wrong{"extension fighting replacement raid.fihgt exclusive\n", "raid.fihgt", "raid.fight"},
+          Wrong{"prefer rule fan/horde\n", "rule", "rules"}}) {
+        const auto kGame = parseGame(kBase + kHead + std::string{kWrong.line});
+        std::string said;
+        for (const auto& field :
+             kGame.has_value() ? std::span<const result::ContextField>{} : kGame.error().context()) {
+            said += std::string{field.key} + "=" + std::string{field.value} + ";";
+        }
+        RAWFRAME_EXPECT(said ==
+                        "line=7;read=" + std::string{kWrong.read} + ";nearest=" + std::string{kWrong.nearest} + ";");
+    }
+}
+
 RAWFRAME_TEST(AModDescribesItsTargetRangeAndContributions) {
     const auto kMod = world_kest::parseMod("# More enemies.\ntarget acme/raid\nmodapi >=2 <4\n"
                                            "contribute enemies enemies.scene\ncontribute enemies bosses.scene\n");

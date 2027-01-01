@@ -1,5 +1,6 @@
 #include "mod_api.h"
 
+#include "description_words.h"
 #include "rawframe/content/product.h"
 #include "rawframe/world_kest/errors.h"
 
@@ -9,13 +10,6 @@
 namespace rawframe::world_kest {
 
 namespace {
-
-std::unexpected<result::Error> badLine(std::size_t line, WorldKestError error, std::string_view why) {
-    return std::unexpected<result::Error>{
-        result::fail(result::ErrorClass::InvalidArgument, kWorldKestDomain, code(error), why)
-            .error()
-            .withContext("line", std::to_string(line))};
-}
 
 /// The grammar for a namespace and a point's name:
 /// `[a-z][a-z0-9_]{0,63}`.
@@ -162,7 +156,7 @@ readModLine(std::span<const std::string_view> words, std::size_t line, GameDescr
         return badLine(line, WorldKestError::BadGameLine, "a game declares more extension points than the limit");
     }
     mods.points.push_back(std::move(point));
-    lines.firstPoint = lines.firstPoint == 0 ? line : lines.firstPoint;
+    lines.points.push_back(line);
     return {};
 }
 
@@ -171,44 +165,63 @@ result::Status checkModApi(GameDescription& game, const ModLines& lines) {
     for (const ModLines::Preference& preference : lines.preferences) {
         const auto kPoint = std::ranges::find(mods.points, preference.point, &GameExtensionPoint::name);
         if (kPoint == mods.points.end() || !kPoint->exclusive) {
-            return badLine(preference.line, WorldKestError::UnknownName, "a game prefers mods on an exclusive point");
+            Nearest nearest{preference.point};
+            for (const GameExtensionPoint& point : mods.points) {
+                if (point.exclusive) {
+                    nearest.show(point.name);
+                }
+            }
+            return nearest.refuse(
+                preference.line, WorldKestError::UnknownName, "a game prefers mods on an exclusive point");
         }
         kPoint->preferred = preference.subjects;
     }
     if ((mods.policy != ModPolicy::Closed || !mods.points.empty()) && lines.modApi == 0) {
-        return badLine(std::max(lines.policy, lines.firstPoint),
+        return badLine(std::max(lines.policy, lines.points.empty() ? 0 : lines.points.front()),
                        WorldKestError::BadGameLine,
                        "a game that mods may reach declares its Mod API, `modapi <namespace> <version>`");
     }
     if (lines.firstApproval != 0 && mods.policy != ModPolicy::Curated) {
         return badLine(lines.firstApproval, WorldKestError::BadGameLine, "only a curated game approves mods");
     }
-    for (const GameExtensionPoint& point : mods.points) {
+    for (std::size_t at = 0; at < mods.points.size(); ++at) {
+        const GameExtensionPoint& point = mods.points[at];
+        const std::size_t kLine = lines.points[at];
         if (point.kind == GameExtensionPoint::Kind::Replacement) {
             // A client predicts with the game's own function and runs no
             // mod, so a predicted system is the game's alone.
             const auto kSystem = std::ranges::find(game.systems, point.accepts, &GameSystem::identity);
             if (kSystem == game.systems.end() || kSystem->predicted) {
-                return badLine(lines.firstPoint,
-                               WorldKestError::UnknownName,
-                               "a replacement point names a system the game declares, and not a predicted one");
+                Nearest nearest{point.accepts};
+                for (const GameSystem& system : game.systems) {
+                    if (!system.predicted) {
+                        nearest.show(system.identity);
+                    }
+                }
+                return nearest.refuse(kLine,
+                                      WorldKestError::UnknownName,
+                                      "a replacement point names a system the game declares, and not a predicted one");
             }
             continue;
         }
-        const bool kKnown = std::ranges::contains(game.components, point.accepts, &GameComponent::name) &&
-                            std::ranges::all_of(point.writes, [&game](const std::string& written) {
-                                return std::ranges::contains(game.components, written, &GameComponent::name);
-                            });
-        if (!kKnown) {
-            return badLine(lines.firstPoint,
-                           WorldKestError::UnknownName,
-                           "an extension point names only components the game declares");
+        const auto kDeclared = [&game, kLine](const std::string& name) -> result::Status {
+            if (std::ranges::contains(game.components, name, &GameComponent::name)) {
+                return {};
+            }
+            return nearestOf(name, game.components, &GameComponent::name)
+                .refuse(
+                    kLine, WorldKestError::UnknownName, "an extension point names only components the game declares");
+        };
+        RAWFRAME_TRY(kDeclared(point.accepts));
+        for (const std::string& written : point.writes) {
+            RAWFRAME_TRY(kDeclared(written));
         }
         if (point.kind == GameExtensionPoint::Kind::Event &&
             !std::ranges::contains(game.systems, point.after, &GameSystem::identity)) {
-            return badLine(lines.firstPoint,
-                           WorldKestError::UnknownName,
-                           "an event point's handlers run after a system the game declares");
+            return nearestOf(point.after, game.systems, &GameSystem::identity)
+                .refuse(kLine,
+                        WorldKestError::UnknownName,
+                        "an event point's handlers run after a system the game declares");
         }
     }
     return {};

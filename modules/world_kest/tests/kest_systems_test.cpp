@@ -304,7 +304,7 @@ RAWFRAME_TEST(ShapesAreCheckedBeforeAnythingRuns) {
         return !KestSystems::create({.program = program(), .limits = kLimits, .systems = declarations}).has_value();
     };
     // Whose function is meant, for one who reads the refusal in a game of two hundred systems.
-    const auto kRefusedByName = [](std::span<const KestSystemDeclaration> declarations) {
+    const auto kRefusedByName = [](std::span<const KestSystemDeclaration> declarations, std::string_view takes = {}) {
         const auto kMade = KestSystems::create({.program = program(), .limits = kLimits, .systems = declarations});
         const auto kSays = [&kMade](std::string_view key, std::string_view value) {
             return std::ranges::any_of(kMade.error().context(), [&](const result::ContextField& field) {
@@ -312,12 +312,12 @@ RAWFRAME_TEST(ShapesAreCheckedBeforeAnythingRuns) {
             });
         };
         return !kMade.has_value() && kSays("system", declarations[0].identity) &&
-               kSays("function", declarations[0].entry);
+               kSays("function", declarations[0].entry) && (takes.empty() || kSays("takes", takes));
     };
     // An entry taking fewer arrays than the columns lend.
     const std::array<KestSystemDeclaration, 1> kShort = {
         KestSystemDeclaration{.identity = "game.fragile", .entry = "fragile", .columns = kMotion}};
-    RAWFRAME_EXPECT(kRefusedByName(kShort));
+    RAWFRAME_EXPECT(kRefusedByName(kShort, "count: i32, positions: [Position], velocities: [Velocity]"));
     const std::array<KestSystemDeclaration, 1> kNoEntry = {
         KestSystemDeclaration{.identity = "game.none", .entry = "absent", .columns = kFragile}};
     RAWFRAME_EXPECT(kRefusedByName(kNoEntry));

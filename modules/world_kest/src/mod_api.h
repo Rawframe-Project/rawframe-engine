@@ -20,7 +20,8 @@ struct ModLines {
     std::size_t policy = 0;
     std::size_t modApi = 0;
     std::size_t firstApproval = 0;
-    std::size_t firstPoint = 0;
+    /// Each `extension` line, in the order of the game's points.
+    std::vector<std::size_t> points;
     /// The Mod API surface's bytes so far.
     std::size_t surfaceBytes = 0;
     /// Each `prefer` line, its point and subjects, given to the point once
