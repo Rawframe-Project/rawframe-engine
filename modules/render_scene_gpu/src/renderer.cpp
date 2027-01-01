@@ -968,6 +968,7 @@ struct SceneRenderer::State {
             // A frame that failed as it was declared never filled these.
             decalAtlas->ended(false);
             probeAtlas->ended(false);
+            picture->ended(false);
             particles->ended(false);
             return;
         }
@@ -1026,6 +1027,7 @@ struct SceneRenderer::State {
         shades->ended(submitted);
         decalAtlas->ended(submitted);
         probeAtlas->ended(submitted);
+        picture->ended(submitted);
         places->ended(submitted);
         skyMix->ended(submitted);
         land->ended(submitted);

@@ -47,6 +47,7 @@ CONTAINERS = (
     ("render_scene_gpu", "shadow"),
     ("render_scene_gpu", "sky"),
     ("render_scene_gpu", "temporal"),
+    ("render_scene_gpu", "colors"),
     ("render_scene_gpu", "tonemap"),
     ("render_scene_gpu", "post"),
     ("cover_gpu", "ask"),

@@ -47,6 +47,7 @@ SceneFrame hall(bool reflecting,
     auto scene = *render_scene::Scene::create(*kSchema, {});
     SceneFrame made = scene->queue(camera);
     made.temporal.enabled = true;
+    made.tonemapper = render_scene::Tonemapper::Agx;
     made.shadows.count = 0;
     made.lights.sun = {0, 0, 0};
     made.lights.sky = {4000, 4000, 4000};

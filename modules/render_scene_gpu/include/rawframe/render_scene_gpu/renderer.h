@@ -6,8 +6,8 @@
 // draws' placements and the frame's view and light, and records a depth
 // prepass, the models lit by the sun and sky into a scene-linear FP16
 // target, pre-exposed, over a reversed-Z depth, and
-// the frame's picture: the scene target mapped for display by AgX into
-// sRGB, every pixel of it.
+// the frame's picture: the scene target mapped for display by the
+// camera's tonemapper into sRGB, every pixel of it.
 // Consecutive draws of one mesh are one instanced draw.
 //
 // Its own module, apart from the CPU half, as the canvas's is: the

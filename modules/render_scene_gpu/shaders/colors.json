@@ -1,0 +1,17 @@
+{
+  "root_block_bytes": 0,
+  "math": "free",
+  "d3d12_math": "free",
+  "entries": [
+    {"name": "colors", "stage": "compute", "workgroup": [4, 4, 4]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "storage_texture", "stages": ["compute"],
+     "access": "write_only", "format": "rgba16_float", "view_dimension": "3d"},
+    {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["compute"], "min_size": 160},
+    {"table": 0, "slot": 2, "kind": "sampled_texture", "stages": ["compute"],
+     "sample_type": "float", "view_dimension": "3d", "multisampled": false},
+    {"table": 0, "slot": 3, "kind": "sampler", "stages": ["compute"], "sampler": "filtering"}
+  ],
+  "constants": []
+}
