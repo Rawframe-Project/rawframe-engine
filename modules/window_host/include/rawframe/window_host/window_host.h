@@ -254,6 +254,8 @@ private:
     /// Lent where the window waits hidden until asked.
     view::WindowShowing showing_;
     bool showWhenAsked_ = false;
+    /// It was made hidden and not shown since.
+    bool hidden_ = false;
     /// It was made to fill the screen.
     bool fullscreen_ = false;
     std::vector<std::pair<window::RequestId, std::uint64_t>> dialogsShown_;
@@ -261,6 +263,7 @@ private:
     std::vector<std::vector<std::uint8_t>> iconPixels_;
     /// Either, as the Host's frames tell its participants.
     std::atomic<bool> suspended_{false};
+    std::atomic<composition::Shown> shown_{composition::Shown::InFront};
     std::vector<composition::LentCapability> lent_;
     std::optional<input_window::Bridge> bridge_;
     std::unique_ptr<host::Host> host_;

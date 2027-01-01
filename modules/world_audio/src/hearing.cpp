@@ -13,6 +13,7 @@
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/view/headset.h"
 #include "rawframe/world_audio/attendance.h"
+#include "rawframe/world_audio/background.h"
 #include "rawframe/world_audio/errors.h"
 #include "rawframe/world_audio/frame_sink.h"
 #include "rawframe/world_audio/headphones.h"
@@ -127,6 +128,8 @@ struct Hearing {
     std::unique_ptr<audio::Streamer> streamer;
     std::unique_ptr<audio::Sounds> sounds;
     std::size_t master = 0;
+    /// How loud it is while the player is at another window.
+    audio::Background background;
     WorldAudioSettings settings;
     /// Each effect kind's sound, by kind; nought for none.
     std::vector<std::uint64_t> effectSounds;
@@ -242,6 +245,7 @@ struct Hearing {
         RAWFRAME_TRY_ASSIGN(GameAudio game, loadGameAudio(*files, **program));
         const auto kMaster = std::ranges::find(game.layout.buses, audio::Role::Master, &audio::Bus::role);
         master = static_cast<std::size_t>(kMaster - game.layout.buses.begin());
+        RAWFRAME_TRY_ASSIGN(background, backgroundOf(game.layout.background, configuration));
         RAWFRAME_TRY_ASSIGN(mixer, audio::Mixer::create(game.layout, {.rate = rate}));
         snapshots = std::make_unique<audio::Snapshots>(game.layout);
         controls = std::make_unique<audio::Controls>(game.layout);
@@ -807,7 +811,9 @@ public:
                                                           .error()};
             }
             RAWFRAME_TRY_ASSIGN(sink_, context.capability(kFrameSink));
-            return hearing_.load(context, "audio.play", sink_->rate(), false);
+            RAWFRAME_TRY(hearing_.load(context, "audio.play", sink_->rate(), false));
+            background_ = BackgroundWatch{hearing_.background};
+            return {};
         }
         audio::OutputSettings settings;
         if (*kPlay == "null") {
@@ -832,6 +838,7 @@ public:
         }
         output_ = std::move(*output);
         RAWFRAME_TRY(hearing_.load(context, "audio.play", output_->rate(), true));
+        background_ = BackgroundWatch{hearing_.background};
         return output_->start(*hearing_.mixer);
     }
 
@@ -856,6 +863,9 @@ public:
         }
         if (frame.suspended != suspended_) {
             suspend(frame.suspended);
+        }
+        if (hearing_.mixer != nullptr) {
+            hearing_.mixer->setBackground(background_.heed(frame.shown, frame.now));
         }
         if (output_ != nullptr && output_->follow()) {
             emitter_.log(
@@ -1014,6 +1024,7 @@ private:
     /// times it was.
     bool suspended_ = false;
     std::uint64_t suspensions_ = 0;
+    BackgroundWatch background_;
     diagnostics::Emitter emitter_;
 };
 

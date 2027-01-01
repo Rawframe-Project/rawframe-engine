@@ -45,6 +45,28 @@ constexpr bool kAlwaysInFront = true;
 constexpr bool kAlwaysInFront = false;
 #endif
 
+/// Whether a full screen that is covered is one the player minimized: Maul Window tells
+/// no more of it on Windows before 0.19.0. Elsewhere it may lie on another desktop.
+#if defined(_WIN32)
+constexpr bool kCoveredFullscreenIsMinimized = true;
+#else
+constexpr bool kCoveredFullscreenIsMinimized = false;
+#endif
+
+/// How the window stands, `played` one with the focus. That another lies over the whole
+/// of it says nothing: a player at a browser still hears their game, and not every system
+/// tells. Nor does a window that is not visible: X11 hides a minimized one, and with some
+/// desktops one that is left on another of them.
+composition::Shown shownOf(const window::WindowState& state, bool played) noexcept {
+    if (played) {
+        return composition::Shown::InFront;
+    }
+    const bool kAway =
+        state.mode == window::Mode::Minimized ||
+        (kCoveredFullscreenIsMinimized && state.mode == window::Mode::BorderlessFullscreen && state.occluded);
+    return kAway ? composition::Shown::Minimized : composition::Shown::Behind;
+}
+
 // The most iterations one frame runs to catch up: a window hidden for a
 // while is not replayed in one frame.
 constexpr int kMostIterationsPerFrame = 4;
@@ -532,6 +554,7 @@ WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings sett
     }
     request_.lent = lent_;
     request_.suspended = &suspended_;
+    request_.shown = &shown_;
 }
 
 result::Status WindowHost::start(window::Windows& windows) {
@@ -632,6 +655,7 @@ result::Status WindowHost::start(window::Windows& windows) {
     readBeforeShown_ = accessible_ && ui::accessBuilt(ui::AccessPlatform::Uia);
     const bool kShown = std::exchange(made.visible, made.visible && !readBeforeShown_);
     asked_ = made.size;
+    hidden_ = !made.visible;
     fullscreen_ = made.mode == window::Mode::BorderlessFullscreen;
     RAWFRAME_TRY_ASSIGN(const window::WindowId kWindow, windows.create(made));
     if (place.has_value()) {
@@ -678,6 +702,7 @@ result::Status WindowHost::start(window::Windows& windows) {
 
 result::Status WindowHost::show(window::Windows& windows) {
     RAWFRAME_TRY(windows.requestVisible(window_, true));
+    hidden_ = false;
     // One made hidden comes up in the mode it was made with, which is not
     // tried of the full screen on macOS: asked for again.
     if (fullscreen_) {
@@ -696,6 +721,9 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
     // The touch screen's halves split the window as it is now.
     if (const auto kState = windows.state(window_); kState.has_value()) {
         bridge_->resize(kState->size.width);
+        // One that a headset shows is played however its window stands, and one that is
+        // kept hidden is shown elsewhere, as an editor's viewport is.
+        shown_.store(shownOf(*kState, inFront_ || away_.shown() || hidden_), std::memory_order_release);
     }
     // Not until the players' input has read the key that ended the last
     // reading: a frame may come before the host is due, and an iteration

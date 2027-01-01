@@ -240,10 +240,24 @@ struct Bus {
     /// Its fader, in decibels.
     float volume = 0;
     bool muted = false;
+    /// It and the buses under it are heard in the background as ever.
+    bool playsInBackground = false;
     std::vector<Effect> effects;
     std::vector<Send> sends;
     /// The index of its parent; the master's is its own.
     std::size_t parent = 0;
+};
+
+/// A level at which nothing is heard: the lowest a background's may be.
+inline constexpr float kSilentBackground = -80;
+
+/// How loud a game is that its player has left for another window, in decibels on top of
+/// everything else.
+struct Background {
+    /// While its window may still be seen, whatever lies over it.
+    float unfocused = 0;
+    /// While it is minimized.
+    float minimized = kSilentBackground;
 };
 
 /// Who yields when a concurrency set is full.
@@ -347,6 +361,7 @@ struct Layout {
     /// The HRTF set its placed sounds may be heard through on headphones, a cooked
     /// resource; none for a game that does not offer it.
     std::optional<base::Bits128> headphones;
+    Background background;
 
     [[nodiscard]] std::optional<std::size_t> busWithId(std::uint64_t id) const noexcept;
     [[nodiscard]] std::optional<std::size_t> busWithRole(Role role) const noexcept;

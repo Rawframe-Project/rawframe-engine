@@ -482,6 +482,72 @@ RAWFRAME_TEST(ARolesVolumeIsThePlayersOnTopOfItsBus) {
     RAWFRAME_EXPECT(near(render(*mixer, 256)[0], kCentre));
 }
 
+RAWFRAME_TEST(AMixInTheBackgroundFadesAndPlaysOnButForTheBusesThatAreHeardThere) {
+    // Master <- music, effects <- (footsteps, sending to calls and to echoes), calls, echoes.
+    Layout made = layout();
+    made.buses[kEffects].sends.clear();
+    made.buses.push_back(Bus{.id = 5, .name = "calls", .playsInBackground = true, .parent = 0});
+    made.buses.push_back(
+        Bus{.id = 6, .name = "footsteps", .sends = {Send{.target = 4}, Send{.target = kEchoes}}, .parent = kEffects});
+    const float kCentre = 1 / std::numbers::sqrt2_v<float>;
+    constexpr std::size_t kFade = 14'400;
+    const auto kLast = [](Mixer& mixer, std::size_t frames) {
+        const std::vector<float> kOut = render(mixer, frames);
+        return kOut[kOut.size() - 2];
+    };
+    // Whichever bus a sound is in, and however it is sent, nothing of it is left; a call's
+    // whole. Two of a footstep's three ways are its sends.
+    struct Case {
+        std::size_t bus;
+        float before;
+        float after;
+    };
+    for (const Case& each :
+         {Case{kMusic, 1, 0}, Case{kMaster, 1, 0}, Case{kEffects, 1, 0}, Case{5, 3, 0}, Case{4, 1, 1}}) {
+        auto mixer = *Mixer::create(made, {});
+        RAWFRAME_EXPECT(mixer->play(constant(0.125F, 96'000), {.bus = each.bus}).has_value());
+        RAWFRAME_EXPECT(near(kLast(*mixer, 512), each.before * 0.125F * kCentre));
+        mixer->setBackground(-80);
+        // Even all the way, half of it at half the fade.
+        const float kHalf = (each.before + each.after) / 2;
+        RAWFRAME_EXPECT(near(kLast(*mixer, kFade / 2), kHalf * 0.125F * kCentre, 1e-3F));
+        RAWFRAME_EXPECT(near(kLast(*mixer, kFade / 2), each.after * 0.125F * kCentre));
+        mixer->setBackground(0);
+        RAWFRAME_EXPECT(near(kLast(*mixer, kFade + 512), each.before * 0.125F * kCentre));
+    }
+    // Turned back on its way it goes on from there, never in a step.
+    auto mixer = *Mixer::create(made, {});
+    RAWFRAME_EXPECT(mixer->play(constant(0.5F, 96'000), {.bus = kMusic}).has_value());
+    static_cast<void>(render(*mixer, 512));
+    float before = 0.5F * kCentre;
+    float lowest = before;
+    float largest = 0;
+    for (const float kLevel : {-80.0F, 0.0F, -80.0F, 0.0F}) {
+        mixer->setBackground(kLevel);
+        const std::vector<float> kOut = render(*mixer, 1'000);
+        for (std::size_t frame = 0; frame < 1'000; ++frame) {
+            largest = std::max(largest, std::abs(kOut[frame * 2] - before));
+            before = kOut[frame * 2];
+            lowest = std::min(lowest, before);
+        }
+    }
+    RAWFRAME_EXPECT(lowest < 0.48F * kCentre && largest < 1.0F / 14'400 && near(before, 0.5F * kCentre, 1e-3F));
+    // One that begins while nothing is heard is where it would be once it is.
+    auto ramp = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 96'000; ++frame) {
+        ramp->samples.push_back(static_cast<float>(frame) / 96'000);
+    }
+    auto silent = *Mixer::create(made, {});
+    silent->setBackground(-80);
+    static_cast<void>(render(*silent, kFade + 512));
+    RAWFRAME_EXPECT(silent->play(ramp, {.bus = kMusic}).has_value());
+    RAWFRAME_EXPECT(std::ranges::all_of(render(*silent, 24'000), [](float sample) {
+        return sample == 0;
+    }));
+    silent->setBackground(0);
+    RAWFRAME_EXPECT(near(kLast(*silent, 24'000), 0.5F * kCentre, 1e-3F));
+}
+
 RAWFRAME_TEST(PitchResamplesAndPlaybacksFinish) {
     auto mixer = *Mixer::create(layout(), {});
     // A clip of 1000 frames at an octave up lasts 500.

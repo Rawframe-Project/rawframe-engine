@@ -106,6 +106,8 @@ struct HostRequest {
     /// each iteration's frame says so (`HostFrame::suspended`).
     /// Null where nothing suspends a program.
     const std::atomic<bool>* suspended = nullptr;
+    /// Set by a program with a window (`HostFrame::shown`); null for one without.
+    const std::atomic<composition::Shown>* shown = nullptr;
     StatusObserver status;
     /// The files the Host holds, from which every configured path is read;
     /// null where paths name the file system.

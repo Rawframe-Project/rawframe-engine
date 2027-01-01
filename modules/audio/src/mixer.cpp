@@ -1,5 +1,6 @@
 #include "rawframe/audio/mixer.h"
 
+#include "background.h"
 #include "effects.h"
 #include "hrtf_state.h"
 #include "rawframe/audio/errors.h"
@@ -299,11 +300,12 @@ struct Mixer::State {
     std::atomic<float> highest{0};
     std::atomic<std::uint64_t> broken{0};
     Readings readings;
+    BackgroundLevel background;
 
     State(const Layout& made, const MixerSettings& chosen)
         : settings(chosen), layout(made), order(made.mixOrder()), commands(chosen.commandQueue),
           finished(chosen.voices), slots(chosen.voices), voices(chosen.voices),
-          readings(made.buses.size(), chosen.rate) {
+          readings(made.buses.size(), chosen.rate), background(made, chosen.rate) {
         const std::size_t kSamples = static_cast<std::size_t>(settings.blockFrames) * 2;
         unfiltered.assign(kSamples, 0.0F);
         oneSide.assign(settings.blockFrames, 0.0F);
@@ -964,6 +966,26 @@ struct Mixer::State {
                 freePairs.push_back(std::exchange(voice.ears, -1));
             }
         }
+        const bool kBackground = background.advance(frames);
+        for (std::size_t bus = 0; kBackground && bus < buses.size(); ++bus) {
+            if (background.turnsDownOwn(bus)) {
+                background.turnDown({buses[bus].buffer.data(), frames * 2});
+            }
+        }
+        const auto kSend = [&](std::size_t from, SendPosition position) {
+            const BusRuntime& bus = buses[from];
+            for (std::size_t send = 0; send < bus.sends.size(); ++send) {
+                std::vector<float>& target = buses[bus.sends[send].target].buffer;
+                if (bus.sends[send].position != position) {
+                    continue;
+                }
+                if (kBackground && background.escapes(from, bus.sends[send].target)) {
+                    background.addInto({target.data(), frames * 2}, bus.buffer.data(), bus.sendGains[send]);
+                } else {
+                    addInto(target, bus.buffer.data(), frames, bus.sendGains[send]);
+                }
+            }
+        };
         for (const std::size_t kIndex : order) {
             BusRuntime& bus = buses[kIndex];
             float* const buffer = bus.buffer.data();
@@ -977,11 +999,10 @@ struct Mixer::State {
                     effect.mend();
                 }
             }
-            for (std::size_t send = 0; send < bus.sends.size(); ++send) {
-                if (bus.sends[send].position == SendPosition::PreFader) {
-                    addInto(buses[bus.sends[send].target].buffer, buffer, frames, bus.sendGains[send]);
-                }
+            if (kBackground && background.turnsDown(kIndex)) {
+                background.turnDown({buffer, frames * 2});
             }
+            kSend(kIndex, SendPosition::PreFader);
             // The fader moves across the block, never in one step.
             const float kTarget = bus.muted ? 0.0F : bus.fader;
             const float kRamp = (kTarget - bus.currentFader) / static_cast<float>(frames);
@@ -997,11 +1018,7 @@ struct Mixer::State {
                 }
             }
             bus.currentFader = kTarget;
-            for (std::size_t send = 0; send < bus.sends.size(); ++send) {
-                if (bus.sends[send].position == SendPosition::PostFader) {
-                    addInto(buses[bus.sends[send].target].buffer, buffer, frames, bus.sendGains[send]);
-                }
-            }
+            kSend(kIndex, SendPosition::PostFader);
             if (bus.parent != kIndex) {
                 addInto(buses[bus.parent].buffer, buffer, frames, 1.0F);
             }
@@ -1275,6 +1292,12 @@ void Mixer::setBusVolume(std::size_t bus, float decibels) {
         state.send(Command{.kind = Command::Kind::BusVolume,
                            .bus = static_cast<std::uint32_t>(bus),
                            .value = gainOf(decibels + kRole + state.driveDecibels[bus])});
+    }
+}
+
+void Mixer::setBackground(float decibels) {
+    if (std::isfinite(decibels)) {
+        state_->background.set(decibels <= kSilentBackground ? 0.0F : gainOf(std::min(decibels, 0.0F)));
     }
 }
 
