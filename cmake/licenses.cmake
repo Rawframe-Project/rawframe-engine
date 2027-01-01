@@ -60,6 +60,7 @@ rawframe_notice("Maul Tween" TARGETS maul-tween FILES maul-tween/LICENSE PARTS m
 rawframe_notice("Maul Nav" TARGETS maul-nav FILES maul-nav/LICENSE PARTS maul-nav)
 rawframe_notice("Maul Audio" TARGETS maul-audio FILES maul-audio/LICENSE PARTS maul-audio)
 rawframe_notice("Maul VFX" TARGETS maul-vfx FILES maul-vfx/LICENSE)
+rawframe_notice("Maul Anim" TARGETS maul-anim FILES maul-anim/LICENSE)
 rawframe_notice("FreeType" TARGETS maul_ui_freetype FILES freetype/LICENSE.TXT freetype/docs/FTL.TXT
                 PARTS freetype)
 rawframe_notice("HarfBuzz" TARGETS maul_ui_harfbuzz FILES harfbuzz/COPYING harfbuzz/src/ms-use/COPYING)
