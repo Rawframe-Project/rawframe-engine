@@ -65,9 +65,15 @@ struct Live {
     /// are until it turns off, so the node that saw the press sees the
     /// release.
     bool pinned = false;
-    /// When that was: what was pressed by then stays its own, and what is pressed
-    /// later goes where it would go to any action.
-    std::uint64_t pinnedAt = 0;
+    /// What it heard as the contexts last changed, each with when that press began: these
+    /// stay its own until they are let go. Everything else goes where it would go to any
+    /// action: what another context had, and what is pressed later.
+    struct Kept {
+        std::uint32_t device = 0;
+        Control control;
+        std::uint64_t begunAt = 0;
+    };
+    std::vector<Kept> kept;
     /// Whether the context it was last routed through is gated by text
     /// editing.
     bool gated = true;
@@ -92,6 +98,11 @@ struct Player {
     std::deque<ControlEvent> queue;
     bool resetPending = false;
 };
+
+/// A pointer and a pose: nobody holds them.
+bool isPlace(Control control) noexcept {
+    return positional(control) || shapeOf(control) == ControlShape::Pose;
+}
 
 float deadzoned(float magnitude, const Binding& binding) noexcept {
     if (magnitude <= binding.deadzoneLower) {
@@ -130,7 +141,7 @@ struct Mapper::State {
     /// nought: it is let go within its bindings' deadzone. A pointer and a pose are
     /// places, and nobody holds them.
     [[nodiscard]] bool pressed(Control control, const Held& state) const {
-        if (positional(control) || shapeOf(control) == ControlShape::Pose) {
+        if (isPlace(control)) {
             return false;
         }
         const auto kFound = letGoWithin.find(control);
@@ -157,7 +168,10 @@ struct Mapper::State {
             control.device == DeviceClass::Keyboard && live.gated) {
             return {};
         }
-        if (live.pinned && !found->taken && (!pressed(control, *found) || found->begunAt <= live.pinnedAt)) {
+        if (live.pinned && !found->taken && std::ranges::any_of(live.kept, [&](const Live::Kept& each) {
+                return each.device == device.value && each.control == control &&
+                       (isPlace(control) || each.begunAt == found->begunAt);
+            })) {
             return *found;
         }
         const std::size_t kRank = player.rankOf[action];
@@ -173,6 +187,29 @@ struct Mapper::State {
             return {};
         }
         return *found;
+    }
+
+    /// The controls that `action` hears now, of those that are held or are places.
+    [[nodiscard]] std::vector<Live::Kept> heardBy(const Player& player, std::uint8_t slot, std::size_t action) const {
+        std::vector<Live::Kept> heard;
+        for (const Binding& binding : set.actions[action].bindings) {
+            for (const Device& device : devices) {
+                if (device.player != slot || device.deviceClass != binding.device) {
+                    continue;
+                }
+                for (const Control kControl : binding.controls) {
+                    const Held* found = kControl.valid() ? heldOf(device.id, kControl) : nullptr;
+                    if (found == nullptr || (!isPlace(kControl) && !pressed(kControl, *found))) {
+                        continue;
+                    }
+                    const Held kSeen = visible(player, action, device.id, kControl);
+                    if (!kSeen.resting() || kSeen.pose.located) {
+                        heard.push_back({.device = device.id.value, .control = kControl, .begunAt = found->begunAt});
+                    }
+                }
+            }
+        }
+        return heard;
     }
 
     /// Modifier bits held on a keyboard, besides the one `except` is.
@@ -297,6 +334,7 @@ struct Mapper::State {
             live.state.on = kOn;
             if (!kOn) {
                 live.pinned = false;
+                live.kept.clear();
             }
             switch (action.type) {
             case ValueType::Bool:
@@ -341,10 +379,11 @@ struct Mapper::State {
     /// The player's routing after a change: ranks and claims.
     void routingChanged(std::uint8_t slot) {
         Player& player = players[slot];
-        for (Live& live : player.live) {
-            if (live.state.on && !live.pinned) {
-                live.pinned = true;
-                live.pinnedAt = serial;
+        for (std::size_t action = 0; action < player.live.size(); ++action) {
+            if (player.live[action].state.on) {
+                std::vector<Live::Kept> heard = heardBy(player, slot, action);
+                player.live[action].pinned = true;
+                player.live[action].kept = std::move(heard);
             }
         }
         std::vector<const Node*> order;

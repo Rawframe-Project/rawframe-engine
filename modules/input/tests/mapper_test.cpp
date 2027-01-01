@@ -310,6 +310,21 @@ RAWFRAME_TEST(AWalkUnderAnotherContextKeepsItsKeysAndTakesNoOther) {
     rig.press(kKeyboard, key("key_s"));
     rig.release(kKeyboard, key("key_w"));
     RAWFRAME_EXPECT(near(rig.now(kMove).y, -1));
+    rig.release(kKeyboard, key("key_s"));
+    rig.release(kKeyboard, key("key_d"));
+    // What the other one had as it closes does not become the walk's, until it is pressed anew.
+    rig.press(kKeyboard, key("key_w"));
+    rig.press(kKeyboard, key("key_d"));
+    rig.mapper->deactivate(kFirst, kDriving);
+    RAWFRAME_EXPECT(near(rig.now(kMove).x, 0) && near(rig.now(kMove).y, 1));
+    rig.release(kKeyboard, key("key_d"));
+    // And what it had itself stays its own, pressed under one that has neither key.
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kChat).has_value());
+    rig.press(kKeyboard, key("key_d"));
+    const float kAside = rig.now(kMove).x;
+    RAWFRAME_EXPECT(kAside > 0.5F);
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kDriving).has_value());
+    RAWFRAME_EXPECT(near(rig.now(kMove).x, kAside) && !rig.now(kSteer).on);
 }
 
 RAWFRAME_TEST(AStickLetGoNeedsNotReadNought) {
