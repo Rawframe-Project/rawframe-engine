@@ -22,6 +22,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/sample.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/result/result.h"
@@ -68,6 +69,12 @@ struct NamedMask {
     std::shared_ptr<const Mask> mask;
 };
 
+/// Springs a graph may hang on its pose, by their resource identity.
+struct NamedSprings {
+    base::Bits128 id;
+    std::shared_ptr<const Springs> springs;
+};
+
 /// The named limit points for evaluation.
 struct EvaluationLimits {
     /// An event fires only from a node weighed past this.
@@ -92,7 +99,8 @@ public:
     /// not among `clips` or does not bind to the skeleton, a mask node
     /// whose mask is not among `masks` or is of another skeleton, or a
     /// stage naming a bone the skeleton lacks, or a two-bone tip without a
-    /// parent and a grandparent; and (`GraphInvalid`) a field its clips
+    /// parent and a grandparent, or springs not among `springs` or that do not
+    /// fit the skeleton; and (`GraphInvalid`) a field its clips
     /// animate as both `float` and `discrete`. Given `bound`, takes the clips
     /// it holds from there, and leaves there those it binds.
     [[nodiscard]] static result::Result<std::shared_ptr<const CompiledGraph>>
@@ -102,7 +110,8 @@ public:
             std::span<const NamedClip> clips,
             std::span<const NamedMask> masks = {},
             const EvaluationLimits& limits = {},
-            BoundClips* bound = nullptr);
+            BoundClips* bound = nullptr,
+            std::span<const NamedSprings> springs = {});
 
     /// A parameter by its machine name, as a script names it.
     [[nodiscard]] std::optional<ParameterIndex> parameter(std::string_view name) const noexcept;
@@ -271,6 +280,17 @@ public:
         return stages_;
     }
 
+    /// What its springs stage hangs on the pose, for who draws it: `modify` leaves it out.
+    struct Hung {
+        std::shared_ptr<const Springs> springs;
+        Stage::Number weight;
+    };
+
+    /// None for a graph without the stage.
+    [[nodiscard]] const std::optional<Hung>& hung() const noexcept {
+        return hung_;
+    }
+
     /// A field the graph's clips animate, and how.
     struct Property {
         PropertyBinding binding;
@@ -298,6 +318,7 @@ private:
     std::vector<Parameter> parameters_;
     std::vector<Step> steps_;
     std::vector<Stage> stages_;
+    std::optional<Hung> hung_;
     std::vector<Property> properties_;
     Pose bind_;
     Pose unchanged_;

@@ -15,6 +15,7 @@ using document::Value;
 
 constexpr std::string_view kTwoBoneIkType = "rawframe/two_bone_ik@1";
 constexpr std::string_view kLookAtType = "rawframe/look_at@1";
+constexpr std::string_view kSpringsType = "rawframe/springs@1";
 constexpr std::array<std::string_view, 2> kRelevances{"presentation", "simulation"};
 constexpr std::array<double, 3> kForward{0.0, 0.0, 1.0};
 
@@ -50,6 +51,9 @@ Value modifierValue(const Modifier& modifier) {
         if (kIk->pole.has_value()) {
             params.add("pole", tripleValue(*kIk->pole));
         }
+    } else if (const auto* kSprings = std::get_if<SpringStage>(&modifier.stage)) {
+        type = kSpringsType;
+        params.add("springs", Value::string(hexOf(kSprings->springs)));
     } else {
         const auto& look = std::get<LookAt>(modifier.stage);
         type = kLookAtType;
@@ -129,6 +133,13 @@ result::Result<Modifier> modifierOf(const Value& value) {
         }
         members += 2 + (axis != nullptr ? 1U : 0U);
         made.stage = look;
+    } else if (*type->text() == kSpringsType) {
+        const std::optional<base::Bits128> kSprings = bits128Of(params->find("springs"));
+        if (!kSprings.has_value()) {
+            return graphInvalid("a springs stage names its springs");
+        }
+        members += 1;
+        made.stage = SpringStage{.springs = *kSprings};
     } else {
         return graphInvalid("a modifier stage is of a type this engine knows");
     }
@@ -178,6 +189,14 @@ result::Status modifiersInForm(const Graph& graph, const GraphLimits& limits) {
                 (kIk->pole.has_value() && !kTripleInForm(*kIk->pole))) {
                 return graphInvalid("a two-bone IK stage names its tip, and its goal and pole are numbers or float "
                                     "parameters");
+            }
+            continue;
+        }
+        if (const auto* kSprings = std::get_if<SpringStage>(&modifier.stage)) {
+            if (kSprings->springs == base::Bits128{} || &modifier != &graph.modifiers.back() ||
+                modifier.relevance != Relevance::Presentation) {
+                return graphInvalid("a springs stage names its springs, comes after every other stage, and is of "
+                                    "presentation alone");
             }
             continue;
         }

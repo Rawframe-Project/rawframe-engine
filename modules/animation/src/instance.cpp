@@ -232,7 +232,8 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                                                                             std::span<const NamedClip> clips,
                                                                             std::span<const NamedMask> masks,
                                                                             const EvaluationLimits& limits,
-                                                                            BoundClips* bound) {
+                                                                            BoundClips* bound,
+                                                                            std::span<const NamedSprings> springs) {
     RAWFRAME_TRY(validate(graph));
     const auto kQuarantined = std::ranges::find_if(graph.nodes, [](const GraphNode& node) {
         return std::holds_alternative<QuarantinedNode>(node.node);
@@ -557,6 +558,15 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
         return std::array<Stage::Number, 3>{kNumber(triple[0]), kNumber(triple[1]), kNumber(triple[2])};
     };
     for (const Modifier& modifier : graph.modifiers) {
+        if (const auto* kHung = std::get_if<SpringStage>(&modifier.stage)) {
+            const auto kNamed = std::ranges::find(springs, kHung->springs, &NamedSprings::id);
+            if (kNamed == springs.end() || kNamed->springs == nullptr) {
+                return unbound("a graph's springs are among those it is compiled with");
+            }
+            RAWFRAME_TRY(fits(*kNamed->springs, skeleton, skeletonId));
+            made->hung_ = Hung{.springs = kNamed->springs, .weight = kNumber(modifier.weight)};
+            continue;
+        }
         Stage stage{.weight = kNumber(modifier.weight), .relevance = modifier.relevance};
         if (const auto* kIk = std::get_if<TwoBoneIk>(&modifier.stage)) {
             const std::optional<BoneIndex> kTip = skeleton.find(kIk->tip);

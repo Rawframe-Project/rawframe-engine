@@ -1007,7 +1007,8 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
     const content::ResourceTypeId kClipType{animation::kClipType};
     const content::ResourceTypeId kSkeletonType{animation::kSkeletonType};
     const content::ResourceTypeId kMaskType{animation::kMaskType};
-    const std::array<content::AdmittedRepresentation, 7> kAdmitted = {
+    const content::ResourceTypeId kSpringsType{animation::kSpringsType};
+    const std::array<content::AdmittedRepresentation, 8> kAdmitted = {
         content::AdmittedRepresentation{.type = kGameType,
                                         .representation = *content::RepresentationId::parse(kCookedGameRepresentation)},
         content::AdmittedRepresentation{
@@ -1023,7 +1024,10 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                                         .representation =
                                             *content::RepresentationId::parse(animation::kSkeletonRepresentation)},
         content::AdmittedRepresentation{
-            .type = kMaskType, .representation = *content::RepresentationId::parse(animation::kMaskRepresentation)}};
+            .type = kMaskType, .representation = *content::RepresentationId::parse(animation::kMaskRepresentation)},
+        content::AdmittedRepresentation{.type = kSpringsType,
+                                        .representation =
+                                            *content::RepresentationId::parse(animation::kSpringsRepresentation)}};
     RAWFRAME_TRY(content.admit(kAdmitted));
     RAWFRAME_TRY_ASSIGN(const std::string kRecord,
                         readResource(content.store(), content::ResourceRef{.id = description, .type = kGameType}));
@@ -1298,16 +1302,17 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                          content::ResourceRef{.id = content::ResourceId{kAnimator->graph}, .type = kGraphType}));
         game.graphs_.push_back(Named{.name = animator.path, .text = std::move(text), .identity = kAnimator->graph});
     }
-    RAWFRAME_TRY(game.readAnimations(
-        [&content, &kClipType, &kSkeletonType, &kMaskType](base::Bits128 id, animation::DocumentKind kind) {
-            const content::ResourceTypeId kType = kind == animation::DocumentKind::Clip   ? kClipType
-                                                  : kind == animation::DocumentKind::Mask ? kMaskType
-                                                                                          : kSkeletonType;
-            return readResource(content.store(), content::ResourceRef{.id = content::ResourceId{id}, .type = kType})
-                .transform([](std::string text) {
-                    return Named{.name = {}, .text = std::move(text), .identity = {}};
-                });
-        }));
+    RAWFRAME_TRY(game.readAnimations([&content, &kClipType, &kSkeletonType, &kMaskType, &kSpringsType](
+                                         base::Bits128 id, animation::DocumentKind kind) {
+        const content::ResourceTypeId kType = kind == animation::DocumentKind::Clip      ? kClipType
+                                              : kind == animation::DocumentKind::Mask    ? kMaskType
+                                              : kind == animation::DocumentKind::Springs ? kSpringsType
+                                                                                         : kSkeletonType;
+        return readResource(content.store(), content::ResourceRef{.id = content::ResourceId{id}, .type = kType})
+            .transform([](std::string text) {
+                return Named{.name = {}, .text = std::move(text), .identity = {}};
+            });
+    }));
     // Each Kest sources resource once, however many programs it holds.
     std::vector<base::Bits128> read;
     for (std::string& name : programNames(game.description_)) {

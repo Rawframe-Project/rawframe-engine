@@ -7,6 +7,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/animation/variant.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/animation.h"
@@ -49,6 +50,10 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
     writeText(kRig / "whole.rfanim",
               *animation::writeMask(animation::Mask{.skeleton = kSkeletonId, .chains = {{.root = {1, 1}}}}));
     writeText(kRig / "whole.rfanim.rfmeta", sidecar("000000000000000000000000000000b4", "", "rawframe.animation"));
+    writeText(kRig / "hair.rfanim",
+              *animation::writeSprings(animation::Springs{
+                  .skeleton = kSkeletonId, .chains = {animation::SpringChain{.bones = {{1, 1}, {1, 2}}}}}));
+    writeText(kRig / "hair.rfanim.rfmeta", sidecar("000000000000000000000000000000b5", "", "rawframe.animation"));
     static const std::array<Importer, 2> kImporters = {animationImporter(), audioImporter()};
     const auto kCook = [&kProject] {
         auto report = cookSources(CookRequest{
@@ -56,7 +61,7 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
         RAWFRAME_EXPECT(report.has_value());
         return report.has_value() ? std::move(*report) : CookReport{};
     };
-    RAWFRAME_EXPECT(kCook().cooked == 6);
+    RAWFRAME_EXPECT(kCook().cooked == 7);
     // Each of its kind, its text as it was.
     const auto kManifest = content::readManifest(readText(kProject.output / "content.manifest"));
     RAWFRAME_EXPECT(kManifest.has_value());
@@ -69,11 +74,11 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
                             readText(kProject.output / each.locator) == kSkeletonText);
         }
         kinds += each.type.value == animation::kClipType || each.type.value == animation::kGraphType ||
-                         each.type.value == animation::kMaskType
+                         each.type.value == animation::kMaskType || each.type.value == animation::kSpringsType
                      ? 1
                      : 0;
     }
-    RAWFRAME_EXPECT(kinds == 4);
+    RAWFRAME_EXPECT(kinds == 5);
     // One whose target cannot call the fallen back cooks, and says so, cooked now or before.
     animation::Graph falls = kGraph;
     falls.parameters = {animation::Parameter{.name = "stance", .id = 9, .type = animation::ParameterType::Int}};

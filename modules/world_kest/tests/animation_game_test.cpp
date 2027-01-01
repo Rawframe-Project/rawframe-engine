@@ -12,6 +12,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/animation/variant.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/files.h"
@@ -371,6 +372,39 @@ RAWFRAME_TEST(AGamesRefusedSkeletonIsNamedByItsPath) {
     RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value());
     std::printf("%s\n", said.c_str());
     RAWFRAME_EXPECT(said.contains("path=rig/pendulum.rfanim ") && said.contains("graph=swinging.rfanim "));
+    std::filesystem::remove_all(kGame);
+}
+
+RAWFRAME_TEST(AGamesSpringsAreReadByTheGraphThatHangsThem) {
+    const std::filesystem::path kGame = writeGame("hung", "speed: f32");
+    constexpr base::Bits128 kHairId{0, 0xa6};
+    const std::filesystem::path kHair = kGame / "rig" / "hair.rfanim";
+    auto graph = animation::readGraph(readText(kGame / "swinging.rfanim"));
+    auto rig = animation::readSkeleton(readText(kGame / "rig" / "pendulum.rfanim"));
+    RAWFRAME_EXPECT(graph.has_value() && rig.has_value());
+    if (!graph.has_value() || !rig.has_value()) {
+        return;
+    }
+    rig->bones.push_back({.target = {3, 1}, .name = "hair", .parent = animation::BoneIndex{0}, .bind = {}});
+    rig->bones.push_back({.target = {3, 2}, .name = "tip", .parent = animation::BoneIndex{1}, .bind = {}});
+    graph->modifiers = {animation::Modifier{.stage = animation::SpringStage{.springs = kHairId}}};
+    writeText(kGame / "rig" / "pendulum.rfanim", *animation::writeSkeleton(*rig));
+    writeText(kGame / "swinging.rfanim", *animation::writeGraph(*graph));
+    const auto kPlays = [&kGame](std::string& said) {
+        return play(kGame, composition::TargetRole::Client, 1, {}, &said).has_value();
+    };
+    // Named and not there, then of a bone the skeleton lacks, then as they ought to be.
+    std::string said;
+    RAWFRAME_EXPECT(!kPlays(said) && said.contains("graph=swinging.rfanim "));
+    writeText(kHair.string() + ".rfmeta", sidecar(kHairId));
+    const auto kWrite = [&kHair](base::Bits128 end) {
+        writeText(kHair, *animation::writeSprings({.skeleton = kSkeletonId, .chains = {{.bones = {{3, 1}, end}}}}));
+    };
+    kWrite({9, 9});
+    said.clear();
+    RAWFRAME_EXPECT(!kPlays(said) && said.contains("graph=swinging.rfanim "));
+    kWrite({3, 2});
+    RAWFRAME_EXPECT(kPlays(said));
     std::filesystem::remove_all(kGame);
 }
 

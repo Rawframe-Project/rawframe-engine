@@ -6,6 +6,7 @@
 #include "rawframe/animation/instance.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/world_kest/errors.h"
 
 #include <algorithm>
@@ -81,6 +82,9 @@ public:
     result::Result<std::shared_ptr<const animation::Mask>> mask(base::Bits128 id) {
         return once(masks_, id, &animation::readMask);
     }
+    result::Result<std::shared_ptr<const animation::Springs>> springs(base::Bits128 id) {
+        return once(springs_, id, &animation::readSprings);
+    }
     result::Result<std::shared_ptr<const animation::Skeleton>> skeleton(base::Bits128 id) {
         return once(skeletons_, id, &animation::readSkeleton);
     }
@@ -129,6 +133,7 @@ private:
     Kept<animation::Clip> clips_;
     Kept<animation::Clip> others_;
     Kept<animation::Mask> masks_;
+    Kept<animation::Springs> springs_;
     Kept<animation::Skeleton> skeletons_;
     std::map<std::string, Compiled> compiled_;
     animation::BoundClips bound_;
@@ -198,8 +203,16 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
         }
         masks.push_back(animation::NamedMask{.id = kId, .mask = *mask});
     }
+    std::vector<animation::NamedSprings> springs;
+    if (const std::optional<base::Bits128> kId = animation::springsOf(*graph)) {
+        auto named = documents.springs(*kId);
+        if (!named.has_value()) {
+            return within(ofDocument(std::move(named).error(), "document", *kId, files.animationPath(*kId)), path);
+        }
+        springs.push_back(animation::NamedSprings{.id = *kId, .springs = *named});
+    }
     auto compiled = animation::CompiledGraph::compile(
-        *graph, *skeleton, skeletonId.value_or(base::Bits128{}), clips, masks, {}, &documents.bound());
+        *graph, *skeleton, skeletonId.value_or(base::Bits128{}), clips, masks, {}, &documents.bound(), springs);
     if (!compiled.has_value()) {
         return within(std::move(compiled).error(), path);
     }

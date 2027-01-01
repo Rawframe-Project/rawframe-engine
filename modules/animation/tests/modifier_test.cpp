@@ -178,3 +178,37 @@ RAWFRAME_TEST(AServerRunsOnlySimulationStages) {
     RAWFRAME_EXPECT(modified(kGraph, true).bones[3].translation == (std::array<double, 3>{2.0, 0.0, 1.0}));
     RAWFRAME_EXPECT(distance(modified(holding({reaching()}), true).bones[3].translation, {1.0, 1.0, 1.0}) < 1e-9);
 }
+
+RAWFRAME_TEST(SpringsHangAfterEveryOtherStageAndOnlyWhereDrawn) {
+    constexpr base::Bits128 kHairId{3, 1};
+    const Modifier kHangs{.stage = SpringStage{.springs = kHairId}, .weight = ParameterRef{kReach}};
+    const Modifier kLooks{.stage = LookAt{.bone = kHips, .goal = {0.0, 0.0, 5.0}}};
+    const Graph kGraph = holding({kLooks, kHangs});
+    const auto kText = writeGraph(kGraph);
+    RAWFRAME_EXPECT(kText.has_value());
+    const auto kRead = readGraph(kText.value_or(std::string{}));
+    RAWFRAME_EXPECT(kRead.has_value() && *kRead == kGraph && springsOf(*kRead) == kHairId);
+    RAWFRAME_EXPECT(!springsOf(holding({kLooks})).has_value());
+    RAWFRAME_EXPECT(refusedWith(writeGraph(holding({kHangs, kLooks})), AnimationError::GraphInvalid));
+    Modifier simulated = kHangs;
+    simulated.relevance = Relevance::Simulation;
+    RAWFRAME_EXPECT(refusedWith(writeGraph(holding({simulated})), AnimationError::GraphInvalid));
+    // Compiled only with springs of its skeleton, and told to who draws it.
+    const auto kCompiledWith = [&kGraph](std::vector<NamedSprings> springs) {
+        const std::vector<NamedClip> kClips{
+            {kHoldId, std::make_shared<const Clip>(Clip{.skeleton = kSkeletonId, .duration = 1.0})}};
+        return CompiledGraph::compile(kGraph, rig(), kSkeletonId, kClips, {}, {}, nullptr, springs);
+    };
+    RAWFRAME_EXPECT(refusedWith(kCompiledWith({}), AnimationError::BindingInvalid));
+    const Springs kArm{.skeleton = kSkeletonId, .chains = {SpringChain{.bones = {kElbow, kWrist}}}};
+    Springs others = kArm;
+    others.skeleton = {7, 8};
+    const auto kNamed = [kHairId](const Springs& springs) {
+        return std::vector<NamedSprings>{{kHairId, std::make_shared<const Springs>(springs)}};
+    };
+    RAWFRAME_EXPECT(refusedWith(kCompiledWith(kNamed(others)), AnimationError::BindingInvalid));
+    const auto kHung = kCompiledWith(kNamed(kArm));
+    RAWFRAME_EXPECT(kHung.has_value() && (*kHung)->hung().has_value() && *(*kHung)->hung()->springs == kArm &&
+                    (*kHung)->hung()->weight.parameter == (*kHung)->parameter("reach") &&
+                    (*kHung)->stages().size() == 1);
+}

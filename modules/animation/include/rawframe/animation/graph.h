@@ -480,11 +480,20 @@ struct LookAt {
     friend bool operator==(const LookAt&, const LookAt&) = default;
 };
 
+/// Springs: the chains of a springs document (`springs.h`) hung on the pose, by its
+/// resource identity. A graph has one at most, after every other stage, and it is of
+/// `Presentation`: it lags behind what was drawn before, which no World knows.
+struct SpringStage {
+    base::Bits128 springs;
+
+    friend bool operator==(const SpringStage&, const SpringStage&) = default;
+};
+
 /// The modifier stage: run on the graph's pose, by its weight
 /// (from nought, none of its turn, to one, all of it), where its relevance
 /// says.
 struct Modifier {
-    std::variant<TwoBoneIk, LookAt> stage;
+    std::variant<TwoBoneIk, LookAt, SpringStage> stage;
     Scalar weight = 1.0;
     Relevance relevance = Relevance::Presentation;
 
@@ -533,6 +542,9 @@ struct GraphLimits {
 
 /// Every mask the graph's mask and one-shot nodes name, each once, in identity order.
 [[nodiscard]] std::vector<base::Bits128> masksOf(const Graph& graph);
+
+/// The springs the graph's last stage hangs on it; none without that stage.
+[[nodiscard]] std::optional<base::Bits128> springsOf(const Graph& graph);
 
 /// The first node that names the clip or the mask `id`; none where no node does.
 [[nodiscard]] std::optional<std::uint64_t> nodeNaming(const Graph& graph, base::Bits128 id);

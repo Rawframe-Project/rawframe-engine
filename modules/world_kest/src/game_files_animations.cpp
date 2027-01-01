@@ -6,6 +6,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/animation/springs.h"
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/game_files.h"
 
@@ -93,6 +94,13 @@ GameFiles::readAnimations(const std::function<result::Result<Named>(base::Bits12
         }
         return {};
     };
+    const auto kReadSprings = [&](base::Bits128 id) -> result::Status {
+        RAWFRAME_TRY_ASSIGN(const bool kNew, kReadOnce(id, animation::DocumentKind::Springs));
+        if (kNew) {
+            RAWFRAME_TRY(kRead(animation::readSprings(found.back().text)));
+        }
+        return {};
+    };
     for (const Named& graph : graphs_) {
         auto parsed = animation::readGraph(graph.text);
         if (!parsed.has_value()) {
@@ -101,6 +109,11 @@ GameFiles::readAnimations(const std::function<result::Result<Named>(base::Bits12
         for (const base::Bits128 kMask : animation::masksOf(*parsed)) {
             if (auto made = kReadMask(kMask); !made.has_value()) {
                 return within(std::move(made).error(), graph.name, animation::nodeNaming(*parsed, kMask));
+            }
+        }
+        if (const std::optional<base::Bits128> kSprings = animation::springsOf(*parsed)) {
+            if (auto made = kReadSprings(*kSprings); !made.has_value()) {
+                return within(std::move(made).error(), graph.name);
             }
         }
         for (const base::Bits128 kClip : animation::clipsOf(*parsed)) {
