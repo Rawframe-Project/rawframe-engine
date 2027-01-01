@@ -57,19 +57,17 @@ public:
     explicit DirectorySaveStore(std::filesystem::path directory) noexcept : directory_(std::move(directory)) {
     }
 
+    /// Makes the directory where there is none, once, before the store is used.
+    /// Nothing makes it later: one that goes while the store lives is a share or a
+    /// disk that is away, and one made in its place would hide what it holds.
+    [[nodiscard]] result::Status open();
     [[nodiscard]] result::Result<std::error_code> hold(std::string_view slot) override;
     [[nodiscard]] result::Result<std::vector<std::byte>> load(std::string_view slot, std::size_t maximumBytes) override;
     [[nodiscard]] result::Status keep(std::string_view slot, std::span<const std::byte> bytes) override;
 
 private:
-    /// Whether the directory is there, made if it never was.
-    [[nodiscard]] bool there() noexcept;
-
     std::filesystem::path directory_;
     std::deque<base::FileLock> held_;
-    /// Whether the directory was there once: one that is gone since is not made
-    /// anew, which would hide it.
-    bool found_ = false;
 };
 #endif
 

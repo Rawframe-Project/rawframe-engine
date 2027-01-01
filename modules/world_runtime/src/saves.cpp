@@ -138,6 +138,7 @@ public:
             return {};
         }
         io_ = context.blockingIoExecutor();
+        RAWFRAME_TRY(store_->open());
         base::clearUnfinished(directory_);
         owner_ = context.owner();
         lastKept_ = context.clock().now();

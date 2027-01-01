@@ -24,6 +24,7 @@ bool refusedWith(const auto& outcome, SaveError error) {
 RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     const std::filesystem::path kDirectory = test::scratchDirectory("saves") / "slots";
     DirectorySaveStore store{kDirectory};
+    RAWFRAME_EXPECT(store.open().has_value());
     RAWFRAME_EXPECT(refusedWith(store.load("world", 1024), SaveError::Absent));
     const std::vector<std::byte> kFirst(100, std::byte{1});
     const std::vector<std::byte> kSecond(40, std::byte{2});
@@ -44,6 +45,7 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     // Where nothing can be held, that is said, and no other store blamed.
     const auto kNowhere = DirectorySaveStore{kDirectory / "world.rfsave"}.hold("world");
     RAWFRAME_EXPECT(kNowhere.has_value() && *kNowhere);
+    RAWFRAME_EXPECT(refusedWith(DirectorySaveStore{kDirectory / "world.rfsave"}.open(), SaveError::StorageFailed));
     // One that is there and cannot be opened, as a link to itself, or on
     // Windows a folder, is not taken for none: whoever is told of none writes
     // over it.
@@ -63,5 +65,6 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     // is for a while: it may come back with every save in it.
     std::filesystem::remove_all(kDirectory.parent_path());
     RAWFRAME_EXPECT(refusedWith(store.load("world", 1024), SaveError::StorageFailed));
+    RAWFRAME_EXPECT(refusedWith(store.keep("world", kFirst), SaveError::StorageFailed));
     RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory));
 }
