@@ -4,6 +4,7 @@
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
+#include "rawframe/animation/packed.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation/springs.h"
@@ -24,6 +25,30 @@ result::Result<std::string> normalize(const document::Value* settings) {
         return refuse("an animation document takes no settings");
     }
     return std::string{};
+}
+
+/// A clip with its samples, for the skeleton it names where that is among the sources.
+result::Result<Artifact> cookClip(std::string_view text, Reads& reads) {
+    RAWFRAME_TRY_ASSIGN(const animation::Clip kClip, animation::readClip(text));
+    std::optional<animation::Skeleton> skeleton;
+    if (kClip.skeleton.has_value()) {
+        RAWFRAME_TRY_ASSIGN(const std::optional<std::span<const std::byte>> kBytes,
+                            reads.source(content::ResourceId{*kClip.skeleton}));
+        // One that does not read is refused where it is cooked itself.
+        auto made = kBytes.has_value()
+                        ? animation::readSkeleton({reinterpret_cast<const char*>(kBytes->data()), kBytes->size()})
+                        : result::Result<animation::Skeleton>{};
+        if (kBytes.has_value() && made.has_value()) {
+            skeleton = std::move(*made);
+        }
+    }
+    RAWFRAME_TRY_ASSIGN(std::vector<std::byte> made,
+                        animation::packClip(kClip,
+                                            skeleton.has_value() ? &*skeleton : nullptr,
+                                            kClip.skeleton.value_or(base::Bits128{})));
+    return Artifact{.type = content::ResourceTypeId{animation::kClipType},
+                    .representation = *content::RepresentationId::parse(animation::kClipRepresentation),
+                    .bytes = std::move(made)};
 }
 
 /// The graph a variant makes of the one it names: a graph like any other.
@@ -64,10 +89,7 @@ result::Result<Artifact> cookAnimation(std::span<const std::byte> source, std::s
         representation = animation::kSkeletonRepresentation;
         break;
     case animation::DocumentKind::Clip:
-        RAWFRAME_TRY(animation::readClip(kText));
-        type = animation::kClipType;
-        representation = animation::kClipRepresentation;
-        break;
+        return cookClip(kText, reads);
     case animation::DocumentKind::Graph: {
         RAWFRAME_TRY_ASSIGN(graph, animation::readGraph(kText));
         type = animation::kGraphType;

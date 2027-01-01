@@ -5,6 +5,7 @@
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
+#include "rawframe/animation/packed.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation/springs.h"
 #include "rawframe/world_kest/errors.h"
@@ -12,7 +13,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,11 +42,13 @@ std::unexpected<result::Error> within(result::Error error, std::string_view grap
 }
 
 result::Status
-GameFiles::readAnimations(const std::function<result::Result<Named>(base::Bits128, animation::DocumentKind)>& read) {
+GameFiles::readAnimations(const std::function<result::Result<Named>(base::Bits128, animation::DocumentKind)>& read,
+                          bool cooked) {
     std::vector<Named> found;
     // Reads `id` as a document of `kind` unless it has been, and says
     // whether it was new.
-    const auto kReadOnce = [&found, &read](base::Bits128 id, animation::DocumentKind kind) -> result::Result<bool> {
+    const auto kReadOnce = [&found, &read, cooked](base::Bits128 id,
+                                                   animation::DocumentKind kind) -> result::Result<bool> {
         if (std::ranges::contains(found, id, &Named::identity)) {
             return false;
         }
@@ -54,7 +59,8 @@ GameFiles::readAnimations(const std::function<result::Result<Named>(base::Bits12
         if (!made.has_value()) {
             return std::unexpected<result::Error>{ofDocument(std::move(made).error(), "document", id, {})};
         }
-        if (animation::documentKind(made->text) != kind) {
+        // A cooked clip is no text, and its resource's type says what it is.
+        if (!(cooked && kind == animation::DocumentKind::Clip) && animation::documentKind(made->text) != kind) {
             return std::unexpected<result::Error>{
                 ofDocument(result::fail(result::ErrorClass::NotFound,
                                         kWorldKestDomain,
@@ -84,12 +90,47 @@ GameFiles::readAnimations(const std::function<result::Result<Named>(base::Bits12
         }
         return {};
     };
+    std::map<base::Bits128, animation::Skeleton> skeletons;
+    const auto kPack = [&](Named& document, const animation::Clip& clip) -> result::Status {
+        const animation::Skeleton* skeleton = nullptr;
+        if (clip.skeleton.has_value()) {
+            auto known = skeletons.find(*clip.skeleton);
+            if (known == skeletons.end()) {
+                const Named& named = *std::ranges::find(found, std::optional{*clip.skeleton}, &Named::identity);
+                auto made = animation::readSkeleton(named.text);
+                if (!made.has_value()) {
+                    return std::unexpected<result::Error>{
+                        ofDocument(std::move(made).error(), "document", *clip.skeleton, named.name)};
+                }
+                known = skeletons.emplace(*clip.skeleton, std::move(*made)).first;
+            }
+            skeleton = &known->second;
+        }
+        auto packed = animation::packClip(clip, skeleton, clip.skeleton.value_or(base::Bits128{}));
+        if (!packed.has_value()) {
+            return std::unexpected<result::Error>{
+                ofDocument(std::move(packed).error(), "clip", *document.identity, document.name)};
+        }
+        document.text.assign(reinterpret_cast<const char*>(packed->data()), packed->size());
+        return {};
+    };
     const auto kReadClip = [&](base::Bits128 id) -> result::Status {
         RAWFRAME_TRY_ASSIGN(const bool kNew, kReadOnce(id, animation::DocumentKind::Clip));
         if (kNew) {
-            RAWFRAME_TRY_ASSIGN(const animation::Clip kMade, kRead(animation::readClip(found.back().text)));
-            if (kMade.skeleton.has_value()) {
-                RAWFRAME_TRY(kReadOnce(*kMade.skeleton, animation::DocumentKind::Skeleton));
+            const std::size_t kAt = found.size() - 1;
+            RAWFRAME_TRY_ASSIGN(
+                const animation::PackedClip kMade,
+                kRead(cooked ? animation::readPackedClip(std::as_bytes(std::span{found.back().text}))
+                             : animation::readClip(found.back().text).transform([](animation::Clip clip) {
+                                   return animation::PackedClip{.clip = std::move(clip), .samples = {}, .other = {}};
+                               })));
+            if (kMade.clip.skeleton.has_value()) {
+                RAWFRAME_TRY(kReadOnce(*kMade.clip.skeleton, animation::DocumentKind::Skeleton));
+            }
+            // One that has no samples yet has them from here on, so that a game is the same
+            // from its sources as cooked.
+            if (!cooked || (kMade.samples == nullptr && kMade.clip.skeleton.has_value())) {
+                RAWFRAME_TRY(kPack(found[kAt], kMade.clip));
             }
         }
         return {};

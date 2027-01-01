@@ -20,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,22 +65,27 @@ class Reads {
 public:
     /// One read as recorded: a file's path, or a directory's with the
     /// suffix it was listed for, relative to the sources, and the digest of
-    /// the bytes or the listing.
+    /// the bytes or the listing. Or a resource asked for that no source is.
     struct Read {
         std::string path;
         /// Empty for a file; for a listing, the suffix listed.
         std::string suffix;
         bool listing = false;
         base::Sha256Digest digest{};
+        /// With no path and no digest; none for a file and a listing.
+        std::optional<content::ResourceId> lacking;
     };
 
     /// `sources` is canonical; `directory` is the source's, relative to it;
     /// `subassets` is the source's sidecar's map; `target` the cook's target
-    /// profile.
+    /// profile; `resources` every source under `sources` by the resource it is,
+    /// which outlives this.
+    using Resources = std::map<content::ResourceId, std::string>;
     Reads(std::filesystem::path sources,
           std::filesystem::path directory,
           std::map<std::string, content::ResourceId, std::less<>> subassets = {},
-          std::string target = "any");
+          std::string target = "any",
+          const Resources* resources = nullptr);
 
     /// The target profile the cook is for (`CookRequest::target`), which an
     /// importer whose output differs by device chooses its form by: a
@@ -92,6 +98,12 @@ public:
     /// Refused (`BadRead`) when it is absolute, lies outside the sources, or
     /// cannot be read.
     [[nodiscard]] result::Result<std::span<const std::byte>> file(std::string_view path);
+    /// The bytes of the source that is resource `id`, wherever it lies; none
+    /// where no source is, as the one of another game a mod is for, which is
+    /// recorded too: the day there is one, the artifact is cooked again. Its
+    /// sidecar is read with it, so that a cook sees the resource become another
+    /// file.
+    [[nodiscard]] result::Result<std::optional<std::span<const std::byte>>> source(content::ResourceId id);
     /// Every regular file under the directory at `path`, at any depth, whose
     /// name ends in `suffix`: paths relative to that directory, with `/`,
     /// sorted. Refused as `file` is.
@@ -126,15 +138,18 @@ public:
 
 private:
     [[nodiscard]] result::Result<std::filesystem::path> resolve(std::string_view path) const;
+    [[nodiscard]] result::Result<std::span<const std::byte>> within(const std::string& key);
 
     std::filesystem::path sources_;
     std::filesystem::path directory_;
     std::map<std::string, std::vector<std::byte>> files_;
     std::map<std::pair<std::string, std::string>, std::vector<std::string>> listings_;
+    std::set<content::ResourceId> lacking_;
     std::map<std::string, content::ResourceId, std::less<>> subassets_;
     std::function<content::ResourceId()> fresh_;
     std::map<std::string, content::ResourceId, std::less<>> assigned_;
     std::string target_;
+    const Resources* resources_ = nullptr;
     std::string said_;
 };
 

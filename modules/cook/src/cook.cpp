@@ -91,6 +91,10 @@ bool writeText(const std::filesystem::path& path, std::string_view text) {
 /// A read as a cache record or a receipt writes it.
 Value valueOf(const Reads::Read& read) {
     Value made = Value::object();
+    if (read.lacking.has_value()) {
+        made.add("lacking", Value::string(hexOf(read.lacking->value)));
+        return made;
+    }
     made.add("path", Value::string(read.path));
     if (read.listing) {
         made.add("suffix", Value::string(read.suffix));
@@ -109,12 +113,24 @@ Value valueOf(std::span<const Reads::Read> reads) {
 
 /// Every read a cache record names, done again, if each sees what it saw:
 /// none when one would not, or is not a read at all.
-std::optional<std::vector<Reads::Read>> readAgain(const std::filesystem::path& sources, const Value* reads) {
+std::optional<std::vector<Reads::Read>>
+readAgain(const std::filesystem::path& sources, const Reads::Resources& resources, const Value* reads) {
     if (reads == nullptr || reads->kind() != Value::Kind::Array) {
         return std::nullopt;
     }
-    Reads again{sources, {}};
+    Reads again{sources, {}, {}, "any", &resources};
     for (const Value& read : reads->items()) {
+        if (const Value* lacking = read.find("lacking"); lacking != nullptr) {
+            const base::Bits128Parse kId = base::parseBits128Hex(lacking->text() != nullptr ? *lacking->text() : "");
+            if (!kId.parsed) {
+                return std::nullopt;
+            }
+            const auto kSource = again.source(content::ResourceId{kId.value});
+            if (!kSource.has_value() || kSource->has_value()) {
+                return std::nullopt;
+            }
+            continue;
+        }
         const Value* path = read.find("path");
         const Value* suffix = read.find("suffix");
         const Value* digest = read.find("digest");
@@ -259,8 +275,10 @@ struct Cached {
     bool once = false;
 };
 
-std::optional<Cached>
-fromCache(const std::filesystem::path& sources, const std::filesystem::path& cache, const std::string& key) {
+std::optional<Cached> fromCache(const std::filesystem::path& sources,
+                                const Reads::Resources& resources,
+                                const std::filesystem::path& cache,
+                                const std::string& key) {
     const auto kRecord = readFile(cache / "keys" / key);
     if (!kRecord.has_value()) {
         return std::nullopt;
@@ -300,7 +318,7 @@ fromCache(const std::filesystem::path& sources, const std::filesystem::path& cac
                                               .representation = kSubassetKind->second,
                                               .bytes = std::move(*subassetBytes)});
     }
-    auto reads = readAgain(sources, parsed->find("reads"));
+    auto reads = readAgain(sources, resources, parsed->find("reads"));
     if (!reads.has_value()) {
         return std::nullopt;
     }
@@ -509,9 +527,11 @@ struct Done {
 Done cookOne(const CookRequest& request,
              const std::filesystem::path& sources,
              const Planned& planned,
+             const Reads::Resources& resources,
              std::span<std::atomic<bool>> checked) {
     Done done{.key = hexOf(keyOf(request, planned))};
-    std::optional<Cached> cached = request.cache ? fromCache(sources, *request.cache, done.key) : std::nullopt;
+    std::optional<Cached> cached =
+        request.cache ? fromCache(sources, resources, *request.cache, done.key) : std::nullopt;
     if (cached.has_value() && (request.once || !cached->once)) {
         done.reused = true;
         done.once = cached->once;
@@ -521,7 +541,8 @@ Done cookOne(const CookRequest& request,
     }
     // Twice, and the same both times, or it is not published. One
     // Reads for both, so both see one input.
-    Reads reads{sources, std::filesystem::path{planned.source}.parent_path(), planned.subassets, request.target};
+    Reads reads{
+        sources, std::filesystem::path{planned.source}.parent_path(), planned.subassets, request.target, &resources};
     auto first = planned.importer->cook(planned.bytes, planned.settings, reads);
     if (!first.has_value()) {
         done.failures.push_back(std::move(first).error().withContext("path", planned.source));
@@ -572,6 +593,7 @@ Done cookOne(const CookRequest& request,
 result::Status cookEach(const CookRequest& request,
                         const std::filesystem::path& sources,
                         std::span<const Planned> plan,
+                        const Reads::Resources& resources,
                         std::span<const std::size_t> which,
                         std::size_t& begun,
                         bool& stopped,
@@ -589,7 +611,7 @@ result::Status cookEach(const CookRequest& request,
             if (!kGoesOn(kIndex)) {
                 break;
             }
-            Done done = cookOne(request, sources, plan[kIndex], checked);
+            Done done = cookOne(request, sources, plan[kIndex], resources, checked);
             takeIn(kIndex, done);
         }
         return {};
@@ -611,7 +633,7 @@ result::Status cookEach(const CookRequest& request,
         lock.lock();
     };
     const auto kCook = [&](std::size_t index) {
-        Done made = cookOne(request, sources, plan[index], checked);
+        Done made = cookOne(request, sources, plan[index], resources, checked);
         const std::lock_guard kLock{mutex};
         done.emplace_back(index, std::move(made));
         --running;
@@ -639,7 +661,7 @@ result::Status cookEach(const CookRequest& request,
             break;
         }
         if (plan[kIndex].importer->onCallingThread) {
-            Done made = cookOne(request, sources, plan[kIndex], checked);
+            Done made = cookOne(request, sources, plan[kIndex], resources, checked);
             takeIn(kIndex, made);
             lock.lock();
             continue;
@@ -674,9 +696,10 @@ result::Result<base::Sha256Digest> digestOfFile(const std::filesystem::path& pat
 Reads::Reads(std::filesystem::path sources,
              std::filesystem::path directory,
              std::map<std::string, content::ResourceId, std::less<>> subassets,
-             std::string target)
+             std::string target,
+             const Resources* resources)
     : sources_(std::move(sources)), directory_(std::move(directory)), subassets_(std::move(subassets)),
-      target_(std::move(target)) {
+      target_(std::move(target)), resources_(resources) {
 }
 
 result::Result<content::ResourceId> Reads::subasset(std::string_view key) {
@@ -708,16 +731,30 @@ result::Result<std::filesystem::path> Reads::resolve(std::string_view path) cons
 
 result::Result<std::span<const std::byte>> Reads::file(std::string_view path) {
     RAWFRAME_TRY_ASSIGN(const std::filesystem::path kRelative, resolve(path));
-    const std::string kKey = kRelative.generic_string();
-    auto found = files_.find(kKey);
+    return within(kRelative.generic_string());
+}
+
+result::Result<std::span<const std::byte>> Reads::within(const std::string& key) {
+    auto found = files_.find(key);
     if (found == files_.end()) {
-        auto bytes = readSource(sources_ / kRelative);
+        auto bytes = readSource(sources_ / key);
         if (!bytes.has_value()) {
-            return std::unexpected<result::Error>{failure(CookError::BadRead, "a read of what cannot be read", kKey)};
+            return std::unexpected<result::Error>{failure(CookError::BadRead, "a read of what cannot be read", key)};
         }
-        found = files_.emplace(kKey, std::move(*bytes)).first;
+        found = files_.emplace(key, std::move(*bytes)).first;
     }
     return std::span<const std::byte>{found->second};
+}
+
+result::Result<std::optional<std::span<const std::byte>>> Reads::source(content::ResourceId id) {
+    const auto kFound = resources_ != nullptr ? resources_->find(id) : Resources::const_iterator{};
+    if (resources_ == nullptr || kFound == resources_->end()) {
+        lacking_.insert(id);
+        return std::nullopt;
+    }
+    RAWFRAME_TRY(within(kFound->second + std::string{content::kSidecarSuffix}));
+    RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kBytes, within(kFound->second));
+    return std::optional{kBytes};
 }
 
 result::Result<std::vector<std::string>> Reads::files(std::string_view path, std::string_view suffix) {
@@ -759,8 +796,12 @@ std::vector<Reads::Read> Reads::reads() const {
         made.push_back(
             Read{.path = kKey.first, .suffix = kKey.second, .listing = true, .digest = digestOfListing(kNames)});
     }
+    for (const content::ResourceId kId : lacking_) {
+        made.push_back(Read{.path = {}, .suffix = {}, .lacking = kId});
+    }
     std::ranges::sort(made, [](const Read& left, const Read& right) {
-        return std::tie(left.path, left.listing, left.suffix) < std::tie(right.path, right.listing, right.suffix);
+        return std::tie(left.path, left.listing, left.suffix, left.lacking) <
+               std::tie(right.path, right.listing, right.suffix, right.lacking);
     });
     return made;
 }
@@ -874,6 +915,11 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         for (const std::string_view kFolder : kCacheFolders) {
             clearParts(*request.cache / kFolder);
         }
+    }
+
+    Reads::Resources resources;
+    for (const Planned& planned : plan) {
+        resources.emplace(planned.id, planned.source);
     }
 
     std::vector<content::ManifestEntry> entries;
@@ -999,12 +1045,18 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         return !plan[index].importer->slow;
     });
     std::size_t begun = 0;
-    RAWFRAME_TRY(cookEach(
-        request, kSources, plan, std::span{which}.first(which.size() - kSlow.size()), begun, report.stopped, kTakeIn));
+    RAWFRAME_TRY(cookEach(request,
+                          kSources,
+                          plan,
+                          resources,
+                          std::span{which}.first(which.size() - kSlow.size()),
+                          begun,
+                          report.stopped,
+                          kTakeIn));
     if (refused && !request.goesOn) {
         report.left = kSlow.size();
     } else if (!report.stopped) {
-        RAWFRAME_TRY(cookEach(request, kSources, plan, kSlow, begun, report.stopped, kTakeIn));
+        RAWFRAME_TRY(cookEach(request, kSources, plan, resources, kSlow, begun, report.stopped, kTakeIn));
     }
     Value inputs = Value::array();
     Value artifacts = Value::array();

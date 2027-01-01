@@ -653,7 +653,8 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                  "no clip or skeleton beside the game has the identity an animator reaches")](
             base::Bits128 id, animation::DocumentKind) mutable {
             return animations(id);
-        }));
+        },
+        false));
     // Each mesh, by the resource its sidecar names, and the subassets its
     // sidecar maps.
     std::vector<base::Bits128> meshes;
@@ -1301,17 +1302,19 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                          content::ResourceRef{.id = content::ResourceId{kAnimator->graph}, .type = kGraphType}));
         game.graphs_.push_back(Named{.name = animator.path, .text = std::move(text), .identity = kAnimator->graph});
     }
-    RAWFRAME_TRY(game.readAnimations([&content, &kClipType, &kSkeletonType, &kMaskType, &kSpringsType](
-                                         base::Bits128 id, animation::DocumentKind kind) {
-        const content::ResourceTypeId kType = kind == animation::DocumentKind::Clip      ? kClipType
-                                              : kind == animation::DocumentKind::Mask    ? kMaskType
-                                              : kind == animation::DocumentKind::Springs ? kSpringsType
-                                                                                         : kSkeletonType;
-        return readResource(content.store(), content::ResourceRef{.id = content::ResourceId{id}, .type = kType})
-            .transform([](std::string text) {
-                return Named{.name = {}, .text = std::move(text), .identity = {}};
-            });
-    }));
+    RAWFRAME_TRY(game.readAnimations(
+        [&content, &kClipType, &kSkeletonType, &kMaskType, &kSpringsType](base::Bits128 id,
+                                                                          animation::DocumentKind kind) {
+            const content::ResourceTypeId kType = kind == animation::DocumentKind::Clip      ? kClipType
+                                                  : kind == animation::DocumentKind::Mask    ? kMaskType
+                                                  : kind == animation::DocumentKind::Springs ? kSpringsType
+                                                                                             : kSkeletonType;
+            return readResource(content.store(), content::ResourceRef{.id = content::ResourceId{id}, .type = kType})
+                .transform([](std::string text) {
+                    return Named{.name = {}, .text = std::move(text), .identity = {}};
+                });
+        },
+        true));
     // Each Kest sources resource once, however many programs it holds.
     std::vector<base::Bits128> read;
     for (std::string& name : programNames(game.description_)) {

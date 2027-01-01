@@ -5,6 +5,7 @@
 #include "rawframe/animation/clip.h"
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
+#include "rawframe/animation/packed.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation/springs.h"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -82,6 +84,33 @@ RAWFRAME_TEST(AnimationDocumentsCookIntoResourcesOfTheirKind) {
                      : 0;
     }
     RAWFRAME_EXPECT(kinds == 5);
+    // The clip with samples for the skeleton it names, made anew when that changes.
+    const auto kWalk = [&kProject] {
+        const auto kEntries = content::readManifest(readText(kProject.output / "content.manifest"));
+        const auto kFound = std::ranges::find(*kEntries, base::Bits128{0, 0xb2}, [](const auto& each) {
+            return each.id.value;
+        });
+        return readText(kProject.output / kFound->locator);
+    };
+    const std::string kStood = kWalk();
+    const auto kSampled = animation::readPackedClip(std::as_bytes(std::span{kStood}));
+    RAWFRAME_EXPECT(kSampled.has_value() && kSampled->samples != nullptr);
+    animation::Skeleton raised = kSkeleton;
+    raised.bones[0].bind.translation = {0, 1, 0};
+    writeText(kRig / "body.rfanim", *animation::writeSkeleton(raised));
+    RAWFRAME_EXPECT(kCook().cooked == 2 && kWalk() != kStood);
+    writeText(kRig / "body.rfanim", kSkeletonText);
+    RAWFRAME_EXPECT(kCook().failures.empty() && kWalk() == kStood);
+    // One cooked before its skeleton was there has its keys alone, and samples once it is.
+    for (const char* const kName : {"body.rfanim", "body.rfanim.rfmeta"}) {
+        fs::rename(kRig / kName, kProject.sources / ".." / kName);
+    }
+    RAWFRAME_EXPECT(kCook().cooked == 1 && kWalk() != kStood);
+    RAWFRAME_EXPECT(kCook().cooked == 0);
+    for (const char* const kName : {"body.rfanim", "body.rfanim.rfmeta"}) {
+        fs::rename(kProject.sources / ".." / kName, kRig / kName);
+    }
+    RAWFRAME_EXPECT(kCook().failures.empty() && kWalk() == kStood);
     // One whose target cannot call the fallen back cooks, and says so, cooked now or before.
     animation::Graph falls = kGraph;
     falls.parameters = {animation::Parameter{.name = "stance", .id = 9, .type = animation::ParameterType::Int}};

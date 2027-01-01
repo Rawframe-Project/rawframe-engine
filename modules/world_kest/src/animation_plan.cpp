@@ -5,6 +5,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/instance.h"
 #include "rawframe/animation/mask.h"
+#include "rawframe/animation/packed.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/animation/springs.h"
 #include "rawframe/world_kest/errors.h"
@@ -81,7 +82,19 @@ public:
     }
 
     result::Result<std::shared_ptr<const animation::Clip>> clip(base::Bits128 id) {
-        return once(clips_, id, &animation::readClip);
+        RAWFRAME_TRY_ASSIGN(const std::shared_ptr<const animation::PackedClip> kPacked, packed(id));
+        return std::shared_ptr<const animation::Clip>{kPacked, &kPacked->clip};
+    }
+    /// The same with its samples.
+    result::Result<std::shared_ptr<const animation::PackedClip>> packed(base::Bits128 id) {
+        std::shared_ptr<const animation::PackedClip>& kept = clips_[id];
+        if (kept == nullptr) {
+            RAWFRAME_TRY_ASSIGN(const std::string_view kBytes, files_.animationDocument(id));
+            RAWFRAME_TRY_ASSIGN(animation::PackedClip made,
+                                animation::readPackedClip(std::as_bytes(std::span{kBytes})));
+            kept = std::make_shared<const animation::PackedClip>(std::move(made));
+        }
+        return kept;
     }
     result::Result<std::shared_ptr<const animation::Mask>> mask(base::Bits128 id) {
         return once(masks_, id, &animation::readMask);
@@ -135,7 +148,7 @@ private:
     }
 
     const GameFiles& files_;
-    Kept<animation::Clip> clips_;
+    Kept<animation::PackedClip> clips_;
     Kept<animation::Clip> others_;
     Kept<animation::Mask> masks_;
     Kept<animation::Springs> springs_;
@@ -160,6 +173,7 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
             ofDocument(std::move(error), "clip", id, files.animationPath(id)), path, animation::nodeNaming(*graph, id));
     };
     for (const base::Bits128 kId : animation::clipsOf(*graph)) {
+        const auto kPacked = documents.packed(kId);
         auto clip = documents.clip(kId);
         if (!clip.has_value()) {
             return kOfClip(std::move(clip).error(), kId);
@@ -175,8 +189,12 @@ compiledGraph(const GameFiles& files, Documents& documents, const std::string& p
             }
             skeletonId = (*clip)->skeleton;
         }
-        animation::NamedClip named{
-            .id = kId, .clip = *clip, .other = nullptr, .path = std::string{files.animationPath(kId)}};
+        animation::NamedClip named{.id = kId,
+                                   .clip = *clip,
+                                   .other = nullptr,
+                                   .samples = (*kPacked)->samples,
+                                   .otherSamples = (*kPacked)->other,
+                                   .path = std::string{files.animationPath(kId)}};
         const bool kOther = std::ranges::any_of(graph->nodes, [&](const animation::GraphNode& node) {
             const auto* kNode = std::get_if<animation::ClipNode>(&node.node);
             return kNode != nullptr && kNode->clip == kId && kNode->loop.value_or((*clip)->loop) != (*clip)->loop;

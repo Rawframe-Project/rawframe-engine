@@ -417,8 +417,8 @@ public:
     /// refused (`unreadable_file`) for a path no animator line names.
     [[nodiscard]] result::Result<std::string_view> animatorGraph(std::string_view path) const;
     /// The clip, mask, or skeleton of resource identity `id` that the
-    /// game's graphs name, or their clips do, its text; refused
-    /// (`unreadable_file`) for any other.
+    /// game's graphs name, or their clips do, its text, or a clip's cooked form;
+    /// refused (`unreadable_file`) for any other.
     [[nodiscard]] result::Result<std::string_view> animationDocument(base::Bits128 id) const;
     /// Where that document was read from; empty for a cooked game's, and for one
     /// it has not.
@@ -515,9 +515,11 @@ private:
     /// Reads every clip and mask the animators' graphs name, every skeleton
     /// those clips name, and each animator's subset mask, each once, with
     /// `read`, which is asked for a document of a kind by its identity and names
-    /// it by its path where it has one.
+    /// it by its path where it has one. `cooked` says that a clip comes in its cooked
+    /// form, which one of a source is brought to.
     result::Status
-    readAnimations(const std::function<result::Result<Named>(base::Bits128, animation::DocumentKind)>& read);
+    readAnimations(const std::function<result::Result<Named>(base::Bits128, animation::DocumentKind)>& read,
+                   bool cooked);
     /// Takes the mods of the Composition `content` is, if it is one, under
     /// the game's policy, and reads the scenes they contribute; with none,
     /// checks that the game fills its own required points.

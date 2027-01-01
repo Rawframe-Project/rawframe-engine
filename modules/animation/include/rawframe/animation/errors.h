@@ -44,6 +44,8 @@ enum class AnimationError : std::uint32_t {
     SpringsInvalid = 9,
     /// A processor without the vector instructions that poses are made with.
     ProcessorUnsupported = 10,
+    /// A cooked clip out of its form, or of another generation.
+    PackedInvalid = 11,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(AnimationError error) noexcept {

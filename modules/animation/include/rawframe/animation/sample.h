@@ -26,6 +26,9 @@ namespace rawframe::animation {
 /// scale is one; the result's is.
 [[nodiscard]] Transform composed(const Transform& a, const Transform& b) noexcept;
 
+/// A clip's samples, made for one skeleton (`packed.h`).
+struct ClipSamples;
+
 /// A clip on one skeleton, its bones' tracks sampled at an even rate for Maul Anim to
 /// play: the one their keys lie on, or so many times it that no bone turns far from one
 /// sample to the next. Between two samples a bone goes the straight way, and the samples
@@ -34,15 +37,16 @@ namespace rawframe::animation {
 /// its keys, so that nobody sees a bone on the way of a step.
 class BoundClip {
 public:
-    /// The samples.
-    struct Built;
-
     /// `rest` is the bind pose of `skeleton`. Refuses
     /// (`BindingInvalid`) a clip of another skeleton than `skeletonId`, a track of a bone
     /// `skeleton` lacks, a drift on a bone other than its root, or a clip whose numbers
-    /// single precision cannot hold.
-    [[nodiscard]] static result::Result<BoundClip>
-    bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base::Bits128 skeletonId, const Pose& rest);
+    /// single precision cannot hold. `samples` are those of a cooked clip, refused where
+    /// they are of another skeleton; without them they are made here, of its keys.
+    [[nodiscard]] static result::Result<BoundClip> bind(std::shared_ptr<const Clip> clip,
+                                                        const Skeleton& skeleton,
+                                                        base::Bits128 skeletonId,
+                                                        const Pose& rest,
+                                                        std::shared_ptr<const ClipSamples> samples = nullptr);
 
     /// The clip with the tracks that are played from keys alone: its properties', its
     /// root's and those that step.
@@ -65,7 +69,7 @@ private:
     std::shared_ptr<const Clip> clip_;
     /// Shared by its copies: every node of a graph that plays the clip.
     std::shared_ptr<const std::vector<BoneIndex>> bones_;
-    std::shared_ptr<const Built> built_;
+    std::shared_ptr<const ClipSamples> samples_;
     /// Which of `clip()`'s tracks step; null for none.
     std::shared_ptr<const std::vector<std::size_t>> steps_;
 };
