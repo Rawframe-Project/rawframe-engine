@@ -3,6 +3,7 @@
 // about when no mod provides it or the provider fails.
 
 #include "../src/mod_services.h"
+#include "rawframe/diagnostics/router.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
@@ -20,7 +21,8 @@ namespace {
 
 constexpr std::string_view kGame = "program game.kest\n"
                                    "component 3d8b6f21-7c4e-4a95-b0d3-e6f1a2c95b78 test.penalty Penalty\n"
-                                   "modapi test 1\nextension penalty service test.penalty exclusive\n";
+                                   "modapi test 1\nextension penalty service test.penalty exclusive\n"
+                                   "extension before service test.penalty exclusive\n";
 
 constexpr std::string_view kGameProgram = R"(module game
 
@@ -29,8 +31,10 @@ struct Penalty {
 }
 
 extern fn Mods.penalty(value: Penalty) -> Penalty
+extern fn Mods.before(value: Penalty) -> Penalty
 
 fn ask(taken: i32) -> i32 {
+    let before = Mods.before(Penalty(taken))
     return Mods.penalty(Penalty(taken)).taken
 }
 )";
@@ -66,13 +70,31 @@ std::shared_ptr<const kest::Program> compiled(std::string_view path, std::string
 }
 
 /// What the game's program is answered for `taken` with `provider` of the
-/// mod's program providing the penalty, or none for an empty name.
+/// mod's program providing the penalty, or none for an empty name; and with
+/// `before` providing what the program asks just before it.
 struct Asked {
     std::int64_t answer = 0;
     std::uint64_t failures = 0;
+    /// What the log then says, a line for each record.
+    std::string said;
 };
 
-Asked ask(std::string_view provider, std::int64_t taken) {
+/// Each record's code, and the system it names.
+struct Said final : diagnostics::Sink {
+    std::string lines;
+    void accept(const diagnostics::Record& record) noexcept override {
+        lines += record.identity.code;
+        for (const diagnostics::Field& field : record.fields) {
+            if (field.key.text == "system") {
+                lines += " " + std::string{field.value.text};
+            }
+        }
+        lines += "\n";
+    }
+};
+
+/// Asked once in each of `ticks`; the mod is put aside after two spent ones.
+Asked ask(std::string_view provider, std::int64_t taken, std::string_view before = {}, std::uint64_t ticks = 1) {
     const auto kGameDescription = parseGame(kGame);
     RAWFRAME_EXPECT(kGameDescription.has_value());
     if (!kGameDescription.has_value()) {
@@ -88,6 +110,7 @@ Asked ask(std::string_view provider, std::int64_t taken) {
                                                            .components = {},
                                                            .prefabs = {},
                                                            .limits = {.heapBytes = 1U << 16U, .fuelPerCall = 10'000},
+                                                           .sharedFuel = std::make_shared<SharedFuel>(10'000, 2),
                                                            .trust = kest::Trust::Untrusted,
                                                            .systems = {}});
         RAWFRAME_EXPECT(mod.has_value());
@@ -100,6 +123,9 @@ Asked ask(std::string_view provider, std::int64_t taken) {
                                           .files = {},
                                           .handlers = {},
                                           .providers = {{.point = "penalty", .function = std::string{provider}}}});
+        if (!before.empty()) {
+            programs[0].providers.push_back({.point = "before", .function = std::string{before}});
+        }
     }
     RAWFRAME_EXPECT(services.bind(programs, machines).has_value());
     kest::DoorTable doors;
@@ -118,9 +144,28 @@ Asked ask(std::string_view provider, std::int64_t taken) {
         return {};
     }
     std::vector<kest::Value> frame(std::max<std::size_t>(kEntry->frameSlots, 1), kest::Value{.integer = 0});
-    frame[0].integer = taken;
-    RAWFRAME_EXPECT((*machine)->call(*kEntry, frame).hasValue());
-    return Asked{.answer = frame[0].integer, .failures = services.failures()};
+    Said said;
+    diagnostics::Sink* const kSinks[] = {&said};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    diagnostics::Emitter emitter = router.emitter();
+    world::World world{*schema::RegistryBuilder{}.freeze()};
+    world::CommandBuffer commands;
+    for (std::uint64_t tick = 0; tick < ticks; ++tick) {
+        world::SystemContext context{.world = world,
+                                     .commands = commands,
+                                     .tick = world::TickIndex{tick},
+                                     .rate = *world::TickRate::of(60),
+                                     .emitter = emitter,
+                                     .system = "game.ask",
+                                     .declaredStreams = {}};
+        services.begin(context);
+        frame[0].integer = taken;
+        RAWFRAME_EXPECT((*machine)->call(*kEntry, frame).hasValue());
+        // Told once.
+        services.tellFailures(emitter);
+        services.tellFailures(emitter);
+    }
+    return Asked{.answer = frame[0].integer, .failures = services.failures(), .said = std::move(said.lines)};
 }
 
 } // namespace
@@ -133,6 +178,23 @@ RAWFRAME_TEST(AProviderAnswersWhatItLeftInTheValue) {
 RAWFRAME_TEST(WithoutAProviderTheValueComesBack) {
     const Asked kAsked = ask("", 3);
     RAWFRAME_EXPECT(kAsked.answer == 3 && kAsked.failures == 0);
+}
+
+RAWFRAME_TEST(ProvidersShareTheStepsOfATick) {
+    // A provider that loops spends them all, and the one asked after it in the
+    // same tick is not run.
+    const Asked kAfterOne = ask("double", 3, "double");
+    RAWFRAME_EXPECT(kAfterOne.answer == 6 && kAfterOne.failures == 0 && kAfterOne.said.empty());
+    const Asked kAfterLoop = ask("double", 3, "spin");
+    RAWFRAME_EXPECT(kAfterLoop.answer == 3 && kAfterLoop.failures == 2);
+    RAWFRAME_EXPECT(kAfterLoop.said == "mod_service_failed fan/penalty/penalty/double\n"
+                                       "mod_service_failed fan/penalty/before/spin\n");
+}
+
+RAWFRAME_TEST(AServiceOfAModPutAsideIsNotSaidToRunAgain) {
+    const Asked kAsked = ask("spin", 3, {}, 120);
+    RAWFRAME_EXPECT(kAsked.answer == 3 && kAsked.failures == 2);
+    RAWFRAME_EXPECT(kAsked.said == "mod_service_failed fan/penalty/penalty/spin\n");
 }
 
 RAWFRAME_TEST(AFailingProviderChangesNothing) {

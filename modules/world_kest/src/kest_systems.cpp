@@ -256,6 +256,27 @@ public:
 private:
     [[nodiscard]] result::Status runUntimed(world::SystemContext& context) noexcept {
         RAWFRAME_TRY(watchLifecycle(context));
+        std::uint64_t fuel = std::numeric_limits<std::uint64_t>::max();
+        if (SharedFuel* const kShared = doorway_->sharedFuel.get(); kShared != nullptr) {
+            fuel = kShared->left(context.tick.value);
+            if (kShared->aside()) {
+                // What comes and goes does not wait for it.
+                if (!terms_.empty()) {
+                    context.world.lifecycle().markRead(context.system);
+                    fresh_ = false;
+                }
+                context.retired = true;
+                return {};
+            }
+            if (fuel == 0) {
+                return std::unexpected{kShared->told(
+                    refuse(result::ErrorClass::ResourceExhausted,
+                           WorldKestError::SharedFuelExhausted,
+                           "the mod's other calls of the tick spent the steps it may take (kest.mod_fuel_per_tick, "
+                           "kest.all_mods_fuel_per_tick)")
+                        .error())};
+            }
+        }
         chunks_.clear();
         lendFrom_.clear();
         std::size_t journalBytes = 0;
@@ -336,8 +357,15 @@ private:
             each->begin(context);
         }
         result::Status called;
+        const std::uint64_t kSpentBefore = machine_->fuelSpent();
         for (std::size_t at = 0; at < chunks_.size() && called.has_value(); ++at) {
-            called = callOnce(chunks_[at], at == 0 ? kest::Fuel::Refill : kest::Fuel::Continue);
+            called = callOnce(chunks_[at], at == 0 ? kest::Fuel::Refill : kest::Fuel::Continue, fuel);
+        }
+        if (doorway_->sharedFuel != nullptr) {
+            doorway_->sharedFuel->take(machine_->fuelSpent() - kSpentBefore);
+            if (!called.has_value()) {
+                called = std::unexpected{doorway_->sharedFuel->told(std::move(called).error())};
+            }
         }
         doorway_->context = nullptr;
         doorway_->lookups = {};
@@ -459,7 +487,7 @@ private:
         return journal_.data() + lent.journal;
     }
 
-    [[nodiscard]] result::Status callOnce(const Chunk& chunk, kest::Fuel fuel) {
+    [[nodiscard]] result::Status callOnce(const Chunk& chunk, kest::Fuel fuel, std::uint64_t most) {
         std::fill(frame_.begin(), frame_.end(), kest::Value{});
         frame_[0].integer = static_cast<std::int64_t>(chunk.rows);
         lentSlots_.clear();
@@ -521,7 +549,7 @@ private:
             termSlot = next + 1;
         }
         if (!failure) {
-            auto outcome = machine_->call(entry_, frame_, fuel);
+            auto outcome = machine_->call(entry_, frame_, fuel, most);
             if (outcome.isCancelled()) {
                 failure.emplace(refuse(result::ErrorClass::FailedPrecondition,
                                        WorldKestError::Cancelled,
@@ -577,6 +605,10 @@ KestSystems::KestSystems(std::shared_ptr<const kest::Program> program,
 
 void KestSystems::showTick(std::uint64_t tick) noexcept {
     doorway_->shownTick = tick;
+}
+
+SharedFuel* KestSystems::sharedFuel() noexcept {
+    return doorway_->sharedFuel.get();
 }
 
 void KestSystems::keepToColumns(bool kept) noexcept {
@@ -659,6 +691,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
     doorway->timing = settings.timing;
     doorway->journalLimit = settings.journalBytesPerTick;
     doorway->operationLimit = settings.journalOperationsPerTick;
+    doorway->sharedFuel = std::move(settings.sharedFuel);
     doorway->jumpsHeard = settings.jumpsHeard;
     doorway->staging.assign(settings.staging.begin(), settings.staging.end());
     doorway->components.reserve(settings.components.size() + 1);

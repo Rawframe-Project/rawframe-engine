@@ -22,6 +22,7 @@
 #include "rawframe/world/lifecycle.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world_kest/kest_timing.h"
+#include "rawframe/world_kest/mod_fuel.h"
 #include "rawframe/world_runtime/simulation.h"
 
 #include <memory>
@@ -169,6 +170,9 @@ struct KestSystemsSettings {
     std::span<const KestPrefab> prefabs;
     /// One budget per system per tick, spent across its archetypes.
     kest::MachineLimits limits;
+    /// What all the systems of a tick take together, beside each one's own
+    /// limit; absent for a program the game wrote itself.
+    std::shared_ptr<SharedFuel> sharedFuel;
     /// Untrusted for a mod's program: only doors marked safe for it
     /// bind, under Kest's untrusted profile.
     kest::Trust trust = kest::Trust::Trusted;
@@ -226,6 +230,9 @@ public:
     /// run. For systems that run as often as a client draws, where what they
     /// did would hang on its screen.
     void keepToColumns(bool kept) noexcept;
+
+    /// What its systems share, or none.
+    [[nodiscard]] SharedFuel* sharedFuel() noexcept;
 
     [[nodiscard]] kest::Machine& machine() noexcept {
         return *machine_;

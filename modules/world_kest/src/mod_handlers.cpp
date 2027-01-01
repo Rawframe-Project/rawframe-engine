@@ -26,8 +26,13 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
                                                                       std::span<const kest::TypeLayout> layouts,
                                                                       const GameFiles& files,
                                                                       const kest::MachineLimits& limits,
+                                                                      const ModTickLimits& tickLimits,
+                                                                      ModFuelPart& fuel,
                                                                       KestTiming* timing) {
     std::vector<std::unique_ptr<KestSystems>> made;
+    // Even parts, so that none is left less by what another takes.
+    const std::uint64_t kEach =
+        std::min(tickLimits.fuel, tickLimits.all / std::max<std::uint64_t>(files.modPrograms().size(), 1));
     for (const GameModProgram& mod : files.modPrograms()) {
         std::string report;
         auto program = GameFiles::compileMod(mod, {}, &report);
@@ -121,11 +126,13 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
         }
         kest::DoorTable doors;
         RAWFRAME_TRY(kest::addStandardMath(doors));
+        const auto kShared = std::make_shared<SharedFuel>(kEach, tickLimits.mostSpent);
         auto systems = KestSystems::create(KestSystemsSettings{.program = std::move(*program),
                                                                .doors = std::move(doors),
                                                                .components = {},
                                                                .prefabs = {},
                                                                .limits = limits,
+                                                               .sharedFuel = kShared,
                                                                .trust = kest::Trust::Untrusted,
                                                                .systems = declarations,
                                                                .timing = timing});
@@ -147,6 +154,7 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
                                provider.function);
             }
         }
+        fuel.add(mod.mod, kShared);
         made.push_back(std::move(*systems));
     }
     return made;

@@ -39,6 +39,16 @@ provide pricing price
 
 A mod with code names one program, compiled from the `kest.project` beside it. It runs on its own machine under Kest's untrusted profile, with only doors marked safe for untrusted code, its own heap (`kest.mod_heap_bytes`) and fuel per handler (`kest.mod_fuel_per_handler`). A handler that fails or runs out of fuel changes nothing. A player's machine compiles the program as the mod is loaded, and refuses one that asks for more than 64 MB or far more work than any game takes.
 
+What a mod takes of a tick is bounded too, in steps of its program:
+
+- All its handlers and services share `kest.mod_fuel_per_tick`, 1,000,000 steps. Once they are spent, what is left of the mod does not run until the next tick.
+- All mods with a program have no more than `kest.all_mods_fuel_per_tick` together, 4,000,000 steps, in even parts: with eight of them each has 500,000. So a mod that ran well beside two others can be refused beside eight. `mod_fuel`, logged at the start, has the number of mods and the part of each; raise the setting if the server has room.
+- A mod that spends its part in 60 ticks in a row (`kest.mod_spent_ticks`; 0 for never) is put aside: it runs no more, its services give the game's own values back, and what it made stays. A game's system that it replaced does not run either. It stays aside in checkpoints; a server started again from its save gives it a new chance. A checkpoint does not hold the heap of a mod's program, so a mod close to the limit of its heap may take a few steps more or fewer after a restore.
+
+These budgets count steps and not time, and what a step costs depends on the program. Run only mods of people you trust.
+
+The log names each handler (`system_failed`) and service (`mod_service_failed`) that was refused, with the steps the mod had, and a mod put aside (`mod_put_aside`). Run your mod on a server of your own before players do.
+
 ## Playing with mods
 
 Mods are cooked with `rawframe-cook` and packed with `rawframe-build` like games. What Studio or `rawframe-author` cooked to play is not packed: it was cooked once, and a Build takes only what was cooked twice and compared. A Composition names the game's Build and the exact mods beside it (`rawframe-build compose ... --mod <mod root>`). Whether the game takes them is decided when the Composition is opened, under the game's policy. A checkpoint records the mods its World ran with.

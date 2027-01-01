@@ -113,6 +113,8 @@ constexpr diagnostics::EventIdentity kSceneFollowed{"world_kest", "scene_followe
 constexpr diagnostics::EventIdentity kSceneRefused{"world_kest", "scene_refused"};
 #endif
 constexpr diagnostics::EventIdentity kAdmissionFailed{"world_kest", "admission_rule_failed"};
+constexpr diagnostics::EventIdentity kModParts{"world_kest", "mod_fuel"};
+constexpr diagnostics::EventIdentity kModPutAside{"world_kest", "mod_put_aside"};
 constexpr diagnostics::EventIdentity kKestSummary{"world_kest", "kest_summary"};
 
 #if RAWFRAME_FILE_SYSTEM
@@ -261,7 +263,13 @@ public:
         // A server presents nothing: its effect doors keep nothing.
         effects_ = std::make_unique<EffectDoors>(game_, false);
         log_ = std::make_unique<GameLog>(logSettings_);
-        staging_ = {messages_.get(), commands_.get(), queues_.get(), log_.get(), &doorContext_.held, nullptr};
+        staging_ = {messages_.get(),
+                    commands_.get(),
+                    queues_.get(),
+                    log_.get(),
+                    &doorContext_.held,
+                    modServices_.get(),
+                    nullptr};
         for (const GameEffect& effect : game_.effects) {
             effectClasses_.push_back(effect.effectClass);
         }
@@ -343,15 +351,30 @@ public:
                             configuration.unsignedInteger("kest.mod_heap_bytes", 4U << 20U));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModFuel,
                             configuration.unsignedInteger("kest.mod_fuel_per_handler", 1'000'000));
+        // As much for the whole mod in a tick as for one handler alone,
+        // whatever number of them the game's points ask it for.
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModTick,
+                            configuration.unsignedInteger("kest.mod_fuel_per_tick", 1'000'000));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModsTick,
+                            configuration.unsignedInteger("kest.all_mods_fuel_per_tick", 4'000'000));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kModSpent, configuration.unsignedInteger("kest.mod_spent_ticks", 60));
         RAWFRAME_TRY_ASSIGN(
             modHandlers_,
             modHandlers(game_,
                         layouts_,
                         files,
                         kest::MachineLimits{.heapBytes = static_cast<std::size_t>(kModHeap), .fuelPerCall = kModFuel},
+                        ModTickLimits{.fuel = kModTick,
+                                      .all = kModsTick,
+                                      .mostSpent = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                                          kModSpent, std::numeric_limits<std::uint32_t>::max()))},
+                        modFuel_,
                         timing_.get()));
         for (const std::unique_ptr<KestSystems>& handlers : modHandlers_) {
             RAWFRAME_TRY(simulation_->addSystems(*handlers));
+        }
+        if (!modHandlers_.empty()) {
+            RAWFRAME_TRY(simulation_->addCheckpointPart(modFuel_));
         }
         RAWFRAME_TRY(modServices_->bind(files.modPrograms(), modHandlers_));
         for (const GameModProgram& modProgram : files.modPrograms()) {
@@ -393,6 +416,13 @@ public:
         tellSettings(context.configuration());
         if (simulation_ == nullptr || planOnly_) {
             return {};
+        }
+        if (modFuel_.mods() != 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kModParts,
+                         "each mod may take an even part of a tick's steps for mods",
+                         {diagnostics::field("mods", std::uint64_t{modFuel_.mods()}),
+                          diagnostics::field("stepsATick", modFuel_.perTick())});
         }
         world::World& world = *simulation_->world();
         // Its queues, empty; a restored World brings its own.
@@ -531,6 +561,16 @@ public:
             }
             context_->reportMemory(heap);
         }
+        if (modServices_ != nullptr && context_ != nullptr) {
+            modServices_->tellFailures(emitter_);
+        }
+        modFuel_.tellAside([this](std::string_view mod, std::uint32_t ticks) {
+            emitter_.log(
+                diagnostics::Severity::Warning,
+                kModPutAside,
+                "a mod spent every step it may take, tick after tick, and does not run any more",
+                {diagnostics::field("mod", std::string{mod}), diagnostics::field("ticks", std::uint64_t{ticks})});
+        });
         // A process that plays elsewhere reloads the program its present
         // systems run, and nothing of the World.
         if ((systems_ == nullptr && !planOnly_) || reloadEvery_ == 0 || frame.iteration % reloadEvery_ != 0) {
@@ -1243,11 +1283,13 @@ private:
     std::unique_ptr<QueueDoors> queues_;
     LogSettings logSettings_;
     std::unique_ptr<GameLog> log_;
-    std::array<KestStaging*, 6> staging_{};
+    std::array<KestStaging*, 7> staging_{};
     std::vector<world_replication::EffectClass> effectClasses_;
     /// Before the systems, so it outlives the machine that calls it.
     GameDebugging debugging_;
     std::unique_ptr<KestSystems> systems_;
+    /// What each mod has of a tick's steps, which its machine takes from.
+    ModFuelPart modFuel_;
     /// Each taken mod's handlers, on its own machine.
     std::vector<std::unique_ptr<KestSystems>> modHandlers_;
     std::size_t modHandlerCount_ = 0;

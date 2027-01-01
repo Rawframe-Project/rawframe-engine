@@ -617,6 +617,11 @@ RAWFRAME_TEST(ContinuedCallsShareOneBudget) {
     frame[0].integer = 100;
     RAWFRAME_EXPECT(machine->call(*sum, frame).hasValue());
     RAWFRAME_EXPECT(machine->fuelLeft() == kLimits.fuelPerCall - kOneCall);
+    // One given less stops there, and one refused before it began took none.
+    frame[0].integer = 100;
+    RAWFRAME_EXPECT(machine->call(*sum, frame, kest::Fuel::Refill, kOneCall - 1).isError());
+    RAWFRAME_EXPECT(machine->call(*sum, {}).isError());
+    RAWFRAME_EXPECT(machine->fuelSpent() == (4 * kOneCall) - 1);
 }
 
 RAWFRAME_TEST(ProgramsCompileFromDisk) {

@@ -227,6 +227,7 @@ struct Machine::State {
     std::vector<Binding> bindings;
     KestRuntime* runtime = nullptr;
     std::uint64_t fuelPerCall = 0;
+    std::uint64_t fuelSpent = 0;
     std::atomic<bool> cancelRequested{false};
     std::atomic<execution::CancelReason> cancelReason{execution::CancelReason::Requested};
 
@@ -607,7 +608,7 @@ result::Status Machine::checkAnswer(Entry entry, std::optional<Slot> gives) {
     return {};
 }
 
-execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, Fuel fuel) {
+execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, Fuel fuel, std::uint64_t most) {
     using Outcome = execution::TaskOutcome<void>;
     if (entry.index < 0 || frame.size() < entry.frameSlots) {
         return Outcome::failed(refuse(result::ErrorClass::InvalidArgument,
@@ -625,13 +626,14 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
     // is read after it: a cancel landing between the two is either seen here
     // or reaches the machine after the refill.
     if (fuel == Fuel::Refill) {
-        kest_fuel_set(state_->runtime, state_->fuelPerCall);
+        kest_fuel_set(state_->runtime, std::clamp<std::uint64_t>(most, 1, state_->fuelPerCall));
     }
     if (state_->cancelRequested.load(std::memory_order_acquire)) {
         return Outcome::cancelled(state_->cancelReason.load(std::memory_order_relaxed));
     }
     KestValue* const kFrame = frame.empty() ? nullptr : reinterpret_cast<KestValue*>(frame.data());
     state_->running = true;
+    const std::uint64_t kFuel = kest_fuel_left(state_->runtime);
     bool went = kest_call(state_->runtime, entry.index, kFrame, static_cast<std::uint32_t>(frame.size()));
     // Stopped at a breakpoint: the handler sees it, and the call
     // carries on from it, stepping past it or a line as the handler
@@ -647,6 +649,7 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
         went = kest_resume(state_->runtime, kFrame, static_cast<std::uint32_t>(frame.size()));
     }
     state_->running = false;
+    state_->fuelSpent += kFuel - std::min(kFuel, kest_fuel_left(state_->runtime));
     // A step the call ended before is over.
     state_->stepping.reset();
     state_->putBack();
@@ -833,6 +836,10 @@ std::vector<StoppedFrame> Machine::stack() const {
 
 std::uint64_t Machine::stops() const noexcept {
     return state_->stops;
+}
+
+std::uint64_t Machine::fuelSpent() const noexcept {
+    return state_->fuelSpent;
 }
 
 std::uint64_t Machine::fuelLeft() const noexcept {

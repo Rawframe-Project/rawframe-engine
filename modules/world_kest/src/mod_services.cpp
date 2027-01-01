@@ -3,10 +3,25 @@
 #include "rawframe/world_kest/errors.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
 
 namespace rawframe::world_kest {
 
 namespace {
+
+std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldKestError error, std::string_view why) {
+    return result::fail(errorClass, kWorldKestDomain, code(error), why);
+}
+
+/// Counts a failure, and keeps why of the first one not told yet.
+void failed(ModServices::Service& service, const auto& why) {
+    ++service.failures;
+    if (!service.failed.has_value()) {
+        result::Error error = why().error();
+        service.failed = service.sharedFuel != nullptr ? service.sharedFuel->told(std::move(error)) : std::move(error);
+    }
+}
 
 void serve(kest::DoorCall& call, void* context) noexcept {
     ModServices::Service& service = *static_cast<ModServices::Service*>(context);
@@ -15,22 +30,47 @@ void serve(kest::DoorCall& call, void* context) noexcept {
         return;
     }
     call.spendFuel(service.value.size());
-    if (service.machine != nullptr) {
+    std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+    if (service.sharedFuel != nullptr) {
+        most = service.sharedFuel->left(*service.tick);
+    }
+    if (service.machine != nullptr && most == 0) {
+        // Of a mod put aside the value comes back as without a provider.
+        if (!service.sharedFuel->aside()) {
+            failed(service, [] {
+                return refuse(result::ErrorClass::ResourceExhausted,
+                              WorldKestError::SharedFuelExhausted,
+                              "the mod's other calls of the tick spent the steps it may take (kest.mod_fuel_per_tick, "
+                              "kest.all_mods_fuel_per_tick)");
+            });
+        }
+    } else if (service.machine != nullptr) {
         // The provider works on a copy, which comes back only if its call
         // succeeded.
         service.lent = service.value;
         auto lent = service.machine->lend(service.lent.data(), 1, service.kestType, service.lent.size());
-        bool answered = false;
         if (lent.has_value()) {
             service.frame[0] = *lent;
-            const auto kOutcome = service.machine->call(service.entry, service.frame);
+            const std::uint64_t kSpentBefore = service.machine->fuelSpent();
+            auto outcome = service.machine->call(service.entry, service.frame, kest::Fuel::Refill, most);
+            if (service.sharedFuel != nullptr) {
+                service.sharedFuel->take(service.machine->fuelSpent() - kSpentBefore);
+            }
             service.machine->endLend(*lent);
-            answered = !kOutcome.isCancelled() && !kOutcome.isError();
-        }
-        if (answered) {
-            service.value = service.lent;
+            if (outcome.hasValue()) {
+                service.value = service.lent;
+            } else {
+                failed(service, [&outcome]() -> std::unexpected<result::Error> {
+                    return outcome.isError() ? std::unexpected{std::move(outcome).takeError()}
+                                             : refuse(result::ErrorClass::FailedPrecondition,
+                                                      WorldKestError::Cancelled,
+                                                      "the mod's machine was cancelled while its service ran");
+                });
+            }
         } else {
-            ++service.failures;
+            failed(service, [&lent] {
+                return std::unexpected{std::move(lent).error()};
+            });
         }
     }
     static_cast<void>(call.answerValue(service.value));
@@ -79,6 +119,9 @@ result::Status ModServices::bind(std::span<const GameModProgram> programs,
             kest::Machine& machine = machines[at]->machine();
             RAWFRAME_TRY_ASSIGN(service.entry, machine.entry(provider.function));
             service.machine = &machine;
+            service.provider = programs[at].mod + "/" + provider.point + "/" + provider.function;
+            service.sharedFuel = machines[at]->sharedFuel();
+            service.tick = &tick_;
             service.frame.assign(std::max<std::size_t>(service.entry.frameSlots, 1), kest::Value{.integer = 0});
         }
     }
@@ -91,6 +134,19 @@ std::uint64_t ModServices::failures() const noexcept {
         total += service->failures;
     }
     return total;
+}
+
+void ModServices::tellFailures(diagnostics::Emitter& emitter) {
+    world::TickReport report;
+    for (const std::unique_ptr<Service>& service : services_) {
+        if (std::optional<result::Error> failed = std::exchange(service->failed, std::nullopt); failed.has_value()) {
+            report.failures.push_back({.system = service->provider, .error = std::move(*failed)});
+        }
+        if (service->sharedFuel != nullptr && service->sharedFuel->aside()) {
+            report.retired.push_back(service->provider);
+        }
+    }
+    told_.report(report, tick_, rate_, emitter);
 }
 
 } // namespace rawframe::world_kest

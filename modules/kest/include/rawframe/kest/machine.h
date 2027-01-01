@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -128,7 +129,12 @@ public:
     /// Refuses (`AlreadyRunning`) a call from within one, as from a door of this
     /// machine: what it made would go with a `scratch` block of the outer call,
     /// wherever it was put.
-    [[nodiscard]] execution::TaskOutcome<void> call(Entry entry, std::span<Value> frame, Fuel fuel = Fuel::Refill);
+    /// A refill gives at most `most` steps, for calls that share a budget the
+    /// machine's own limit does not know of; at least one.
+    [[nodiscard]] execution::TaskOutcome<void> call(Entry entry,
+                                                    std::span<Value> frame,
+                                                    Fuel fuel = Fuel::Refill,
+                                                    std::uint64_t most = std::numeric_limits<std::uint64_t>::max());
 
     /// Lends the program `length` elements of engine memory as an array of
     /// the program's type `element`, without copying. `elementSize` is what
@@ -179,6 +185,9 @@ public:
     [[nodiscard]] std::uint64_t stops() const noexcept;
 
     [[nodiscard]] std::uint64_t fuelLeft() const noexcept;
+    /// The steps of every call so far; a call refused before it began took
+    /// none.
+    [[nodiscard]] std::uint64_t fuelSpent() const noexcept;
     [[nodiscard]] std::size_t heapUsed() const noexcept;
 
 private:

@@ -80,6 +80,7 @@ struct KestSystems::Doorway {
     /// `journalLimit`.
     std::uint64_t journalTick = std::numeric_limits<std::uint64_t>::max();
     std::size_t journaled = 0;
+    std::shared_ptr<SharedFuel> sharedFuel;
     std::size_t journalLimit = kMaximumJournalBytes;
     /// Commands recorded in `journalTick`, against `operationLimit`.
     std::size_t operations = 0;
