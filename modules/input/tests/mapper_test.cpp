@@ -49,11 +49,13 @@ constexpr std::size_t kFire = 3;
 constexpr std::size_t kZoom = 4;
 constexpr std::size_t kCrouch = 5;
 constexpr std::size_t kType = 6;
+constexpr std::size_t kSteer = 7;
 // Contexts, by index.
 constexpr std::size_t kOnFoot = 0;
 constexpr std::size_t kMenu = 1;
 constexpr std::size_t kOverlay = 2;
 constexpr std::size_t kChat = 3;
+constexpr std::size_t kDriving = 4;
 
 ActionSet actionSet() {
     ActionSet set;
@@ -99,12 +101,20 @@ ActionSet actionSet() {
     type.bindings.push_back(single(key("key_t")));
     set.actions.push_back(type);
 
+    Action steer{.id = 8, .name = "steer", .type = ValueType::Axis1D};
+    Binding turn;
+    turn.composite = Composite::Pair;
+    turn.controls = {key("key_a"), key("key_d")};
+    steer.bindings = {turn, single(pad("stick_left"))};
+    set.actions.push_back(steer);
+
     set.contexts.push_back(
         Context{.id = 10, .name = "on_foot", .priority = 0, .actions = {kMove, kJump, kFire, kZoom, kCrouch}});
     set.contexts.push_back(Context{.id = 11, .name = "menu", .priority = 10, .actions = {kConfirm}});
     set.contexts.push_back(Context{.id = 12, .name = "overlay", .priority = 0, .actions = {kConfirm}});
     set.contexts.push_back(
         Context{.id = 13, .name = "chat", .priority = 0, .actions = {kType}, .textEditGated = false});
+    set.contexts.push_back(Context{.id = 14, .name = "driving", .priority = 10, .actions = {kSteer}});
     return set;
 }
 
@@ -277,22 +287,61 @@ RAWFRAME_TEST(TheNodeThatSawThePressSeesTheRelease) {
     rig.press(kKeyboard, key("space"));
     rig.mapper->commit(8);
     RAWFRAME_EXPECT(rig.mapper->pressedThisTick(kFirst, kJump));
-    // One begun in the game is the game's again after a menu that had a text field.
+    // Held through a menu with a text field, it is let go: it is not pressed again.
     RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kMenu).has_value());
     rig.mapper->setTextEditing(true);
     rig.mapper->setTextEditing(false);
     RAWFRAME_EXPECT(!rig.now(kJump).on && !rig.now(kConfirm).on);
     rig.mapper->deactivate(kFirst, kMenu);
-    RAWFRAME_EXPECT(rig.now(kJump).on && !rig.now(kConfirm).on);
+    RAWFRAME_EXPECT(!rig.now(kJump).on && !rig.now(kConfirm).on);
+    rig.release(kKeyboard, key("space"));
+    rig.press(kKeyboard, key("space"));
+    RAWFRAME_EXPECT(rig.now(kJump).on);
+}
+
+RAWFRAME_TEST(AWalkUnderAnotherContextKeepsItsKeysAndTakesNoOther) {
+    Rig rig;
+    rig.press(kKeyboard, key("key_w"));
+    RAWFRAME_EXPECT(near(rig.now(kMove).y, 1));
+    // D is the one's that opened over it, S still the walk's.
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kDriving).has_value());
+    rig.press(kKeyboard, key("key_d"));
+    RAWFRAME_EXPECT(near(rig.now(kMove).x, 0) && near(rig.now(kMove).y, 1) && near(rig.now(kSteer).x, 1));
+    rig.press(kKeyboard, key("key_s"));
+    rig.release(kKeyboard, key("key_w"));
+    RAWFRAME_EXPECT(near(rig.now(kMove).y, -1));
+    rig.release(kKeyboard, key("key_s"));
+    rig.release(kKeyboard, key("key_d"));
+    // What the other one had as it closes does not become the walk's, until it is pressed anew.
+    rig.press(kKeyboard, key("key_w"));
+    rig.press(kKeyboard, key("key_d"));
+    RAWFRAME_EXPECT(near(rig.now(kSteer).x, 1));
+    rig.mapper->deactivate(kFirst, kDriving);
+    RAWFRAME_EXPECT(near(rig.now(kMove).x, 0) && near(rig.now(kMove).y, 1));
+    rig.release(kKeyboard, key("key_d"));
+    // And what it had itself stays its own, pressed under one that has neither key.
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kChat).has_value());
+    rig.press(kKeyboard, key("key_d"));
+    const float kAside = rig.now(kMove).x;
+    RAWFRAME_EXPECT(kAside > 0.5F);
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kDriving).has_value());
+    RAWFRAME_EXPECT(near(rig.now(kMove).x, kAside) && !rig.now(kSteer).on);
 }
 
 RAWFRAME_TEST(AStickLetGoNeedsNotReadNought) {
     Rig rig;
-    // Pushed before its context comes, it moves nothing.
+    // Pushed while nobody had it, it moves as soon as its context comes.
     rig.mapper->setEnabled(kFirst, kOnFoot, false);
     rig.press(kPad, pad("stick_left"), 1, 0);
-    rig.mapper->update();
+    RAWFRAME_EXPECT(!rig.now(kMove).on);
     rig.mapper->setEnabled(kFirst, kOnFoot, true);
+    RAWFRAME_EXPECT(rig.now(kMove).on);
+    rig.release(kPad, pad("stick_left"));
+    // Pushed for another context, it moves nothing until it is let go.
+    RAWFRAME_EXPECT(rig.mapper->activate(kFirst, kDriving).has_value());
+    rig.press(kPad, pad("stick_left"), 1, 0);
+    RAWFRAME_EXPECT(rig.now(kSteer).on && !rig.now(kMove).on);
+    rig.mapper->deactivate(kFirst, kDriving);
     RAWFRAME_EXPECT(!rig.now(kMove).on);
     // Let go, it rests a little off its middle, within its deadzone of 0.25, as a worn one does.
     rig.press(kPad, pad("stick_left"), 0.22F, 0);
