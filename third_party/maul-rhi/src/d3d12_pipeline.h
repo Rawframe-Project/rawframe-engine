@@ -109,16 +109,16 @@ void mrhiD3d12LayPipelines(mrhiD3d12Pipelines* pipelines, unsigned char* block,
 
 // Makes a shader: success with its handle, mrhi_errorUnsupported for a
 // container without DXIL or whose root signature passes D3D12's 64
-// words, mrhi_errorCapacity when the table or allocator fails, or
-// mrhi_errorPlatform when D3D12 refuses the root signature.
+// words, mrhi_errorCapacity when the table or allocator fails, or what
+// D3D12 says when it refuses the root signature.
 mrhiResult mrhiD3d12CreateShader(mrhiD3d12Pipelines* pipelines, const mrhiShaderDef* def,
                                  const mrhiContainer* container, uint64_t* handleOut);
 void mrhiD3d12DestroyShader(mrhiD3d12Pipelines* pipelines, uint64_t handle);
 
 // Make pipelines answered at the next poll: success with the handle,
 // mrhi_errorUnsupported for a fixed constant given another value,
-// mrhi_errorCapacity when the table or allocator fails, or
-// mrhi_errorPlatform when D3D12 refuses.
+// mrhi_errorCapacity when the table or allocator fails, or what D3D12 says
+// when it refuses.
 mrhiResult mrhiD3d12CreateCompute(mrhiD3d12Pipelines* pipelines,
                                   const mrhiDriverComputePipeline* pipeline, uint64_t tag,
                                   uint64_t* handleOut);

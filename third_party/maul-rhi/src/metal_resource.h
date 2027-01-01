@@ -19,8 +19,10 @@ id mrhiMetalObject(uint64_t handle);
 // Releases the object a handle holds.
 void mrhiMetalRelease(uint64_t handle);
 
-// Each maker answers success with the handle, never zero, or
-// mrhi_errorCapacity when Metal makes nothing, out of memory.
+// Each maker answers success with the handle, never zero. Metal says nothing
+// of why it makes none: of a buffer or a texture, whose size and format the
+// core has checked, it is mrhi_errorMemory, and of a view or a sampler, which
+// take none, mrhi_errorPlatform.
 mrhiResult mrhiMetalCreateBuffer(id<MTLDevice> device, const mrhiBufferDef* def,
                                  uint64_t* handleOut);
 mrhiResult mrhiMetalCreateTexture(id<MTLDevice> device, const mrhiTextureDef* def,
@@ -31,8 +33,9 @@ mrhiResult mrhiMetalCreateSampler(id<MTLDevice> device, const mrhiSamplerDef* de
 // An occlusion query set is a buffer of 8 bytes per query, which render
 // passes take as their visibility results; a timestamp query set is a
 // counter sample buffer of the timestamp counter set, a sample per
-// query. Metal makes at most MRHI_METAL_SAMPLE_BUFFERS of those on a
-// device; past them the maker answers mrhi_errorCapacity.
+// query, of which Metal does say when it has no memory. Metal makes at most
+// MRHI_METAL_SAMPLE_BUFFERS of those on a device; past them the maker answers
+// mrhi_errorPlatform.
 #define MRHI_METAL_SAMPLE_BUFFERS 32
 mrhiResult mrhiMetalCreateQuerySet(id<MTLDevice> device, const mrhiQuerySetDef* def,
                                    uint64_t* handleOut);

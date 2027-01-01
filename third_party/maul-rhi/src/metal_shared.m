@@ -125,7 +125,7 @@ mrhiResult mrhiMetalMakeShared(id<MTLDevice> device, const mrhiTextureDef* def, 
             CFRelease(surface);
         }
     }
-    return *handleOut != 0 ? mrhi_success : mrhi_errorCapacity;
+    return *handleOut != 0 ? mrhi_success : mrhi_errorMemory;
 }
 
 // The device's identity in a description: its registryID, zeros after.

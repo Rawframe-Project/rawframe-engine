@@ -237,7 +237,7 @@ static mrhiResult MakeObject(TestDevice* device, uint64_t* handleOut)
     }
     if (device->refuseObjects != nullptr && *device->refuseObjects)
     {
-        return mrhi_errorCapacity;
+        return mrhi_errorMemory;
     }
     if (device->madeBeforeFailure != 0 && device->made == device->madeBeforeFailure)
     {
@@ -600,8 +600,7 @@ static mrhiResult ConfigureSurface(void* self, uint64_t surface, const mrhiSurfa
     return mrhi_success;
 }
 
-// Acquires an image as the adapter's test says: a new handle each time,
-// or none.
+// Acquires an image as the adapter's test says: a new handle, or none.
 static mrhiResult AcquireImage(void* self, uint64_t swapchain, uint64_t* imageOut)
 {
     TestDevice* device = self;
@@ -661,8 +660,7 @@ MRHI_NODISCARD static bool IsHandleOf(const void* self, uint64_t handle)
     return IsMade(self, handle);
 }
 
-// Walks the frame as a driver would translate it, then runs it at once,
-// unless the adapter makes it run out of a budget.
+// Walks the frame as a driver would, then runs it or runs out of a budget.
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                               mrhiDiagnosticCode* budgetOut)
 {
@@ -673,18 +671,20 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
         device->lossTold = true;
         return mrhi_errorDeviceLost;
     }
-    // A fault means the core recorded what no driver could translate:
-    // the walk is kept in every build the test driver is part of, since
-    // a program's own tests rely on it whatever NDEBUG says.
+    // A fault means the core recorded what no driver could translate. Every
+    // build walks: a program's own tests rely on it whatever NDEBUG says.
     mrhiTestFrameLog log = {0};
     if (mrhiWalkFrame(frame, IsHandleOf, device, &log) != 0)
     {
         __builtin_trap();
     }
-    if (device->submitBudget != 0)
+    const mrhiDiagnosticCode budget = device->submitBudget;
+    if (budget != 0)
     {
-        *budgetOut = device->submitBudget;
-        return mrhi_errorCapacity;
+        bool memory =
+            budget == mrhi_diagnosticSubmitMemory || budget == mrhi_diagnosticSubmitCommandLists;
+        *budgetOut = budget;
+        return memory ? mrhi_errorMemory : mrhi_errorCapacity;
     }
     // Every image the frame acquired is presented.
     MRHI_ASSERT(log.presented <= device->imagesOut);

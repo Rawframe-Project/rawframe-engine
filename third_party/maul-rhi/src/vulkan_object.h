@@ -111,8 +111,8 @@ void mrhiVulkanReadKept(const mrhiVulkanObjects* objects, const mrhiVulkan* vulk
                         const mrhiAllocator* allocator, VkPhysicalDevice physical);
 
 // Makes an object from a def the core has checked: its handle, never
-// zero; mrhi_errorCapacity when memory or the table runs out, or
-// mrhi_errorPlatform.
+// zero; mrhi_errorCapacity when the table is full, or what Vulkan says when
+// it makes none.
 mrhiResult mrhiVulkanCreateBuffer(mrhiVulkanObjects* objects, const mrhiBufferDef* def,
                                   uint64_t* handleOut);
 mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTextureDef* def,

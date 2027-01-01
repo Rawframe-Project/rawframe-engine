@@ -45,6 +45,10 @@ uint32_t mrhiBlocksOf(uint64_t bytes, uint64_t blockBytes);
 // of 0 is none.
 int64_t mrhiBlockRoom(uint64_t budget, uint64_t used, uint64_t blockBytes);
 
+// Whether more blocks are asked for than a table can keep, however much
+// memory there is.
+MRHI_NODISCARD bool mrhiBlocksPast(const mrhiBlockCount counts[MRHI_BLOCK_KINDS], uint32_t table);
+
 // Settles a reservation. Both kinds together keep at most table blocks,
 // and make no more than room has with what is given back; apart says that
 // each kind has a room of its own, else both share the first. A kind keeps

@@ -2197,6 +2197,7 @@ static const Instruction INSTRUCTIONS[] = {
     {"loop", BACK, {IS_BACKWARD}},
     {"next.less.i", WALK, {IS_SLOT, IS_SLOT, IS_BACKWARD}},
     {"next.less.u", WALK, {IS_SLOT, IS_SLOT, IS_BACKWARD}},
+    {"weigh", U16, {IS_NUMBER}},
     {"scratch", U16, {IS_SLOT}},
     {"unscratch", U16, {IS_SLOT}},
     {"call", U16_U16, {IS_FUNCTION, IS_NUMBER}},
@@ -3103,6 +3104,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_TEXT_LEN:
     case KEST_OP_TEXT_AT:
     case KEST_OP_TEXT_IN:
+    case KEST_OP_WEIGH:
     case KEST_OP_SCRATCH:
     case KEST_OP_UNSCRATCH:
     case KEST_OP_TEXT_SLICE:
@@ -3641,6 +3643,7 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_LOOP:
     case KEST_OP_NEXT_LESS_I:
     case KEST_OP_NEXT_LESS_U:
+    case KEST_OP_WEIGH:
     case KEST_OP_SCRATCH:
     case KEST_OP_UNSCRATCH:
     case KEST_OP_BROKEN:

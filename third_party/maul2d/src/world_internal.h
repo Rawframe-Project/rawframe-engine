@@ -77,6 +77,14 @@ typedef struct m2Bodies
 } m2Bodies;
 
 // Shapes: the same id discipline as bodies.
+// What a one-way shape holds from (one_way.h): a direction of unit length in the
+// body's frame, zero for a solid shape, and how deep it may be entered.
+typedef struct m2OneWay
+{
+    m2Vec2 direction;
+    float margin;
+} m2OneWay;
+
 typedef struct m2Shapes
 {
     int32_t shapeCapacity;
@@ -99,6 +107,8 @@ typedef struct m2Shapes
     float* shapeTangentSpeed;      // conveyor surface speed (snapshot state)
     float* shapeRollingResistance; // (snapshot state)
     uint64_t* shapeMaterialId;     // the game's surface type, never read (snapshot state)
+    m2OneWay* shapeOneWay;         // (snapshot state)
+    bool mayBeOneWay;              // false while no shape ever was one-way: not state, only speed
     int32_t* shapeChain;           // owning chain slot, -1 = free-standing (snapshot state)
     uint32_t* shapeGenerations;
     int32_t* shapeFreeQueue;
@@ -107,6 +117,16 @@ typedef struct m2Shapes
     int32_t shapeFreeCount;
     int32_t shapeRetiredCount;
 } m2Shapes;
+
+// The first bits of jointFlags, which mirror public switches. The others are set by
+// prepare for one step only and mean different things to different kinds (joint.h).
+#define M2_JOINT_MOTOR  1u  // motor enabled
+#define M2_JOINT_LIMIT  2u  // limit (or wheel travel stops) enabled
+#define M2_JOINT_SPRING 4u  // wheel suspension or revolute angular spring enabled
+#define M2_JOINT_ROPE   16u // distance: spring enabled
+
+// A distance joint's maximum length when it has none.
+#define M2_OPEN_LENGTH 3.4e38f
 
 // Joints: the same id discipline; impulses are warm-start snapshot
 // state. The per-body adjacency lists every live joint once under each
@@ -243,7 +263,7 @@ typedef struct m2Particles
     float* particleBodyWeight;
     m2Vec2* particleBodyNormal;      // outward, shape toward particle, world frame
     float* particleBodyMass;         // the mass particle and body show each other
-    int32_t* particleBodyStageBody;  // 4 * capacity, -1 = empty
+    int32_t* particleBodyStageBody;  // 4 * capacity, -1 ends a list
     float* particleBodyStageWeight;  // 4 * capacity
     m2Vec2* particleBodyStageNormal; // 4 * capacity
     float* particleBodyStageMass;    // 4 * capacity
@@ -315,12 +335,19 @@ typedef struct m2Contacts
     uint64_t* pairScratch;
     m2Manifold* manifolds;
     m2KeptContact* keptContacts; // what a contact goes on by over steps
-    int32_t oldPairCount;        // step-transient
-    uint64_t* oldPairScratch;    // step-transient
-    uint64_t* pairMergeScratch;  // step-transient: room to sort the found pairs
-    int32_t pairsDropped;        // candidate pairs dropped by the last update (table full)
-    // The last step's manifolds and kept contacts, which m2StashContacts
-    // swaps with the arrays above; step-transient.
+    // The pairs whose contacts a step brings up to date, in pair order: all but
+    // the frozen ones. -1 when a call moved the pairs or a restore set them.
+    // Derived, never saved.
+    int32_t* busyPairs;
+    int32_t busyCount;
+    uint8_t* touchChanges;      // per busy pair: 1 when its touch begins or ends; step-transient
+    int32_t firstChanged;       // the first pair the last search put elsewhere; step-transient
+    int32_t oldPairCount;       // step-transient
+    uint64_t* oldPairScratch;   // step-transient
+    uint64_t* pairMergeScratch; // step-transient: room to sort the found pairs
+    int32_t pairsDropped;       // candidate pairs dropped by the last update (table full)
+    // Where m2StashContacts sets manifolds and kept contacts aside;
+    // step-transient.
     m2Manifold* manifoldScratch;
     m2KeptContact* keptScratch;
     // What a contact's rows are made from, over steps: derived, never saved.
@@ -359,6 +386,24 @@ typedef struct m2BodyState
 
 _Static_assert(sizeof(m2BodyState) == 32, "m2BodyState must be two rows of four floats");
 
+// A bullet that flies free, and what it meets in the step: which shape, -1 for
+// none, and at which part of the step.
+typedef struct m2BulletHit
+{
+    int32_t bullet;
+    int32_t shape;
+    float t;
+} m2BulletHit;
+
+// A shape near a bullet's way that left its broadphase box in the step, and the
+// box around its own way.
+typedef struct m2Crosser
+{
+    m2Aabb box;
+    int32_t shape;
+    int32_t pad;
+} m2Crosser;
+
 // Solver scratch: step-transient, zeroed at prepare, plus the last
 // step's coloring diagnostics.
 typedef struct m2SolverScratch
@@ -366,20 +411,25 @@ typedef struct m2SolverScratch
     // Per body slot, and the padding lanes' dummy after them.
     m2BodyState* bodyStates;
     int32_t* movingBodies;    // the bodies the integrator moves, ascending (step-transient)
+    int32_t movingCount;      // how many, once the step has solved (step-transient)
     m2BodyKick* bodyKicks;    // per moving body, by its place in movingBodies (step-transient)
     void* constraintScratch;  // a contact constraint per pair, then a joint one per joint
     void* contactBlocks;      // wide SoA blocks, then what each was made from
     int32_t preparedBlocks;   // how many of them the last step left (0: none to reuse)
     float preparedStep;       // the substep they were made for
-    void* jointBlocks;        // wide SoA blocks of plain joints (step-transient)
+    void* jointBlocks;        // wide SoA blocks, then the rows of each (step-transient)
     int32_t* islandParent;    // union-find scratch (step-transient)
     uint8_t* islandDisturbed; // island flags scratch (step-transient)
     uint8_t* leftBoxes;       // per body: outside a fat box (step-transient)
     m2Pos2* ccdPrevPositions; // bullet substep origins (step-transient)
+    m2Vec2* heldBack;         // per bullet: the way that its sweeps cut off (step-transient)
+    m2BulletHit* meetings;    // the bullets that fly free (step-transient)
+    m2Crosser* crossers;      // up to one a shape, by their left edge (step-transient)
     uint8_t* touchingScratch; // pair-touching carry scratch (step-transient)
     uint32_t* colorMasks;     // per body and the padding: colors used (step-transient)
     int32_t* colorOrder;      // constraints sorted by color (step-transient)
     uint8_t* jointColors;     // per joint slot: its color and marks (step-transient)
+    bool jointsOneByOne;      // no joint goes into a block's lanes: for the tests alone
     int32_t lastConstraintCount;
     int32_t lastGraphColors;
     int32_t lastOverflow;
@@ -539,6 +589,14 @@ typedef struct m2StatePrefix
 
 // The prefix this release writes for a format.
 m2StatePrefix m2MakeStatePrefix(uint32_t magic, uint32_t formatVersion, int32_t headerBytes);
+
+// Whether a body sweeps as a bullet, and lets other bullets pass: a dynamic one with
+// the flag. A static or kinematic body may have the flag too, from a copied def, and
+// is a wall all the same.
+M2_NODISCARD static inline bool m2IsBullet(const m2World* world, int32_t body)
+{
+    return world->bodies.bullets[body] != 0 && world->bodies.types[body] == (uint8_t)m2_dynamicBody;
+}
 
 // Every write to what a contact is prepared from goes by here: a body's
 // mass, inertia, center of mass, type and dominance, and the materials of its

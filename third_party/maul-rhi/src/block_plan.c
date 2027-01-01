@@ -46,6 +46,11 @@ static uint32_t Loose(const mrhiBlockCount* count, const mrhiBlockStep* step)
     return held > stay ? held - stay : 0;
 }
 
+bool mrhiBlocksPast(const mrhiBlockCount counts[MRHI_BLOCK_KINDS], uint32_t table)
+{
+    return (uint64_t)counts[0].asked + counts[1].asked > table;
+}
+
 void mrhiPlanBlocks(const mrhiBlockCount counts[MRHI_BLOCK_KINDS], uint32_t table,
                     const int64_t room[MRHI_BLOCK_KINDS], bool apart,
                     mrhiBlockStep stepsOut[MRHI_BLOCK_KINDS])

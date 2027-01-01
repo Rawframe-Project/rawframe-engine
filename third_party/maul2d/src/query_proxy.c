@@ -5,6 +5,7 @@
 // every convex cast and overlap shares.
 
 #include "math_functions.h"
+#include "one_way.h"
 #include "query.h"
 
 #include "maul2d/base.h"
@@ -133,7 +134,7 @@ m2ProxyQuery m2MakeProxyQuery(const m2DistanceProxy* castLocal, m2Transform pose
 }
 
 // Both proxies in the target's body frame; also reports the pose
-// origin there (the chain one-sided reference point).
+// origin there.
 void m2ProxiesInBodyFrame(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
                           m2DistanceProxy* target, m2DistanceProxy* cast, m2Vec2* translationLocal,
                           m2Vec2* poseOriginLocal)
@@ -162,16 +163,167 @@ void m2ProxiesInBodyFrame(const m2World* world, int32_t shapeIndex, const m2Prox
     translationLocal->y = -xf.q.s * q->translation.x + xf.q.c * q->translation.y;
 }
 
-// Sweeps from the ghost side pass through, same sign law as rays.
-bool m2ChainGhostSide(const m2World* world, int32_t shapeIndex, m2Vec2 startLocal)
+// Whether a shape is behind a chain's segment, which lets it pass: its middle decides, by
+// the same sign law as a ray's start. The pose's origin may lie anywhere, as at the feet
+// of a character that stands on the segment.
+bool m2ChainGhostSide(const m2World* world, int32_t shapeIndex, const m2DistanceProxy* cast)
 {
     const m2ShapeGeometry* g = &world->shapes.shapeGeometry[shapeIndex];
     if (g->type != m2_chainSegmentShape)
     {
         return false;
     }
+    m2Vec2 middle = {0.0f, 0.0f};
+    for (int32_t i = 0; i < cast->count; ++i)
+    {
+        middle.x += cast->points[i].x / (float)cast->count;
+        middle.y += cast->points[i].y / (float)cast->count;
+    }
     const m2Segment* seg = &g->chainSegment.segment;
     m2Vec2 e = {seg->point2.x - seg->point1.x, seg->point2.y - seg->point1.y};
-    float offset = (startLocal.x - seg->point1.x) * e.y - (startLocal.y - seg->point1.y) * e.x;
+    float offset = (middle.x - seg->point1.x) * e.y - (middle.y - seg->point1.y) * e.x;
     return offset < 0.0f;
+}
+
+// How far from the origin of the target's body, along either axis, a cast may start and
+// still go as it is: a float steps by half a millimeter there. From further off it goes by
+// FarCast. A target that lies further off itself is met to within a centimeter either way.
+#define FAR_AWAY 4096.0f
+
+// m2ShapeCastProxy for places where floats are too coarse: the same advancement, but its
+// fraction and the way are doubles, and each step sees both shapes from where the cast
+// shape is by then. What it comes to touch has small coordinates that way, wherever it
+// lies and however long it is. Writes the fraction, and the point as an offset in the
+// target's frame from the cast shape's origin at that fraction.
+static m2CastResult FarCast(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
+                            const m2DistanceProxy* target, double most, double* fraction)
+{
+    m2CastResult out = {.hit = false};
+    m2Transform xf = world->bodies.transforms[world->shapes.shapeBody[shapeIndex]];
+    // The body's rotation in doubles, over its squared length: the exact way back.
+    double c = (double)xf.q.c;
+    double s = (double)xf.q.s;
+    double unit = c * c + s * s;
+    c /= unit;
+    s /= unit;
+    double relX = q->pose.p.x - xf.p.x;
+    double relY = q->pose.p.y - xf.p.y;
+    double startX = c * relX + s * relY;
+    double startY = c * relY - s * relX;
+    double wayX = c * (double)q->translation.x + s * (double)q->translation.y;
+    double wayY = c * (double)q->translation.y - s * (double)q->translation.x;
+    double way = sqrt(wayX * wayX + wayY * wayY);
+    m2DistanceProxy cast = q->castLocal;
+    float rc = xf.q.c * q->pose.q.c + xf.q.s * q->pose.q.s;
+    float rs = xf.q.c * q->pose.q.s - xf.q.s * q->pose.q.c;
+    for (int32_t i = 0; i < cast.count; ++i)
+    {
+        m2Vec2 v = q->castLocal.points[i];
+        cast.points[i] = (m2Vec2){rc * v.x - rs * v.y, rs * v.x + rc * v.y};
+    }
+    m2DistanceProxy seen = *target;
+    m2Vec2 normal = {0.0f, 0.0f};                                   // over the last gap seen
+    double touch = (double)(target->radius + cast.radius) + 0.0025; // as m2ShapeCastProxy
+    *fraction = 0.0;
+    for (int32_t iter = 0; iter < 48 && *fraction <= most; ++iter)
+    {
+        for (int32_t i = 0; i < seen.count; ++i)
+        {
+            seen.points[i].x = (float)((double)target->points[i].x - (startX + *fraction * wayX));
+            seen.points[i].y = (float)((double)target->points[i].y - (startY + *fraction * wayY));
+        }
+        m2DistanceResult d = m2ShapeDistance(&seen, &cast);
+        double distance = (double)d.distance;
+        if (distance < touch + 0.00125)
+        {
+            out.hit = true;
+            out.normal = iter > 0 && d.distance > 0.0f ? d.normal : normal;
+            out.pointA = (m2Vec2){d.pointA.x + target->radius * out.normal.x,
+                                  d.pointA.y + target->radius * out.normal.y};
+            return out;
+        }
+        double approach = -(wayX * (double)d.normal.x + wayY * (double)d.normal.y);
+        if (approach <= 0.0)
+        {
+            return out; // separating or sliding past: no hit
+        }
+        normal = d.normal;
+        // Short of the touch by what the distance and the normal may be off, which end within
+        // a millionth, so that no step from far away lands inside.
+        double off = distance * 1.5e-6 * (1.0 + way / approach);
+        double gap = distance - touch;
+        *fraction += (off < 0.5 * gap ? gap - off : 0.5 * gap) / approach;
+    }
+    return out;
+}
+
+m2ShapeHit m2CastAtShape(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
+                         double most)
+{
+    m2ShapeHit out = {.hit = false};
+    m2DistanceProxy target;
+    m2DistanceProxy cast;
+    m2Vec2 translationLocal;
+    m2Vec2 startLocal;
+    m2ProxiesInBodyFrame(world, shapeIndex, q, &target, &cast, &translationLocal, &startLocal);
+    if (m2ChainGhostSide(world, shapeIndex, &cast))
+    {
+        return out;
+    }
+    bool isFar = m2AbsF(startLocal.x) > FAR_AWAY || m2AbsF(startLocal.y) > FAR_AWAY;
+    m2CastResult hit;
+    if (isFar)
+    {
+        hit = FarCast(world, shapeIndex, q, &target, most, &out.fraction);
+    }
+    else
+    {
+        // Rounded up, never down: a shape that ties the best must reach the tie rule.
+        float left = (float)most;
+        left = (double)left < most ? left * 1.0000002f : left;
+        hit = m2ShapeCastProxy(&target, &cast, translationLocal, left);
+        out.fraction = (double)hit.fraction;
+    }
+    out.hit = hit.hit && out.fraction <= most;
+    out.overlaps = hit.normal.x == 0.0f && hit.normal.y == 0.0f;
+    if (!out.hit || out.overlaps)
+    {
+        out.point = q->pose.p; // the ray convention: the origin on overlap
+        return out;
+    }
+    m2Transform xf = world->bodies.transforms[world->shapes.shapeBody[shapeIndex]];
+    m2Vec2 n = hit.normal;
+    m2Vec2 at = hit.pointA;
+    out.normal = (m2Vec2){xf.q.c * n.x - xf.q.s * n.y, xf.q.s * n.x + xf.q.c * n.y};
+    m2Pos2 from = xf.p;
+    if (isFar)
+    {
+        from.x = q->pose.p.x + out.fraction * (double)q->translation.x;
+        from.y = q->pose.p.y + out.fraction * (double)q->translation.y;
+    }
+    out.point = (m2Pos2){from.x + (double)(xf.q.c * at.x - xf.q.s * at.y),
+                         from.y + (double)(xf.q.s * at.x + xf.q.c * at.y)};
+    return out;
+}
+
+bool m2OneWayStopsCast(const m2World* world, int32_t shapeIndex, const m2ProxyQuery* q,
+                       const m2ShapeHit* hit)
+{
+    if (!m2IsOneWay(world, shapeIndex))
+    {
+        return true;
+    }
+    if (!hit->overlaps)
+    {
+        m2Rot turn = world->bodies.transforms[world->shapes.shapeBody[shapeIndex]].q;
+        return m2OneWayFaces(world, shapeIndex, turn, hit->normal);
+    }
+    m2DistanceProxy target;
+    m2DistanceProxy cast;
+    m2Vec2 way;
+    m2Vec2 startLocal;
+    m2ProxiesInBodyFrame(world, shapeIndex, q, &target, &cast, &way, &startLocal);
+    m2Vec2 holds = world->shapes.shapeOneWay[shapeIndex].direction;
+    return way.x * holds.x + way.y * holds.y < 0.0f &&
+           m2OneWayHolds(world, shapeIndex, &target, &cast, m2ShapeDistance(&target, &cast));
 }

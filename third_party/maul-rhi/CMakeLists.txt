@@ -148,6 +148,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/pipeline.c
     src/pipeline_build.c
     src/plan.c
+    src/plan_map.c
     src/pool.c
     src/present_time.c
     src/reflection.c
@@ -301,11 +302,12 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_zero)
         maul_add_test(vulkan_dispatch)
         maul_add_test(vulkan_refusal WHITEBOX)
+        maul_add_test(vulkan_refused_calls WHITEBOX)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
                      vulkan_timing vulkan_memory vulkan_external vulkan_frame vulkan_memory_types
                      vulkan_transients vulkan_tables vulkan_views vulkan_zero vulkan_cache
-                     vulkan_dispatch vulkan_refusal)
+                     vulkan_dispatch vulkan_refusal vulkan_refused_calls)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
@@ -332,12 +334,12 @@ if(MAUL_RHI_BUILD_TESTS)
     if(MAUL_RHI_D3D12_DRIVER)
         # A native pass on D3D12, the queues a frame's passes run on, the
         # transients a frame finds kept, the library's programs refused, the
-        # cards below the floor or with few descriptors, and the transitions
-        # its buffers take, seen through the runtime's tables the suites wrap:
-        # under the debug layer, but for the descriptors, and the Agility SDK
-        # each exe exports.
-        foreach(test d3d12_barriers d3d12_kernels d3d12_left_out d3d12_native d3d12_open_query
-                     d3d12_queues d3d12_transients d3d12_visible)
+        # cards below the floor, with few descriptors or changed under the
+        # program, and the transitions its buffers take, seen through the
+        # runtime's tables the suites wrap: under the debug layer, but for the
+        # descriptors, and the Agility SDK each exe exports.
+        foreach(test d3d12_barriers d3d12_cards_changed d3d12_kernels d3d12_left_out d3d12_native
+                     d3d12_open_query d3d12_queues d3d12_refused_calls d3d12_transients d3d12_visible)
             maul_add_test(${test} WHITEBOX)
             target_sources(test_${test} PRIVATE test/d3d12_debug.c)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -662,9 +664,10 @@ if(MAUL_RHI_BUILD_TESTS)
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
-                 vulkan_refusal metal_native metal_queues metal_refusal metal_transients
-                 d3d12_kernels d3d12_left_out d3d12_native d3d12_open_query d3d12_queues
-                 d3d12_queues_held d3d12_visible external_build)
+                 vulkan_refusal vulkan_refused_calls metal_native metal_queues metal_refusal metal_transients
+                 d3d12_cards_changed d3d12_kernels d3d12_left_out d3d12_native d3d12_open_query
+                 d3d12_queues
+                 d3d12_queues_held d3d12_refused_calls d3d12_visible external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)
         endif()

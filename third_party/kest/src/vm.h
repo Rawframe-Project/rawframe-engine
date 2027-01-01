@@ -3,6 +3,16 @@
 
 #include "value.h"
 
+// Whether instructions hand over through a table of label addresses, which is
+// GCC's and clang's and not the standard's. Not on WebAssembly, which has no
+// jump to an address: clang makes the table one more `switch` around the real
+// one, and the machine ran a third slower for it.
+#if KEST_GNU_C && !KEST_CHECKED && !defined(__wasm__)
+#define KEST_THREADED 1
+#else
+#define KEST_THREADED 0
+#endif
+
 // What this machine has said. A host reads it with `kest_report`; the command
 // line wants the set rather than a rendering, because it sorts what running
 // found together with what compiling did.

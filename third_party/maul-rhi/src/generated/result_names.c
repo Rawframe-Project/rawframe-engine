@@ -46,6 +46,8 @@ const char* mrhiGetResultName(mrhiResult result)
         return "mrhi_errorOutOfDate";
     case mrhi_errorDeviceLost:
         return "mrhi_errorDeviceLost";
+    case mrhi_errorMemory:
+        return "mrhi_errorMemory";
     default:
         return "unknown result";
     }

@@ -310,6 +310,13 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiD3d12BufferMemory(&device->objects, def, bytesOut, alignmentOut);
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const D3d12Device* device = self;
+    MRHI_ASSERT(region < device->frames.slotCount);
+    return device->frames.slots[region].stagingBytes;
+}
+
 static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
 {
     D3d12Device* device = self;
@@ -440,6 +447,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
@@ -580,7 +588,7 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
     {
         mrhiRelease(allocator, made, room.layout.size, alignof(D3d12Device));
         ID3D12Device_Release(device);
-        return mrhi_errorPlatform;
+        return mrhiD3d12Refused(refusalOut->nativeResult);
     }
     mrhiD3d12Label((ID3D12Object*)queue, def->label, def->labelLength);
     IDXGIFactory4_AddRef(factory);
@@ -600,11 +608,12 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
     made->objects.vertexRoom = mrhiVertexRoomOf(adapter.VendorId, UINT32_MAX);
     made->pipelines.vertexRoom = made->objects.vertexRoom;
     made->frames.fills = def->fillTransients;
-    if (mrhiD3d12OpenObjects(&made->objects, refusalOut) != mrhi_success ||
-        mrhiD3d12OpenFrames(&made->frames, refusalOut) != mrhi_success)
+    mrhiResult status = mrhiD3d12OpenObjects(&made->objects, refusalOut);
+    status = status == mrhi_success ? mrhiD3d12OpenFrames(&made->frames, refusalOut) : status;
+    if (status != mrhi_success)
     {
         Destroy(made);
-        return mrhi_errorCapacity;
+        return status;
     }
     *deviceOut = (mrhiDeviceDriver){.vtable = &s_vtable, .self = made};
     return mrhi_success;

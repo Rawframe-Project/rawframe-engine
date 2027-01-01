@@ -14,6 +14,7 @@
 #include "invariant.h"
 #include "vulkan_adapter.h"
 #include "vulkan_label.h"
+#include "vulkan_refusal.h"
 #include "vulkan_resource.h"
 
 #include <string.h>
@@ -48,18 +49,8 @@ static const mrhiFormat s_shareable[MRHI_VULKAN_SHAREABLE] = {
 
 static mrhiResult StatusOf(VkResult result)
 {
-    switch (result)
-    {
-    case VK_SUCCESS:
-        return mrhi_success;
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-        return mrhi_errorCapacity;
-    case VK_ERROR_INVALID_EXTERNAL_HANDLE:
-        return mrhi_errorInvalid;
-    default:
-        return mrhi_errorPlatform;
-    }
+    return result == VK_ERROR_INVALID_EXTERNAL_HANDLE ? mrhi_errorInvalid
+                                                      : mrhiVulkanStatus(result);
 }
 
 // The usages a shared image of a format is made with: every one a shared

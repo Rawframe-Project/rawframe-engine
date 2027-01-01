@@ -99,8 +99,8 @@ void mrhiLeaveBlocks(mrhiFrameBlocks* blocks);
 // whole, or MRHI_NO_BLOCK.
 uint32_t mrhiFindBlock(const mrhiFrameBlocks* blocks, uint64_t offset, uint64_t bytes);
 
-// Adds the blocks to those a device reports for textures, and what the last
-// frame needed of them to what textures take.
+// Adds the blocks to those a device reports for frames, and what the last
+// frame needed of them to what frames take.
 void mrhiCountBlocks(const mrhiFrameBlocks* blocks, mrhiDeviceMemory* memoryOut);
 
 #endif // MAUL_RHI_SRC_TRANSIENT_BLOCKS_H

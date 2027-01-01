@@ -21,6 +21,10 @@ typedef struct Walk
     const mrhiDriverFrame* frame;
     mrhiHandleCheck isHandle;
     const void* handles;
+    // Whether the frame's bytes are summed, which reads all of its staging:
+    // only for the test driver's log, as a real driver's staging may be
+    // memory that is very slow to read.
+    bool sums;
     uint64_t faults;
     mrhiTestFrameLog counts;
 } Walk;
@@ -124,13 +128,13 @@ static void CheckCopy(Walk* walk, const mrhiCommand* command, bool fromBuffer, b
     if (upload)
     {
         uint64_t bytes = SideBytes(command, &from, !toBuffer);
-        // The sum below reads the staging bytes the source names.
+        // A driver reads the staging bytes the source names.
         if (!Holds(walk, from.object == 0 && from.offset <= frame->stagingBytes &&
                              bytes <= frame->stagingBytes - from.offset))
         {
             return;
         }
-        for (uint64_t i = 0; i < bytes; ++i)
+        for (uint64_t i = 0; walk->sums && i < bytes; ++i)
         {
             walk->counts.uploadSum += frame->staging[from.offset + i];
         }
@@ -350,7 +354,7 @@ static void CheckResource(Walk* walk, const mrhiDriverResource* resource)
 uint64_t mrhiWalkFrame(const mrhiDriverFrame* frame, mrhiHandleCheck isHandle, const void* handles,
                        mrhiTestFrameLog* log)
 {
-    Walk state = {.frame = frame, .isHandle = isHandle, .handles = handles};
+    Walk state = {.frame = frame, .isHandle = isHandle, .handles = handles, .sums = log != nullptr};
     Walk* walk = &state;
     for (uint32_t i = 0; i < frame->resourceCount; ++i)
     {

@@ -129,6 +129,20 @@ mrhiResult mrhiSetNativeCommands(mrhiDevice* device, mrhiPassId id, void* comman
 
 mrhiFramePass* mrhiRecordingPass(mrhiDevice* device, mrhiPassId id, mrhiResult* statusOut)
 {
+    // Every recorded call comes through here, so one that is right is known in
+    // one look; what is wrong with another is found below. The library's own
+    // pass is never begun.
+    uint32_t at = id.index1 - 1;
+    if (device->frameOpen && device->frameCompiled && id.generation == device->frameSerial &&
+        at < device->framePassCount)
+    {
+        mrhiFramePass* named = &device->framePasses[at];
+        if (!named->native &&
+            atomic_load_explicit(&named->recording, memory_order_relaxed) == mrhiRecordingOpen)
+        {
+            return named;
+        }
+    }
     mrhiFramePass* pass = mrhiOpenPass(device, id, statusOut);
     // A native pass's commands are the program's own.
     if (pass != nullptr && pass->native)
@@ -269,6 +283,21 @@ mrhiResult mrhiPass_Begin(mrhiDevice* device, mrhiPassId id)
     return mrhi_success;
 }
 
+// Makes the bytes a pass uploaded leave this processor. An x86 one gathers
+// writes to write-combined memory in buffers of its own, which the release
+// store that ends the pass does not empty: a pass recorded on another thread
+// than the one that submits could have the GPU copy what was there before.
+// Anything that locks empties them as well, so a program that hands its
+// passes over with a mutex never shows this missing, and no test does.
+static void PushUploads(void)
+{
+#if defined(__SSE__)
+    __builtin_ia32_sfence();
+#else
+    atomic_thread_fence(memory_order_seq_cst);
+#endif
+}
+
 mrhiResult mrhiPass_End(mrhiDevice* device, mrhiPassId id)
 {
     if (device == nullptr)
@@ -284,6 +313,11 @@ mrhiResult mrhiPass_End(mrhiDevice* device, mrhiPassId id)
     if (pass->debugDepth > 0 || pass->occlusionOpen || pass->statisticsOpen)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticPassEndOpen);
+    }
+    if ((pass->commandTypes & (MRHI_COMMAND_BIT(mrhiCommandWriteBuffer) |
+                               MRHI_COMMAND_BIT(mrhiCommandWriteTexture))) != 0)
+    {
+        PushUploads();
     }
     atomic_store_explicit(&pass->recording, mrhiRecordingEnded, memory_order_release);
     return mrhi_success;
@@ -356,7 +390,7 @@ mrhiResult mrhiPass_SetGraphicsPipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
-    pass->tablesAgree = false;
+    pass->tablesReady = false;
     mrhiCommand command = {.type = mrhiCommandGraphicsPipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }
@@ -391,7 +425,7 @@ mrhiResult mrhiPass_SetComputePipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
-    pass->tablesAgree = false;
+    pass->tablesReady = false;
     mrhiCommand command = {.type = mrhiCommandComputePipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }

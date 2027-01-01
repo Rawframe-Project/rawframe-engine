@@ -682,10 +682,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
     const mrhiVulkanMaker maker = MakerOf(frames);
     VkResult result = mrhiVulkanTakeTransients(&slot->transients, &maker, frame);
-    if (result == VK_SUCCESS && frame->stagingBytes > 0)
-    {
-        memcpy(slot->stagingBytes, frame->staging, frame->stagingBytes);
-    }
+    MRHI_ASSERT(frame->stagingRegion < frames->slotCount);
     mrhiResult status = mrhi_success;
     mrhiDiagnosticCode budget = 0;
     if (result == VK_SUCCESS)
@@ -702,7 +699,7 @@ mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* fra
         // A recording names what ran out; Vulkan itself runs out of
         // memory.
         status = status != mrhi_success ? status : mrhiVulkanStatus(result);
-        if (status == mrhi_errorCapacity)
+        if (status == mrhi_errorCapacity || status == mrhi_errorMemory)
         {
             *budgetOut = budget != 0 ? budget : mrhi_diagnosticSubmitMemory;
         }

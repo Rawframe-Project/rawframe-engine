@@ -56,8 +56,8 @@ MRHI_NODISCARD bool mrhiVulkanLoadSharing(const mrhiVulkan* vulkan, VkPhysicalDe
 
 // Makes a texture with mrhi_textureShared: its image on dedicated
 // exportable memory, and its timeline at 0. Its handle, never zero;
-// mrhi_errorCapacity when the table or memory runs out, or
-// mrhi_errorPlatform.
+// mrhi_errorCapacity when the table is full, or what Vulkan says when it
+// makes none.
 mrhiResult mrhiVulkanMakeShared(mrhiVulkanObjects* objects, const mrhiVulkanShares* shares,
                                 const mrhiTextureDef* def, uint64_t* handleOut);
 
@@ -72,8 +72,9 @@ mrhiResult mrhiVulkanExportShared(const mrhiVulkanObjects* objects, const mrhiVu
 // was: its handle, never zero. The handles stay
 // the program's. mrhi_errorUnsupported for another adapter's,
 // mrhi_errorInvalid for a handle Vulkan refuses as naming nothing,
-// mrhi_errorPlatform for another failure or memory other than
-// described, and mrhi_errorCapacity when the table or memory runs out.
+// mrhi_errorPlatform for another failure or memory other than described,
+// mrhi_errorMemory when Vulkan has none for it, and mrhi_errorCapacity when
+// the table is full.
 mrhiResult mrhiVulkanImportShared(mrhiVulkanObjects* objects, const mrhiVulkanShares* shares,
                                   const mrhiSharedTexture* shared, const mrhiTextureDef* def,
                                   uint64_t* handleOut);

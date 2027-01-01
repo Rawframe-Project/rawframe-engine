@@ -18,6 +18,7 @@
 #include "vulkan_lanes.h"
 #include "vulkan_pass.h"
 #include "vulkan_query.h"
+#include "vulkan_refusal.h"
 
 #include "maul-rhi/encoder.h"
 
@@ -363,7 +364,8 @@ static VkBuffer SideBuffer(const mrhiVulkanRecording* recording, const mrhiComma
     }
     bool upload =
         command->type == mrhiCommandWriteBuffer || command->type == mrhiCommandWriteTexture;
-    return upload ? recording->slot->staging : recording->frames->readback;
+    return upload ? recording->frames->slots[recording->frame->stagingRegion].staging
+                  : recording->frames->readback;
 }
 
 static void NoteReadback(const mrhiVulkanRecording* recording, uint64_t offset, uint64_t size)
@@ -761,7 +763,7 @@ static void RunNative(mrhiVulkanRecording* recording)
     mrhiVulkanSlot* slot = recording->slot;
     if (!mrhiVulkanNextPart(recording, recording->pass->nativeCommands))
     {
-        recording->status = mrhi_errorCapacity;
+        recording->status = mrhiVulkanStatus(recording->result);
         recording->budget = mrhi_diagnosticSubmitCommandLists;
         return;
     }

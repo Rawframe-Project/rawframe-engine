@@ -12,6 +12,7 @@
 #include "invariant.h"
 #include "vulkan_adapter.h"
 #include "vulkan_label.h"
+#include "vulkan_refusal.h"
 #include "vulkan_resource.h"
 
 #include "maul-rhi/vulkan.h"
@@ -42,13 +43,6 @@ void mrhiVulkanGiveSlot(mrhiVulkanSlots* slots, uint64_t handle)
     slots->head = (uint32_t)handle;
 }
 
-static mrhiResult StatusOf(VkResult result)
-{
-    return result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY
-               ? mrhi_errorCapacity
-               : mrhi_errorPlatform;
-}
-
 mrhiResult mrhiVulkanCreateBuffer(mrhiVulkanObjects* objects, const mrhiBufferDef* def,
                                   uint64_t* handleOut)
 {
@@ -62,7 +56,7 @@ mrhiResult mrhiVulkanCreateBuffer(mrhiVulkanObjects* objects, const mrhiBufferDe
     VkResult result = objects->api->vkCreateBuffer(objects->device, &info, nullptr, &made->buffer);
     mrhiResult status = result == VK_SUCCESS ? mrhiVulkanPlace(objects->memory, made->buffer,
                                                                VK_NULL_HANDLE, &made->allocation)
-                                             : StatusOf(result);
+                                             : mrhiVulkanStatus(result);
     if (status != mrhi_success)
     {
         if (result == VK_SUCCESS)
@@ -158,7 +152,7 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
         objects->api->vkCreateImage(objects->device, &image.info, nullptr, &made->image);
     mrhiResult status = result == VK_SUCCESS ? mrhiVulkanPlace(objects->memory, VK_NULL_HANDLE,
                                                                made->image, &made->allocation)
-                                             : StatusOf(result);
+                                             : mrhiVulkanStatus(result);
     if (status != mrhi_success)
     {
         if (result == VK_SUCCESS)
@@ -261,7 +255,7 @@ mrhiResult mrhiVulkanCreateView(mrhiVulkanObjects* objects, uint64_t texture,
     if (result != VK_SUCCESS)
     {
         mrhiVulkanGiveSlot(&objects->viewSlots, handle);
-        return StatusOf(result);
+        return mrhiVulkanStatus(result);
     }
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE_VIEW,
                    MRHI_VULKAN_HANDLE(view->view), def->label, def->labelLength);
@@ -324,7 +318,7 @@ mrhiResult mrhiVulkanCreateSampler(mrhiVulkanObjects* objects, const mrhiSampler
     if (result != VK_SUCCESS)
     {
         mrhiVulkanGiveSlot(&objects->samplerSlots, handle);
-        return StatusOf(result);
+        return mrhiVulkanStatus(result);
     }
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_SAMPLER,
                    MRHI_VULKAN_HANDLE(objects->samplers[handle - 1]), def->label, def->labelLength);
@@ -367,7 +361,7 @@ mrhiResult mrhiVulkanCreateQuerySet(mrhiVulkanObjects* objects, const mrhiQueryS
     if (result != VK_SUCCESS)
     {
         mrhiVulkanGiveSlot(&objects->querySetSlots, handle);
-        return StatusOf(result);
+        return mrhiVulkanStatus(result);
     }
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_QUERY_POOL,
                    MRHI_VULKAN_HANDLE(set->pool), def->label, def->labelLength);

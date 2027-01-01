@@ -44,12 +44,6 @@ bool mrhiPoolAcquire(mrhiPool* pool, uint32_t* index1Out, uint32_t* generationOu
     return true;
 }
 
-bool mrhiPoolIsLive(const mrhiPool* pool, uint32_t index1, uint32_t generation)
-{
-    return index1 != 0 && index1 <= pool->capacity && (generation & 1u) == 1u &&
-           pool->generations[index1 - 1] == generation;
-}
-
 void mrhiPoolRetire(mrhiPool* pool, uint32_t index1)
 {
     // Only a live slot is released, once.

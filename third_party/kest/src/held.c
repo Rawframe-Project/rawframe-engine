@@ -43,6 +43,8 @@ struct KestHeld {
     // How many calls, reloads and things said are going on, from inside which
     // a function of the host's may ask for this to be freed or replaced.
     uint32_t busy;
+    // Whether a reload is, which makes the next world itself.
+    bool reloading;
     KestBuild *build;
     KestRuntime *runtime;
     const KestLayout *shape;
@@ -485,6 +487,14 @@ bool kest_held_begin(KestHeld *held, const char *entry, const KestValue *args,
     if (held == NULL || entry == NULL || unhanded(held, entry, args, count)) {
         return false;
     }
+    if (held->reloading) {
+        char said[256];
+        snprintf(said, sizeof said,
+                 "`%s` was to begin a world while a reload carries one over",
+                 entry);
+        say_refused(held, "K0636", said);
+        return false;
+    }
     int32_t found = -1;
     const KestLayout *shape = entry_named(held, entry, &found)
                                   ? kest_frame_gives(held->runtime, found)
@@ -723,12 +733,11 @@ static size_t heard_line(FILE *heard, long at, char *said, size_t room,
     return used;
 }
 
-// Every door this host has called from `first` on, held to being there in a new
-// machine, taking what it took beyond the world and giving what it gave.
+// Every door this host has called, held to being there in a new machine, taking
+// what it took beyond the world and giving what it gave.
 static bool doors_fit(KestHeld *held, KestRuntime *fresh, int32_t restore,
-                      const KestLayout *shape, uint32_t first, char *said,
-                      size_t room) {
-    for (uint32_t i = first; i < held->door_count; i++) {
+                      const KestLayout *shape, char *said, size_t room) {
+    for (uint32_t i = 0; i < held->door_count; i++) {
         const Door *door = &held->doors[i];
         int32_t entry = -1;
         bool there = kest_entry(fresh, door->name, &entry);
@@ -876,8 +885,7 @@ static bool reloaded(KestHeld *held, const char *path, char *said,
 
     // Asked before anything is saved, because this is the refusal that costs
     // nothing to back out of.
-    uint32_t doors = held->door_count;
-    if (!doors_fit(held, fresh, restore, shape, 0, said, room)) {
+    if (!doors_fit(held, fresh, restore, shape, said, room)) {
         kest_runtime_free(fresh);
         kest_build_free(candidate);
         return false;
@@ -975,7 +983,7 @@ static bool reloaded(KestHeld *held, const char *path, char *said,
 
     // A function of the host's that `save` or `restore` called may have called
     // a door this host had not called before.
-    if (!doors_fit(held, fresh, restore, shape, doors, said, room)) {
+    if (!doors_fit(held, fresh, restore, shape, said, room)) {
         free(world);
         kest_runtime_free(fresh);
         kest_build_free(candidate);
@@ -1023,7 +1031,9 @@ bool kest_held_reload(KestHeld *held, const char *path, char *said,
                        NULL);
     }
     held->busy++;
+    held->reloading = true;
     bool went = reloaded(held, path, said, room);
+    held->reloading = false;
     held->busy--;
     return went;
 }

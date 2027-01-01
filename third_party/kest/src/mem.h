@@ -28,18 +28,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Every file that works a number out includes this one, and so what `mode.h`
+// asks of the compiler.
+#include "mode.h"
+
 // On a function that can fail for want of memory and whose answer is the only
 // thing that says so. Memory that ran out unseen left a body unchecked and
 // compiled it, so dropping one of these does not compile.
-#if defined(__GNUC__)
+#if KEST_GNU_C
 #define KEST_MUST_READ __attribute__((warn_unused_result))
 #else
 #define KEST_MUST_READ
 #endif
-
-// Every file that works a number out includes this one, and so what `mode.h`
-// asks of the compiler.
-#include "mode.h"
 
 // A bump allocator for everything the compiler produces before the program
 // runs: tokens, syntax nodes, types, diagnostic strings. None of it outlives

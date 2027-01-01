@@ -16,10 +16,11 @@
 
 // A buffer of the open frame a pass declares with an access kind,
 // resolving a range of it: its slot, or 0 with the refusal, misuse
-// counted under its check.
+// counted under its check. The one the pass has set there already (NULL for
+// none) is known to be declared.
 static uint32_t DeclaredRange(mrhiDevice* device, const mrhiFramePass* pass, mrhiResourceId id,
-                              uint8_t kind, uint64_t offset, uint64_t* sizeInOut,
-                              mrhiResult* statusOut)
+                              uint8_t kind, const mrhiCommand* had, uint64_t offset,
+                              uint64_t* sizeInOut, mrhiResult* statusOut)
 {
     uint32_t object = mrhiFindFrameResource(device, id);
     if (object == 0)
@@ -28,7 +29,8 @@ static uint32_t DeclaredRange(mrhiDevice* device, const mrhiFramePass* pass, mrh
         return 0;
     }
     // Only a buffer is declared with the vertex or index access.
-    bool declared = mrhiPassDeclares(device, pass, object, MRHI_KIND(kind), nullptr);
+    bool declared = (had != nullptr && had->b == object) ||
+                    mrhiPassDeclares(device, pass, object, MRHI_KIND(kind), nullptr);
     uint64_t total = declared ? mrhiBufferBytesOf(&device->frameResources[object - 1]) : 0;
     uint64_t size = *sizeInOut == MRHI_WHOLE_SIZE && offset <= total ? total - offset : *sizeInOut;
     mrhiDiagnosticCode fault = !declared ? mrhi_diagnosticUndeclaredAccess
@@ -98,8 +100,9 @@ mrhiResult mrhiPass_SetVertexBuffer(mrhiDevice* device, mrhiPassId id, uint32_t 
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTransferAlignment);
     }
+    const mrhiCommand** set = &VerticesOf(device, id)[slot];
     uint32_t object =
-        DeclaredRange(device, pass, resource, mrhi_accessVertex, offset, &size, &status);
+        DeclaredRange(device, pass, resource, mrhi_accessVertex, *set, offset, &size, &status);
     if (object == 0)
     {
         return status;
@@ -111,7 +114,7 @@ mrhiResult mrhiPass_SetVertexBuffer(mrhiDevice* device, mrhiPassId id, uint32_t 
         .c = offset,
         .d = size,
     };
-    if (!SetBuffer(device, pass, &VerticesOf(device, id)[slot], &wanted))
+    if (!SetBuffer(device, pass, set, &wanted))
     {
         return mrhi_errorCapacity;
     }
@@ -145,8 +148,8 @@ mrhiResult mrhiPass_SetIndexBuffer(mrhiDevice* device, mrhiPassId id, mrhiResour
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTransferAlignment);
     }
-    uint32_t object =
-        DeclaredRange(device, pass, resource, mrhi_accessIndex, offset, &size, &status);
+    uint32_t object = DeclaredRange(device, pass, resource, mrhi_accessIndex, pass->indices, offset,
+                                    &size, &status);
     if (object == 0)
     {
         return status;
@@ -191,22 +194,32 @@ static const mrhiPipelineSlot* ReadyToRun(mrhiDevice* device, mrhiFramePass* pas
         return nullptr;
     }
     const mrhiPipelineSlot* slot = &device->pipelineSlots[pass->pipeline - 1];
+    if (pass->tablesReady)
+    {
+        return slot;
+    }
     const mrhiReflection* reflection = slot->reflection;
+    uint32_t tables = 0;
     for (uint32_t i = 0; i < reflection->bindingCount; ++i)
     {
-        uint32_t table = reflection->bindings[i].table;
-        if ((pass->tablesSet & (1u << table)) == 0 ||
-            memcmp(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES) != 0)
+        tables |= 1u << reflection->bindings[i].table;
+    }
+    for (uint32_t table = 0; table < MRHI_TABLES; ++table)
+    {
+        if ((tables >> table & 1u) != 0 &&
+            ((pass->tablesSet >> table & 1u) == 0 ||
+             memcmp(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES) != 0))
         {
             *statusOut = mrhi_errorState;
             return nullptr;
         }
     }
-    if (!pass->tablesAgree && !mrhiBindingsAgree(pass, reflection))
+    if (!mrhiBindingsAgree(pass, reflection))
     {
         *statusOut = mrhiDeviceMisuse(device, mrhi_diagnosticBindingScope);
         return nullptr;
     }
+    pass->tablesReady = true;
     return slot;
 }
 
@@ -454,8 +467,8 @@ static mrhiResult RecordIndirect(mrhiDevice* device, mrhiFramePass* pass, mrhiCo
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTransferAlignment);
     }
-    uint32_t object =
-        DeclaredRange(device, pass, resource, mrhi_accessIndirect, offset, &bytes, &status);
+    uint32_t object = DeclaredRange(device, pass, resource, mrhi_accessIndirect, nullptr, offset,
+                                    &bytes, &status);
     if (object == 0)
     {
         return status;
@@ -558,11 +571,11 @@ static mrhiResult RecordCounted(mrhiDevice* device, mrhiPassId id, bool indexed,
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTransferAlignment);
     }
-    uint32_t object =
-        DeclaredRange(device, pass, resource, mrhi_accessIndirect, offset, &bytes, &status);
+    uint32_t object = DeclaredRange(device, pass, resource, mrhi_accessIndirect, nullptr, offset,
+                                    &bytes, &status);
     uint32_t count = object == 0 || !counts
                          ? 0
-                         : DeclaredRange(device, pass, countResource, mrhi_accessIndirect,
+                         : DeclaredRange(device, pass, countResource, mrhi_accessIndirect, nullptr,
                                          countOffset, &four, &status);
     if (object == 0 || (counts && count == 0))
     {

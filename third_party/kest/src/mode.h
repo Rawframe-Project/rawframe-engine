@@ -4,6 +4,15 @@
 #include <float.h>
 #include <stdint.h>
 
+// Whether the compiler has what GCC adds to C: the address of a label,
+// attributes, `__builtin_*` and `__asm__`. Asked here and nowhere else, since
+// clang-cl has all of it and does not define `__GNUC__`.
+#if defined(__GNUC__) || defined(__clang__)
+#define KEST_GNU_C 1
+#else
+#define KEST_GNU_C 0
+#endif
+
 // How the compiler works numbers out, held here for every file of Kest but
 // `kest.c`, which works none out: `mem.h` includes this.
 //

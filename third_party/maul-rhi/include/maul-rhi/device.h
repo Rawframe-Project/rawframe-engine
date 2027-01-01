@@ -213,8 +213,10 @@ extern "C"
     /// answer, when budgets and limits size the device's tables past what
     /// size_t counts or the most parts the planner may cut one resource into
     /// (from frameAccesses and the texture limits) past UINT32_MAX, or when an
-    /// allocator fails; `mrhi_errorBusy` for a call from inside the instance's
-    /// allocator.
+    /// allocator fails; `mrhi_errorMemory` when the system or the GPU has no
+    /// memory for it; `mrhi_errorPlatform` when the driver refuses it for
+    /// another reason, which mrhiInstance_GetDeviceRefusal tells;
+    /// `mrhi_errorBusy` for a call from inside the instance's allocator.
     /// @par Thread safety
     /// Safe from any thread; the instance is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateDevice(mrhiInstance* instance,
@@ -295,9 +297,9 @@ extern "C"
     // one; Metal and WebGPU place each themselves, and their devices report no
     // blocks. A resource too large for a block, a render target or a storage
     // texture may have memory of its own, which no block counts. The resources
-    // that frames declare lie in blocks of their own, one or a few for each
-    // frame in flight, which count as blocks for textures and are kept with
-    // some room for the frames after.
+    // that frames declare lie in blocks of their own, a few for each frame in
+    // flight, which are kept with some room for the frames after and counted
+    // apart.
     typedef struct mrhiDeviceMemory
     {
         // The bytes of the card's memory the system lets this process use; 0
@@ -315,9 +317,13 @@ extern "C"
         uint64_t bufferUsedBytes;
         // The bytes of the blocks for textures.
         uint64_t textureBlockBytes;
-        // The bytes of those that textures take, and that the last frames'
-        // declared resources took.
+        // The bytes of those that textures take.
         uint64_t textureUsedBytes;
+        // The bytes of the blocks for what frames declare, of every frame in
+        // flight. No reservation counts them.
+        uint64_t frameBlockBytes;
+        // The bytes of those that the last frame of each needed.
+        uint64_t frameUsedBytes;
     } mrhiDeviceMemory;
 
     /// Makes ahead what the library itself needs to run indirect work, and says
@@ -363,13 +369,14 @@ extern "C"
     /// @param textureBytes  The bytes the blocks for textures hold at least; 0
     ///                      for none ahead.
     /// @return `mrhi_success`, also on a device whose driver has no blocks,
-    /// which does nothing; `mrhi_errorCapacity` when the system refuses memory,
-    /// its budget for this process is reached or the device can keep no more
-    /// blocks: those made until then stay, and mrhiDevice_GetMemory tells how
-    /// many bytes they hold; `mrhi_errorPlatform` when the system fails in
-    /// another way, which keeps them too; `mrhi_errorInvalid` for a NULL
-    /// device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState`
-    /// for a device that is not ready; `mrhi_errorDeviceLost`.
+    /// which does nothing; `mrhi_errorMemory` when the system refuses memory or
+    /// its budget for this process is reached, `mrhi_errorCapacity` when the
+    /// device can keep no more blocks: after either, those made until then
+    /// stay, and mrhiDevice_GetMemory tells how many bytes they hold;
+    /// `mrhi_errorPlatform` when the system fails in another way, which keeps
+    /// them too; `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` from
+    /// inside the allocator; `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorDeviceLost`.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_ReserveMemory(mrhiDevice* device,

@@ -44,8 +44,8 @@ mrhiResult mrhiVulkanHeapsInit(mrhiVulkanHeaps* heaps, mrhiDeviceRefusal* refusa
 void mrhiVulkanHeapsEnd(mrhiVulkanHeaps* heaps);
 
 // Makes a heap, all entries empty: its handle, never zero;
-// mrhi_errorCapacity when the table or the pool's memory runs out, or
-// mrhi_errorPlatform.
+// mrhi_errorCapacity when the table is full, or what Vulkan says when it
+// makes no pool.
 mrhiResult mrhiVulkanCreateHeap(mrhiVulkanHeaps* heaps, uint64_t* handleOut);
 
 // Destroys a heap at once.

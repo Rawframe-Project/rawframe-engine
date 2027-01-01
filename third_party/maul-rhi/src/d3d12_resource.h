@@ -147,12 +147,13 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
                          const mrhiD3d12ObjectRoom* room, const mrhiDeviceBudgets* limits);
 
 // Makes the descriptor heaps of the laid out tables: success, or
-// mrhi_errorCapacity when D3D12 makes none.
+// what D3D12 says when it makes one not.
 mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects, mrhiDeviceRefusal* refusal);
 void mrhiD3d12CloseObjects(mrhiD3d12Objects* objects);
 
 // Each maker answers success with the handle, never zero, or
-// mrhi_errorCapacity when D3D12 or the table makes nothing.
+// mrhi_errorCapacity when the table is full, or what D3D12 says when it makes
+// nothing.
 mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef* def,
                                  uint64_t* handleOut);
 mrhiResult mrhiD3d12CreateTexture(mrhiD3d12Objects* objects, const mrhiTextureDef* def,
@@ -169,12 +170,13 @@ D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiD3d12Objects* objects,
 D3D12_RESOURCE_DESC mrhiD3d12DescribeTexture(const mrhiTextureDef* def);
 // A frame's transient, placed in a heap at an offset, or committed, and
 // a committed buffer of the driver's own, each in the common state
-// without a table slot: nullptr when D3D12 makes none, which a buffer made
-// as a device opens keeps in refusal, nullptr for others.
-ID3D12Resource* mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
-                                        const D3D12_RESOURCE_DESC* desc, uint64_t offset);
-ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
-                                         const D3D12_RESOURCE_DESC* desc);
+// without a table slot; the last keeps in refusal, nullptr for none, what
+// D3D12 says as a device opens, and is nullptr when it makes none.
+mrhiResult mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
+                                   const D3D12_RESOURCE_DESC* desc, uint64_t offset,
+                                   ID3D12Resource** resourceOut);
+mrhiResult mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
+                                    const D3D12_RESOURCE_DESC* desc, ID3D12Resource** resourceOut);
 ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def,
                                       mrhiDeviceRefusal* refusal);
 void mrhiD3d12ReleaseObject(mrhiD3d12Objects* objects, mrhiD3d12Kind kind, uint64_t handle);

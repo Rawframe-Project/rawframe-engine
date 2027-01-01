@@ -51,8 +51,8 @@ typedef struct mrhiD3d12Binding
 // Makes the root signature of a container with DXIL, the layout of its
 // parameters and each binding's place in its table's descriptors:
 // success, mrhi_errorUnsupported when it passes the root signature's 64
-// words, mrhi_errorCapacity when the allocator fails, or
-// mrhi_errorPlatform when D3D12 refuses it.
+// words, mrhi_errorCapacity when the allocator fails, or what D3D12 says
+// when it refuses it.
 mrhiResult mrhiD3d12MakeRoot(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
                              ID3D12Device* device, const mrhiContainer* container,
                              mrhiD3d12Layout* layoutOut, mrhiD3d12Binding* bindingsOut,

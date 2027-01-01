@@ -79,22 +79,6 @@ typedef struct VulkanDevice
     mrhiVulkanTiming timing;
 } VulkanDevice;
 
-static mrhiResult StatusOf(VkResult result)
-{
-    switch (result)
-    {
-    case VK_SUCCESS:
-        return mrhi_success;
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-        return mrhi_errorCapacity;
-    case VK_ERROR_DEVICE_LOST:
-        return mrhi_errorDeviceLost;
-    default:
-        return mrhi_errorPlatform;
-    }
-}
-
 static void Destroy(void* self)
 {
     VulkanDevice* device = self;
@@ -254,6 +238,13 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     VkDeviceSize alignment = needs.memoryRequirements.alignment;
     *bytesOut = needs.memoryRequirements.size;
     *alignmentOut = alignment > device->granularity ? alignment : device->granularity;
+}
+
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const VulkanDevice* device = self;
+    MRHI_ASSERT(region < device->frames.slotCount);
+    return device->frames.slots[region].stagingBytes;
 }
 
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
@@ -485,6 +476,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
@@ -885,8 +877,11 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
     if (result != VK_SUCCESS)
     {
         mrhiRelease(allocator, device, at.layout.size, alignof(VulkanDevice));
-        mrhiResult status = StatusOf(result);
-        return status == mrhi_errorDeviceLost ? mrhi_errorPlatform : status;
+        mrhiResult status = mrhiVulkanStatus(result);
+        // The program's allocator failing is not the system's memory.
+        return refusalOut->part == mrhi_refusedHostMemory ? mrhi_errorCapacity
+               : status == mrhi_errorDeviceLost           ? mrhi_errorPlatform
+                                                          : status;
     }
     PlaceTables(device, &at, &def->budgets, &properties);
     mrhiVulkanReadKept(&device->objects, device->vulkan, allocator, device->physical);

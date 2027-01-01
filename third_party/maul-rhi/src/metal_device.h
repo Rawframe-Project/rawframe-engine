@@ -13,7 +13,8 @@
 
 // Opens a device on a Metal device, which it retains, with its command
 // queue labelled as the def says: success, mrhi_errorCapacity when the
-// allocator fails, or mrhi_errorPlatform when Metal makes no queue.
+// allocator fails, mrhi_errorMemory when Metal makes no buffer the frames
+// share, or mrhi_errorPlatform when it makes no queue or kernel.
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
                                  mrhiDeviceRefusal* refusalOut);

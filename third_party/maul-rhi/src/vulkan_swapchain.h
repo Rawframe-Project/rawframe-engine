@@ -42,8 +42,10 @@ typedef struct mrhiVulkanSwapchain
     uint32_t waitOf[MRHI_VULKAN_SWAPCHAIN_IMAGES];
     // The image a frame gave back, plus one; 0 for none.
     uint32_t kept;
-    // The last present's result, reported at the next acquire.
+    // The last present's result, reported at the next acquire, and the
+    // last acquire's.
     VkResult presented;
+    VkResult taken;
     // Whether it reports present times, the stage they are asked for, the
     // time domain they are asked in, and the last present's id; the
     // presents that asked their time and whose reports are not read yet,
@@ -102,8 +104,8 @@ typedef struct mrhiVulkanSwapchains
 // vkCreateSwapchainKHR answers: its handle, or on a failure the old one
 // for a refusal before that call, else 0; mrhi_errorOutOfDate for a size the window
 // does not take now, mrhi_errorUnsupported for the sRGB twin without
-// VK_KHR_swapchain_mutable_format, mrhi_errorCapacity, or
-// mrhi_errorPlatform.
+// VK_KHR_swapchain_mutable_format, mrhi_errorCapacity for a full table, or
+// what Vulkan says.
 mrhiResult mrhiVulkanConfigure(mrhiVulkanSwapchains* swapchains, VkSurfaceKHR surface,
                                const mrhiSurfaceConfig* config, uint64_t old, uint64_t* handleOut);
 

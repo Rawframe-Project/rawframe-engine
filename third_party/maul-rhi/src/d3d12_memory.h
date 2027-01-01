@@ -90,7 +90,7 @@ void mrhiD3d12LayMemory(mrhiD3d12Memory* memory, ID3D12Device* device, unsigned 
 void mrhiD3d12SizeHeaps(mrhiD3d12Memory* memory, uint64_t adapterBytes);
 
 // Places a resource in the common state: nullptr where it takes memory of
-// its own, or none can be had.
+// its own, as where D3D12 makes no heap for it or does not place it.
 ID3D12Resource* mrhiD3d12PlaceResource(mrhiD3d12Memory* memory, const D3D12_RESOURCE_DESC* desc,
                                        mrhiD3d12Allocation* rangeOut);
 
@@ -101,8 +101,9 @@ ID3D12Resource* mrhiD3d12PlaceResource(mrhiD3d12Memory* memory, const D3D12_RESO
 void mrhiD3d12GiveRange(mrhiD3d12Memory* memory, mrhiD3d12Allocation range);
 
 // Has each pool hold heaps of at least some bytes from now on, as
-// mrhiPlanBlocks settles it. mrhi_errorCapacity where the system, its
-// budget or the bookkeeping has no more; what was made stays.
+// mrhiPlanBlocks settles it. What D3D12 says where it refuses one,
+// mrhi_errorMemory where its budget ends and mrhi_errorCapacity where the
+// bookkeeping does; what was made stays.
 mrhiResult mrhiD3d12KeepHeaps(mrhiD3d12Memory* memory, const uint64_t bytes[mrhiD3d12PoolCount]);
 
 // Fills in the budget, its use and the pools' bytes.

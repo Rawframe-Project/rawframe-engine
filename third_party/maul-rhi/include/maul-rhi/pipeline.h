@@ -526,6 +526,7 @@ extern "C"
     /// the adapter's, or when the device's pipeline limit is reached or its
     /// queue has no room for the answer, or when the allocator fails to hold
     /// what the build of a pipeline made with mrhi_buildByProgram needs;
+    /// `mrhi_errorMemory` when the driver finds no memory for it at once;
     /// `mrhi_errorPlatform` when the driver refuses at once, the shader's code
     /// included; `mrhi_errorBusy` for a call from inside the device's
     /// allocator.
@@ -642,6 +643,7 @@ extern "C"
     /// `mrhi_errorCapacity` when the device's pipeline limit is reached or its
     /// queue has no room for the answer, or when the allocator fails to hold
     /// what the build of a pipeline made with mrhi_buildByProgram needs;
+    /// `mrhi_errorMemory` when the driver finds no memory for it at once;
     /// `mrhi_errorPlatform` when the driver refuses at once, the shader's code
     /// included; `mrhi_errorBusy` for a call from inside the device's
     /// allocator.

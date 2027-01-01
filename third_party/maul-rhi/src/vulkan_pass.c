@@ -12,6 +12,7 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "vulkan_adapter.h"
+#include "vulkan_refusal.h"
 
 #include <string.h>
 

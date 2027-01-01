@@ -105,7 +105,9 @@ extern "C"
     /// heapSize or samplerHeapSize; `mrhi_errorCapacity` for entries or
     /// samplers past the device's heapSize or samplerHeapSize within the
     /// adapter's, or when the device's heaps budget is reached or the allocator
-    /// fails; `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// fails; `mrhi_errorMemory` when the system or the GPU has no memory for
+    /// it; `mrhi_errorPlatform` when the driver fails; `mrhi_errorBusy` for a
+    /// call from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiCreateHeap(mrhiDevice* device, const mrhiHeapDef* def,

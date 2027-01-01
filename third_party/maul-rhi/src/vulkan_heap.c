@@ -145,9 +145,7 @@ mrhiResult mrhiVulkanCreateHeap(mrhiVulkanHeaps* heaps, uint64_t* handleOut)
     if (result != VK_SUCCESS)
     {
         mrhiVulkanGiveSlot(&heaps->heapSlots, handle);
-        // A pool the device has no room for.
-        bool full = result == VK_ERROR_FRAGMENTATION || result == VK_ERROR_OUT_OF_POOL_MEMORY;
-        return full ? mrhi_errorCapacity : mrhiVulkanStatus(result);
+        return mrhiVulkanStatus(result);
     }
     *handleOut = handle;
     return mrhi_success;

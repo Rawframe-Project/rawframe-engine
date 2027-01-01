@@ -46,6 +46,11 @@ void mrhiD3d12QueuePlanned(mrhiD3d12Recorder* recorder, mrhiPassId pass);
 // the common state it queues no barrier, as D3D12 moves it by itself.
 void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_STATES needed);
 
+// Whether a buffer is in a state a use needs, so that mrhiD3d12Use would do
+// nothing.
+MRHI_NODISCARD bool mrhiD3d12IsReady(const mrhiD3d12Recorder* recorder, uint32_t object,
+                                     D3D12_RESOURCE_STATES needed);
+
 // Queues a transition of a resource's subresource; and records the
 // queued ones in one call, then the discards that wait for them.
 void mrhiD3d12Transition(mrhiD3d12Recorder* recorder, ID3D12Resource* resource, UINT subresource,

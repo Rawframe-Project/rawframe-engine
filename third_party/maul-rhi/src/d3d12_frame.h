@@ -42,6 +42,8 @@ typedef struct mrhiD3d12Slot
     uint64_t tag;
     // The frame's serial, the fence value its end signals.
     uint64_t serial;
+    // The uploads of the core's region of the slot's number, which another
+    // slot's frame may read, and past them words of the slot's own.
     ID3D12Resource* staging;
     uint8_t* stagingBytes;
     ID3D12DescriptorHeap* targetHeap;
@@ -161,8 +163,7 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
 // Makes the compute and copy queues, the fences, the visible descriptor
 // heaps, smaller where D3D12 refuses them, each slot's allocators, first
 // lists, staging and other descriptor heaps, and the readback buffer:
-// success, or mrhi_errorCapacity when D3D12 makes one
-// of them not.
+// success, or what D3D12 says when it makes one of them not.
 mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refusal);
 
 // Waits for every frame, then releases everything the frames hold, the
@@ -170,8 +171,10 @@ mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refus
 void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames);
 
 // Records and submits a frame, then presents its surface images:
-// success, mrhi_errorCapacity when D3D12 makes no transient or list or a
-// ring runs out, with the budget in budgetOut, or mrhi_errorDeviceLost.
+// success, mrhi_errorCapacity when a ring runs out or mrhi_errorMemory when
+// D3D12 has none for a transient or a list, with the budget in budgetOut,
+// mrhi_errorPlatform when it makes one not for another reason, or
+// mrhi_errorDeviceLost.
 mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame, uint64_t tag,
                            mrhiDiagnosticCode* budgetOut);
 

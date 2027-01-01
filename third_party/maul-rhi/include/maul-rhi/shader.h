@@ -334,6 +334,7 @@ extern "C"
     /// `mrhi_errorCapacity` for a root block, bindings, a workgroup or
     /// interface variables past the device's limits within the adapter's, or
     /// when the device's shader limit is reached or its allocator fails;
+    /// `mrhi_errorMemory` when the system or the GPU has no memory for it;
     /// `mrhi_errorPlatform` when the driver refuses the code, which a driver
     /// that compiles it only for a pipeline tells there; `mrhi_errorBusy` for a
     /// call from inside the device's allocator.

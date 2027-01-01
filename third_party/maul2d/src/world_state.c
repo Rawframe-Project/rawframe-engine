@@ -119,6 +119,8 @@ static const m2StateArray s_state[] = {
                      speed, one),
     M2_STATE_CHECKED(shapes.shapeRollingResistance, float, shape, 0,
                      M2_STATE_SNAPSHOT | M2_STATE_HASH, coefficient, one),
+    M2_STATE_CHECKED(shapes.shapeOneWay, m2OneWay, shape, 0, M2_STATE_SNAPSHOT | M2_STATE_HASH,
+                     oneWay, one),
     M2_STATE_ARRAY(shapes.shapeUserData, uint64_t, shape, 0, M2_STATE_SNAPSHOT),
     M2_STATE_ARRAY(shapes.shapeMaterialId, uint64_t, shape, 0, M2_STATE_SNAPSHOT),
     M2_STATE_CHECKED(shapes.shapeBody, int32_t, shape, 0, M2_STATE_SNAPSHOT | M2_STATE_HASH,
@@ -335,6 +337,9 @@ static const m2StateArray s_state[] = {
 
     // Scratch and derived arrays: allocated with the world, never walked.
     M2_STATE_ARRAY(solver.ccdPrevPositions, m2Pos2, body, 0, 0),
+    M2_STATE_ARRAY(solver.heldBack, m2Vec2, body, 0, 0),
+    M2_STATE_ARRAY(solver.meetings, m2BulletHit, body, 0, 0),
+    M2_STATE_ARRAY(solver.crossers, m2Crosser, shape, 0, 0),
     M2_STATE_ARRAY(solver.islandParent, int32_t, body, 0, 0),
     M2_STATE_ARRAY(solver.islandDisturbed, uint8_t, body, 0, 0),
     M2_STATE_ARRAY(solver.leftBoxes, uint8_t, body, 0, 0),
@@ -374,6 +379,8 @@ static const m2StateArray s_state[] = {
     M2_STATE_ARRAY(events.sensorEndEvents, m2SensorEndEvent, pair, 0, 0),
     M2_STATE_ARRAY(events.jointBreakEvents, m2JointBreakEvent, joint, 0, 0),
     M2_STATE_ARRAY(contacts.pairScratch, uint64_t, pair, 0, 0),
+    M2_STATE_ARRAY(contacts.touchChanges, uint8_t, pair, 0, 0),
+    M2_STATE_ARRAY(contacts.busyPairs, int32_t, pair, 0, 0),
     M2_STATE_ARRAY(contacts.oldPairScratch, uint64_t, pair, 0, 0),
     M2_STATE_ARRAY(contacts.pairMergeScratch, uint64_t, pair, 0, 0),
     M2_STATE_ARRAY(contacts.manifoldScratch, m2Manifold, pair, 0, 0),

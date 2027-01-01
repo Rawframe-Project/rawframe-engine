@@ -179,7 +179,9 @@ static char *read_file(KestArena *arena, const KestUnits *units,
             *starved = true;
             return NULL;
         }
-        memcpy(held, over->text, over->length);
+        if (over->length > 0) {
+            memcpy(held, over->text, over->length);
+        }
         held[over->length] = '\0';
         *length = over->length;
         return held;

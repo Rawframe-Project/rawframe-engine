@@ -54,7 +54,7 @@ static uint8_t* TakeStaging(mrhiDevice* device, mrhiFramePass* pass, uint64_t by
         return nullptr;
     }
     *offsetOut = at;
-    uint8_t* staging = device->frameStaging + (size_t)device->stagingRegion * room + at;
+    uint8_t* staging = device->uploadRegions[device->stagingRegion] + at;
     // Drivers copy the staging whole, so the room up to the next boundary
     // holds zeros, never what the memory held before.
     memset(staging + bytes, 0, rounded - bytes);

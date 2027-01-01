@@ -13,6 +13,7 @@
 #include "container.h"
 #include "d3d12_graphics.h"
 #include "d3d12_names.h"
+#include "d3d12_refusal.h"
 #include "invariant.h"
 #include "reflection.h"
 
@@ -316,11 +317,11 @@ static mrhiResult CompileCompute(const mrhiD3d12Pipelines* pipelines, mrhiD3d12P
     const mrhiD3d12Shader* shader = &pipelines->shaders[pipeline->shader - 1];
     const D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {.pRootSignature = made->root,
                                                     .CS = shader->code[pipeline->entry]};
-    if (FAILED(ID3D12Device_CreateComputePipelineState(
-            pipelines->device, &desc, &IID_ID3D12PipelineState, (void**)&made->state)) ||
-        made->state == nullptr)
+    HRESULT result = ID3D12Device_CreateComputePipelineState(
+        pipelines->device, &desc, &IID_ID3D12PipelineState, (void**)&made->state);
+    if (made->state == nullptr)
     {
-        return mrhi_errorPlatform;
+        return mrhiD3d12Refused(result);
     }
     mrhiD3d12Label((ID3D12Object*)made->state, pipeline->label, pipeline->labelLength);
     return mrhi_success;
@@ -354,10 +355,10 @@ mrhiResult mrhiD3d12CreateCompute(mrhiD3d12Pipelines* pipelines,
 }
 
 // An indirect draw's command signature that first sets the vertex
-// information, the two words before the draw's arguments: nullptr when
-// D3D12 makes none.
-static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, const mrhiD3d12Pipeline* pipeline,
-                                           bool indexed)
+// information, the two words before the draw's arguments; nothing on a
+// failure.
+static mrhiResult MakeSignature(ID3D12Device* device, const mrhiD3d12Pipeline* pipeline,
+                                bool indexed, ID3D12CommandSignature** signatureOut)
 {
     const D3D12_INDIRECT_ARGUMENT_DESC arguments[] = {
         {.Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT,
@@ -372,11 +373,8 @@ static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, const mrhiD3d12
         .NumArgumentDescs = 2,
         .pArgumentDescs = arguments,
     };
-    ID3D12CommandSignature* signature = nullptr;
-    return SUCCEEDED(ID3D12Device_CreateCommandSignature(
-               device, &desc, pipeline->root, &IID_ID3D12CommandSignature, (void**)&signature))
-               ? signature
-               : nullptr;
+    return mrhiD3d12Status(ID3D12Device_CreateCommandSignature(
+        device, &desc, pipeline->root, &IID_ID3D12CommandSignature, (void**)signatureOut));
 }
 
 // A pipeline state stream: subobjects one after another, each its type
@@ -474,9 +472,9 @@ static mrhiResult CompileGraphics(const mrhiD3d12Pipelines* pipelines, mrhiD3d12
             : ID3D12Device_CreateGraphicsPipelineState(pipelines->device, &graphics.desc,
                                                        &IID_ID3D12PipelineState,
                                                        (void**)&made->state);
-    if (FAILED(result) || made->state == nullptr)
+    if (made->state == nullptr)
     {
-        return mrhi_errorPlatform;
+        return mrhiD3d12Refused(result);
     }
     mrhiD3d12Label((ID3D12Object*)made->state, def->label, def->labelLength);
     return mrhi_success;
@@ -519,10 +517,11 @@ mrhiResult mrhiD3d12CreateGraphics(mrhiD3d12Pipelines* pipelines,
     }
     if (status == mrhi_success && made->vertexInfo)
     {
-        made->draw = SignatureOf(pipelines->device, made, false);
-        made->drawIndexed = SignatureOf(pipelines->device, made, true);
-        status = made->draw != nullptr && made->drawIndexed != nullptr ? mrhi_success
-                                                                       : mrhi_errorPlatform;
+        status = MakeSignature(pipelines->device, made, false, &made->draw);
+        if (status == mrhi_success)
+        {
+            status = MakeSignature(pipelines->device, made, true, &made->drawIndexed);
+        }
     }
     return Finish(pipelines, handle, status, pipeline->byProgram, tag, handleOut);
 }

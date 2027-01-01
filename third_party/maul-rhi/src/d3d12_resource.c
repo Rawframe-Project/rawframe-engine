@@ -100,7 +100,7 @@ mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects, mrhiDeviceRefusal* re
         !mrhiD3d12OpenKept(&objects->kept, device, refusal))
     {
         mrhiD3d12CloseObjects(objects);
-        return mrhi_errorCapacity;
+        return mrhiD3d12Refused(refusal->nativeResult);
     }
     objects->viewStep = ID3D12Device_GetDescriptorHandleIncrementSize(
         device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -126,38 +126,34 @@ void mrhiD3d12CloseObjects(mrhiD3d12Objects* objects)
 }
 
 // A committed resource in the default heap, shared with other devices
-// or not: nullptr when D3D12 makes none.
-static ID3D12Resource* CommitIn(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
-                                D3D12_HEAP_FLAGS flags, const char* label, size_t labelLength)
+// or not; nullptr on a failure.
+static mrhiResult CommitIn(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
+                           D3D12_HEAP_FLAGS flags, const char* label, size_t labelLength,
+                           ID3D12Resource** resourceOut)
 {
-    ID3D12Resource* resource = nullptr;
-    if (FAILED(ID3D12Device_CreateCommittedResource(objects->device, &s_defaultHeap, flags, desc,
-                                                    D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                    &IID_ID3D12Resource, (void**)&resource)))
+    *resourceOut = nullptr;
+    HRESULT result = ID3D12Device_CreateCommittedResource(
+        objects->device, &s_defaultHeap, flags, desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+        &IID_ID3D12Resource, (void**)resourceOut);
+    if (SUCCEEDED(result))
     {
-        return nullptr;
+        mrhiD3d12Label((ID3D12Object*)*resourceOut, label, labelLength);
     }
-    mrhiD3d12Label((ID3D12Object*)resource, label, labelLength);
-    return resource;
-}
-
-static ID3D12Resource* Commit(const mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
-                              const char* label, size_t labelLength)
-{
-    return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, label, labelLength);
+    return mrhiD3d12Status(result);
 }
 
 // A resource in the device's memory, placed in a range or committed.
-static ID3D12Resource* Make(mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
-                            const char* label, size_t labelLength, mrhiD3d12Allocation* rangeOut)
+static mrhiResult Make(mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
+                       const char* label, size_t labelLength, mrhiD3d12Allocation* rangeOut,
+                       ID3D12Resource** resourceOut)
 {
-    ID3D12Resource* resource = mrhiD3d12PlaceResource(&objects->memory, desc, rangeOut);
-    if (resource == nullptr)
+    *resourceOut = mrhiD3d12PlaceResource(&objects->memory, desc, rangeOut);
+    if (*resourceOut == nullptr)
     {
-        return Commit(objects, desc, label, labelLength);
+        return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, label, labelLength, resourceOut);
     }
-    mrhiD3d12Label((ID3D12Object*)resource, label, labelLength);
-    return resource;
+    mrhiD3d12Label((ID3D12Object*)*resourceOut, label, labelLength);
+    return mrhi_success;
 }
 
 D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiD3d12Objects* objects,
@@ -191,11 +187,12 @@ mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef*
     }
     D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(objects, def);
     mrhiD3d12Allocation range;
-    ID3D12Resource* resource = Make(objects, &desc, def->label, def->labelLength, &range);
-    if (resource == nullptr)
+    ID3D12Resource* resource = nullptr;
+    mrhiResult status = Make(objects, &desc, def->label, def->labelLength, &range, &resource);
+    if (status != mrhi_success)
     {
         mrhiD3d12GiveSlot(&objects->bufferSlots, handle);
-        return mrhi_errorCapacity;
+        return status;
     }
     objects->buffers[handle - 1] = (mrhiD3d12Buffer){.resource = resource,
                                                      .number = ++objects->numbers,
@@ -260,21 +257,25 @@ mrhiResult mrhiD3d12CreateTexture(mrhiD3d12Objects* objects, const mrhiTextureDe
     bool shared = (def->usage & mrhi_textureShared) != 0;
     D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeTexture(def);
     mrhiD3d12Allocation range = {0};
-    ID3D12Resource* resource =
-        shared ? CommitIn(objects, &desc, D3D12_HEAP_FLAG_SHARED, def->label, def->labelLength)
-               : Make(objects, &desc, def->label, def->labelLength, &range);
+    ID3D12Resource* resource = nullptr;
     ID3D12Fence* fence = nullptr;
-    if (resource != nullptr && shared &&
-        FAILED(ID3D12Device_CreateFence(objects->device, 0, D3D12_FENCE_FLAG_SHARED,
-                                        &IID_ID3D12Fence, (void**)&fence)))
+    mrhiResult status = shared
+                            ? CommitIn(objects, &desc, D3D12_HEAP_FLAG_SHARED, def->label,
+                                       def->labelLength, &resource)
+                            : Make(objects, &desc, def->label, def->labelLength, &range, &resource);
+    if (status == mrhi_success && shared)
     {
-        ID3D12Resource_Release(resource);
-        resource = nullptr;
+        status = mrhiD3d12Status(ID3D12Device_CreateFence(
+            objects->device, 0, D3D12_FENCE_FLAG_SHARED, &IID_ID3D12Fence, (void**)&fence));
+        if (status != mrhi_success)
+        {
+            ID3D12Resource_Release(resource);
+        }
     }
-    if (resource == nullptr)
+    if (status != mrhi_success)
     {
         mrhiD3d12GiveSlot(&objects->textureSlots, handle);
-        return mrhi_errorCapacity;
+        return status;
     }
     *handleOut = mrhiD3d12HoldTexture(objects, handle, resource, def, fence);
     objects->textures[handle - 1].range = range;
@@ -293,21 +294,20 @@ uint32_t mrhiD3d12HoldTexture(mrhiD3d12Objects* objects, uint32_t handle, ID3D12
     return handle;
 }
 
-ID3D12Resource* mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
-                                        const D3D12_RESOURCE_DESC* desc, uint64_t offset)
+mrhiResult mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
+                                   const D3D12_RESOURCE_DESC* desc, uint64_t offset,
+                                   ID3D12Resource** resourceOut)
 {
-    ID3D12Resource* resource = nullptr;
-    return SUCCEEDED(ID3D12Device_CreatePlacedResource(objects->device, heap, offset, desc,
-                                                       D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                       &IID_ID3D12Resource, (void**)&resource))
-               ? resource
-               : nullptr;
+    *resourceOut = nullptr;
+    return mrhiD3d12Status(ID3D12Device_CreatePlacedResource(
+        objects->device, heap, offset, desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+        &IID_ID3D12Resource, (void**)resourceOut));
 }
 
-ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
-                                         const D3D12_RESOURCE_DESC* desc)
+mrhiResult mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
+                                    const D3D12_RESOURCE_DESC* desc, ID3D12Resource** resourceOut)
 {
-    return Commit(objects, desc, nullptr, 0);
+    return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, nullptr, 0, resourceOut);
 }
 
 ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def,
@@ -359,11 +359,12 @@ mrhiResult mrhiD3d12CreateQuerySet(mrhiD3d12Objects* objects, const mrhiQuerySet
         .Count = def->count,
     };
     ID3D12QueryHeap* heap = nullptr;
-    if (FAILED(ID3D12Device_CreateQueryHeap(objects->device, &desc, &IID_ID3D12QueryHeap,
-                                            (void**)&heap)))
+    HRESULT result =
+        ID3D12Device_CreateQueryHeap(objects->device, &desc, &IID_ID3D12QueryHeap, (void**)&heap);
+    if (FAILED(result))
     {
         mrhiD3d12GiveSlot(&objects->querySetSlots, handle);
-        return mrhi_errorCapacity;
+        return mrhiD3d12Status(result);
     }
     mrhiD3d12Label((ID3D12Object*)heap, def->label, def->labelLength);
     objects->querySets[handle - 1] = (mrhiD3d12QuerySet){

@@ -108,35 +108,51 @@ M2_NODISCARD static bool PairSolves(const m2World* world, int32_t shapeA, int32_
     return awakeA || awakeB;
 }
 
-void m2SelectContacts(m2World* world, m2ContactConstraint* constraints, int32_t begin, int32_t end)
+void m2SelectContacts(m2World* world, int32_t begin, int32_t end)
 {
-    for (int32_t i = begin; i < end; ++i)
+    for (int32_t k = begin; k < end; ++k)
     {
+        int32_t i = world->contacts.busyPairs[k];
+        // The flag of a solid pair says whether its contact has a point, and a sensor's
+        // is not solved: most pairs are passed over without a look at their contacts.
+        if (world->contacts.pairTouching[i] == 0)
+        {
+            world->contacts.pairScratch[k] = 0;
+            continue;
+        }
         const m2Manifold* manifold = &world->contacts.manifolds[i];
         int32_t shapeA = (int32_t)(world->contacts.pairKeys[i] >> 32);
         int32_t shapeB = (int32_t)(world->contacts.pairKeys[i] & 0xFFFFFFFFu);
         if (manifold->pointCount == 0 || !PairSolves(world, shapeA, shapeB))
         {
-            world->contacts.pairScratch[i] = 0;
+            world->contacts.pairScratch[k] = 0;
             continue;
         }
-        m2ContactConstraint* c = constraints + i;
-        c->pairIndex = i;
-        c->bodyA = world->shapes.shapeBody[shapeA];
-        c->bodyB = world->shapes.shapeBody[shapeB];
-        PairMasses(world, c);
-        // A solving pair has a dynamic body. Its int8 dominance ranks below
-        // the 128 of a static or kinematic body, and the lower side keeps
-        // its mass, so a dynamic body always does, and a dynamic body's
-        // inverse mass is positive: the contact always has something to
-        // move.
-        M2_ASSERT(c->invMassA + c->invMassB > 0.0f);
-        c->pointCount = manifold->pointCount;
+        int32_t bodyA = world->shapes.shapeBody[shapeA];
+        int32_t bodyB = world->shapes.shapeBody[shapeB];
         int32_t dummy = world->bodies.bodyCapacity;
-        world->contacts.pairScratch[i] =
-            m2ContactEdge(IsDynamic(world, c->bodyA) ? c->bodyA : dummy,
-                          IsDynamic(world, c->bodyB) ? c->bodyB : dummy, c->pointCount);
+        world->contacts.pairScratch[k] =
+            m2ContactEdge(IsDynamic(world, bodyA) ? bodyA : dummy,
+                          IsDynamic(world, bodyB) ? bodyB : dummy, manifold->pointCount);
     }
+}
+
+// The pair, bodies, masses and point count of a solved pair's constraint. Made only
+// where a constraint is prepared: most contacts at rest go on without.
+static void Identify(const m2World* world, int32_t pair, m2ContactConstraint* c)
+{
+    uint64_t key = world->contacts.pairKeys[pair];
+    c->pairIndex = pair;
+    c->bodyA = world->shapes.shapeBody[(int32_t)(key >> 32)];
+    c->bodyB = world->shapes.shapeBody[(int32_t)(key & 0xFFFFFFFFu)];
+    PairMasses(world, c);
+    // A solving pair has a dynamic body. Its int8 dominance ranks below
+    // the 128 of a static or kinematic body, and the lower side keeps
+    // its mass, so a dynamic body always does, and a dynamic body's
+    // inverse mass is positive: the contact always has something to
+    // move.
+    M2_ASSERT(c->invMassA + c->invMassB > 0.0f);
+    c->pointCount = world->contacts.manifolds[pair].pointCount;
 }
 
 // Lays out count constraints of one point count, from colorOrder[first],
@@ -158,8 +174,11 @@ static int32_t AddBlocks(m2World* world, int32_t first, int32_t count, int32_t p
 
 void m2PlanContacts(m2World* world, m2ContactPlan* plan, float h)
 {
-    plan->soft[0] = m2MakeSoft(M2_CONTACT_HERTZ, M2_CONTACT_DAMPING_RATIO, h);
-    plan->soft[1] = m2MakeSoft(2.0f * M2_CONTACT_HERTZ, M2_CONTACT_DAMPING_RATIO, h);
+    // Against what stands a contact is twice as stiff.
+    plan->soft[0] =
+        m2MakeStiff(M2_CONTACT_HERTZ, M2_CONTACT_DAMPING_RATIO, h, M2_CONTACT_RATE_SHARE);
+    plan->soft[1] = m2MakeStiff(2.0f * M2_CONTACT_HERTZ, M2_CONTACT_DAMPING_RATIO, h,
+                                2.0f * M2_CONTACT_RATE_SHARE);
     int32_t twoCount[M2_GRAPH_COLORS + 1];
     plan->count = m2ColorContacts(world, plan->colorStart, twoCount);
     int32_t blockCount = 0;
@@ -197,9 +216,12 @@ M2_NODISCARD static bool SamePairs(const m2World* world, const m2ContactBlock* b
 
 static void PrepareBlock(const m2World* world, const m2ContactPlan* plan, m2ContactBlock* block)
 {
-    m2PrepareContactLanes(world, plan->constraints, plan->soft,
-                          world->solver.colorOrder + block->first, block->lanes, block->pointCount,
-                          block);
+    m2ContactConstraint lanes[M2_LANES];
+    for (int32_t lane = 0; lane < block->lanes; ++lane)
+    {
+        Identify(world, world->solver.colorOrder[block->first + lane], &lanes[lane]);
+    }
+    m2PrepareContactLanes(world, lanes, plan->soft, block->lanes, block->pointCount, block);
     for (int32_t lane = block->lanes; lane < M2_LANES; ++lane)
     {
         m2PadContactLane(world, block, lane, world->bodies.bodyCapacity);
@@ -257,9 +279,15 @@ void m2PrepareContactOverflow(m2World* world, const m2ContactPlan* plan, int32_t
     {
         const int32_t* order = world->solver.colorOrder + k;
         int32_t lanes = start + end - k < M2_LANES ? start + end - k : M2_LANES;
-        m2PrepareContactLanes(world, plan->constraints, plan->soft, order, lanes, 2, &block);
+        m2ContactConstraint made[M2_LANES];
         for (int32_t lane = 0; lane < lanes; ++lane)
         {
+            Identify(world, order[lane], &made[lane]);
+        }
+        m2PrepareContactLanes(world, made, plan->soft, lanes, 2, &block);
+        for (int32_t lane = 0; lane < lanes; ++lane)
+        {
+            plan->constraints[order[lane]] = made[lane];
             m2ReadContactLane(&block, lane, plan->constraints + order[lane]);
         }
     }

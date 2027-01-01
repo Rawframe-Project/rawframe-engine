@@ -165,6 +165,12 @@ mrhiResult mrhiMetalAcquire(uint64_t swapchain, uint64_t* imageOut)
     @autoreleasepool
     {
         CAMetalLayer* layer = made->layer;
+        // A layer without area shows nothing, though it gives drawables.
+        CGSize bounds = layer.bounds.size;
+        if (bounds.width <= 0.0 || bounds.height <= 0.0)
+        {
+            return mrhi_occluded;
+        }
         CGSize size = layer.drawableSize;
         if (size.width != made->width || size.height != made->height)
         {
@@ -176,13 +182,10 @@ mrhiResult mrhiMetalAcquire(uint64_t swapchain, uint64_t* imageOut)
             return mrhi_occluded;
         }
         *imageOut = (uint64_t)(uintptr_t)(void*)[drawable retain];
-        CGSize bounds = layer.bounds.size;
         double scale = layer.contentsScale;
-        bool shown = bounds.width > 0.0 && bounds.height > 0.0;
-        status =
-            shown && (bounds.width * scale != size.width || bounds.height * scale != size.height)
-                ? mrhi_suboptimal
-                : mrhi_success;
+        status = bounds.width * scale != size.width || bounds.height * scale != size.height
+                     ? mrhi_suboptimal
+                     : mrhi_success;
     }
     return status;
 }

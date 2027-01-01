@@ -123,6 +123,8 @@ typedef struct mrhiVulkanSlot
     // The frame's serial, the timeline value its end signals.
     uint64_t serial;
     mrhiVulkanTransients transients;
+    // The uploads of the core's region of the slot's number, which another
+    // slot's frame may read.
     VkDeviceMemory stagingMemory;
     VkBuffer staging;
     uint8_t* stagingBytes;
@@ -249,8 +251,8 @@ mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudget
 void mrhiVulkanFramesDestroy(mrhiVulkanFrames* frames);
 
 // Records and submits a frame, then presents its surface images:
-// mrhi_success, mrhi_errorCapacity with the budget that ran out in
-// budgetOut, or mrhi_errorDeviceLost.
+// mrhi_success, mrhi_errorCapacity or mrhi_errorMemory with what ran out in
+// budgetOut, mrhi_errorPlatform, or mrhi_errorDeviceLost.
 mrhiResult mrhiVulkanSubmit(mrhiVulkanFrames* frames, const mrhiDriverFrame* frame, uint64_t tag,
                             mrhiDiagnosticCode* budgetOut);
 
@@ -266,9 +268,9 @@ MRHI_NODISCARD bool mrhiVulkanWaitFrame(mrhiVulkanFrames* frames, uint64_t tag, 
 void mrhiVulkanRetireLater(mrhiVulkanFrames* frames, mrhiVulkanRetired kind, uint64_t handle);
 
 // Records a frame's work into its slot's batches (vulkan_record.c):
-// mrhi_success, or mrhi_errorCapacity when views or descriptor sets run
-// out, with the budget in budgetOut; resultOut is the device's failure
-// to begin or end a command buffer, VK_SUCCESS without one.
+// mrhi_success, mrhi_errorCapacity when descriptor sets run out, or
+// what Vulkan says where it makes no view, with the budget in budgetOut; resultOut is the device's
+// failure to begin or end a command buffer, VK_SUCCESS without one.
 mrhiResult mrhiVulkanRecord(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
                             const mrhiDriverFrame* frame, VkResult* resultOut,
                             mrhiDiagnosticCode* budgetOut);

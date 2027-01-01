@@ -167,7 +167,4 @@ mrhiResult mrhiVulkanCompileGraphics(const mrhiVulkanPipelines* pipelines, mrhiV
 mrhiResult mrhiVulkanFinish(mrhiVulkanPipelines* pipelines, uint32_t handle, mrhiResult status,
                             bool byProgram, uint64_t tag, uint64_t* handleOut);
 
-// The status a failed Vulkan call stands for.
-mrhiResult mrhiVulkanStatus(VkResult result);
-
 #endif // MAUL_RHI_SRC_VULKAN_PIPELINE_H

@@ -2,13 +2,12 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The Metal driver's frames. A frame is recorded at submission into
-// command buffers on the device's lanes (metal_lanes.h): its uploads are copied into the
-// slot's shared staging buffer, and its readbacks land in the slot's
-// shared mirror of the readback ring, copied into the ring once the
-// frame has finished. Declared resources are in private memory, each its
-// own object, in a set that is kept for later frames (metal_transient.h).
-// The query sets a frame resolves are cleared to 0 before its passes, so
-// a query it never writes resolves to 0. The last command buffer's
+// command buffers on the device's lanes (metal_lanes.h): its uploads are
+// read from the shared buffer the core wrote them to (uploadRegion), and
+// its readbacks land in the slot's shared mirror of the readback ring, copied into the ring once
+// the frame has finished. Declared resources are in private memory, each its own object, in a set
+// that is kept for later frames (metal_transient.h). The query sets a frame resolves are cleared to
+// 0 before its passes, so a query it never writes resolves to 0. The last command buffer's
 // completion hands the frame's shared textures over, lets the system take
 // its transients' memory back if it runs short, and signals a
 // semaphore, which waits take with their deadline; polls read the
@@ -104,6 +103,19 @@ static id<MTLComputePipelineState> MakeKernel(id<MTLDevice> device, const char* 
     return state;
 }
 
+// Grows a slot's shared buffer to hold bytes: false when Metal makes
+// none.
+static bool Reserve(id<MTLDevice> device, id<MTLBuffer>* buffer, uint64_t bytes)
+{
+    if (bytes == 0 || (*buffer != nil && (*buffer).length >= bytes))
+    {
+        return true;
+    }
+    [*buffer release];
+    *buffer = [device newBufferWithLength:(NSUInteger)bytes options:MTLResourceStorageModeShared];
+    return *buffer != nil;
+}
+
 mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refusal)
 {
     @autoreleasepool
@@ -135,11 +147,19 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refus
         mrhiRefusePart(refusal, mrhi_refusedQueue, 0, 0);
         return mrhi_errorPlatform;
     }
+    for (uint32_t i = 0; i < frames->uploadRegions; ++i)
+    {
+        if (!Reserve(frames->device, &frames->slots[i].staging, frames->uploadBytes))
+        {
+            mrhiRefusePart(refusal, mrhi_refusedMemory, frames->uploadBytes, 0);
+            return mrhi_errorMemory;
+        }
+    }
     if (frames->zeros == nil)
     {
         mrhiRefusePart(refusal, mrhi_refusedMemory,
                        (uint64_t)MRHI_METAL_ZERO_BYTES * (frames->fills ? 2 : 1), 0);
-        return mrhi_errorPlatform;
+        return mrhi_errorMemory;
     }
     return mrhi_success;
 }
@@ -227,19 +247,6 @@ void mrhiMetalCloseFrames(mrhiMetalFrames* frames)
     [frames->noDepth release];
     [frames->turn release];
     [frames->zeros release];
-}
-
-// Grows a slot's shared buffer to hold bytes: false when Metal makes
-// none.
-static bool Reserve(id<MTLDevice> device, id<MTLBuffer>* buffer, uint64_t bytes)
-{
-    if (bytes == 0 || (*buffer != nil && (*buffer).length >= bytes))
-    {
-        return true;
-    }
-    [*buffer release];
-    *buffer = [device newBufferWithLength:(NSUInteger)bytes options:MTLResourceStorageModeShared];
-    return *buffer != nil;
 }
 
 // Releases the frame's images once its command buffer, which presents
@@ -395,7 +402,7 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
     *encoder = (mrhiMetalEncoder){
         .frame = frame,
         .objects = frames->objects,
-        .staging = slot->staging,
+        .staging = frames->slots[frame->stagingRegion].staging,
         .readback = slot->readback,
         .zeros = frames->zeros,
         .clamp = frames->clamp,
@@ -457,16 +464,11 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
     bool made = false;
     @autoreleasepool
     {
-        made = Reserve(frames->device, &slot->staging, frame->stagingBytes) &&
-               Reserve(frames->device, &slot->readback, frame->readbackBytes) &&
+        made = Reserve(frames->device, &slot->readback, frame->readbackBytes) &&
                Reserve(frames->device, &slot->clamped, mrhiMetalClampedBytes(frame)) &&
                TakeObjects(frames, slot->commits.transients, frame);
         if (made)
         {
-            if (frame->stagingBytes > 0)
-            {
-                memcpy(slot->staging.contents, frame->staging, (size_t)frame->stagingBytes);
-            }
             Record(frames, slot, frame);
             ReleaseImages(frame);
         }
@@ -474,7 +476,7 @@ mrhiResult mrhiMetalSubmitFrame(mrhiMetalFrames* frames, const mrhiDriverFrame* 
     if (!made)
     {
         mrhiMetalDropSet(slot->commits.transients);
-        return mrhi_errorCapacity;
+        return mrhi_errorMemory;
     }
     slot->tag = tag;
     ++frames->submitted;

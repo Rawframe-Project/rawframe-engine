@@ -492,6 +492,14 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
            mrhi_diagnosticDriverMemoryAlignment);
 }
 
+static uint8_t* UploadRegion(void* self, uint32_t region)
+{
+    const DeviceLayer* device = self;
+    return device->inner.vtable->uploadRegion == nullptr
+               ? nullptr
+               : device->inner.vtable->uploadRegion(device->inner.self, region);
+}
+
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
     const DeviceLayer* device = self;
@@ -534,8 +542,8 @@ static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t
            mrhi_diagnosticDriverFrameWalk);
     mrhiResult status =
         device->inner.vtable->submitFrame(device->inner.self, frame, tag, budgetOut);
-    Expect(&device->watch,
-           status == mrhi_errorCapacity ? IsSubmitBudget(*budgetOut) : *budgetOut == 0,
+    bool ranOut = status == mrhi_errorCapacity || status == mrhi_errorMemory;
+    Expect(&device->watch, ranOut ? IsSubmitBudget(*budgetOut) : *budgetOut == 0,
            mrhi_diagnosticDriverSubmitBudget);
     return status;
 }
@@ -646,6 +654,7 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .uploadRegion = UploadRegion,
     .reserveMemory = ReserveMemory,
     .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,

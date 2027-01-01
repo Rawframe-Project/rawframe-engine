@@ -13,13 +13,14 @@
 // Clears every body's colors; the step's coloring starts here.
 void m2ClearColors(m2World* world);
 
-// Where a step's colored joints went: color c holds the plain joints in
-// blocks [blockStart[c], blockStart[c + 1]) and the others in slots
-// [slotStart[c], slotStart[c + 1]). The slot range at M2_GRAPH_COLORS is
-// the overflow, plain joints included, in slot order.
+// Where a step's colored joints went: color c holds the joints that lanes take in
+// blocks [blockStart[c], blockStart[c + 1]), each kind of them from kindStart[kind][c] on, and the
+// others in slots [slotStart[c], slotStart[c + 1]). The slot range at M2_GRAPH_COLORS is the
+// overflow, whatever lanes would take included, in slot order.
 typedef struct m2JointColors
 {
     int32_t blockStart[M2_GRAPH_COLORS + 1];
+    int32_t kindStart[m2_jointBlockKinds][M2_GRAPH_COLORS];
     int32_t slotStart[M2_GRAPH_COLORS + 2];
 } m2JointColors;
 
@@ -45,5 +46,17 @@ static inline uint64_t m2ContactEdge(int32_t bodyA, int32_t bodyB, int32_t point
 // first: twoCount[c] of them. The overflow keeps pair order. Returns how
 // many are solved.
 int32_t m2ColorContacts(m2World* world, int32_t* colorStart, int32_t* twoCount);
+
+// Above the colors' bits: the body has a contact or a joint that no color shows,
+// since those in the overflow do not take one.
+#define M2_TOUCHED_MARK (1u << 31)
+_Static_assert(M2_GRAPH_COLORS < 31, "the mark must not be taken for a color");
+
+// Whether the step solves a contact of a dynamic body, or a joint, once both are
+// colored.
+M2_NODISCARD static inline bool m2IsColored(const m2World* world, int32_t body)
+{
+    return world->solver.colorMasks[body] != 0;
+}
 
 #endif // MAUL2D_SRC_GRAPH_COLOR_H

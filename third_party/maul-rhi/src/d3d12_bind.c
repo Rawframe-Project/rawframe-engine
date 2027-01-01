@@ -20,8 +20,8 @@
 // pass set for its container set again. A pipeline reading heaps points
 // its heap tables at the pass's heap's regions, its shader resource and
 // unordered access tables at the same descriptors. Each bind point keeps
-// the buffers its tables use, moved at each draw or dispatch to the states
-// they need.
+// the buffers its tables use, moved to the states they need at the first
+// draw or dispatch after the pipeline, a table or a buffer was set.
 
 #include "d3d12_bind.h"
 
@@ -133,6 +133,7 @@ void mrhiD3d12SetPipeline(mrhiD3d12Recorder* recorder, uint64_t handle)
 {
     const mrhiD3d12Pipeline* pipeline = &recorder->pipelines->pipelines[handle - 1];
     recorder->pipeline = pipeline;
+    recorder->buffersReady = false;
     ID3D12GraphicsCommandList* list = recorder->list;
     ID3D12GraphicsCommandList_SetPipelineState(list, pipeline->state);
     ID3D12RootSignature** root =
@@ -360,6 +361,7 @@ void mrhiD3d12BindTable(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     uint32_t point = PointOf(pipeline);
     uint32_t count = (uint32_t)command->b;
     MRHI_ASSERT(count <= MRHI_MAX_TABLE_BINDINGS);
+    recorder->buffersReady = false;
     mrhiD3d12Table* last = &recorder->lastTables[point][table];
     if (last->command != nullptr && last->pipeline->root == pipeline->root &&
         last->command->b == count &&
@@ -453,6 +455,7 @@ void mrhiD3d12BindBuffer(mrhiD3d12Recorder* recorder, const mrhiCommand* command
 {
     uint32_t object = (uint32_t)command->b;
     MRHI_ASSERT(object != 0 && object <= recorder->frame->resourceCount);
+    recorder->buffersReady = false;
     if (command->type == mrhiCommandIndexBuffer)
     {
         ID3D12Resource* resource = recorder->table[object - 1].resource;
@@ -522,37 +525,71 @@ static void SetVertices(mrhiD3d12Recorder* recorder)
     recorder->verticesChanged = false;
 }
 
-void mrhiD3d12Ready(mrhiD3d12Recorder* recorder)
+// Calls use for every buffer the pass has set, with the state its pipeline
+// uses it in: whether each call said true.
+MRHI_NODISCARD static bool ForEachBuffer(mrhiD3d12Recorder* recorder,
+                                         bool (*use)(mrhiD3d12Recorder*, uint32_t,
+                                                     D3D12_RESOURCE_STATES))
 {
     const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
-    MRHI_ASSERT(pipeline != nullptr);
     uint32_t point = PointOf(pipeline);
+    bool all = true;
     for (uint32_t t = 0; t < MRHI_D3D12_TABLES; ++t)
     {
         for (uint32_t i = 0; i < recorder->boundCounts[point][t]; ++i)
         {
             const mrhiD3d12Bound* bound = &recorder->bound[point][t][i];
-            mrhiD3d12Use(recorder, bound->object, bound->state);
+            all = use(recorder, bound->object, bound->state) && all;
         }
     }
-    if (!pipeline->compute)
+    if (pipeline->compute)
     {
-        if (recorder->indexObject != 0)
+        return all;
+    }
+    if (recorder->indexObject != 0)
+    {
+        all = use(recorder, recorder->indexObject, D3D12_RESOURCE_STATE_INDEX_BUFFER) && all;
+    }
+    for (uint32_t i = 0; i < recorder->vertexSlots; ++i)
+    {
+        if (recorder->vertices[i].object != 0)
         {
-            mrhiD3d12Use(recorder, recorder->indexObject, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+            all = use(recorder, recorder->vertices[i].object,
+                      D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER) &&
+                  all;
         }
-        for (uint32_t i = 0; i < recorder->vertexSlots; ++i)
-        {
-            if (recorder->vertices[i].object != 0)
-            {
-                mrhiD3d12Use(recorder, recorder->vertices[i].object,
-                             D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-            }
-        }
-        if (recorder->verticesChanged)
+    }
+    return all;
+}
+
+// Brings a buffer into a state.
+MRHI_NODISCARD static bool Bring(mrhiD3d12Recorder* recorder, uint32_t object,
+                                 D3D12_RESOURCE_STATES state)
+{
+    mrhiD3d12Use(recorder, object, state);
+    return true;
+}
+
+// Whether a buffer is in a state already.
+MRHI_NODISCARD static bool IsThere(mrhiD3d12Recorder* recorder, uint32_t object,
+                                   D3D12_RESOURCE_STATES state)
+{
+    return mrhiD3d12IsReady(recorder, object, state);
+}
+
+void mrhiD3d12Ready(mrhiD3d12Recorder* recorder)
+{
+    MRHI_ASSERT(recorder->pipeline != nullptr);
+    if (!recorder->buffersReady)
+    {
+        recorder->buffersReady = ForEachBuffer(recorder, Bring);
+        if (!recorder->pipeline->compute && recorder->verticesChanged)
         {
             SetVertices(recorder);
         }
     }
+    // What was set since would have to be brought there first.
+    MRHI_ASSERT(recorder->pipeline->compute || !recorder->verticesChanged);
+    MRHI_ASSERT(ForEachBuffer(recorder, IsThere));
     mrhiD3d12FlushBarriers(recorder);
 }

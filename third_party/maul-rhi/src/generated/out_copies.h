@@ -205,6 +205,8 @@ static inline void mrhiOutDeviceMemory(
     out->bufferUsedBytes = value.bufferUsedBytes;
     out->textureBlockBytes = value.textureBlockBytes;
     out->textureUsedBytes = value.textureUsedBytes;
+    out->frameBlockBytes = value.frameBlockBytes;
+    out->frameUsedBytes = value.frameUsedBytes;
 }
 
 static inline void mrhiOutDeviceLossReport(

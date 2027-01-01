@@ -42,6 +42,9 @@ extern "C"
         mrhi_deviceFrameDone = 0,
         // A pipeline's creation finished: its outcome is mrhi_success, the
         // error that ended it, or mrhi_errorStale when it was destroyed first.
+        // mrhi_errorPlatform is a pipeline the driver refuses; mrhi_errorMemory
+        // is one it found no memory to compile, where it says so: Metal and a
+        // browser do not, and answer mrhi_errorPlatform.
         mrhi_devicePipelineReady = 1,
         // A readback's frame finished: its outcome is mrhi_success, and
         // mrhiRequest_TakeReadback copies its bytes out, or the error that
@@ -117,10 +120,12 @@ extern "C"
     /// the device's queue has no room for the answer, or a pass's commands did
     /// not fit the frame's, the frame staying open to be dropped, or when the
     /// driver runs out of what it submits the frame with, which a diagnostic
-    /// names, the frame closing; `mrhi_errorPlatform` when the driver fails,
-    /// the frame closing, or when compiling meets a memory alignment of zero or
-    /// not a power of two from the driver, the frame staying open;
-    /// `mrhi_errorBusy` for a call from inside the device's allocator.
+    /// names, the frame closing; `mrhi_errorMemory` when the system or the GPU
+    /// has no memory for the frame, which a diagnostic names too, the frame
+    /// closing; `mrhi_errorPlatform` when the driver fails, the frame closing,
+    /// or when compiling meets a memory alignment of zero or not a power of two
+    /// from the driver, the frame staying open; `mrhi_errorBusy` for a call
+    /// from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device,
@@ -288,12 +293,12 @@ extern "C"
     /// @param imageOut  Receives the frame's id for the image, or a null id
     ///                  without one or on any failure.
     /// @return `mrhi_success` or `mrhi_suboptimal` with an image;
-    /// `mrhi_occluded` without one, the window hidden or without size;
-    /// `mrhi_errorOutOfDate` without one, the surface to be configured again
-    /// first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid` for a NULL argument;
-    /// `mrhi_errorStale` for a surface the instance no longer has;
-    /// `mrhi_errorState` for a device without an open frame, a frame already
-    /// compiled, or a surface not configured on the device;
+    /// `mrhi_occluded` without one, the window minimized or without size, or no
+    /// image within a second; `mrhi_errorOutOfDate` without one, the surface to
+    /// be configured again first; `mrhi_errorDeviceLost`; `mrhi_errorInvalid`
+    /// for a NULL argument; `mrhi_errorStale` for a surface the instance no
+    /// longer has; `mrhi_errorState` for a device without an open frame, a
+    /// frame already compiled, or a surface not configured on the device;
     /// `mrhi_errorCapacity` when the device's frameResources budget is reached;
     /// `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety

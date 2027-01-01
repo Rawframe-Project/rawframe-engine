@@ -17,20 +17,6 @@
 #include <stdalign.h>
 #include <string.h>
 
-mrhiResult mrhiVulkanStatus(VkResult result)
-{
-    switch (result)
-    {
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-        return mrhi_errorCapacity;
-    case VK_ERROR_DEVICE_LOST:
-        return mrhi_errorDeviceLost;
-    default:
-        return mrhi_errorPlatform;
-    }
-}
-
 mrhiResult mrhiVulkanPipelinesInit(mrhiVulkanPipelines* pipelines, mrhiDeviceRefusal* refusal)
 {
     const VkPipelineCacheCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};

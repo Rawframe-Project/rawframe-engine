@@ -464,6 +464,11 @@ typedef enum {
     KEST_OP_NEXT_LESS_I, // u16 slot, u16 limit slot, u16 backward offset
     KEST_OP_NEXT_LESS_U, // u16 slot, u16 limit slot, u16 backward offset
 
+    // What moving a wide value costs a budget beside the step, in front of the
+    // instruction that moves it. One that moves `kest_moved_freely` slots or
+    // fewer has none in front of it, and the verifier asks that of each.
+    KEST_OP_WEIGH, // u16 slots
+
     // Working memory: where the heap is, kept in a slot, and the heap put back
     // to it. What the program made in between is gone. A body that is refused
     // does not reach the second of these, so the machine puts back what a run
@@ -1219,6 +1224,11 @@ typedef enum {
 } KestExact;
 
 double kest_exactly(uint16_t which, double value);
+
+// How many slots an instruction may move in the step it takes anyway: 64, or 2
+// under `KEST_TIGHT`, which makes a wide value of nearly every one so that any
+// program asks whether the compiler says what each costs.
+uint32_t kest_moved_freely(void);
 
 // What an instruction is called. The list of them is `value.c`'s and this is
 // the one way anything else asks it, which is what keeps a machine that says

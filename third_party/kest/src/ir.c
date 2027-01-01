@@ -2705,6 +2705,11 @@ bool kest_ir_asked_off(const char *name, atomic_int *decided) {
     return known != 0;
 }
 
+uint32_t kest_moved_freely(void) {
+    static atomic_int tight = -1;
+    return kest_ir_asked_off("KEST_TIGHT", &tight) ? 2 : 64;
+}
+
 const char *kest_ir_verify(const KestIrBody *body) {
     for (uint32_t i = 0; i < body->op_count; i++) {
         const KestIrOp *op = &body->ops[i];
