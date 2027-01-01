@@ -45,7 +45,31 @@ bool refusedAt(std::string_view text, WorldKestError error, std::string_view lin
     return false;
 }
 
+/// Whether the refusal of `text` says `value` under `key`; nothing for not at all.
+bool refusalSays(std::string_view text, std::string_view key, std::string_view value) {
+    const auto kGame = parseGame(text);
+    std::string_view said;
+    for (const auto& field : kGame.has_value() ? std::span<const result::ContextField>{} : kGame.error().context()) {
+        said = field.key == key ? std::string_view{field.value} : said;
+    }
+    return !kGame.has_value() && said == value;
+}
+
 } // namespace
+
+RAWFRAME_TEST(ARefusedLineNamesWhatItReadAndWhatIsNearest) {
+    constexpr std::string_view kHead = "program p.kest\n"
+                                       "component 0d3f8a3e-7c55-4b8e-9d0e-2a61f3c4b5a1 a.position Position\n"
+                                       "component 5b1c9e22-4f07-4d3a-8c6b-91e7d2a0f4c8 a.coin Coin\n";
+    const std::string kUnknown = std::string{kHead} + "system a.take simulation take read a.position write a.cion\n";
+    RAWFRAME_EXPECT(refusalSays(kUnknown, "read", "a.cion") && refusalSays(kUnknown, "nearest", "a.coin"));
+    const std::string kFar = std::string{kHead} + "spawn 1 velocity\n";
+    RAWFRAME_EXPECT(refusalSays(kFar, "read", "velocity") && refusalSays(kFar, "nearest", ""));
+    const std::string kLine = std::string{kHead} + "sytem a.take simulation take read a.coin\n";
+    RAWFRAME_EXPECT(refusalSays(kLine, "read", "sytem") && refusalSays(kLine, "nearest", "system"));
+    // A word of any length is not compared.
+    RAWFRAME_EXPECT(refusalSays(std::string(100'000, 's') + "\n", "nearest", ""));
+}
 
 RAWFRAME_TEST(AGameDescriptionParses) {
     auto game = parseGame("# movers\n"
@@ -856,6 +880,7 @@ RAWFRAME_TEST(BadLinesAreRefusedWhereTheyAre) {
     constexpr std::string_view kProgram = "program p.kest\n";
     RAWFRAME_EXPECT(refusedAt("program p.kest\nbuild x\n", WorldKestError::BadGameLine, "2"));
     RAWFRAME_EXPECT(refusedAt("component 1234 a.b T\n", WorldKestError::BadGameLine, "1"));
+    RAWFRAME_EXPECT(refusalSays("component my-coin a.b T\n", "not a UUID", "my-coin"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nprogram q.kest\n", WorldKestError::BadGameLine, "2"));
     // No program at all is said at the last line read.
     RAWFRAME_EXPECT(refusedAt("spawn 1 a.b\n", WorldKestError::BadGameLine, "1"));

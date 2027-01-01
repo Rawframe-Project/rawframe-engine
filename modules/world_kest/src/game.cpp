@@ -620,8 +620,9 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             const base::Bits128Parse kId =
                 kWords.size() == 4 ? schema::parseStableIdText(kWords[1]) : base::Bits128Parse{};
             if (!kId.parsed || kId.value == base::Bits128{}) {
-                return badLine(
-                    number, WorldKestError::BadGameLine, "a component line is `component <uuid> <name> <Kest type>`");
+                auto refused = badLine(number, "a component line is `component <uuid> <name> <Kest type>`").error();
+                return std::unexpected{kWords.size() == 4 ? std::move(refused).withContext("not a UUID", kWords[1])
+                                                          : std::move(refused)};
             }
             game.components.push_back(GameComponent{.id = schema::ComponentTypeId{kId.value},
                                                     .name = std::string{kWords[2]},
@@ -1083,9 +1084,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             game.spawns.push_back(std::move(spawn));
         } else {
-            return badLine(number,
-                           WorldKestError::BadGameLine,
-                           "a line starts with program, component, system, spawn, replicate, player, or input");
+            return unknownLine(number, kKeyword);
         }
     }
     if (!haveProgram) {
@@ -1162,7 +1161,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     }
     for (const auto& [line, name] : uses) {
         if (!declared(game, name)) {
-            return badLine(line, WorldKestError::UnknownName, "a line names a component the game does not declare");
+            return nearestOf(name, game.components, &GameComponent::name)
+                .refuse(line, WorldKestError::UnknownName, "a line names a component the game does not declare");
         }
     }
     // Every player holds the moment its client saw.
@@ -1172,8 +1172,8 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     for (const auto& [line, name] : collisionUses) {
         if (std::ranges::find(game.collision.classes, name, &GameCollisionClass::name) ==
             game.collision.classes.end()) {
-            return badLine(
-                line, WorldKestError::UnknownName, "a collision rule names a class the game does not declare");
+            return nearestOf(name, game.collision.classes, &GameCollisionClass::name)
+                .refuse(line, WorldKestError::UnknownName, "a collision rule names a class the game does not declare");
         }
     }
     if ((!game.collision.classes.empty() || haveDefault) && !game.physics.has_value()) {
