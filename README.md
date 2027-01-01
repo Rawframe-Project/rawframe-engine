@@ -532,7 +532,7 @@ Each effect is a component on the player. Leave one out and it costs nothing.
 fn lens(count: i32, meters: [model.AutoExposure], hidden: [model.AmbientOcclusion], blooms: [model.Bloom],
         mirrors: [model.ScreenSpaceReflections], blurs: [model.DepthOfField], smears: [model.MotionBlur]) {
     for i in 0..count {
-        meters[i] = model.AutoExposure(4.0, 15.0, 3.0, 1.0, 0.0, 0.1, 0.9, 0.0, 0.0, 0.0, 0.0)
+        meters[i] = model.AutoExposure(4.0, 15.0, 3.0, 1.0, 0.0, 0.1, 0.9, 0.0, 0.0, 0.0, 0.0, false)
         hidden[i] = model.AmbientOcclusion(0.8, 1.0)
         blooms[i] = model.Bloom(0.04, 0.0)
         mirrors[i] = model.ScreenSpaceReflections(12.0)

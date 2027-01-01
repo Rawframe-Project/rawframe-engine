@@ -13,8 +13,8 @@ struct Exposure
 // fractions left out, the compensation, and the seconds since the frame
 // before: low, high, compensation, elapsed; whether to go at once, and
 // the middle's weight; and the metered EV100 up to which a compensation for
-// the dark holds, that from which the plain one does, above it, and the
-// dark's.
+// the dark holds, that from which the plain one does, above it, the dark's,
+// and one where neither is named and the picture is held to `heldTo`.
 struct Meter
 {
     float4 bounds;
@@ -88,6 +88,19 @@ void histogram(uint3 invocation : SV_DispatchThreadID, uint index : SV_GroupInde
     }
 }
 
+// The stops over the meter's gray a picture metered at `metered` is held to, before what
+// the game adds. The meter's gray is a tenth of white. A clear noon,
+// 4,000 cd/m², is held a stop and a half over it, and the rest to less and less the darker
+// it is, so that a dusk looks darker than the day and a night darker than that.
+// By how bright people want to see a picture of a luminance (Krawczyk, Myszkowski and
+// Seidel, 2005).
+float heldTo(float metered)
+{
+    const float luminance = exp2(metered) * (12.5 / 100.0);
+    const float key = 1.03 - 2.0 / (2.0 + log2(luminance + 1.0) * 0.30103);
+    return 1.5 + log2(key / 0.673);
+}
+
 // The histogram's lit bins, less the darkest `low` and the brightest past
 // `high` of their texels, averaged in log2 luminance into an EV100 (a
 // sensor of ISO 100, K 12.5) less the compensation of that EV, kept within the
@@ -135,7 +148,8 @@ void adapt()
     const float metered = sum / weight + log2(100.0 / 12.5);
     // One compensation where the two ends are out of order.
     const float lit = meter.dusk.y > meter.dusk.x ? saturate((metered - meter.dusk.x) / (meter.dusk.y - meter.dusk.x)) : 1.0;
-    const float target = clamp(metered - lerp(meter.dusk.z, meter.fractions.z, lit), meter.bounds.x, meter.bounds.y);
+    const float more = meter.dusk.w > 0.5 ? heldTo(metered) + meter.fractions.z : lerp(meter.dusk.z, meter.fractions.z, lit);
+    const float target = clamp(metered - more, meter.bounds.x, meter.bounds.y);
     const float now = exposure[0].value.x;
     const float change = target - now;
     // The last is one once a picture with light was metered: until then nothing

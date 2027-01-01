@@ -717,7 +717,7 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     };
     // A dim sky of 50 candela per square meter and nothing else, after one as
     // bright as a sunny day's EV100 of 15, metered at ten EV a second, a tenth of
-    // a second a frame.
+    // a second a frame, to the meter's gray at every hour.
     SceneFrame frame = looking();
     frame.lights.sun = {0, 0, 0};
     frame.lights.ground = {0, 0, 0};
@@ -726,7 +726,7 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     frame.metering = {
         .enabled = true,
         .settings =
-            {.minimum = 0, .maximum = 20, .brighten = 10, .darken = 10, .compensation = 0, .low = 0.1F, .high = 0.9F},
+            {.minimum = 0, .maximum = 20, .brighten = 10, .darken = 10, .low = 0.1F, .high = 0.9F, .flat = true},
         .elapsed = 0.1F};
     static_cast<void>(drawn(**framer, **made, frame, kMeshes));
     frame.lights.sky = {50, 50, 50};

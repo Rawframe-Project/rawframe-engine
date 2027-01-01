@@ -69,10 +69,11 @@ PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept {
 MeterBlock meterOf(const render_scene::SceneFrame& frame) noexcept {
     const render_scene::SceneMetering& kMetering = frame.metering;
     const render_scene::AutoExposure& kAsked = kMetering.settings;
+    const bool kByHour = !kAsked.flat && kAsked.bright <= kAsked.dark;
     return {.bounds = {kAsked.minimum, kAsked.maximum, kAsked.brighten, kAsked.darken},
             .fractions = {kAsked.low, kAsked.high, kAsked.compensation, kMetering.elapsed},
             .snap = {kMetering.snap ? 1.0F : 0.0F, kAsked.centered, 0, 0},
-            .dusk = {kAsked.dark, kAsked.bright, kAsked.darkCompensation, 0}};
+            .dusk = {kAsked.dark, kAsked.bright, kAsked.darkCompensation, kByHour ? 1.0F : 0.0F}};
 }
 
 FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, std::uint32_t height) noexcept {

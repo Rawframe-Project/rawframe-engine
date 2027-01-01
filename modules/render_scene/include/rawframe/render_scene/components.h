@@ -201,6 +201,8 @@ struct AutoExposure {
     float maximum = 0;
     float brighten = 0;
     float darken = 0;
+    /// On top of what the hour has (`heldTo` in `meter.slang`), unless there are two
+    /// ends or it is `flat`.
     float compensation = 0;
     float low = 0;
     float high = 0;
@@ -212,6 +214,8 @@ struct AutoExposure {
     float dark = 0;
     float bright = 0;
     float darkCompensation = 0;
+    /// Every hour as bright as the meter's gray, before the compensations.
+    bool flat = false;
 
     friend bool operator==(const AutoExposure&, const AutoExposure&) = default;
 };
