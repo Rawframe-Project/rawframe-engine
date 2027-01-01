@@ -7,6 +7,7 @@
 #include <array>
 #include <new>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace rawframe::result {
@@ -218,6 +219,19 @@ Error Error::withContext(std::string_view key, std::string_view value) && {
     next->addContext(key, value);
     next->cause = std::move(detail_->cause);
     return Error{class_, std::move(next)};
+}
+
+Error Error::withPath(std::string_view key, std::string_view path) && {
+    if (path.size() <= kMaximumContextValueBytes) {
+        return std::move(*this).withContext(key, path);
+    }
+    constexpr std::string_view kDots = "...";
+    std::size_t from = path.size() - (kMaximumContextValueBytes - kDots.size());
+    // On to the first byte of a code point.
+    while (from < path.size() && (static_cast<unsigned char>(path[from]) & 0xC0U) == 0x80U) {
+        ++from;
+    }
+    return std::move(*this).withContext(key, std::string{kDots} + std::string{path.substr(from)});
 }
 
 Error Error::mappedTo(ErrorClass errorClass,

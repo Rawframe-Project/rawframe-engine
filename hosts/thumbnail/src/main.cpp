@@ -43,7 +43,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -68,16 +67,12 @@ void say(const char* what, const std::string& about) {
 }
 
 std::optional<std::vector<std::byte>> readBytes(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
+    const std::optional<std::string> kFile = rawframe::base::readWholeFile(path, std::size_t{1} << 30U);
+    if (!kFile.has_value()) {
         return std::nullopt;
     }
-    std::vector<char> read{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    std::vector<std::byte> bytes(read.size());
-    std::ranges::transform(read, bytes.begin(), [](char each) {
-        return static_cast<std::byte>(each);
-    });
-    return bytes;
+    const std::span<const std::byte> kBytes = std::as_bytes(std::span{*kFile});
+    return std::vector<std::byte>{kBytes.begin(), kBytes.end()};
 }
 
 std::unique_ptr<render::Device> opened() {

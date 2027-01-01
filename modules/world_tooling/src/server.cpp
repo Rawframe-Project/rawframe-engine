@@ -872,7 +872,7 @@ result::Result<std::unique_ptr<ToolingServer>> ToolingServer::create(network::Pr
         return result::fail(result::ErrorClass::InvalidArgument,
                             kToolingDomain,
                             code(ToolingError::Configuration),
-                            "a tooling token is at least 32 bytes");
+                            "a tooling token (tooling.token_file) is at least 32 bytes");
     }
     auto state = std::make_unique<State>();
     state->provider = &provider;

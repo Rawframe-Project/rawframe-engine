@@ -5,6 +5,7 @@
 #if RAWFRAME_FILE_SYSTEM
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -54,7 +55,7 @@ bool writeOpened(const std::filesystem::path& path, std::span<const std::byte> b
 } // namespace
 
 #if defined(_WIN32)
-std::optional<std::string> readWholeFile(const std::filesystem::path& path) {
+std::optional<std::string> readWholeFile(const std::filesystem::path& path, std::size_t most) {
     // Shared for deletion too, so moveOver can put a new file at `path`
     // while this one reads the old; a stream shares no deletion.
     const HANDLE kFile = ::CreateFileW(path.c_str(),
@@ -70,6 +71,10 @@ std::optional<std::string> readWholeFile(const std::filesystem::path& path) {
     constexpr DWORD kBlock = DWORD{1} << 20U;
     std::string text;
     if (LARGE_INTEGER size{}; ::GetFileSizeEx(kFile, &size) != 0) {
+        if (static_cast<std::uint64_t>(size.QuadPart) > most) {
+            ::CloseHandle(kFile);
+            return std::nullopt;
+        }
         text.reserve(static_cast<std::size_t>(size.QuadPart) + kBlock);
     }
     bool read = true;
@@ -79,18 +84,18 @@ std::optional<std::string> readWholeFile(const std::filesystem::path& path) {
         DWORD got = 0;
         read = ::ReadFile(kFile, text.data() + kHad, kBlock, &got, nullptr) != 0;
         text.resize(kHad + got);
-        if (!read || got == 0) {
+        if (!read || got == 0 || text.size() > most) {
             break;
         }
     }
     ::CloseHandle(kFile);
-    if (!read) {
+    if (!read || text.size() > most) {
         return std::nullopt;
     }
     return text;
 }
 #else
-std::optional<std::string> readWholeFile(const std::filesystem::path& path) {
+std::optional<std::string> readWholeFile(const std::filesystem::path& path, std::size_t most) {
     std::ifstream file{path, std::ios::binary};
     if (!file) {
         return std::nullopt;
@@ -99,20 +104,23 @@ std::optional<std::string> readWholeFile(const std::filesystem::path& path) {
     std::string text;
     std::error_code error;
     if (const auto kSize = std::filesystem::file_size(path, error); !error) {
+        if (kSize > most) {
+            return std::nullopt;
+        }
         text.reserve(static_cast<std::size_t>(kSize) + kBlock);
     }
     // Until a read comes short: what the file holds then, if it grew or
-    // shrank since its size was asked.
+    // shrank since its size was asked. A device has no size and no end.
     for (;;) {
         const std::size_t kHad = text.size();
         text.resize(kHad + kBlock);
         file.read(text.data() + kHad, static_cast<std::streamsize>(kBlock));
         text.resize(kHad + static_cast<std::size_t>(file.gcount()));
-        if (!file) {
+        if (!file || text.size() > most) {
             break;
         }
     }
-    if (file.bad()) {
+    if (file.bad() || text.size() > most) {
         return std::nullopt;
     }
     return text;

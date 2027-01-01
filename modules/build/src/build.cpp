@@ -1,6 +1,7 @@
 #include "rawframe/build/build.h"
 
 #include "compress.h"
+#include "rawframe/base/files.h"
 #include "rawframe/build/chunking.h"
 #include "rawframe/build/errors.h"
 #include "rawframe/content/manifest.h"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <optional>
 #include <vector>
@@ -30,12 +30,11 @@ std::unexpected<result::Error> refuse(BuildError error, std::string_view why, st
 }
 
 std::optional<std::vector<std::byte>> readFile(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
+    const std::optional<std::string> kText = base::readWholeFile(path, std::size_t{1} << 30U);
+    if (!kText.has_value()) {
         return std::nullopt;
     }
-    const std::string kText{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    const auto kBytes = std::as_bytes(std::span{kText.data(), kText.size()});
+    const auto kBytes = std::as_bytes(std::span{*kText});
     return std::vector<std::byte>{kBytes.begin(), kBytes.end()};
 }
 

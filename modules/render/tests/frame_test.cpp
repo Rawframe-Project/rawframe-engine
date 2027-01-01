@@ -751,7 +751,8 @@ RAWFRAME_TEST(AFilmHasOnePictureAStepAndNoneThatLacksAnything) {
     // has any red, which only those that lacked something had.
     std::vector<int> filmed;
     for (int at = 0; at < 8; ++at) {
-        const auto kBytes = base::readWholeFile(kFolder / ("00000" + std::to_string(at) + ".tga"));
+        const auto kBytes =
+            base::readWholeFile(kFolder / ("00000" + std::to_string(at) + ".tga"), std::size_t{1} << 30U);
         if (kBytes.has_value() && kBytes->size() == 18 + (kSide * kSide * 4)) {
             RAWFRAME_EXPECT((*kBytes)[20] == 0);
             filmed.push_back(((*kBytes)[19] != 0 ? 1 : 0) + ((*kBytes)[18] != 0 ? 2 : 0));
@@ -1266,7 +1267,7 @@ RAWFRAME_TEST(AnEditorShowsTheNewestSharedPictureAndGivesTheOtherBack) {
     render::SharedPicturesReader reader{kFile, *kEditor, &takenHere};
     reader.follow();
     RAWFRAME_EXPECT(reader.generation() == 1 && reader.refused().empty() && !reader.shown().has_value());
-    const std::optional<std::string> kNote = base::readWholeFile(kDirectory / "shared.taken");
+    const std::optional<std::string> kNote = base::readWholeFile(kDirectory / "shared.taken", std::size_t{1} << 30U);
     RAWFRAME_EXPECT(kNote.has_value() && render::takenOf(std::as_bytes(std::span{kNote->data(), kNote->size()})) == 1U);
     for (const render::SharedTexture& kEach : pictures.textures) {
         render::closeHandles(kEach);

@@ -4,6 +4,7 @@
 #include "put.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/file_lock.h"
+#include "rawframe/base/files.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/cook/errors.h"
@@ -21,7 +22,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -181,13 +181,9 @@ result::Result<std::filesystem::path> freshDirectory(std::optional<base::FileLoc
 }
 
 std::vector<std::byte> bytesOf(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    const std::vector<char> kRead{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    std::vector<std::byte> made(kRead.size());
-    std::ranges::transform(kRead, made.begin(), [](char each) {
-        return static_cast<std::byte>(each);
-    });
-    return made;
+    const std::string kRead = base::readWholeFile(path, std::size_t{1} << 30U).value_or(std::string{});
+    const std::span<const std::byte> kBytes = std::as_bytes(std::span{kRead});
+    return {kBytes.begin(), kBytes.end()};
 }
 
 /// What a program was built into: the scene's container and the shadow's, a

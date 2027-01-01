@@ -1,5 +1,6 @@
 #include "folders.h"
 
+#include "rawframe/base/files.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/library.h"
@@ -13,7 +14,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -107,11 +107,7 @@ std::string escapedForPlist(std::string_view text) {
 } // namespace
 
 std::optional<std::string> readText(const fs::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    if (!file) {
-        return std::nullopt;
-    }
-    return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    return rawframe::base::readWholeFile(path, std::size_t{64} << 20U);
 }
 
 bool writeText(const fs::path& path, std::string_view text) {

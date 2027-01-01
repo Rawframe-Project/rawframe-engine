@@ -30,6 +30,8 @@
 // launcher names as `content.composition` beside `content.library`.
 
 #include "http_origin.h"
+#include "rawframe/base/files.h"
+#include "rawframe/content/composition_record.h"
 #include "rawframe/content/identity.h"
 #include "rawframe/content/library.h"
 #include "rawframe/install/errors.h"
@@ -38,8 +40,6 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -120,8 +120,8 @@ int run(std::string_view command, const std::filesystem::path& library, int argc
         return 1;
     }
     if (command == "update" && argc == 5) {
-        std::ifstream file{argv[3], std::ios::binary};
-        const std::string kRecord{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+        const std::string kRecord = rawframe::base::readWholeFile(argv[3], rawframe::content::kMaximumCompositionRecord)
+                                        .value_or(std::string{});
         auto origin = originOf(argv[4], authorities);
         const auto kDone = origin.has_value() ? installation->update(kRecord, **origin)
                                               : rawframe::result::Result<rawframe::install::UpdateReport>{

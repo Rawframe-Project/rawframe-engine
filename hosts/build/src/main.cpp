@@ -30,6 +30,7 @@
 // moves the channel's own pointer too, where another engine built the game that
 // is there. Each prints the Release and the sequence.
 
+#include "rawframe/base/files.h"
 #include "rawframe/build/build.h"
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/identity.h"
@@ -45,7 +46,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -103,8 +103,7 @@ int makeKey(std::string_view publisher, const std::filesystem::path& directory) 
 }
 
 std::string readText(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    return rawframe::base::readWholeFile(path, std::size_t{64} << 20U).value_or(std::string{});
 }
 
 /// A Build's manifest's identity section, or none: what `install` and
@@ -449,9 +448,7 @@ int main(int argc, char** argv) {
     }
     std::optional<rawframe::build::PublisherKey> signer;
     if (argc == 11) {
-        std::ifstream file{argv[10], std::ios::binary};
-        const std::string kText{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-        auto key = rawframe::build::readPublisherKey(kText);
+        auto key = rawframe::build::readPublisherKey(readText(argv[10]));
         if (!key.has_value()) {
             print(key.error());
             return 1;

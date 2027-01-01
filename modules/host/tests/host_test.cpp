@@ -503,7 +503,7 @@ RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
     drawn.draws = false;
     drawn.longAt = -1;
     RAWFRAME_EXPECT(mentions(log, "\"timeline_written\""));
-    const std::string kText = base::readWholeFile(kFile).value_or("");
+    const std::string kText = base::readWholeFile(kFile, std::size_t{1} << 30U).value_or("");
     RAWFRAME_EXPECT(kText.starts_with("[\n{") && kText.ends_with("}\n]\n"));
     for (const std::string_view kEach : {R"("name":"thread_name","pid":1,"tid":1,"args":{"name":"host"}})",
                                          R"("args":{"name":"drawing"}})",
@@ -525,7 +525,7 @@ RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
     RAWFRAME_EXPECT(run(kSettings + "\ntimeline.longer_than_ms = 50", log) == host::HostExit::Stopped);
     drawn.draws = false;
     RAWFRAME_EXPECT(mentions(log, "\"tooLongMs\":80"));
-    RAWFRAME_EXPECT(mentions(base::readWholeFile(kScratch / "timeline-long-1.json").value_or(""),
+    RAWFRAME_EXPECT(mentions(base::readWholeFile(kScratch / "timeline-long-1.json", std::size_t{1} << 30U).value_or(""),
                              R"("name":"test.drawing present","cat":"work")"));
     RAWFRAME_EXPECT(!std::filesystem::exists(kScratch / "timeline-long-2.json"));
     // One just before the end is written too, by a worker or by the stop, and
@@ -549,7 +549,8 @@ RAWFRAME_TEST(ATimelineSaysWhatEachThreadDidAndWaitedFor) {
     RAWFRAME_EXPECT(run("host.maximum_iterations = 3\nhost.cpu_workers = 1\ntimeline.seconds = 1\ntimeline.file = " +
                             kFile.generic_string(),
                         log) == host::HostExit::Stopped);
-    RAWFRAME_EXPECT(mentions(base::readWholeFile(kFile).value_or(""), R"("name":"iteration","cat":"work")"));
+    RAWFRAME_EXPECT(
+        mentions(base::readWholeFile(kFile, std::size_t{1} << 30U).value_or(""), R"("name":"iteration","cat":"work")"));
     // Nowhere to write it is said, and ends no run otherwise clean.
     reset();
     log.clear();

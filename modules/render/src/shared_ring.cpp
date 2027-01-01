@@ -81,7 +81,7 @@ bool SharedRing::taken() {
     if (taken_ || keys_.empty() || asked_++ % kAskEvery != 0) {
         return taken_;
     }
-    const std::optional<std::string> kNote = base::readWholeFile(takenPath_);
+    const std::optional<std::string> kNote = base::readWholeFile(takenPath_, std::size_t{1} << 20U);
     if (kNote.has_value() && takenOf(std::as_bytes(std::span{kNote->data(), kNote->size()})) == pictures_.generation) {
         taken_ = true;
         closeHandles();

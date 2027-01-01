@@ -1,5 +1,6 @@
 #include "rawframe/game_content/cooked_content.h"
 
+#include "rawframe/base/files.h"
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/errors.h"
 #include "rawframe/content/manifest.h"
@@ -9,7 +10,6 @@
 #include <iterator>
 
 #if RAWFRAME_FILE_SYSTEM
-#include <fstream>
 #endif
 
 namespace rawframe::game_content {
@@ -18,18 +18,14 @@ namespace {
 
 #if RAWFRAME_FILE_SYSTEM
 constexpr std::string_view kManifestName = "content.manifest";
-
-std::string readText(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-}
+constexpr std::size_t kMostManifestBytes = std::size_t{64} << 20U;
 
 result::Result<std::vector<content::ManifestEntry>> entriesOf(std::string_view text,
                                                               const std::filesystem::path& root) {
     auto entries = content::readManifest(text);
     if (!entries.has_value()) {
         return std::unexpected<result::Error>{
-            std::move(entries).error().withContext("path", (root / kManifestName).string())};
+            std::move(entries).error().withPath("path", (root / kManifestName).string())};
     }
     return entries;
 }
@@ -57,7 +53,16 @@ result::Result<std::unique_ptr<CookedContent>> CookedContent::open(execution::Ex
     if (root.has_value()) {
         RAWFRAME_TRY_ASSIGN(content::ContentSource source, content::ContentSource::directory(*root));
         sources.push_back(std::move(source));
-        made->manifestText_ = readText(*root / kManifestName);
+        std::optional<std::string> text = base::readWholeFile(*root / kManifestName, kMostManifestBytes);
+        if (!text.has_value()) {
+            return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
+                                                               content::kContentDomain,
+                                                               code(content::ContentError::SourceUnavailable),
+                                                               "what was cooked has no manifest that can be read")
+                                                      .error()
+                                                      .withPath("path", (*root / kManifestName).string())};
+        }
+        made->manifestText_ = std::move(*text);
         RAWFRAME_TRY_ASSIGN(std::vector<content::ManifestEntry> entries, entriesOf(made->manifestText_, *root));
         made->manifests_.push_back(std::move(entries));
     }
@@ -177,7 +182,7 @@ result::Result<bool> CookedContent::refresh() {
     if (!root_.has_value()) {
         return false;
     }
-    std::string text = readText(*root_ / kManifestName);
+    std::string text = base::readWholeFile(*root_ / kManifestName, kMostManifestBytes).value_or(std::string{});
     if (text == manifestText_) {
         return false;
     }

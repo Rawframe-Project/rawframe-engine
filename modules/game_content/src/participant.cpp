@@ -1,15 +1,15 @@
+#include "rawframe/base/files.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/content/composition_record.h"
 #include "rawframe/content/errors.h"
 #include "rawframe/content/library.h"
 #include "rawframe/game_content/cooked_content.h"
 #include "rawframe/game_content/registrar.h"
 
-#include <iterator>
 #include <string>
 
 #if RAWFRAME_FILE_SYSTEM
-#include <fstream>
 #endif
 
 namespace rawframe::game_content {
@@ -73,15 +73,27 @@ public:
                                  "without content.root")
                         .error()};
             }
-            std::ifstream file{std::string{*kComposition}, std::ios::binary};
-            const std::string kRecord{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-            RAWFRAME_TRY_ASSIGN(content_,
-                                CookedContent::openComposition(*context.blockingIoExecutor(),
-                                                               context.owner(),
-                                                               context.scope(),
-                                                               context.clock(),
-                                                               kRecord,
-                                                               std::filesystem::path{std::string{*kLibrary}}));
+            const std::optional<std::string> kRecord =
+                base::readWholeFile(std::string{*kComposition}, content::kMaximumCompositionRecord);
+            if (!kRecord.has_value()) {
+                return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
+                                                                   content::kContentDomain,
+                                                                   code(content::ContentError::SourceUnavailable),
+                                                                   "content.composition names no file that can be read")
+                                                          .error()
+                                                          .withPath("content.composition", *kComposition)};
+            }
+            auto opened = CookedContent::openComposition(*context.blockingIoExecutor(),
+                                                         context.owner(),
+                                                         context.scope(),
+                                                         context.clock(),
+                                                         *kRecord,
+                                                         std::filesystem::path{std::string{*kLibrary}});
+            if (!opened.has_value()) {
+                return std::unexpected<result::Error>{
+                    std::move(opened).error().withPath("content.composition", *kComposition)};
+            }
+            content_ = std::move(*opened);
             return {};
         }
         // A library alone plays the Composition it has active, the
@@ -97,7 +109,11 @@ public:
             }
             const std::filesystem::path kRoot{std::string{*kLibrary}};
             RAWFRAME_TRY_ASSIGN(const content::Library kHeld, content::Library::directory(kRoot));
-            RAWFRAME_TRY_ASSIGN(const std::string kRecord, kHeld.activeComposition());
+            auto record = kHeld.activeComposition();
+            if (!record.has_value()) {
+                return std::unexpected<result::Error>{std::move(record).error().withPath("content.library", *kLibrary)};
+            }
+            const std::string kRecord = std::move(*record);
             RAWFRAME_TRY_ASSIGN(
                 content_,
                 CookedContent::openComposition(

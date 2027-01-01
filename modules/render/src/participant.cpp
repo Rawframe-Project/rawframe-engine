@@ -600,7 +600,7 @@ private:
             cacheTooLarge_ = !error;
             return;
         }
-        if (auto read = base::readWholeFile(*cachePath_)) {
+        if (auto read = base::readWholeFile(*cachePath_, std::size_t{1} << 30U)) {
             const auto kBytes = std::as_bytes(std::span{read->data(), read->size()});
             cache_.assign(kBytes.begin(), kBytes.end());
             cacheRead_ = cache_.size();

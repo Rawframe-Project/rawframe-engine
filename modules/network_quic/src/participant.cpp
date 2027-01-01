@@ -38,17 +38,20 @@ std::unexpected<result::Error> badFile(std::string_view why) {
     return result::fail(result::ErrorClass::InvalidArgument, kQuicDomain, code(QuicError::BadCertificate), why);
 }
 
-result::Result<std::string> readFile(const std::string& path) {
+/// The file at `path`, which `setting` names.
+result::Result<std::string> readFile(std::string_view setting, const std::string& path) {
     std::FILE* file = std::fopen(path.c_str(), "rb");
     if (file == nullptr) {
-        return badFile("a QUIC identity or pin file cannot be opened");
+        return std::unexpected<result::Error>{
+            badFile("a QUIC identity or pin file cannot be opened").error().withPath(setting, path)};
     }
     std::string text(kMaximumFileBytes + 1, '\0');
     const std::size_t kRead = std::fread(text.data(), 1, text.size(), file);
     const bool kFailed = std::ferror(file) != 0;
     std::fclose(file);
     if (kFailed || kRead > kMaximumFileBytes) {
-        return badFile("a QUIC identity or pin file cannot be read, or is too large");
+        return std::unexpected<result::Error>{
+            badFile("a QUIC identity or pin file cannot be read, or is too large").error().withPath(setting, path)};
     }
     text.resize(kRead);
     return text;
@@ -174,7 +177,7 @@ private:
     /// The awaited pin, once its file is there. Its server writes it whole, so
     /// what holds anything else is no pin, and is waited on no longer.
     void lookForPin() {
-        const auto kText = readFile(*awaitedPin_);
+        const auto kText = readFile("network.quic.pin_file", *awaitedPin_);
         if (!kText.has_value() || trimmed(*kText).empty()) {
             return;
         }
@@ -275,8 +278,8 @@ result::Result<std::optional<Certificate>> identityOf(const composition::Configu
         return std::optional<Certificate>{};
     }
     Certificate read;
-    RAWFRAME_TRY_ASSIGN(read.certificatePem, readFile(std::string{*kCertificateFile}));
-    RAWFRAME_TRY_ASSIGN(read.privateKeyPem, readFile(std::string{*kKeyFile}));
+    RAWFRAME_TRY_ASSIGN(read.certificatePem, readFile("network.quic.certificate_file", std::string{*kCertificateFile}));
+    RAWFRAME_TRY_ASSIGN(read.privateKeyPem, readFile("network.quic.private_key_file", std::string{*kKeyFile}));
     return std::optional<Certificate>{std::move(read)};
 }
 
@@ -291,7 +294,7 @@ result::Result<std::optional<Fingerprint>> pinOf(const composition::Configuratio
         return std::optional<Fingerprint>{kParsed};
     }
     if (kPinFile.has_value()) {
-        RAWFRAME_TRY_ASSIGN(const std::string kText, readFile(std::string{*kPinFile}));
+        RAWFRAME_TRY_ASSIGN(const std::string kText, readFile("network.quic.pin_file", std::string{*kPinFile}));
         RAWFRAME_TRY_ASSIGN(const Fingerprint kParsed, parseFingerprint(trimmed(kText)));
         return std::optional<Fingerprint>{kParsed};
     }
@@ -347,7 +350,12 @@ result::Result<composition::ParticipantOwner> makeQuic(composition::ParticipantC
     }
     std::optional<Fingerprint> identity;
     if (settings.certificate.has_value()) {
-        RAWFRAME_TRY_ASSIGN(identity, fingerprintOf(*settings.certificate));
+        auto made = fingerprintOf(*settings.certificate);
+        if (!made.has_value()) {
+            return std::unexpected<result::Error>{std::move(made).error().withPath(
+                "network.quic.certificate_file", configuration.path("network.quic.certificate_file").value_or(""))};
+        }
+        identity = *made;
     }
     // A self-signed identity is renewed a day before it would end, or
     // `network.quic.renew_ms` after the first iteration and each renewal.

@@ -19,10 +19,11 @@
 namespace rawframe::base {
 
 /// The whole of the file at `path`, as its bytes; none where it cannot be
-/// opened or read. Read in large blocks: a stream's iterator, a character
+/// opened or read, or holds more than `most`: what a file that is none of its
+/// kind may fill is for each caller to say. Read in large blocks: a stream's iterator, a character
 /// at a time, took a tenth of a second for four megabytes on Windows.
 /// Opened so moveOver can put a new file in its place meanwhile.
-[[nodiscard]] std::optional<std::string> readWholeFile(const std::filesystem::path& path);
+[[nodiscard]] std::optional<std::string> readWholeFile(const std::filesystem::path& path, std::size_t most);
 
 /// The file at `from` moved over the one at `to`, in one step; whether it
 /// moved. A reader that has `to` open keeps reading what it opened. On

@@ -28,7 +28,7 @@ SharedPicturesReader::~SharedPicturesReader() {
 
 void SharedPicturesReader::follow() {
     if (asked_++ % kReadEvery == 0) {
-        const std::optional<std::string> kText = base::readWholeFile(path_);
+        const std::optional<std::string> kText = base::readWholeFile(path_, std::size_t{1} << 20U);
         const std::optional<SharedPictures> kPictures =
             kText.has_value() ? sharedPicturesOf(std::as_bytes(std::span{kText->data(), kText->size()})) : std::nullopt;
         if (kPictures.has_value() && kPictures->generation != generation_ &&

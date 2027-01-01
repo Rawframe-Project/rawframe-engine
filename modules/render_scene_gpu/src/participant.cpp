@@ -674,7 +674,7 @@ private:
             refusedStates("the pipeline states are too long");
             return;
         }
-        const std::optional<std::string> kText = base::readWholeFile(*statesPath_);
+        const std::optional<std::string> kText = base::readWholeFile(*statesPath_, std::size_t{64} << 20U);
         if (!kText.has_value()) {
             return;
         }

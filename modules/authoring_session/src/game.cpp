@@ -68,7 +68,7 @@ std::filesystem::path sidecarOf(const std::filesystem::path& source) {
 } // namespace
 
 std::optional<std::string> readFile(const std::filesystem::path& path) {
-    std::optional<std::string> file = base::readWholeFile(path);
+    std::optional<std::string> file = base::readWholeFile(path, std::size_t{1} << 30U);
     if (file.has_value()) {
         rawframe::document::endLinesWithLineFeeds(*file);
     }
