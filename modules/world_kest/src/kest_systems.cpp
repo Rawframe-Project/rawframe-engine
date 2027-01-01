@@ -395,6 +395,19 @@ private:
             context.idle = true;
             return {};
         }
+        if (SharedFuel* const kShared = doorway_->sharedFuel.get(); kShared != nullptr) {
+            const std::uint64_t kCopying = chunks_.size() + (journalBytes / kCopiedBytesAStep);
+            kShared->take(std::min(kCopying, fuel));
+            if (kCopying >= fuel) {
+                return std::unexpected{kShared->told(
+                    refuse(result::ErrorClass::ResourceExhausted,
+                           WorldKestError::SharedFuelExhausted,
+                           "what is copied for a handler of the mod takes more steps than the tick has left for it "
+                           "(kest.mod_fuel_per_tick, kest.all_mods_fuel_per_tick)")
+                        .error())};
+            }
+            fuel -= kCopying;
+        }
         // What it scans, copied once for the run's calls: World memory is
         // not lent past the chunk it lies in.
         for (Scan& scan : scans_) {

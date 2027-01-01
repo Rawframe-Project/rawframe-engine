@@ -59,7 +59,7 @@ struct Codes final : diagnostics::Sink {
 struct Greedy {
     std::shared_ptr<const schema::SchemaRegistry> registry;
     std::unique_ptr<world::World> world;
-    std::shared_ptr<SharedFuel> fuel = std::make_shared<SharedFuel>(kSteps, 3);
+    std::shared_ptr<SharedFuel> fuel;
     ModFuelPart part;
     std::unique_ptr<KestSystems> systems;
     std::optional<world::Schedule> schedule;
@@ -71,7 +71,8 @@ struct Greedy {
     diagnostics::Router router{diagnostics::RouterSettings{}, sinks};
     world_runtime::SystemFailures told{{"test", "failed"}, {"test", "runs_again"}, "a handler failed"};
 
-    explicit Greedy(std::string mod = "fan/greedy") {
+    explicit Greedy(std::string mod = "fan/greedy", std::uint64_t steps = kSteps)
+        : fuel(std::make_shared<SharedFuel>(steps, 3)) {
         part.add(std::move(mod), fuel);
         schema::RegistryBuilder builder;
         builder.add(schema::ComponentDescriptor{
@@ -183,6 +184,20 @@ RAWFRAME_TEST(AModsCallsShareTheStepsOfATick) {
     RAWFRAME_EXPECT(greedy.left(6) == 1'000 && !greedy.aside());
     greedy.take(1'000);
     RAWFRAME_EXPECT(greedy.left(7) == 0 && greedy.aside() && greedy.left(100) == 0);
+}
+
+RAWFRAME_TEST(WhatIsCopiedForAModIsPaidInItsSteps) {
+    // The first handler touches one value of 256 KiB that it may write, and
+    // those are copied for it: 128 steps, and one for the call.
+    constexpr std::uint64_t kCopying = (std::uint64_t{65536} * 4 / world_kest::kCopiedBytesAStep) + 1;
+    for (const bool kEnough : {false, true}) {
+        Greedy mod{"fan/greedy", kCopying + (kEnough ? 100 : 0)};
+        for (int each = 0; each < 65536; ++each) {
+            mod.fill();
+        }
+        auto report = mod.schedule->runTick(*mod.world, mod.tick, *world::TickRate::of(60));
+        RAWFRAME_EXPECT(report.has_value() && report->failures.size() == (kEnough ? 2U : 3U));
+    }
 }
 
 RAWFRAME_TEST(AModThatSpendsTickAfterTickIsPutAside) {
