@@ -37,6 +37,10 @@ namespace rawframe::world_kest {
 /// The same in three dimensions, over the game's meshes and stands.
 [[nodiscard]] physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game, const GameFiles& files);
 
+/// Refuses a game whose spawn lines, and the scenes added to them, make more bodies
+/// than its physics line has room for: what found none would be there and not be solid.
+[[nodiscard]] result::Status roomForBodies(const GameDescription& game);
+
 /// Who is sent what: the interest line's coordinate fields, each a
 /// floating-point number of the position component, `layouts` the game's
 /// components' in declaration order. An entity leaves at an eighth beyond

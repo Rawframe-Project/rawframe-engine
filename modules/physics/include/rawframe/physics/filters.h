@@ -14,6 +14,7 @@
 #include "rawframe/physics/collision.h"
 #include "rawframe/result/result.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -50,6 +51,16 @@ public:
     [[nodiscard]] std::optional<std::size_t> classIndex(std::uint64_t id) const noexcept;
     [[nodiscard]] const ClassFilter& filter(std::size_t index) const noexcept {
         return filters_[index];
+    }
+    /// How many shapes a body may take beside what it is made of: a class that triggers
+    /// has one more for that.
+    [[nodiscard]] std::uint32_t shapesEach() const noexcept {
+        return std::ranges::any_of(filters_,
+                                   [](const ClassFilter& filter) {
+                                       return filter.triggerMask != 0;
+                                   })
+                   ? 2
+                   : 1;
     }
     [[nodiscard]] static constexpr std::uint64_t solidBit(std::size_t index) noexcept {
         return std::uint64_t{1} << index;

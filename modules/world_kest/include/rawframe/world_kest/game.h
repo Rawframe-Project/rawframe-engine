@@ -172,6 +172,11 @@ inline constexpr std::size_t kMaximumGameSystems = 4096;
 /// The most entities one spawn line may create.
 /// The most entities one spawn line makes, and all of them together.
 inline constexpr std::uint32_t kMaximumSpawnCount = 1U << 20U;
+/// The most parts a tick's physics is worked out in, and the most bodies a World
+/// may have room for: each takes some 12 KB, and a client makes the room that a
+/// stranger's game asks for.
+inline constexpr std::uint32_t kMaximumPhysicsSubsteps = 64;
+inline constexpr std::uint32_t kMaximumPhysicsBodies = 16'384;
 /// The `extension_points_per_game_max`.
 inline constexpr std::size_t kMaximumExtensionPoints = 64;
 /// The `mod_api_surface_bytes_max`: the bytes of the words
@@ -360,6 +365,8 @@ struct GamePhysics {
     float gravityY = -10;
     float gravityZ = 0;
     std::uint32_t substeps = 4;
+    /// How many bodies its World has room for at once.
+    std::uint32_t bodies = 4096;
 };
 
 /// A kind of ground an `area <name> <per meter> [enter <cost>]` line
