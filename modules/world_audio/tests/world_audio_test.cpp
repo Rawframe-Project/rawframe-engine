@@ -464,18 +464,26 @@ RAWFRAME_TEST(WhatIsPutSomewhereBendsNoPitch) {
         rig.mixer->render(out);
         return (out[959] - out[759]) * 48000 / 100;
     };
-    for (int frame = 0; frame < 5; ++frame) {
-        static_cast<void>(kPitch());
-    }
+    // A pitch follows what moves it a twentieth of a second late.
+    const auto kSettle = [&kPitch]() {
+        for (int frame = 0; frame < 30; ++frame) {
+            static_cast<void>(kPitch());
+        }
+    };
+    kSettle();
     const auto kPlain = [&kPitch]() {
         return std::abs(kPitch() - 1) < 0.02F;
     };
     RAWFRAME_EXPECT(kPlain());
     // At three hundred meters a second it bends; twenty meters on in one
     // update would too, but for that it was put there.
-    kGo(kSource, 3);
-    RAWFRAME_EXPECT(kPitch() < 0.7F);
-    static_cast<void>(kPitch());
+    float bent = 1;
+    for (int frame = 0; frame < 20; ++frame) {
+        kGo(kSource, 3);
+        bent = kPitch();
+    }
+    RAWFRAME_EXPECT(bent < 0.7F);
+    kSettle();
     kPut(kSource, 20);
     RAWFRAME_EXPECT(kPlain());
     kPut(kEar, 20);
@@ -850,6 +858,9 @@ RAWFRAME_TEST(AClientIsQuietOnceItsWindowHasStoodInTheBackgroundForHalfASecond) 
     RAWFRAME_EXPECT(kAt(Shown::Behind, 1'200) == -6 && kAt(Shown::Minimized, 1'300) == -6 &&
                     kAt(Shown::Minimized, 1'800) == -80 && kAt(Shown::Behind, 1'810) == -6 &&
                     kAt(Shown::InFront, 1'820) == 0);
+    // One minimized before there was anything to hear.
+    BackgroundWatch away{{.unfocused = 0, .minimized = -80}};
+    RAWFRAME_EXPECT(away.heed(Shown::Minimized, {}) == -80);
 }
 
 RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {

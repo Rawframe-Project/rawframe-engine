@@ -505,6 +505,7 @@ RAWFRAME_TEST(AMixInTheBackgroundFadesAndPlaysOnButForTheBusesThatAreHeardThere)
     for (const Case& each :
          {Case{kMusic, 1, 0}, Case{kMaster, 1, 0}, Case{kEffects, 1, 0}, Case{5, 3, 0}, Case{4, 1, 1}}) {
         auto mixer = *Mixer::create(made, {});
+        mixer->setBackground(0);
         RAWFRAME_EXPECT(mixer->play(constant(0.125F, 96'000), {.bus = each.bus}).has_value());
         RAWFRAME_EXPECT(near(kLast(*mixer, 512), each.before * 0.125F * kCentre));
         mixer->setBackground(-80);
@@ -517,6 +518,7 @@ RAWFRAME_TEST(AMixInTheBackgroundFadesAndPlaysOnButForTheBusesThatAreHeardThere)
     }
     // Turned back on its way it goes on from there, never in a step.
     auto mixer = *Mixer::create(made, {});
+    mixer->setBackground(0);
     RAWFRAME_EXPECT(mixer->play(constant(0.5F, 96'000), {.bus = kMusic}).has_value());
     static_cast<void>(render(*mixer, 512));
     float before = 0.5F * kCentre;
@@ -532,14 +534,14 @@ RAWFRAME_TEST(AMixInTheBackgroundFadesAndPlaysOnButForTheBusesThatAreHeardThere)
         }
     }
     RAWFRAME_EXPECT(lowest < 0.48F * kCentre && largest < 1.0F / 14'400 && near(before, 0.5F * kCentre, 1e-3F));
-    // One that begins while nothing is heard is where it would be once it is.
+    // A mix that is in the background from the first has no fade. One that begins while
+    // nothing is heard is where it would be once it is.
     auto ramp = std::make_shared<Clip>();
     for (std::size_t frame = 0; frame < 96'000; ++frame) {
         ramp->samples.push_back(static_cast<float>(frame) / 96'000);
     }
     auto silent = *Mixer::create(made, {});
     silent->setBackground(-80);
-    static_cast<void>(render(*silent, kFade + 512));
     RAWFRAME_EXPECT(silent->play(ramp, {.bus = kMusic}).has_value());
     RAWFRAME_EXPECT(std::ranges::all_of(render(*silent, 24'000), [](float sample) {
         return sample == 0;
@@ -587,6 +589,85 @@ RAWFRAME_TEST(ABentToneStaysNearTheTrueOne) {
     // A straight line between samples is off by 0.019.
     std::printf("off the tone by %.4f at most\n", furthest);
     RAWFRAME_EXPECT(furthest < 0.005F);
+}
+
+RAWFRAME_TEST(APitchToldOnceATickClimbsWithoutSteps) {
+    // From one to two in three seconds, as an engine that a car's speed drives: by its own
+    // pitch, by its bus's and the one's above, and with its Doppler, which each frame
+    // changes. The frames and the device's blocks fall unevenly on the ticks.
+    constexpr double kRate = 48'000;
+    double worst = 0;
+    enum class By : std::uint8_t {
+        Sound,
+        Buses,
+        Doppler,
+    };
+    for (const By kBy : {By::Sound, By::Buses, By::Doppler}) {
+        const auto kOther = [kBy](double seconds) {
+            return kBy == By::Doppler ? 1 + (0.05 * seconds) : 1;
+        };
+        for (const int kTicks : {20, 30, 60}) {
+            auto mixer = *Mixer::create(layout(), {});
+            const auto kPlay = mixer->play(sine(1'000, 48'000 * 7), {.bus = kMusic});
+            RAWFRAME_EXPECT(kPlay.has_value());
+            std::vector<float> heard;
+            std::size_t frameAt = 0;
+            for (std::size_t frame = 0; heard.size() < 48'000 * 3;) {
+                for (; frameAt <= heard.size(); frameAt += 784 + (16 * (++frame % 3))) {
+                    const double kSeconds = static_cast<double>(frameAt) / kRate;
+                    const auto kPitch =
+                        static_cast<float>((1 + (std::floor(kSeconds * kTicks) / kTicks / 3)) * kOther(kSeconds));
+                    if (kBy == By::Buses) {
+                        RAWFRAME_EXPECT(mixer->setBusDrive(kMusic, 0, std::sqrt(kPitch)) &&
+                                        mixer->setBusDrive(kMaster, 0, std::sqrt(kPitch)));
+                    } else {
+                        mixer->setPitch(*kPlay, kPitch);
+                    }
+                }
+                const std::vector<float> kOut = render(*mixer, 512);
+                for (std::size_t at = 0; at < kOut.size(); at += 2) {
+                    heard.push_back(kOut[at]);
+                }
+            }
+            // Four waves at a time, how many cents their pitch lies beside an even climb.
+            std::vector<double> rises;
+            for (std::size_t at = 24'000; at + 1 < heard.size(); ++at) {
+                if (heard[at] < 0 && heard[at + 1] >= 0) {
+                    rises.push_back(static_cast<double>(at) +
+                                    (heard[at] / static_cast<double>(heard[at] - heard[at + 1])));
+                }
+            }
+            std::vector<std::pair<double, double>> off;
+            for (std::size_t at = 0; at + 4 < rises.size(); at += 4) {
+                const double kPitch = 4 * kRate / (rises[at + 4] - rises[at]) / 1'000;
+                const double kSeconds = (rises[at] + rises[at + 4]) / 2 / kRate;
+                off.emplace_back(kSeconds, 1'200 * std::log2(kPitch / ((1 + (kSeconds / 3)) * kOther(kSeconds))));
+            }
+            // What is heard as a step: how far that goes within a hundredth of a second.
+            double most = 0;
+            for (std::size_t at = 0; at < off.size(); ++at) {
+                for (std::size_t to = at; to < off.size() && off[to].first < off[at].first + 0.01; ++to) {
+                    most = std::max(most, std::abs(off[to].second - off[at].second));
+                }
+            }
+            std::printf("by %s, %d times a second: at most %.1f cents within 10 ms beside an even climb\n",
+                        kBy == By::Sound   ? "its own pitch"
+                        : kBy == By::Buses ? "its bus and the one above"
+                                           : "its own and its Doppler",
+                        kTicks,
+                        most);
+            worst = std::max(worst, most);
+        }
+    }
+    RAWFRAME_EXPECT(worst < 4);
+    // One that stood for long is there at once.
+    auto mixer = *Mixer::create(layout(), {});
+    const auto kPlay = mixer->play(constant(0.5F, 48'000), {.bus = kMusic});
+    static_cast<void>(render(*mixer, 12'000));
+    mixer->setPitch(*kPlay, 4);
+    static_cast<void>(render(*mixer, 9'216));
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(*kPlay) == PlaybackState::Finished);
 }
 
 RAWFRAME_TEST(ALoopRepeatsItsRegion) {
@@ -719,12 +800,14 @@ RAWFRAME_TEST(ABusDriveTakesItsSoundsLevelAndPitch) {
     mixer->setBusDrive(kMusic, 0, 0);
     mixer->setBusDrive(kMusic, std::numeric_limits<float>::infinity(), 1);
     mixer->setBusDrive(9, 0, 4);
+    static_cast<void>(render(*mixer, 24'000));
     static_cast<void>(mixer->play(constant(0.5F, 1'000), {.bus = kMusic, .pan = -1}));
     out = render(*mixer, 1'280);
     RAWFRAME_EXPECT(near(out[2 * 600], 0.125F) && near(out[2 * 999], 0.125F) && out[2 * 1'000] == 0);
     // One that keeps its own time goes on by it.
     mixer->setBusDrive(kMaster, 0, 4);
     mixer->collect();
+    static_cast<void>(render(*mixer, 24'000));
     static_cast<void>(mixer->play(constant(0.5F, 1'000), {.bus = kMusic, .pan = -1, .keepsTime = true}));
     out = render(*mixer, 1'280);
     RAWFRAME_EXPECT(near(out[2 * 999], 0.125F) && out[2 * 1'000] == 0);
@@ -732,6 +815,7 @@ RAWFRAME_TEST(ABusDriveTakesItsSoundsLevelAndPitch) {
     mixer->setBusDrive(kMaster, 0, 8);
     mixer->setBusDrive(kMusic, 0, 8);
     mixer->collect();
+    static_cast<void>(render(*mixer, 24'000));
     static_cast<void>(mixer->play(constant(0.5F, 8'000), {.bus = kMusic, .pan = -1}));
     out = render(*mixer, 1'280);
     RAWFRAME_EXPECT(near(out[2 * 998], 0.25F) && out[2 * 1'001] == 0);
@@ -740,6 +824,7 @@ RAWFRAME_TEST(ABusDriveTakesItsSoundsLevelAndPitch) {
     mixer->setBusDrive(kMaster, 0, 1);
     mixer->setBusDrive(kMusic, 0, 1);
     mixer->collect();
+    static_cast<void>(render(*mixer, 24'000));
     static_cast<void>(mixer->play(constant(0.5F, 600), {.bus = kMusic, .pan = -1}));
     out = render(*mixer, 768);
     RAWFRAME_EXPECT(near(out[2 * 300], 0.5F) && near(out[2 * 599], 0.5F) && out[2 * 600] == 0);

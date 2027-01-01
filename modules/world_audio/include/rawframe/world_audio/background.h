@@ -19,7 +19,7 @@ namespace rawframe::world_audio {
 
 /// The level a client's mix is at. It goes down only once its window has stood so for
 /// half a second, so that a quick look at another is no hole in the sound, and up at
-/// once.
+/// once. One that is minimized from the first is there at once.
 class BackgroundWatch {
 public:
     explicit BackgroundWatch(const audio::Background& levels = {}) noexcept : levels_(levels) {
@@ -30,6 +30,7 @@ public:
 
 private:
     audio::Background levels_;
+    bool heeded_ = false;
     float level_ = 0;
     /// Since when a lower one is asked for.
     std::optional<execution::MonotonicInstant> lowerSince_;

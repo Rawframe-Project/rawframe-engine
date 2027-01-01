@@ -18,9 +18,10 @@ class BackgroundLevel {
 public:
     BackgroundLevel(const Layout& layout, std::uint32_t rate);
 
-    /// From any thread: the linear gain to go to, over the fade.
+    /// From any thread: the linear gain to go to, over the fade, or the first time at once.
     void set(float gain) noexcept {
         target_.store(gain, std::memory_order_relaxed);
+        told_.store(true, std::memory_order_release);
     }
 
     /// Takes the next `frames` of the fade. The mix thread's, as all below; whether
@@ -58,6 +59,9 @@ private:
     /// What the gain moves by in a frame of the fade.
     float step_;
     std::atomic<float> target_{1};
+    std::atomic<bool> told_{false};
+    /// The mix thread's: whether it has taken what it was first told.
+    bool begun_ = false;
     float from_ = 1;
     float slope_ = 0;
     float current_ = 1;
