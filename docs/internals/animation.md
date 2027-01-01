@@ -1,6 +1,6 @@
 # Animation
 
-Skeletal and property animation as deterministic simulation, played on the server where gameplay reads it and on clients where it is shown. The modules are `animation` (documents, sampling, graphs and their evaluation), `world_animation` (animators in the World) and `animation_import` (glTF skins and animations into documents).
+Skeletal and property animation as deterministic simulation, played on the server where gameplay reads it and on clients where it is shown. The modules are `animation` (documents, sampling, graphs and their evaluation), `world_animation` (animators in the World), `springs` (what hangs on a drawn figure) and `animation_import` (glTF skins and animations into documents).
 
 ## Documents
 
@@ -10,7 +10,8 @@ Animation is authored as text documents in one canonical form each, the `.rfanim
 - a **clip**: tracks of keys over a duration, with events and sync markers; property tracks and flipbooks are discrete tracks;
 - a **graph**: the one animation authority, a DAG of nodes on the shared graph grammar ([materials.md](materials.md#graph-documents)), driven by typed parameters: clips, blends, blend spaces with phase sync, additive layers, state machines with transitions, masks, two-bone IK and look-at stages, and root motion;
 - a **variant**: a graph with other clips, a source alone: it is cooked into the graph it makes;
-- a **mask**: which bones of a skeleton a part of a graph owns.
+- a **mask**: which bones of a skeleton a part of a graph owns;
+- **springs**: the chains of a skeleton that lag behind it, drawn and never simulated.
 
 A graph names its clips, and a clip its skeleton, by resource identity. `rawframe-animation from-gltf` writes a glTF's skin and animations as documents.
 
@@ -31,3 +32,5 @@ A dedicated server poses only what gameplay needs: an animator's `subset` names 
 ## On clients
 
 A client poses the animators it mirrors for drawing; skinned meshes are posed by a compute pass on the device. It steps them once a presented tick, and draws each between its last two poses, by how far the frame is from that tick to the next (`WorldAnimation::show`): limbs go on evenly at any frame rate, a tick late, while events and transitions come at their ticks. A figure less than 64 lines tall in the picture is posed less often (`Figures::nearly`): its graph is played one to four ticks ahead, no longer than a fifteenth of a second, and it goes to the pose found there, right within about half a line. How far ahead goes by how sharply it moves, and a step that plays another thing than was foretold, as a blow does, or whose goal to reach for or look at has moved, ends the way. Only drawing asks so: what a program reads, the events, root motion and the digest never depend on it. A frame system that asks for a bone is told the one that is drawn; a present system, the tick's. Presentation animation (a sprite sheet's frames, a look that is only shown) runs in present systems over the client's mirror and never reaches the server.
+
+A graph's springs (`rawframe/springs@1`) are hung on that pose last, in the picture alone: the `springs` module keeps how each figure's hang (`Swing`), moves them on by the presented time and writes them over the pose the palettes are made of. The World has no part in it, so a rollback, a restored World and a server know nothing of them. Maul Anim moves them, and is given only the bones the chains, colliders and centers need. Every scene that shows a World asks one `ShownFigures`, which hangs a figure once a picture, so both eyes of a headset see one mane. They fade in from 64 lines tall to 128, above where a figure is posed at every picture.
