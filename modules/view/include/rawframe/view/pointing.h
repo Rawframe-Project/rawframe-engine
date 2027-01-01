@@ -61,6 +61,9 @@ public:
         bool control = false;
         bool shift = false;
         bool secondary = false;
+        /// A finger's. Who touches a field asks for the keyboard on the screen,
+        /// closed or not; who has a mouse has keys as well.
+        bool finger = false;
     };
 
     /// The host's side: a mouse button or a touch went down at `x`, `y`
@@ -149,7 +152,7 @@ public:
                 finger_ = finger;
                 pointAt(x, y);
             }
-            pressed(x, y);
+            pressed(x, y, Held{.finger = true});
             break;
         case Touching::Moved:
             if (kFollowed) {

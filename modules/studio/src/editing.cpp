@@ -35,6 +35,7 @@ void ShellParticipant::pressAt(float x, float y) {
         followSplitter();
     }
     pressedAt_ = {x, y};
+    held_.touches += pointing_ != nullptr && pointing_->held().finger ? 1 : 0;
     docking_.pressedApart = 0;
     const bool kMoving = beforePress();
     const auto kHit = tree_->hit(root_, x, y);
@@ -561,7 +562,9 @@ void ShellParticipant::beginEdit(const FieldRow& row) {
     if (typing_ != nullptr) {
         const auto kPlace = tree_->placeOf(root_, row.value);
         typing_->focus(kPlace.has_value() ? view::UiTyping::Caret{kPlace->x, kPlace->y, kPlace->width, kPlace->height}
-                                          : view::UiTyping::Caret{});
+                                          : view::UiTyping::Caret{},
+                       view::KeyboardKind::Text,
+                       held_.touches);
     }
 }
 

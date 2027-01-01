@@ -297,7 +297,7 @@ void WorldUi::wheelAt(float x, float y, float deltaX, float deltaY) {
     }
 }
 
-void WorldUi::pressAt(float x, float y) {
+void WorldUi::pressAt(float x, float y, bool finger) {
     State& state = *state_;
     x /= state.zoom;
     y /= state.zoom;
@@ -337,7 +337,7 @@ void WorldUi::pressAt(float x, float y) {
     }
     if (entry != nullptr && entry->editable) {
         state.focusOn(*entry, true, false);
-        ++state.keyboardAsked;
+        state.keyboardAsked += finger ? 1 : 0;
         static_cast<void>(state.focus->edit->pointAt(kHit->x, kHit->y, false));
         state.placeCaret();
         return;

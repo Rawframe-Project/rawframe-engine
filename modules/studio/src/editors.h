@@ -122,6 +122,9 @@ struct ButtonParts {
 };
 
 struct EditorsHeld {
+    /// The presses a finger made, told with a field as it begins to be edited:
+    /// one touched again while it is asks for the keyboard again.
+    std::uint64_t touches = 0;
     /// The entity row pressed, until the press is let go: its identity too,
     /// since the document may be read again meanwhile, and what it held, where a
     /// document names its items by their places.
