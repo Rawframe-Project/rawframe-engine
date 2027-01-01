@@ -31,11 +31,21 @@ inline constexpr std::uint64_t kInstructionsAMillisecond = 5'000'000;
 /// told otherwise: a quarter of one of 60 a second, whatever their programs do.
 inline constexpr std::uint64_t kModStepsATick = 16'000;
 /// What the engine copies for a mod counts as its steps too, or one that does
-/// nothing could still hold a tick up: a step for each group of entities it is
-/// called for, and one for so many bytes it may write, which are copied out and
-/// back. Chosen so that they take no longer than a step at its dearest: 110 ns
-/// where that takes 150, on a fast desktop processor.
+/// nothing could still hold a tick up: a step for each call, which is one for
+/// each group of entities, one for each column lent to it, and one for so many bytes it may write, which are copied out
+/// and back. Chosen so that they take no longer than a step at its dearest: 110 ns where that takes 150, on a fast
+/// desktop processor.
 inline constexpr std::size_t kCopiedBytesAStep = 2048;
+
+/// The heap of a mod's machine that has `steps` a tick, unless the host is told
+/// otherwise. Kest walks a full heap for a step for each 64 bytes of it, so
+/// that a walk takes half of them at the most, and no mod loses a tick for
+/// what it held.
+[[nodiscard]] constexpr std::size_t modHeapBytes(std::uint64_t steps) noexcept {
+    constexpr std::uint64_t kLeast = std::uint64_t{8} << 10U;
+    constexpr std::uint64_t kMost = std::uint64_t{4} << 20U;
+    return static_cast<std::size_t>(steps >= kMost / 32 ? kMost : steps * 32 < kLeast ? kLeast : steps * 32);
+}
 static_assert(kModStepsATick * kMostInstructionsAStep <= kInstructionsAMillisecond * 1000 / 60 / 4);
 
 /// Counted in steps and ticks and never timed, so the same calls are refused

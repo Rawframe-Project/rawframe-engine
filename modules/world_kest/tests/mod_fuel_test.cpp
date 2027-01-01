@@ -188,8 +188,8 @@ RAWFRAME_TEST(AModsCallsShareTheStepsOfATick) {
 
 RAWFRAME_TEST(WhatIsCopiedForAModIsPaidInItsSteps) {
     // The first handler touches one value of 256 KiB that it may write, and
-    // those are copied for it: 128 steps, and one for the call.
-    constexpr std::uint64_t kCopying = (std::uint64_t{65536} * 4 / world_kest::kCopiedBytesAStep) + 1;
+    // those are copied for it: 128 steps, one for the call and one for the lend.
+    constexpr std::uint64_t kCopying = (std::uint64_t{65536} * 4 / world_kest::kCopiedBytesAStep) + 2;
     for (const bool kEnough : {false, true}) {
         Greedy mod{"fan/greedy", kCopying + (kEnough ? 100 : 0)};
         for (int each = 0; each < 65536; ++each) {

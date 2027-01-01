@@ -331,6 +331,28 @@ private:
         return kShared != nullptr && kShared->left(tick) == 0 && kShared->aside();
     }
 
+    /// Takes `steps` of the engine's own work from `fuel`, a mod's. One that
+    /// has too few is refused and left none, as one whose program ran out.
+    [[nodiscard]] result::Status pay(std::uint64_t steps, std::uint64_t& fuel) noexcept {
+        SharedFuel* const kShared = doorway_->sharedFuel.get();
+        if (kShared == nullptr) {
+            return {};
+        }
+        kShared->take(std::min(steps, fuel));
+        if (steps >= fuel) {
+            return std::unexpected{kShared
+                                       ->told(refuse(result::ErrorClass::ResourceExhausted,
+                                                     WorldKestError::SharedFuelExhausted,
+                                                     "calling a handler of the mod and copying what it may write take "
+                                                     "more steps than the tick has left for it "
+                                                     "(kest.mod_fuel_per_tick, kest.all_mods_fuel_per_tick)")
+                                                  .error())
+                                       .withContext("steps_needed", std::to_string(steps))};
+        }
+        fuel -= steps;
+        return {};
+    }
+
     [[nodiscard]] result::Status runUntimed(world::SystemContext& context) noexcept {
         RAWFRAME_TRY(watchLifecycle(context));
         std::uint64_t fuel = std::numeric_limits<std::uint64_t>::max();
@@ -395,19 +417,8 @@ private:
             context.idle = true;
             return {};
         }
-        if (SharedFuel* const kShared = doorway_->sharedFuel.get(); kShared != nullptr) {
-            const std::uint64_t kCopying = chunks_.size() + (journalBytes / kCopiedBytesAStep);
-            kShared->take(std::min(kCopying, fuel));
-            if (kCopying >= fuel) {
-                return std::unexpected{kShared->told(
-                    refuse(result::ErrorClass::ResourceExhausted,
-                           WorldKestError::SharedFuelExhausted,
-                           "what is copied for a handler of the mod takes more steps than the tick has left for it "
-                           "(kest.mod_fuel_per_tick, kest.all_mods_fuel_per_tick)")
-                        .error())};
-            }
-            fuel -= kCopying;
-        }
+        // Each call lends every column, and that is work of its own.
+        RAWFRAME_TRY(pay(chunks_.size() * (1 + columns_.size()), fuel));
         // What it scans, copied once for the run's calls: World memory is
         // not lent past the chunk it lies in.
         for (Scan& scan : scans_) {
@@ -437,6 +448,8 @@ private:
                           WorldKestError::JournalExhausted,
                           "the tick's systems would journal more than they may");
         }
+        // After the limit, or a mod would pay for what is not copied.
+        RAWFRAME_TRY(pay(journalBytes / kCopiedBytesAStep, fuel));
         doorway_->journaled += journalBytes;
         // The journal grows to the largest tick seen and is then reused.
         if (journal_.size() < journalBytes) {

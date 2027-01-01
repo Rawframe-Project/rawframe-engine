@@ -33,6 +33,8 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
     // Even parts, so that none is left less by what another takes.
     const std::uint64_t kEach =
         std::min(tickLimits.fuel, tickLimits.all / std::max<std::uint64_t>(files.modPrograms().size(), 1));
+    kest::MachineLimits each = limits;
+    each.heapBytes = limits.heapBytes != 0 ? limits.heapBytes : modHeapBytes(kEach);
     for (const GameModProgram& mod : files.modPrograms()) {
         std::string report;
         auto program = GameFiles::compileMod(mod, {}, &report);
@@ -129,7 +131,7 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
                                                                .doors = std::move(doors),
                                                                .components = {},
                                                                .prefabs = {},
-                                                               .limits = limits,
+                                                               .limits = each,
                                                                .sharedFuel = kShared,
                                                                .trust = kest::Trust::Untrusted,
                                                                .systems = declarations,
