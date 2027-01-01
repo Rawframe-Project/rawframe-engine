@@ -179,6 +179,7 @@ maniSpringJointSource jointOf(const animation::SpringJoint& joint, std::uint32_t
         kPull > 0 ? asTheirs(Vector{joint.gravity[0] / kPull, joint.gravity[1] / kPull, joint.gravity[2] / kPull})
                   : maniVec3{.x = 0, .y = -1, .z = 0};
     made.drag = static_cast<float>(joint.drag);
+    made.dragGrowth = static_cast<float>(joint.dragGrowth);
     made.limit = maniSpringLimitNone;
     made.limitRotation = maniQuat{.x = 0, .y = 0, .z = 0, .w = 1};
     if (joint.limit.has_value()) {
@@ -221,8 +222,6 @@ struct SpringSet::Made {
     };
     std::vector<Carried> carried;
     std::size_t bones = 0;
-    /// What of the air's way pushes: a free end then goes as fast as the air.
-    double caught = 0;
 };
 
 SpringSet::SpringSet(std::unique_ptr<const Made> made) noexcept : made_(std::move(made)) {
@@ -345,7 +344,6 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
     std::vector<std::uint32_t> groupOf(springs.chains.size());
     std::vector<std::vector<maniSpringJointSource>> joints(springs.chains.size());
     std::vector<maniSpringSource> chains(springs.chains.size());
-    std::size_t moved = 0;
     for (std::size_t each = 0; each < springs.chains.size(); ++each) {
         const animation::SpringChain& chain = springs.chains[each];
         groupOf[each] = static_cast<std::uint32_t>(each);
@@ -358,10 +356,6 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
                 std::ranges::find(chain.joints, at, &std::pair<std::uint32_t, animation::SpringJoint>::first);
             const animation::SpringJoint& joint = kOwn != chain.joints.end() ? kOwn->second : chain.joint;
             joints[each].push_back(jointOf(joint, placed[kBoneOf(chain.bones[at])]));
-            if (at + 1 < chain.bones.size() || chain.tip.has_value()) {
-                made->caught += joint.drag;
-                ++moved;
-            }
         }
         if (chain.tip.has_value()) {
             const std::string kName = kTipName(each);
@@ -378,8 +372,6 @@ result::Result<std::shared_ptr<const SpringSet>> SpringSet::make(const animation
                              .colliderGroupCount = 1,
                              .center = chain.center.has_value() ? placed[kBoneOf(*chain.center)] : MANI_NO_BONE};
     }
-    // One force for the whole set, so a set of unlike chains takes the mean of theirs.
-    made->caught /= static_cast<double>(std::max<std::size_t>(moved, 1));
     const maniSpringSetSource kSet{.skeleton = &made->skeleton,
                                    .colliders = colliders.data(),
                                    .colliderGroups = groups.data(),
@@ -468,15 +460,14 @@ void Swing::hang(const Around& around, double seconds, double weight, animation:
     }
     const auto kCount = static_cast<std::uint32_t>(state.bones.size());
     Vector place{};
-    Vector push{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
         place[axis] = around.position[axis] - state.origin[axis];
-        push[axis] = around.wind[axis] * made.caught;
     }
     const maniTransform kPlace = asTheirs(Transform{.translation = place, .rotation = around.rotation});
-    const maniVec3 kPush = asTheirs(push);
+    const maniVec3 kAir = asTheirs(around.wind);
     if (maniPose_WriteLocals(state.pose, 0, kCount, state.bones.data()) != mani_success ||
-        maniSpringState_Step(state.state, state.pose, &kPlace, &kPush, kGoesOn ? static_cast<float>(seconds) : 0.0F) !=
+        maniSpringState_Step(
+            state.state, state.pose, &kPlace, nullptr, &kAir, kGoesOn ? static_cast<float>(seconds) : 0.0F) !=
             mani_success ||
         maniSpringState_Apply(state.state, state.pose) != mani_success ||
         maniPose_ReadLocals(state.pose, 0, kCount, state.bones.data()) != mani_success) {
