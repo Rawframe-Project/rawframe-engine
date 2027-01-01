@@ -13,6 +13,10 @@ on:
         description: "macos, linux-arm64, android, fuzz, or windows; empty for all"
         required: false
         default: ""
+      rooms:
+        description: "On linux-arm64, a character in rooms that no run had before, as at night"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -132,12 +136,14 @@ jobs:
         run: cmake --preset clang-development
       - name: Build
         run: cmake --build out/clang-development -- -k 0
-      # A character is tried in closed rooms that no run before had: the first
-      # one's number is the run's, so a room that fails can be played again.
+      # At night a character is tried in closed rooms that no run before had:
+      # the first one's number is the run's, so a room that fails can be played
+      # again. A run by hand judges a commit, a release's too, and plays the
+      # test's own rooms, or it could be red by luck.
       - name: Test
         env:
-          RAWFRAME_FIRST_ROOM: ${{ github.run_number }}000
-          RAWFRAME_ROOMS: 300
+          RAWFRAME_FIRST_ROOM: ${{ (github.event_name == 'schedule' || inputs.rooms) && format('{0}000', github.run_number) || '4' }}
+          RAWFRAME_ROOMS: ${{ (github.event_name == 'schedule' || inputs.rooms) && '300' || '0' }}
         run: ctest --test-dir out/clang-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j4
       - name: What the tests skipped inside themselves
         if: ${{ !cancelled() }}
