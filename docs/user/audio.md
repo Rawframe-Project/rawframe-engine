@@ -102,7 +102,7 @@ A control without a source is what only the client knows. Its present systems se
 A control goes to a new number over `glide` seconds (0 to 10, default at once). Each of its 1 to 16 `drives` moves one thing by a `curve` as a sound's own drives have it, of two to sixteen points, straight between them and held past its ends:
 
 - **`volume`** is decibels, at most 24, on top of the bus's fader, its snapshots and the player's volume. What several controls give one bus adds up, to 24 at most.
-- **`pitch`** is a ratio, 0.125 to 8, times the pitch of every sound played into the bus or a bus under it. What several give multiplies, with the buses above too, within the same two. A sound that waits out of hearing goes on by it as well. Music keeps the time of its bars and does not follow.
+- **`pitch`** is a ratio, 0.125 to 8, times the pitch of every sound played into the bus or a bus under it. What several give multiplies, with the buses above too, within the same two. A sound that waits out of hearing goes on by it as well. One that changes more often than every 0.15 s is followed smoothly, a twentieth of a second late, without a `glide` too. Music keeps the time of its bars and does not follow.
 - **An effect's value** is named as a snapshot names it, by `effect`, `band` and `parameter`, in that field's range. One control alone drives it, and no snapshot may move it.
 
 A mixer has at most 32 controls. For one entity's own sound, an engine among many, give the sound [parameters](#sounds) instead.
