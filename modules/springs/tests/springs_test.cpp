@@ -130,7 +130,7 @@ RAWFRAME_TEST(ATailTurnsNoFartherThanItsLimit) {
 
 RAWFRAME_TEST(ALockOfOneBoneSwingsByItsTip) {
     // The tail's tip, which no chain of bones alone could swing.
-    const auto kSet = tail({.stiffness = 0.3, .drag = 0.4}, {{.bones = {{1, 4}}, .tip = {{0, -0.2, 0}}}});
+    const auto kSet = tail({.stiffness = 0.3, .drag = 0.4}, {.bones = {{1, 4}}, .tip = {{0, -0.2, 0}}});
     const animation::Pose kShown = after(kSet, 1, 60, 4, 0);
     const animation::Transform& tip = kShown.bones[kTip];
     RAWFRAME_EXPECT(apart(tip, standing().bones[kTip]) < 1e-6);
