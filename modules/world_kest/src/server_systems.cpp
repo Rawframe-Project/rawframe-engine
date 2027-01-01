@@ -79,7 +79,7 @@ void ServerSystems::plan(const GameDescription& game,
     for (std::size_t index = 0; index < game.components.size(); ++index) {
         const GameComponent& component = game.components[index];
         // What the program never names it cannot insert or remove.
-        if (!program.layout(component.kestType).has_value()) {
+        if (!program.shape(component.kestType).has_value()) {
             continue;
         }
         std::vector<std::size_t>& offsets = entityOffsets_.emplace_back();
@@ -128,6 +128,7 @@ result::Status addServerDoors(kest::DoorTable& doors, const GameDescription& gam
 }
 
 result::Status checkProgram(const GameDescription& game, std::shared_ptr<const kest::Program> program) {
+    RAWFRAME_TRY(boundedTypes(game, *program));
     std::vector<kest::TypeLayout> layouts;
     std::vector<std::size_t> sizes;
     for (const GameComponent& component : game.components) {

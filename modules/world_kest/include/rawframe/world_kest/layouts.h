@@ -23,6 +23,15 @@
 
 namespace rawframe::world_kest {
 
+/// The most fields, and cases of those that are enums, that the types of all
+/// a game's components hold together, each component's counted.
+inline constexpr std::size_t kMaximumGameParts = std::size_t{256} * 1024;
+
+/// Refused (`bad_game_line`) when `game`'s components hold more than `most`:
+/// each is laid out for itself, and counted here before one is.
+[[nodiscard]] result::Status
+boundedTypes(const GameDescription& game, const kest::Program& program, std::size_t most = kMaximumGameParts);
+
 /// `component`'s layout. Refused (`bad_game_line`) when the program names
 /// an engine-owned type and lays it out otherwise than the engine, and
 /// (the program's error) when it lays out none for a type of its own.

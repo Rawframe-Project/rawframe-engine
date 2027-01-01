@@ -831,7 +831,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
                              [](const KestComponent& component) {
                                  return component.component == world::Persistent::kComponentTypeId;
                              }) &&
-        settings.program->layout("Persistent").has_value()) {
+        settings.program->shape("Persistent").has_value()) {
         Doorway::Component& added = doorway->components.emplace_back();
         added.doorway = doorway.get();
         added.id = world::Persistent::kComponentTypeId;
@@ -947,7 +947,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
         for (const KestColumn& column : system.columns) {
             if (carriesData(column)) {
                 ++data;
-                RAWFRAME_TRY(settings.program->layout(column.entities ? kEntityType : column.element));
+                RAWFRAME_TRY(settings.program->shape(column.entities ? kEntityType : column.element));
             }
             copy.columns.push_back(Declared::Column{.component = column.component,
                                                     .element = std::string{column.element},
@@ -955,12 +955,12 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
                                                     .entities = column.entities});
         }
         for (const KestScan& kScan : system.scans) {
-            RAWFRAME_TRY(settings.program->layout(kScan.kestType));
+            RAWFRAME_TRY(settings.program->shape(kScan.kestType));
             copy.scans.emplace_back(kScan.component, std::string{kScan.kestType});
         }
         for (const KestLifecycleTerm& kTerm : system.lifecycle) {
             if (kTerm.kind == world::LifecycleKind::Removed) {
-                RAWFRAME_TRY(settings.program->layout(kTerm.kestType));
+                RAWFRAME_TRY(settings.program->shape(kTerm.kestType));
             }
             copy.lifecycle.push_back(Declared::Term{
                 .kind = kTerm.kind, .component = kTerm.component, .element = std::string{kTerm.kestType}});
@@ -1000,7 +1000,7 @@ result::Status KestSystems::declareSystems(const schema::SchemaRegistry& registr
                                            std::vector<world::SystemDeclaration>& systems) noexcept {
     const auto kShaped = [this](const schema::ComponentDescriptor& descriptor,
                                 std::string_view element) -> result::Status {
-        RAWFRAME_TRY_ASSIGN(const kest::TypeLayout kLayout, program_->layout(element));
+        RAWFRAME_TRY_ASSIGN(const kest::TypeShape kLayout, program_->shape(element));
         if (!descriptor.plainData || descriptor.size != kLayout.size || descriptor.alignment != kLayout.alignment) {
             return refuse(result::ErrorClass::InvalidArgument,
                           WorldKestError::ColumnMismatch,

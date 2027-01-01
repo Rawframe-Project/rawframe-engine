@@ -188,6 +188,7 @@ public:
         }
         program_ = std::move(*program);
 
+        RAWFRAME_TRY(boundedTypes(game_, *program_));
         for (const GameComponent& component : game_.components) {
             RAWFRAME_TRY_ASSIGN(kest::TypeLayout layout, componentLayout(game_, *program_, component));
             descriptors_.push_back(schema::ComponentDescriptor{.id = component.id,

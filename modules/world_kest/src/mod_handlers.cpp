@@ -47,7 +47,7 @@ result::Result<std::vector<std::unique_ptr<KestSystems>>> modHandlers(const Game
         const auto kSameShape = [&](const std::string& name) -> result::Result<const GameComponent*> {
             const GameComponent* const kComponent = componentNamed(game, name);
             const kest::TypeLayout& expected = layouts[static_cast<std::size_t>(kComponent - game.components.data())];
-            const auto kLayout = (*program)->layout(kComponent->kestType);
+            const auto kLayout = (*program)->shape(kComponent->kestType);
             if (!kLayout.has_value() || kLayout->mark != expected.mark) {
                 return refused("a mod's Kest type of a component is not shaped as the game's", mod.mod, name);
             }

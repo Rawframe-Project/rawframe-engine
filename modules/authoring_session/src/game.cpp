@@ -89,6 +89,7 @@ std::string digestOf(std::string_view text) {
 result::Result<authoring::ComponentCatalog> catalogOf(const rawframe::world_kest::GameFiles& files) {
     const rawframe::world_kest::GameDescription& game = files.description();
     RAWFRAME_TRY_ASSIGN(const auto kProgram, files.compile(game.program));
+    RAWFRAME_TRY(rawframe::world_kest::boundedTypes(game, *kProgram));
     authoring::ComponentCatalog catalog;
     for (const rawframe::world_kest::GameComponent& component : game.components) {
         const auto kLayout = rawframe::world_kest::componentLayout(game, *kProgram, component);

@@ -114,6 +114,27 @@ std::uint32_t callsMade(world::World& world, schema::ComponentTypeId component =
 
 } // namespace
 
+RAWFRAME_TEST(TheTypesOfAGameAreCountedBeforeTheyAreLaidOut) {
+    const auto kFiles =
+        world_kest::GameFiles::fromHeld("g.game",
+                                        {{"g.game",
+                                          "program g.kest\n"
+                                          "component 0d3f8a3e-7c55-4b8e-9d0e-000000000001 g.first Walker\n"
+                                          "component 0d3f8a3e-7c55-4b8e-9d0e-000000000002 g.second Walker\n"},
+                                         {"g.kest",
+                                          "module g\n\nenum Gait {\n    Standing\n    Walking\n    Running\n}\n\n"
+                                          "struct Walker {\n    x: f32\n    gait: Gait\n}\n\n"
+                                          "fn go(count: i32, all: [Walker]) {\n    all[0].x = f32(count)\n}\n"}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    const auto kCompiled = kFiles->compile("g.kest", {});
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    // Two fields and three cases for each of the two components.
+    const auto kBounded = [&](std::size_t most) {
+        return world_kest::boundedTypes(kFiles->description(), **kCompiled, most).has_value();
+    };
+    RAWFRAME_EXPECT(kBounded(10) && !kBounded(9) && !kBounded(5) && !kBounded(0));
+}
+
 RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {
     play("hostile3d.game", 30, [](world::World& world) {
         // Ten kinds of value, in each of seven arguments and in all at once,
