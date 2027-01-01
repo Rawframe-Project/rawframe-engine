@@ -571,37 +571,69 @@ RAWFRAME_TEST(NoEffectComesBackFromABypassWithAStep) {
     }
 }
 
-RAWFRAME_TEST(ACompressorComesBackFromABypassNoLouder) {
-    // One that turns a tone down by 21 dB, makes it up by 18, and takes a tenth of a
-    // second to hear how loud it is.
-    const Effect kEffect =
-        dynamics({.processor = Processor::Compressor, .threshold = -30, .ratio = 8, .attack = 0.1F, .makeup = 18});
-    auto mixer = *Mixer::create(master({kEffect}), {});
-    static_cast<void>(mixer->play(sine(1000, 0.5F, 3.0F), {.bus = 0}));
-    const float kSettled = peakAtEnd(render(*mixer, 1.0F), 0.1F);
-    RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Bypass, 1).has_value());
-    static_cast<void>(render(*mixer, 0.2F));
-    RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Bypass, 0).has_value());
-    const float kBack = peakAtEnd(render(*mixer, 0.2F), 0.19F);
-    std::printf("settled at %.1f dB, back at %.1f\n", kSettled, kBack);
-    RAWFRAME_EXPECT(std::abs(kBack - kSettled) < 0.5F);
-}
-
-RAWFRAME_TEST(AGateComesBackFromABypassOpenToWhatIsLoud) {
-    // Bypassed in a silence, and brought back in the midst of a tone.
-    auto mixer = *Mixer::create(master({dynamics({.processor = Processor::Gate, .threshold = -30})}), {});
-    static_cast<void>(render(*mixer, 0.1F));
-    RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Bypass, 1).has_value());
-    static_cast<void>(render(*mixer, 0.1F));
-    static_cast<void>(mixer->play(sine(1000, 0.5F, 1.0F), {.bus = 0}));
-    const float kLoud = peakAtEnd(render(*mixer, 0.2F), 0.05F);
-    RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Bypass, 0).has_value());
-    float least = 0;
-    for (int each = 0; each < 20; ++each) {
-        least = std::min(least, peakAtEnd(render(*mixer, 0.002F), 0.002F));
+RAWFRAME_TEST(AnEffectComesBackFromABypassAsIfItHadRunOn) {
+    std::vector<Effect> effects = oneOfEach();
+    for (Effect& effect : effects) {
+        // What it holds of the sound is soon gone.
+        effect.feedback = std::min(effect.feedback, 0.3F);
+        effect.resonance = std::min(effect.resonance, 1.0F);
+        effect.reverb.decay = std::min(effect.reverb.decay, 0.2F);
     }
-    std::printf("the tone at %.1f dB, at least %.1f through the gate\n", kLoud, least);
-    RAWFRAME_EXPECT(least > kLoud - 0.5F);
+    // Its level heard over a tenth of a second, and made up for.
+    for (const Processor kProcessor : {Processor::Compressor,
+                                       Processor::Limiter,
+                                       Processor::Expander,
+                                       Processor::Gate,
+                                       Processor::UpwardsCompressor}) {
+        effects.push_back(dynamics(
+            {.processor = kProcessor, .threshold = -20, .ratio = 8, .attack = 0.1F, .release = 0.3F, .makeup = 6}));
+    }
+    // Empty as it comes back, on purpose, so that no old tail is heard: it is as the
+    // other once its lines have filled. A new type is asked at once.
+    const auto kEmpty = [](EffectType type) {
+        using enum EffectType;
+        return type == Filter || type == Delay || type == ParametricEq || type == Reverb || type == Chorus ||
+               type == Flanger || type == Phaser;
+    };
+    for (const Effect& kEffect : effects) {
+        for (const auto& [kWas, kIs] : {std::pair{0.02F, 0.6F}, std::pair{0.6F, 0.02F}}) {
+            // A tone that gets louder, or quieter, while the effect is bypassed.
+            auto tone = std::make_shared<Clip>();
+            for (std::size_t frame = 0; frame < 96'000; ++frame) {
+                const float kTime = static_cast<float>(frame) / kRate;
+                const float kInto = std::clamp((kTime - 0.55F) / 0.05F, 0.0F, 1.0F);
+                tone->samples.push_back(std::lerp(kWas, kIs, kInto) *
+                                        std::sin(2.0F * std::numbers::pi_v<float> * 1000 * kTime));
+            }
+            const auto kPlayed = [&](bool bypassed) {
+                auto mixer = *Mixer::create(master({kEffect}), {});
+                static_cast<void>(mixer->play(tone, {.bus = 0}));
+                std::vector<float> out;
+                for (const auto& [kSeconds, kBypass] :
+                     {std::pair{0.5F, 0.0F}, std::pair{0.3F, 1.0F}, std::pair{1.1F, 0.0F}}) {
+                    if (bypassed) {
+                        RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, EffectParameter::Bypass, kBypass).has_value());
+                    }
+                    const std::vector<float> kMore = render(*mixer, kSeconds);
+                    out.insert(out.end(), kMore.begin(), kMore.end());
+                }
+                return out;
+            };
+            const std::vector<float> kRanOn = kPlayed(false);
+            const std::vector<float> kBack = kPlayed(true);
+            float worst = 0;
+            for (float at = 0.8F + (kEmpty(kEffect.type) ? 0.6F : 0.01F); at < 1.85F; at += 0.005F) {
+                const float kOff = rmsBetween(kBack, at, at + 0.005F) - rmsBetween(kRanOn, at, at + 0.005F);
+                worst = std::max(worst, std::abs(kOff));
+            }
+            std::printf("effect %d, processor %d, %s: off by %.3f dB at the most\n",
+                        static_cast<int>(kEffect.type),
+                        static_cast<int>(kEffect.dynamics.processor),
+                        kIs > kWas ? "louder" : "quieter",
+                        worst);
+            RAWFRAME_EXPECT(worst < 0.1F);
+        }
+    }
 }
 
 RAWFRAME_TEST(ParameterWritesAreRefusedOutsideWhatAnEffectHas) {

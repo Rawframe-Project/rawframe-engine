@@ -546,6 +546,11 @@ void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noe
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 static_cast<void>(measure((key != nullptr ? key : buffer) + (frame * 2), effect_.dynamics.threshold));
             }
+        } else {
+            // A sweep goes on: one set to the music's beat comes back on it.
+            for (std::size_t frame = 0; frame < frames; ++frame) {
+                turn();
+            }
         }
         return;
     }
