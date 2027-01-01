@@ -91,16 +91,15 @@ public:
         slid.clear();
         turnedBy = 0;
         for (std::size_t bone = 0; bone < facing_.size(); ++bone) {
-            const std::array<double, 4>& now = model_.bones[bone].rotation;
+            const std::array<double, 4> now = model_.bone(bone).rotation;
             const std::array<double, 4>& was = facing_[bone];
             const double kAlike = (now[0] * was[0]) + (now[1] * was[1]) + (now[2] * was[2]) + (now[3] * was[3]);
             turnedBy = std::max(turnedBy, 360 / std::numbers::pi * std::acos(std::min(1.0, std::abs(kAlike))));
         }
         facing_.clear();
-        for (const Transform& bone : model_.bones) {
+        for (std::size_t at = 0; at < model_.size(); ++at) {
+            const Transform bone = model_.bone(at);
             facing_.push_back(bone.rotation);
-        }
-        for (const Transform& bone : model_.bones) {
             const Point kDown = turned(bone.rotation, {0, -kLeg, 0});
             ends.push_back(
                 {bone.translation[0] + kDown[0], bone.translation[1] + kDown[1], bone.translation[2] + kDown[2]});

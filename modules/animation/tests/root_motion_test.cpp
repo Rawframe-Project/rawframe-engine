@@ -181,15 +181,15 @@ RAWFRAME_TEST(ThePoseIsDrawnWithItsMotionTakenOut) {
     evaluator.evaluate(instance, pose);
     // A meter along x and an eighth turn in the clip; the root stays where
     // the bind is, keeping the z it was not asked to give.
-    RAWFRAME_EXPECT(near(pose.bones[0].translation[0], 1.0) &&
-                    near(pose.bones[0].rotation[2], aboutZ(0.785398163397448)[2]));
+    RAWFRAME_EXPECT(near(pose.bone(0).translation[0], 1.0) &&
+                    near(pose.bone(0).rotation[2], aboutZ(0.785398163397448)[2]));
     removeRootMotion(instance.graph(), pose);
-    RAWFRAME_EXPECT(pose.bones[0].translation == (std::array<double, 3>{0, 0, 1}));
-    RAWFRAME_EXPECT(near(pose.bones[0].rotation[2], 0.0) && near(pose.bones[0].rotation[3], 1.0));
+    RAWFRAME_EXPECT(pose.bone(0).translation == (std::array<double, 3>{0, 0, 1}));
+    RAWFRAME_EXPECT(near(pose.bone(0).rotation[2], 0.0) && near(pose.bone(0).rotation[3], 1.0));
     // Without a source the pose keeps it.
     GraphInstance kept{playing(kCircleId, false)};
     RAWFRAME_EXPECT(kept.advance(0.5, events));
     evaluator.evaluate(kept, pose);
     removeRootMotion(kept.graph(), pose);
-    RAWFRAME_EXPECT(near(pose.bones[0].translation[0], 1.0));
+    RAWFRAME_EXPECT(near(pose.bone(0).translation[0], 1.0));
 }

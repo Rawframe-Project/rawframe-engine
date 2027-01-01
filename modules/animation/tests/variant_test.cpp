@@ -104,7 +104,7 @@ RAWFRAME_TEST(AnInstanceGoesOnInAVariantOfItsGraph) {
         events.clear();
         RAWFRAME_EXPECT(instance.advance(seconds, events));
         evaluator.evaluate(instance, pose);
-        return pose.bones[0].translation[0];
+        return pose.bone(0).translation[0];
     };
     RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, {1.0, 0.0}).has_value());
     RAWFRAME_EXPECT(kAt(0.0) == 0.0 && kAt(0.5) == 4.0 && events.size() == 1);

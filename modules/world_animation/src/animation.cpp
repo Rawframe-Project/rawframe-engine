@@ -153,13 +153,13 @@ private:
 } // namespace
 
 animation::Transform ShownPose::bone(std::size_t at) const noexcept {
-    const animation::Transform& kTo = last->bones[at];
+    const animation::Transform kTo = last->bone(at);
     if (before == nullptr) {
         return kTo;
     }
     // Along the way and by the shorter turn. Two steps lie so near each other
     // that the straight way between two turns is as good as the round one.
-    const animation::Transform& kFrom = before->bones[at];
+    const animation::Transform kFrom = before->bone(at);
     double along = 0;
     for (std::size_t each = 0; each < 4; ++each) {
         along += kFrom.rotation.at(each) * kTo.rotation.at(each);
@@ -538,7 +538,7 @@ result::Result<std::unique_ptr<WorldAnimation>> WorldAnimation::create(Animation
         if (animator.graph == nullptr || (at > 0 && settings.animators[at - 1].id == animator.id)) {
             return invalid("animation settings: each animator once, with its graph");
         }
-        if (!animator.subset.empty() && animator.subset.size() != animator.graph->bindPose().bones.size()) {
+        if (!animator.subset.empty() && animator.subset.size() != animator.graph->bindPose().size()) {
             return invalid("animation settings: a subset has a byte for each bone");
         }
         const std::span<const animation::CompiledGraph::Property> kProperties = animator.graph->properties();
@@ -674,7 +674,9 @@ std::uint64_t WorldAnimation::digest() const noexcept {
         if (played.moved.has_value()) {
             digested.update(std::as_bytes(std::span{&*played.moved, 1}));
         }
-        for (const animation::Transform& bone : state_->posed(played).bones) {
+        const animation::Pose& posed = state_->posed(played);
+        for (std::size_t at = 0; at < posed.size(); ++at) {
+            const animation::Transform bone = posed.bone(at);
             digested.update(std::as_bytes(std::span{bone.translation}));
             digested.update(std::as_bytes(std::span{bone.rotation}));
             digested.update(std::as_bytes(std::span{bone.scale}));

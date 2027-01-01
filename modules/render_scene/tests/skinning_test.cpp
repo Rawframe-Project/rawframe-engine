@@ -87,7 +87,9 @@ public:
               double weight,
               animation::Pose& shown) const override {
         hung[entity] = {weight, standing};
-        shown.bones[1].translation[1] += lifts;
+        animation::Transform hip = shown.bone(1);
+        hip.translation[1] += lifts;
+        shown.set(1, hip);
     }
 };
 
@@ -96,9 +98,10 @@ public:
 void pose(Poses& poses, world::EntityHandle entity) {
     poses.skeleton = {kKnee, kHip};
     const double kHalf = std::sqrt(0.5);
-    poses.poses[entity] =
-        animation::Pose{.bones = {animation::Transform{.translation = {0, 1, 0}, .rotation = {0, 0, kHalf, kHalf}},
-                                  animation::Transform{.translation = {5, 0, 0}}}};
+    animation::Pose& made = poses.poses[entity];
+    made.resize(2);
+    made.set(0, {.translation = {0, 1, 0}, .rotation = {0, 0, kHalf, kHalf}});
+    made.set(1, {.translation = {5, 0, 0}});
 }
 
 std::unique_ptr<Scene> sceneOf(const Rig& rig, SceneLimits limits = {}) {
@@ -188,7 +191,7 @@ RAWFRAME_TEST(APosedModelCarriesThePaletteItWasPosedWithBefore) {
     RAWFRAME_EXPECT(kFirst.palette.size() == 2 && !kFirst.draws.empty() && kFirst.draws[0].previousPalette == 0);
     const Matrix kHipBefore = kFirst.palette[0];
     // The hip steps a meter on: this frame's palette, then the last's.
-    poses.poses[kLegged].bones[1].translation = {6, 0, 0};
+    poses.poses[kLegged].set(1, {.translation = {6, 0, 0}});
     scene->extract(rig.world, &poses);
     const SceneFrame& kSecond = scene->queue({.fovY = 1, .near = 0.1F, .aspect = 1});
     RAWFRAME_EXPECT(kSecond.palette.size() == 4 && !kSecond.draws.empty());
@@ -224,7 +227,7 @@ RAWFRAME_TEST(AFigureIsPosedForThePictureThatShowsIt) {
     Poses poses;
     for (const world::EntityHandle kEach : {kAhead, kBehind, kFar}) {
         pose(poses, kEach);
-        poses.poses[kEach].bones[1].translation[0] = static_cast<double>(kEach.slot + 20);
+        poses.poses[kEach].set(1, {.translation = {static_cast<double>(kEach.slot + 20), 0, 0}});
     }
     // Whether each of `draws` that is `entity` is posed as its hip stands.
     const auto kStands = [](const SceneFrame& frame, std::span<const SceneDraw> draws, world::EntityHandle entity) {
@@ -292,7 +295,7 @@ RAWFRAME_TEST(WhatHangsOnAFigureIsHungWhereAPictureShowsItLarge) {
     poses.lifts = 0.25;
     for (const world::EntityHandle kEach : {kLarge, kLess, kSmall, kOut}) {
         pose(poses, kEach);
-        poses.poses[kEach].bones[1].translation[0] = 0;
+        poses.poses[kEach].set(1, {});
     }
     const auto kScene = sceneOf(rig);
     kScene->blow({.velocity = {3, 0}});

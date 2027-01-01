@@ -183,7 +183,8 @@ RAWFRAME_TEST(EvaluationIsTheSameBitsEverywhere) {
     Pose pose = bindPose(rig());
     for (int step = 0; step < 240; ++step) {
         kBound->sample(step / 60.0, pose);
-        for (const Transform& kBone : pose.bones) {
+        for (std::size_t bone = 0; bone < pose.size(); ++bone) {
+            const Transform kBone = pose.bone(bone);
             for (const std::span<const double> kNumbers : {std::span<const double>{kBone.translation},
                                                            std::span<const double>{kBone.rotation},
                                                            std::span<const double>{kBone.scale}}) {
@@ -224,9 +225,9 @@ RAWFRAME_TEST(AClipBindsOnlyToItsSkeleton) {
     // Only what the clip animates changes.
     Pose pose = bindPose(rig());
     kBound->sample(0.5, pose);
-    RAWFRAME_EXPECT(pose.bones[1].scale == (std::array<double, 3>{2, 2, 2}));
-    RAWFRAME_EXPECT(pose.bones[1].translation == rig().bones[1].bind.translation);
-    RAWFRAME_EXPECT(pose.bones[0] == rig().bones[0].bind);
+    RAWFRAME_EXPECT(pose.bone(1).scale == (std::array<double, 3>{2, 2, 2}));
+    RAWFRAME_EXPECT(pose.bone(1).translation == rig().bones[1].bind.translation);
+    RAWFRAME_EXPECT(pose.bone(0) == rig().bones[0].bind);
 }
 
 RAWFRAME_TEST(EventsFireOncePerCrossing) {
@@ -298,8 +299,8 @@ RAWFRAME_TEST(AClipSamplesItsTracksAsEachAlone) {
             const auto kAlone = [&](std::size_t track) {
                 return sampleTrack(*kClip, kClip->tracks[track], kTime);
             };
-            RAWFRAME_EXPECT(pose.bones[0].rotation == kAlone(0) && pose.bones[1].rotation == kAlone(1) &&
-                            pose.bones[1].translation[0] == kAlone(2)[0]);
+            RAWFRAME_EXPECT(pose.bone(0).rotation == kAlone(0) && pose.bone(1).rotation == kAlone(1) &&
+                            pose.bone(1).translation[0] == kAlone(2)[0]);
         }
     }
 }

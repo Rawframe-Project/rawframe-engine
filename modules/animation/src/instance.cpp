@@ -221,7 +221,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     auto made = std::make_shared<CompiledGraph>();
     made->parameters_ = graph.parameters;
     made->bind_ = animation::bindPose(skeleton);
-    made->unchanged_.bones.assign(skeleton.bones.size(), Transform{});
+    made->unchanged_ = Pose(skeleton.bones.size());
     for (const Bone& bone : skeleton.bones) {
         made->parents_.push_back(bone.parent);
         made->bones_.push_back(bone.target);
@@ -916,13 +916,8 @@ bool GraphInstance::advance(double delta, std::vector<GraphEvent>& events) {
             const RootTracks kTracks{
                 .translation = step.rootTranslation.has_value() ? &clip.tracks[*step.rootTranslation] : nullptr,
                 .rotation = step.rootRotation.has_value() ? &clip.tracks[*step.rootRotation] : nullptr};
-            motions_[at] = motionOver(clip,
-                                      kTracks,
-                                      *graph_->rootMotion(),
-                                      graph_->bindPose().bones.front(),
-                                      playheads_[at],
-                                      kBy,
-                                      kMoved.time);
+            motions_[at] = motionOver(
+                clip, kTracks, *graph_->rootMotion(), graph_->bindPose().bone(0), playheads_[at], kBy, kMoved.time);
         }
         playheads_[at] = kMoved.time;
         whole = whole && (!kFires || !kMoved.overflowed);

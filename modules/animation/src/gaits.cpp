@@ -35,7 +35,7 @@ double pathOf(const Step& step, const RootMotionSource& rootMotion, const Pose& 
     for (int part = 0; part < kParts; ++part) {
         const double kFrom = part * kPart;
         const double kTo = part + 1 < kParts || clip.loop != Loop::Loop ? kFrom + kPart : 0.0;
-        const Transform kMove = motionOver(clip, kTracks, rootMotion, bind.bones.front(), kFrom, kPart, kTo);
+        const Transform kMove = motionOver(clip, kTracks, rootMotion, bind.bone(0), kFrom, kPart, kTo);
         path +=
             std::sqrt((kMove.translation[0] * kMove.translation[0]) + (kMove.translation[1] * kMove.translation[1]) +
                       (kMove.translation[2] * kMove.translation[2]));

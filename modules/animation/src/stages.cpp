@@ -84,14 +84,14 @@ Rotation localFor(const Pose& model,
     if (!parent.has_value()) {
         return rotation;
     }
-    return normalized(multiplied(inverted(model.bones[parent->value].rotation), rotation));
+    return normalized(multiplied(inverted(model.bone(parent->value).rotation), rotation));
 }
 
 } // namespace
 
 std::size_t PoseEvaluator::modify(const GraphInstance& instance, Pose& local, bool simulationOnly) {
     const CompiledGraph& graph = instance.graph();
-    RAWFRAME_CHECK(local.bones.size() == graph.bindPose().bones.size(), "a pose of the graph's skeleton");
+    RAWFRAME_CHECK(local.size() == graph.bindPose().size(), "a pose of the graph's skeleton");
     const auto kValue = [&instance](const CompiledGraph::Stage::Number& number) {
         return number.parameter.has_value() ? instance.get(*number.parameter)[0] : number.literal;
     };
@@ -114,19 +114,20 @@ std::size_t PoseEvaluator::modify(const GraphInstance& instance, Pose& local, bo
         }
         if (stage.lookAt) {
             const BoneIndex kBone = stage.bones[0];
-            const Transform& bone = model_.bones[kBone.value];
+            const Transform bone = model_.bone(kBone.value);
             const Rotation kTurn = turnBetween(rotated(bone.rotation, stage.axis), minus(kGoal, bone.translation));
             const Rotation kSolved =
                 localFor(model_, graph.parents(), kBone, normalized(multiplied(kTurn, bone.rotation)));
-            Rotation& turned = local.bones[kBone.value].rotation;
-            turned = slerp(turned, kSolved, kWeight);
+            Transform turned = local.bone(kBone.value);
+            turned.rotation = slerp(turned.rotation, kSolved, kWeight);
+            local.set(kBone.value, turned);
             ++run;
             continue;
         }
         const auto [kTip, kMid, kRoot] = stage.bones;
-        const Vector kRootAt = model_.bones[kRoot.value].translation;
-        const Vector kMidAt = model_.bones[kMid.value].translation;
-        const Vector kTipAt = model_.bones[kTip.value].translation;
+        const Vector kRootAt = model_.bone(kRoot.value).translation;
+        const Vector kMidAt = model_.bone(kMid.value).translation;
+        const Vector kTipAt = model_.bone(kTip.value).translation;
         const double kUpper = lengthOf(minus(kMidAt, kRootAt));
         const double kLower = lengthOf(minus(kTipAt, kMidAt));
         const Vector kToGoal = minus(kGoal, kRootAt);
@@ -154,14 +155,16 @@ std::size_t PoseEvaluator::modify(const GraphInstance& instance, Pose& local, bo
         const Rotation kFirst = turnBetween(minus(kMidAt, kRootAt), minus(kJoint, kRootAt));
         const Vector kCarried = plus(kRootAt, rotated(kFirst, minus(kTipAt, kRootAt)));
         const Rotation kSecond = turnBetween(minus(kCarried, kJoint), minus(kEnd, kJoint));
-        const Rotation kRootTurned = normalized(multiplied(kFirst, model_.bones[kRoot.value].rotation));
+        const Rotation kRootTurned = normalized(multiplied(kFirst, model_.bone(kRoot.value).rotation));
         const Rotation kMidTurned =
-            normalized(multiplied(kSecond, multiplied(kFirst, model_.bones[kMid.value].rotation)));
-        Rotation& root = local.bones[kRoot.value].rotation;
-        Rotation& mid = local.bones[kMid.value].rotation;
-        root = slerp(root, localFor(model_, graph.parents(), kRoot, kRootTurned), kWeight);
+            normalized(multiplied(kSecond, multiplied(kFirst, model_.bone(kMid.value).rotation)));
+        Transform root = local.bone(kRoot.value);
+        Transform mid = local.bone(kMid.value);
+        root.rotation = slerp(root.rotation, localFor(model_, graph.parents(), kRoot, kRootTurned), kWeight);
         // The parent's local turn is under its grandparent as solved.
-        mid = slerp(mid, normalized(multiplied(inverted(kRootTurned), kMidTurned)), kWeight);
+        mid.rotation = slerp(mid.rotation, normalized(multiplied(inverted(kRootTurned), kMidTurned)), kWeight);
+        local.set(kRoot.value, root);
+        local.set(kMid.value, mid);
         ++run;
     }
     return run;

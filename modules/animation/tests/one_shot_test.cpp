@@ -96,7 +96,7 @@ struct Fight {
     }
     /// Where `bone` is along x.
     [[nodiscard]] double at(std::size_t bone = 0) const {
-        return pose.bones[bone].translation[0];
+        return pose.bone(bone).translation[0];
     }
     [[nodiscard]] ShotView shot() const {
         return *instance.shot(*instance.graph().step(4));

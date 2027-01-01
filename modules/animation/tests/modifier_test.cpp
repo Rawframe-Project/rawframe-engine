@@ -137,46 +137,46 @@ RAWFRAME_TEST(TwoBoneIkReachesItsGoal) {
     const std::array<double, 3> kGoal{1.0, 1.0, 1.0};
     // The wrist on the goal, each bone its own length, the elbow bent up
     // toward the pole.
-    RAWFRAME_EXPECT(distance(kPose.bones[3].translation, kGoal) < 1e-9);
-    RAWFRAME_EXPECT(near(distance(kPose.bones[1].translation, kPose.bones[2].translation), 1.0) &&
-                    near(distance(kPose.bones[2].translation, kPose.bones[3].translation), 1.0));
-    RAWFRAME_EXPECT(kPose.bones[2].translation[2] > 1.5);
+    RAWFRAME_EXPECT(distance(kPose.bone(3).translation, kGoal) < 1e-9);
+    RAWFRAME_EXPECT(near(distance(kPose.bone(1).translation, kPose.bone(2).translation), 1.0) &&
+                    near(distance(kPose.bone(2).translation, kPose.bone(3).translation), 1.0));
+    RAWFRAME_EXPECT(kPose.bone(2).translation[2] > 1.5);
     // Without a pole it keeps the plane it bends in; straight, some square
     // plane, but still the goal.
     const Pose kPoleless = modified(holding({reaching(std::nullopt)}));
-    RAWFRAME_EXPECT(distance(kPoleless.bones[3].translation, kGoal) < 1e-9);
+    RAWFRAME_EXPECT(distance(kPoleless.bone(3).translation, kGoal) < 1e-9);
     // Out of reach, straight at it.
     Modifier far = reaching();
     std::get<TwoBoneIk>(far.stage).goal = {5.0, 0.0, 1.0};
     const Pose kFar = modified(holding({far}));
-    RAWFRAME_EXPECT(distance(kFar.bones[3].translation, {2.0, 0.0, 1.0}) < 1e-9);
+    RAWFRAME_EXPECT(distance(kFar.bone(3).translation, {2.0, 0.0, 1.0}) < 1e-9);
     // Weighed nothing, the arm as the graph left it.
     const Pose kNone = modified(holding({reaching()}), false, 0.0);
-    RAWFRAME_EXPECT(kNone.bones[3].translation == (std::array<double, 3>{2.0, 0.0, 1.0}));
+    RAWFRAME_EXPECT(kNone.bone(3).translation == (std::array<double, 3>{2.0, 0.0, 1.0}));
     // Half weighed, somewhere between.
     const Pose kHalf = modified(holding({reaching()}), false, 0.5);
-    RAWFRAME_EXPECT(distance(kHalf.bones[3].translation, kGoal) > 1e-3 &&
-                    distance(kHalf.bones[3].translation, {2.0, 0.0, 1.0}) > 1e-3);
+    RAWFRAME_EXPECT(distance(kHalf.bone(3).translation, kGoal) > 1e-3 &&
+                    distance(kHalf.bone(3).translation, {2.0, 0.0, 1.0}) > 1e-3);
 }
 
 RAWFRAME_TEST(LookAtTurnsItsAxisToTheGoal) {
     // The shoulder's x axis turned toward (0, 1, 1): the arm points along y.
     const Pose kPose =
         modified(holding({Modifier{.stage = LookAt{.bone = kShoulder, .goal = {0.0, 5.0, 1.0}, .axis = {1, 0, 0}}}}));
-    RAWFRAME_EXPECT(distance(kPose.bones[3].translation, {0.0, 2.0, 1.0}) < 1e-9);
+    RAWFRAME_EXPECT(distance(kPose.bone(3).translation, {0.0, 2.0, 1.0}) < 1e-9);
     // Stages run in order: the look turns the arm, then the IK reaches from
     // there all the same.
     const Pose kBoth = modified(holding(
         {Modifier{.stage = LookAt{.bone = kShoulder, .goal = {0.0, 5.0, 1.0}, .axis = {1, 0, 0}}}, reaching()}));
-    RAWFRAME_EXPECT(distance(kBoth.bones[3].translation, {1.0, 1.0, 1.0}) < 1e-9);
+    RAWFRAME_EXPECT(distance(kBoth.bone(3).translation, {1.0, 1.0, 1.0}) < 1e-9);
 }
 
 RAWFRAME_TEST(AServerRunsOnlySimulationStages) {
     // The look is presentation, the reach simulation.
     const Graph kGraph =
         holding({Modifier{.stage = LookAt{.bone = kShoulder, .goal = {0.0, 5.0, 1.0}, .axis = {1, 0, 0}}}});
-    RAWFRAME_EXPECT(modified(kGraph, true).bones[3].translation == (std::array<double, 3>{2.0, 0.0, 1.0}));
-    RAWFRAME_EXPECT(distance(modified(holding({reaching()}), true).bones[3].translation, {1.0, 1.0, 1.0}) < 1e-9);
+    RAWFRAME_EXPECT(modified(kGraph, true).bone(3).translation == (std::array<double, 3>{2.0, 0.0, 1.0}));
+    RAWFRAME_EXPECT(distance(modified(holding({reaching()}), true).bone(3).translation, {1.0, 1.0, 1.0}) < 1e-9);
 }
 
 RAWFRAME_TEST(SpringsHangAfterEveryOtherStageAndOnlyWhereDrawn) {

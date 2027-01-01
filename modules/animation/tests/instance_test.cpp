@@ -196,14 +196,14 @@ RAWFRAME_TEST(ABlendWeighsItsInputsAndTurnsTheShortWay) {
     RAWFRAME_EXPECT(instance.advance(0.0, events));
     evaluator.evaluate(instance, pose);
     // Weights 1 and 0.25, normalized.
-    RAWFRAME_EXPECT(pose.bones.size() == 1 && near(pose.bones[0].translation[0], 0.4));
+    RAWFRAME_EXPECT(pose.size() == 1 && near(pose.bone(0).translation[0], 0.4));
     RAWFRAME_EXPECT(instance.weight(0) == 0.8 && instance.weight(1) == 0.2 && instance.weight(2) == 1.0);
     // Halfway between facing ahead and a quarter turn is an eighth turn.
     RAWFRAME_EXPECT(instance.set(*instance.graph().parameter("move"), {1.0, 0.0}).has_value());
     RAWFRAME_EXPECT(instance.advance(0.0, events));
     evaluator.evaluate(instance, pose);
-    RAWFRAME_EXPECT(near(pose.bones[0].rotation[2], std::sin(std::numbers::pi / 8.0)) &&
-                    near(pose.bones[0].rotation[3], std::cos(std::numbers::pi / 8.0)));
+    RAWFRAME_EXPECT(near(pose.bone(0).rotation[2], std::sin(std::numbers::pi / 8.0)) &&
+                    near(pose.bone(0).rotation[3], std::cos(std::numbers::pi / 8.0)));
     // Nothing weighed: shared evenly.
     Graph unweighed = locomotion();
     std::get<BlendNode>(unweighed.nodes[2].node).inputs[0].weight = 0.0;
@@ -395,14 +395,14 @@ RAWFRAME_TEST(AMaskTakesItsBonesFromInsideAndTheRestFromOutside) {
     // The arm waves; the root stands, and its breath is heard.
     std::vector<GraphEvent> events;
     const Pose kWhole = kPlay(1.0, events);
-    RAWFRAME_EXPECT(kWhole.bones[0].translation[0] == 0.0 && kWhole.bones[1].translation[1] == 1.0 &&
-                    kWhole.bones[1].translation[0] == 0.0);
+    RAWFRAME_EXPECT(kWhole.bone(0).translation[0] == 0.0 && kWhole.bone(1).translation[1] == 1.0 &&
+                    kWhole.bone(1).translation[0] == 0.0);
     RAWFRAME_EXPECT(events.size() == 1 && events[0].event == kBreath);
     // At half, the arm halfway between its bind and its wave.
     events.clear();
     const Pose kHalf = kPlay(0.5, events);
-    RAWFRAME_EXPECT(near(kHalf.bones[1].translation[0], 0.5) && near(kHalf.bones[1].translation[1], 0.5) &&
-                    kHalf.bones[0].translation[0] == 0.0);
+    RAWFRAME_EXPECT(near(kHalf.bone(1).translation[0], 0.5) && near(kHalf.bone(1).translation[1], 0.5) &&
+                    kHalf.bone(0).translation[0] == 0.0);
     // Posing the root alone, the arm keeps its bind pose.
     {
         const std::vector<NamedMask> kMasks{{kUpperId, kMaskOf(1.0)}};
@@ -411,7 +411,7 @@ RAWFRAME_TEST(AMaskTakesItsBonesFromInsideAndTheRestFromOutside) {
         Pose pose;
         const std::vector<std::uint8_t> kRootOnly{1, 0};
         PoseEvaluator{}.evaluate(instance, pose, kRootOnly);
-        RAWFRAME_EXPECT(pose.bones[1].translation[0] == 1.0 && pose.bones[1].translation[1] == 0.0);
+        RAWFRAME_EXPECT(pose.bone(1).translation[0] == 1.0 && pose.bone(1).translation[1] == 0.0);
     }
     // Without its mask, or with another skeleton's, the graph does not
     // compile.

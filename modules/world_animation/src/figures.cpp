@@ -44,10 +44,10 @@ double bendOf(const animation::Pose& was,
               double second,
               double reach) {
     double most = 0;
-    for (std::size_t bone = 0; bone < end.bones.size(); ++bone) {
-        const animation::Transform& kWas = was.bones[bone];
-        const animation::Transform& kBegin = begin.bones[bone];
-        const animation::Transform& kEnd = end.bones[bone];
+    for (std::size_t bone = 0; bone < end.size(); ++bone) {
+        const animation::Transform kWas = was.bone(bone);
+        const animation::Transform kBegin = begin.bone(bone);
+        const animation::Transform kEnd = end.bone(bone);
         double moved = 0;
         for (std::size_t axis = 0; axis < 3; ++axis) {
             const double kThrown = ((kEnd.translation.at(axis) - kBegin.translation.at(axis)) / second) -
@@ -143,7 +143,7 @@ bool FiguresState::goalsStay(const Figure& figure, const Nearly& to) {
         // and all that hangs on it with it, as far off as the figure is wide.
         double far = std::max(kMoved(0), kMoved(3));
         if (kStages[each].lookAt) {
-            const animation::Transform& kBone = way.end.bones[kStages[each].bones[0].value];
+            const animation::Transform kBone = way.end.bone(kStages[each].bones[0].value);
             const double kAway = apart(&goals[each * 7], kBone.translation.data());
             far = far > 0 ? far * 4 * to.reach / kAway : 0;
         }
@@ -190,10 +190,9 @@ void FiguresState::cutShort(Way& way) const {
     } else if (kUntil < way.to) {
         const ShownPose kShown{
             .last = &way.end, .before = &way.begin, .share = (kUntil - way.from) / (way.to - way.from)};
-        animation::Pose stood;
-        stood.bones.reserve(way.end.bones.size());
-        for (std::size_t bone = 0; bone < way.end.bones.size(); ++bone) {
-            stood.bones.push_back(kShown.bone(bone));
+        animation::Pose stood(way.end.size());
+        for (std::size_t bone = 0; bone < way.end.size(); ++bone) {
+            stood.set(bone, kShown.bone(bone));
         }
         way.end = std::move(stood);
         way.to = kUntil;
@@ -213,8 +212,7 @@ bool FiguresState::leadOn(world::EntityHandle entity, Figure& figure, const Near
     }
     Way& way = *figure.way;
     // Far behind, as one that was not seen a while: it begins anew, a tick long.
-    if (now - way.to >= static_cast<double>(kMost) ||
-        way.end.bones.size() != figure.last.instance.graph().bones().size()) {
+    if (now - way.to >= static_cast<double>(kMost) || way.end.size() != figure.last.instance.graph().bones().size()) {
         way.begin = posed(figure, *figure.before);
         way.end = posed(figure, figure.last);
         way.from = kLast - 1;

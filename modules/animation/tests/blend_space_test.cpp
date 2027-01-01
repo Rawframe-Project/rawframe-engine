@@ -99,7 +99,7 @@ std::array<double, 2> posedAt(const Graph& graph, ParameterValue value) {
     PoseEvaluator evaluator;
     Pose pose;
     evaluator.evaluate(instance, pose);
-    return {pose.bones[0].translation[0], pose.bones[0].translation[1]};
+    return {pose.bone(0).translation[0], pose.bone(0).translation[1]};
 }
 
 } // namespace
@@ -193,7 +193,7 @@ RAWFRAME_TEST(ABlendSpaceTakesItsTimeToAnotherPlaceAtEveryRate) {
         PoseEvaluator evaluator;
         Pose pose;
         evaluator.evaluate(instance, pose);
-        const double kShown = pose.bones[0].translation[0];
+        const double kShown = pose.bone(0).translation[0];
         return kShown < 1 ? kShown * 1.5 : 1.5 + ((kShown - 1) * 2.5);
     };
     const auto kGoes = [](GraphInstance& instance, double seconds, int rate, const auto& speedAt) {
@@ -257,8 +257,8 @@ RAWFRAME_TEST(APlaneGoesAsFarAsItsPointsAndArrivesOnEachAxis) {
             RAWFRAME_EXPECT(instance.set(ParameterIndex{0}, heading).has_value());
             RAWFRAME_EXPECT(instance.advance(1.0 / 60, events));
             evaluator.evaluate(instance, pose);
-            most = tick > 0 ? std::max(most, std::abs(pose.bones[0].translation[1] - was[1])) : 0;
-            was = pose.bones[0].translation;
+            most = tick > 0 ? std::max(most, std::abs(pose.bone(0).translation[1] - was[1])) : 0;
+            was = pose.bone(0).translation;
         }
         return std::pair{was[0], most};
     };
