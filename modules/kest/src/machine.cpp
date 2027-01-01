@@ -117,6 +117,18 @@ std::string reportOf(KestRuntime* runtime) {
     return std::string{said.text()};
 }
 
+/// Whether it says that the budget of steps ended. That none are left does not
+/// say it: a program may fail of something else with its last one.
+bool saysBudgetEnded(KestRuntime* runtime) noexcept {
+    KestSaid said{};
+    for (std::uint32_t which = 0; kest_said(runtime, which, &said); ++which) {
+        if (std::string_view{said.code} == "K0659") {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The same thrown away, for what the engine says in its own words.
 void letReportGo(KestRuntime* runtime) noexcept {
     kest_report_to(runtime, nullptr, nullptr, KEST_FORM_TEXT);
@@ -660,9 +672,9 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
         letReportGo(state_->runtime);
         return Outcome::cancelled(state_->cancelReason.load(std::memory_order_relaxed));
     }
+    const bool kBudgetEnded = saysBudgetEnded(state_->runtime);
     const std::string kReport = reportOf(state_->runtime);
-    // Nothing left is running out: a refusal leaves fuel behind.
-    if (kest_fuel_left(state_->runtime) == 0) {
+    if (kBudgetEnded) {
         return Outcome::failed(
             refuse(result::ErrorClass::ResourceExhausted, KestError::FuelExhausted, kReport).error());
     }
