@@ -386,16 +386,17 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &broken).has_value());
     RAWFRAME_EXPECT(rig.frame({}).lights.sun[0] == 0 && rig.frame({}).lights.sunAbove == (std::array<float, 3>{}));
     // One named above the air comes to the ground as a clear day lets it, whatever its
-    // illuminance says: with a tenth of what the daylight engineers of North America
+    // illuminance says: within a tenth of what the daylight engineers of North America
     // measured, 127,500 lux times e to the -0.21 for each air mass (Kasten and Young's),
     // and the redder the lower. Its color is the color above. None is left once it is down.
-    for (const auto& [kDegrees, kMass] : {std::pair{60.0F, 1.154F}, {30.0F, 1.994F}, {15.0F, 3.807F}, {5.0F, 10.31F}}) {
+    for (const auto& [kDegrees, kMass] :
+         {std::pair{60.0F, 1.154F}, {30.0F, 1.994F}, {15.0F, 3.813F}, {5.0F, 10.31F}, {1.2F, 24.65F}}) {
         const float kTurn = kDegrees * 0.0174533F;
         sun = Sun{.directionX = -std::cos(kTurn), .directionY = -std::sin(kTurn), .illuminance = 7, .above = 127500};
         RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value());
         const std::array<float, 3> kGround = rig.frame({}).lights.sun;
         const float kLux = (0.2126F * kGround[0]) + (0.7152F * kGround[1]) + (0.0722F * kGround[2]);
-        std::printf("%.0f degrees: %.0f lux\n", kDegrees, kLux);
+        std::printf("%.1f degrees: %.0f lux\n", kDegrees, kLux);
         RAWFRAME_EXPECT(std::abs((kLux / (127500 * std::exp(-0.21F * kMass))) - 1) < 0.1F && kGround[0] > kGround[1] &&
                         kGround[1] > kGround[2]);
     }
@@ -469,8 +470,8 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
                         .bearing = 1.5707964F,
                         .sunlight = 1,
                         .color = 0xFFFFFFFF};
-    // The sun a degree and a half under, with nothing left of it on the ground.
-    SceneLights lights{.toSun = {0.99966F, -0.02618F, 0}, .sun = {0, 0, 0}, .sunAbove = {100000, 100000, 100000}};
+    // The sun two degrees under, with nothing left of it on the ground.
+    SceneLights lights{.toSun = {0.99939F, -0.0349F, 0}, .sun = {0, 0, 0}, .sunAbove = {100000, 100000, 100000}};
     const SceneClouds kMade = cloudsOf(kAsked, kEye, {100, 0}, lights);
     // The streaks' layer is four times as high, not as far over the eye.
     RAWFRAME_EXPECT(kMade.enabled && kMade.cover == 0.5F && kMade.streaks == 1 && near(kMade.above, 1) &&
@@ -481,7 +482,7 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
     // the Earth's shadow. Without its light
     // above the air both have what the ground has, as many times as asked, and none
     // for nought.
-    RAWFRAME_EXPECT(kMade.heapsSun == (std::array<float, 3>{0, 0, 0}) && kMade.streaksSun[0] > 2000 &&
+    RAWFRAME_EXPECT(kMade.heapsSun == (std::array<float, 3>{0, 0, 0}) && kMade.streaksSun[0] > 500 &&
                     kMade.streaksSun[1] < kMade.streaksSun[0] / 5 && kMade.streaksSun[2] < kMade.streaksSun[1] / 5);
     // A sun that stays on under the horizon lights neither them nor the land under them,
     // with its light above the air or without: half of it is left there a little under.

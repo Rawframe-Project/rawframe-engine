@@ -64,7 +64,14 @@ std::array<float, 3> sunArriving(double height, const std::array<float, 3>& toSu
     constexpr double kSunHalf = 0.00465;
     constexpr int kSteps = 32;
     const double kAt = kEarth + std::clamp(std::isfinite(height) ? height : 0.0, 0.0, 59'000.0);
-    const double kMiddle = std::asin(std::clamp(std::isfinite(toSun[1]) ? toSun[1] : 0.0F, -1.0F, 1.0F));
+    const double kStraight = std::asin(std::clamp(std::isfinite(toSun[1]) ? toSun[1] : 0.0F, -1.0F, 1.0F));
+    // The air bends the sun's light down to the ground, by half a degree with the sun on
+    // the horizon (Saemundsson 1986), and the less the thinner it is. Without that what
+    // arrives of a sun a degree up is half of what is measured.
+    constexpr double kDegree = std::numbers::pi / 180;
+    const double kUpBy = std::max(kStraight / kDegree, -1.0);
+    const double kMiddle = kStraight + ((1.02 / 60) * kDegree * std::exp(-(kAt - kEarth) / 8000) /
+                                        std::tan((kUpBy + (10.3 / (kUpBy + 5.11))) * kDegree));
     std::array<double, 3> arrives{};
     double whole = 0;
     // Its disc in five bands, so that it sets by and by.
