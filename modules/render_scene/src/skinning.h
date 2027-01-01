@@ -12,14 +12,12 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
 
 namespace rawframe::render_scene {
-
-/// A transform as a column-major matrix: scaled, then turned, then moved.
-[[nodiscard]] Matrix matrixOf(const animation::Transform& transform) noexcept;
 
 /// Puts a posed model's palette `now` among the frame's `palette`, and
 /// after it `before`, the frame before's, where it holds as many joints,
@@ -37,11 +35,11 @@ public:
     /// poses it. `mesh` names the skin, so which bone each joint is is found once
     /// for a mesh and a skeleton's bones.
     bool fits(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones) {
-        return bonesOf(mesh, joints, bones) != nullptr;
+        return joinedTo(mesh, joints, bones) != nullptr;
     }
-    /// Appends the skin's palette posed by `pose`, whose bones are `bones` in
-    /// order, to `palette`; false, appending nothing, where it does not fit
-    /// them or the pose is not one transform a bone.
+    /// Appends the skin's palette posed by `pose`, which stands and whose bones are
+    /// `bones` in order, to `palette`; false, appending nothing, where it does not fit
+    /// them or the pose is not of so many bones.
     bool pose(std::uint64_t mesh,
               std::span<const mesh::Joint> joints,
               std::span<const base::Bits128> bones,
@@ -49,13 +47,18 @@ public:
               std::vector<Matrix>& palette);
 
 private:
-    /// The bone each joint names, by its place; null where one names none of them.
-    const std::vector<std::uint32_t>*
-    bonesOf(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones);
+    /// What a mesh's joints are on one skeleton.
+    struct Joined {
+        /// The bone each names, by its place; past them where it names none of them.
+        std::vector<std::uint32_t> bones;
+        /// The same for poses of the skeleton that one was last shown in.
+        std::shared_ptr<const animation::Skin> skin;
+    };
+    /// Null where a joint names none of `bones`.
+    Joined* joinedTo(std::uint64_t mesh, std::span<const mesh::Joint> joints, std::span<const base::Bits128> bones);
 
-    /// Each joint's bone, by mesh and by the bones' list; none past it
-    /// where a joint's bone is not among them.
-    std::map<std::pair<std::uint64_t, const base::Bits128*>, std::vector<std::uint32_t>> joints_;
+    /// By mesh and by the bones' list.
+    std::map<std::pair<std::uint64_t, const base::Bits128*>, Joined> joints_;
 };
 
 } // namespace rawframe::render_scene

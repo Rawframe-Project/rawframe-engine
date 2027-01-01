@@ -53,4 +53,9 @@ static inline uint32_t maniMirrorPartner(const maniMirrorMap* m, uint32_t bone)
     return partner < m->boneCount ? partner : bone;
 }
 
+// The model rotation a bone has to take for its partner to have the
+// rotation once the pose is mirrored; the rotation as it is for a view
+// that is not valid or a bone past its count (mirror_pose.c).
+maniQuat maniMirrorTurnBack(const maniMirrorMap* m, uint32_t bone, maniQuat rotation);
+
 #endif // MAUL_ANIM_SRC_MIRROR_VIEW_H

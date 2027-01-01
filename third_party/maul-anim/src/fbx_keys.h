@@ -9,6 +9,7 @@
 
 #include "fbx_curve.h"
 #include "fbx_document.h"
+#include "fbx_work.h"
 
 #include "maul-anim/import.h"
 
@@ -18,9 +19,9 @@
 // refused (Property, at the node, item given) for KeyCount missing or
 // past what the values hold, a key, slope or weight mode ufbx does not
 // know, values left over or missing, times not whole ticks or
-// decreasing; Data for values not finite; Capacity when the allocator
-// fails.
+// decreasing; Data for values not finite; as maniFbxStep where the work
+// runs out; Capacity when the allocator fails.
 maniImportResult maniFbxReadKeys(const maniFbx* fbx, uint32_t node, uint32_t item,
-                                 maniFbxCurve* out);
+                                 maniFbxWork* work, maniFbxCurve* out);
 
 #endif // MAUL_ANIM_SRC_FBX_KEYS_H

@@ -11,6 +11,8 @@
 #include "clip_codec.h"
 #include "clip_file.h"
 #include "clip_view.h"
+#include "invariant.h"
+#include "skeleton_view.h"
 #include "vecmath.h"
 
 #include <math.h>
@@ -215,7 +217,7 @@ void maniPlanSetChannel(const maniCompressPlan* p, const maniSubTrack* t, uint32
         maniTransform rest =
             p->clip->additive != 0
                 ? (maniTransform){{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}
-                : maniSkeleton_GetRest(p->skeleton, t->bone);
+                : maniSkeletonRestOf(p->skeleton, t->bone);
         local->translation =
             t->channel == maniSubTranslation ? rest.translation : local->translation;
         local->rotation = t->channel == maniSubRotation ? rest.rotation : local->rotation;
@@ -248,6 +250,33 @@ void maniPlanSetChannel(const maniCompressPlan* p, const maniSubTrack* t, uint32
     else
     {
         local->scale = (maniVec3){o[0], o[1], o[2]};
+    }
+}
+
+void maniPlanNumber(maniCompressPlan* p)
+{
+    for (uint32_t i = 0; i < p->subCount; ++i)
+    {
+        maniSubTrack* t = &p->subs[i];
+        bool channel = t->channel != maniSubFloat;
+        if (t->form == maniClipFormConstant)
+        {
+            p->constantChannels += channel ? 1 : 0;
+            p->constantFloats += channel ? 0 : 1;
+        }
+        if (t->form == maniClipFormAnimated)
+        {
+            t->animated = channel ? p->animatedChannels++ : p->animatedFloats++;
+        }
+    }
+    MANI_ASSERT(p->constantChannels + p->constantFloats + p->animatedChannels + p->animatedFloats <=
+                p->subCount);
+    for (uint32_t i = 0; i < p->subCount; ++i)
+    {
+        p->subs[i].animated +=
+            p->subs[i].channel == maniSubFloat && p->subs[i].form == maniClipFormAnimated
+                ? p->animatedChannels
+                : 0;
     }
 }
 

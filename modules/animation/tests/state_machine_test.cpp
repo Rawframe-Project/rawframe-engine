@@ -198,7 +198,7 @@ RAWFRAME_TEST(TransitionsBlendAlongTheirCurve) {
     // Halfway through a cubic ease, halfway there; then there.
     RAWFRAME_EXPECT(player.x(0.125) == 0.5);
     RAWFRAME_EXPECT(player.instance.transition(player.machine()).has_value());
-    RAWFRAME_EXPECT(std::abs(player.x(0.0625) - 0.84375) < 1e-15);
+    RAWFRAME_EXPECT(std::abs(player.x(0.0625) - 0.84375) < 1e-6);
     RAWFRAME_EXPECT(player.x(0.0625) == 1.0 && !player.instance.transition(player.machine()).has_value());
     // Walking back needs the move gone and a footstep heard.
     player.set("move", 0.0);

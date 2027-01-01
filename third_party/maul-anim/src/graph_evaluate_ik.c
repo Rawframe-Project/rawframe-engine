@@ -17,6 +17,7 @@
 #include "graph_modify.h"
 #include "graph_subset.h"
 #include "ik_chain.h"
+#include "mirror_view.h"
 #include "modify.h"
 #include "pose_memory.h"
 #include "vecmath.h"
@@ -35,26 +36,20 @@
 #include <stdint.h>
 #include <string.h>
 
-// A vec3 parameter's value, or zero for none (also past the count).
-static maniVec3 Vector(const maniGraphEvaluation* e, uint32_t parameter)
+// The rotation a bone is to take: the value of the quat parameter a data
+// word names, or no turn for none (also past the count). Beneath a mirror
+// the parameter tells how the bone's partner is drawn.
+static maniQuat Turn(const maniGraphEvaluation* e, const uint8_t* record, uint32_t at,
+                     uint32_t bone)
 {
-    const maniGraphValue* v = maniGraphEvalValue(e, parameter);
-    if (v == NULL)
-    {
-        return (maniVec3){0.0f, 0.0f, 0.0f};
-    }
-    return (maniVec3){v->f[0], v->f[1], v->f[2]};
-}
-
-// A quat parameter's value, or no turn for none (also past the count).
-static maniQuat Rotation(const maniGraphEvaluation* e, uint32_t parameter)
-{
-    const maniGraphValue* v = maniGraphEvalValue(e, parameter);
+    const maniGraphValue* v = maniGraphEvalValue(e, maniGraphEvalWord(e, at));
     if (v == NULL)
     {
         return (maniQuat){0.0f, 0.0f, 0.0f, 1.0f};
     }
-    return (maniQuat){v->f[0], v->f[1], v->f[2], v->f[3]};
+    maniQuat turn = {v->f[0], v->f[1], v->f[2], v->f[3]};
+    return maniGraphEvalMirrored(record) ? maniMirrorTurnBack(e->binding->mirrorMap, bone, turn)
+                                         : turn;
 }
 
 // A binary32 data word.
@@ -113,8 +108,8 @@ void maniGraphEvaluateTwoBone(const maniGraphEvaluation* e, const uint8_t* recor
     maniTwoBoneSolve s = {maniGraphEvalWord(e, d),
                           maniGraphEvalWord(e, d + 1),
                           maniGraphEvalWord(e, d + 2),
-                          Vector(e, maniGraphEvalWord(e, d + maniGraphTwoBoneGoal)),
-                          Vector(e, maniGraphEvalWord(e, d + maniGraphTwoBonePole)),
+                          maniGraphEvalVector(e, record, d + maniGraphTwoBoneGoal),
+                          maniGraphEvalVector(e, record, d + maniGraphTwoBonePole),
                           Axis(e, d + maniGraphTwoBoneHinge),
                           maniGraphEvalScalar(e, d + maniGraphTwoBoneTwist),
                           Clamped(e, d + maniGraphTwoBoneSoften, 0.0f, 1.0f),
@@ -132,8 +127,8 @@ void maniGraphEvaluateAim(const maniGraphEvaluation* e, const uint8_t* record, m
         return;
     }
     maniAimSolve s = {.count = maniGraphEvalWord(e, d),
-                      .goal = Vector(e, maniGraphEvalWord(e, d + maniGraphAimGoal)),
-                      .pole = Vector(e, maniGraphEvalWord(e, d + maniGraphAimPole)),
+                      .goal = maniGraphEvalVector(e, record, d + maniGraphAimGoal),
+                      .pole = maniGraphEvalVector(e, record, d + maniGraphAimPole),
                       .forward = Axis(e, d + maniGraphAimForward),
                       .offset = Axis(e, d + maniGraphAimOffset),
                       .up = Axis(e, d + maniGraphAimUp),
@@ -175,33 +170,35 @@ void maniGraphEvaluateChain(const maniGraphEvaluation* e, const uint8_t* record,
         limits[k] = maniGraphChainLimit(e->graph, d, k);
     }
     uint32_t rotation = maniGraphEvalWord(e, d + maniGraphChainRotation);
-    maniChainSolve s = {.root = maniGraphEvalWord(e, d),
-                        .end = maniGraphEvalWord(e, d + 1),
-                        .limits = count > 0 ? limits : NULL,
-                        .goal = Vector(e, maniGraphEvalWord(e, d + maniGraphChainGoal)),
-                        .pole = Vector(e, maniGraphEvalWord(e, d + maniGraphChainPole)),
-                        .rotation = Rotation(e, rotation),
-                        .iterations = maniGraphEvalWord(e, d + maniGraphChainIterations),
-                        .tolerance = Number(e, d + maniGraphChainTolerance),
-                        .step = Number(e, d + maniGraphChainStep),
-                        .rotationWeight =
-                            rotation != MANI_NO_PARAMETER
-                                ? Clamped(e, d + maniGraphChainRotationWeight, 0.0f, 1.0f)
-                                : 0.0f,
-                        .weight = Clamped(e, d + maniGraphChainWeight, 0.0f, 1.0f)};
+    maniChainSolve s = {
+        .root = maniGraphEvalWord(e, d),
+        .end = maniGraphEvalWord(e, d + 1),
+        .limits = count > 0 ? limits : NULL,
+        .goal = maniGraphEvalVector(e, record, d + maniGraphChainGoal),
+        .pole = maniGraphEvalVector(e, record, d + maniGraphChainPole),
+        .rotation = Turn(e, record, d + maniGraphChainRotation, maniGraphEvalWord(e, d + 1)),
+        .iterations = maniGraphEvalWord(e, d + maniGraphChainIterations),
+        .tolerance = Number(e, d + maniGraphChainTolerance),
+        .step = Number(e, d + maniGraphChainStep),
+        .rotationWeight = rotation != MANI_NO_PARAMETER
+                              ? Clamped(e, d + maniGraphChainRotationWeight, 0.0f, 1.0f)
+                              : 0.0f,
+        .weight = Clamped(e, d + maniGraphChainWeight, 0.0f, 1.0f)};
     (void)(fabrik ? maniPose_SolveFabrik(out, skeleton, &s, NULL)
                   : maniPose_SolveCcd(out, skeleton, &s, NULL));
 }
 
 // Effector k of the body node whose words begin at d, its goals and
 // weights the parameters' values now.
-static maniBodyEffector Effector(const maniGraphEvaluation* e, uint32_t d, uint32_t k)
+static maniBodyEffector Effector(const maniGraphEvaluation* e, const uint8_t* record, uint32_t d,
+                                 uint32_t k)
 {
     uint32_t at = maniGraphBodyEffectorAt(d, k);
     return (maniBodyEffector){
         .bone = maniGraphEvalWord(e, at + maniGraphEffectorBone),
-        .position = Vector(e, maniGraphEvalWord(e, at + maniGraphEffectorPosition)),
-        .rotation = Rotation(e, maniGraphEvalWord(e, at + maniGraphEffectorRotation)),
+        .position = maniGraphEvalVector(e, record, at + maniGraphEffectorPosition),
+        .rotation = Turn(e, record, at + maniGraphEffectorRotation,
+                         maniGraphEvalWord(e, at + maniGraphEffectorBone)),
         .positionWeight = Clamped(e, at + maniGraphEffectorPositionWeight, 0.0f, 1.0f),
         .rotationWeight = Clamped(e, at + maniGraphEffectorRotationWeight, 0.0f, 1.0f),
         .strength = Number(e, at + maniGraphEffectorStrength),
@@ -243,7 +240,7 @@ void maniGraphEvaluateBody(const maniGraphEvaluation* e, const uint8_t* record, 
     }
     for (uint32_t k = 0; k < count; ++k)
     {
-        effectors[k] = Effector(e, d, k);
+        effectors[k] = Effector(e, record, d, k);
     }
     for (uint32_t k = 0; k < settings; ++k)
     {
@@ -286,14 +283,14 @@ void maniGraphEvaluateFeet(const maniGraphEvaluation* e, const uint8_t* record, 
     for (uint32_t k = 0; k < count; ++k)
     {
         uint32_t f = d + maniGraphFeetFeet + k * MANI_GRAPH_FOOT_WORDS;
-        maniVec3 normal = Vector(e, maniGraphEvalWord(e, f + maniGraphFootNormal));
+        maniVec3 normal = maniGraphEvalVector(e, record, f + maniGraphFootNormal);
         bool flat = normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f;
         feet[k] = (maniFootSolve){maniGraphEvalWord(e, f),
                                   maniGraphEvalWord(e, f + 1),
                                   maniGraphEvalWord(e, f + 2),
-                                  Vector(e, maniGraphEvalWord(e, f + maniGraphFootGround)),
+                                  maniGraphEvalVector(e, record, f + maniGraphFootGround),
                                   flat ? up : normal,
-                                  Vector(e, maniGraphEvalWord(e, f + maniGraphFootPole)),
+                                  maniGraphEvalVector(e, record, f + maniGraphFootPole),
                                   Axis(e, f + maniGraphFootHinge),
                                   Clamped(e, f + maniGraphFootWeight, 0.0f, 1.0f)};
     }
@@ -401,7 +398,7 @@ void maniGraphEvaluateFootLock(const maniGraphEvaluation* e, uint32_t p, const u
                                       leg[2],
                                       planted != NULL && planted->f[0] >= 0.5f,
                                       inside && Planned(e, leg[2]),
-                                      Vector(e, maniGraphEvalWord(e, f + maniGraphLockedPole)),
+                                      maniGraphEvalVector(e, record, f + maniGraphLockedPole),
                                       Axis(e, f + maniGraphLockedHinge)};
     }
     maniRootMove place =

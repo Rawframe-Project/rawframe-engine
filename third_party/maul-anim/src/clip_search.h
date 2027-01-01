@@ -10,11 +10,9 @@
 
 #include "maul-anim/base.h"
 
-// Bone channels folded to default or constant by the shell metric, each
-// bone's channels in turn.
-maniResult maniSearchFold(maniCompressPlan* p);
-
-// Each animated bone channel's rate in each segment by the search.
-maniResult maniSearchRates(maniCompressPlan* p);
+// Decides a plan: each bone channel folded to default or constant by the
+// shell metric, then the sub-tracks numbered, and each animated one's rate
+// in each segment. The float tracks are folded before.
+maniResult maniSearchPlan(maniCompressPlan* p);
 
 #endif // MAUL_ANIM_SRC_CLIP_SEARCH_H

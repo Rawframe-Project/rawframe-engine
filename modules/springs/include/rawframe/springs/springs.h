@@ -56,12 +56,12 @@ public:
     Swing(Swing&&) noexcept;
     Swing& operator=(Swing&&) noexcept;
 
-    /// Moves them on by `seconds` and hangs them on `model`, a pose of the graph's
-    /// skeleton in model space, by `weight` from nought, which leaves it as it is, to
+    /// Moves them on by `seconds` and hangs them on `shown`, a pose of the graph's
+    /// skeleton that stands, and does again, by `weight` from nought, which leaves it as it is, to
     /// one. Every bone below a swung one goes with it. They move alike at any frame
     /// rate. The first time, after a third of a second unseen, where the figure jumped,
     /// and where it went farther than anything goes, they hang at rest.
-    void hang(const Around& around, double seconds, double weight, animation::Pose& model);
+    void hang(const Around& around, double seconds, double weight, animation::Pose& shown);
 
 private:
     struct State;

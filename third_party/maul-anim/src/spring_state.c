@@ -32,7 +32,7 @@ static const uint64_t kValid = UINT64_MAX;
 
 uint64_t maniSpringBlockWords(const maniSpringSet* set)
 {
-    return maniSpringCenterAt(set, set->springCount);
+    return maniSpringWentAt(set, maniSpringConverts(set) ? set->jointCount : 0);
 }
 
 uint64_t maniSpringWorkWords(const maniSpringSet* set)
@@ -224,8 +224,9 @@ maniResult maniSpringState_Save(const maniSpringState* state, void* bytesOut, si
     return result;
 }
 
-// The first of count floats at a word that is not finite, or kValid.
-static uint64_t FiniteRun(const uint8_t* bytes, uint64_t at, uint32_t count)
+// The first of count floats at a word that is not finite, or kValid. Out of
+// line: a check of a saved state runs it at many places.
+static MANI_NOINLINE uint64_t FiniteRun(const uint8_t* bytes, uint64_t at, uint32_t count)
 {
     for (uint32_t i = 0; i < count; ++i)
     {
@@ -329,7 +330,9 @@ static uint64_t Moving(const maniSpringSet* set, const uint8_t* bytes)
     {
         wrong = Center(set, bytes, i);
     }
-    return wrong;
+    uint64_t went = maniSpringWentAt(set, 0);
+    return wrong != kValid ? wrong
+                           : FiniteRun(bytes, went, (uint32_t)(maniSpringBlockWords(set) - went));
 }
 
 uint64_t maniSpringBlockValid(const maniSpringSet* set, const uint8_t* bytes)

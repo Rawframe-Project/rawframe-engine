@@ -97,6 +97,15 @@ static char* TrackName(maniFbxClipState* c, uint32_t b, const char* property, si
     return name;
 }
 
+// The steps of finding a property by its name among an object's, and its
+// channels among the object's run.
+static maniImportResult SearchSteps(maniFbxClipState* c, uint32_t object, uint32_t name,
+                                    uint32_t run)
+{
+    uint64_t searched = maniFbxPropertySteps(c->fbx, object) + run;
+    return maniFbxStep(&c->work, searched * maniFbxNameSteps(c->fbx, name));
+}
+
 // The float tracks of one property of a bone's model.
 static maniImportResult PropertyTracks(maniFbxClipState* c, uint32_t b,
                                        const maniFbxChannel* channel)
@@ -110,22 +119,35 @@ static maniImportResult PropertyTracks(maniFbxClipState* c, uint32_t b,
         return Capacity();
     }
     size_t length = maniFbxChannelName(fbx, channel, (uint8_t*)property, needed);
+    uint32_t first = 0;
+    uint32_t run = maniFbxAnimatedRun(&c->animation, object, &first);
+    maniImportResult r = SearchSteps(c, object, channel->name, run);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     double rest[3];
     uint32_t width = Static(fbx, object, property, length, channel, rest);
     float* values = maniArenaTake(&c->arena, (size_t)c->sampleCount * width, sizeof(float));
     // The property's channels found once, not at every sample.
-    uint32_t first = 0;
-    uint32_t run = maniFbxAnimatedRun(&c->animation, object, &first);
     uint32_t* matched = maniArenaTake(&c->arena, (size_t)run + 1, sizeof(uint32_t));
     if (values == NULL || matched == NULL)
     {
         return Capacity();
     }
-    uint32_t n = maniFbxMatchChannels(&c->animation, fbx, first, run, property, length, matched);
+    uint32_t n =
+        maniFbxMatchChannels(&c->animation, fbx, first, run, false, property, length, matched);
+    maniFbxAllowStored(c, (uint64_t)MANI_FBX_FLOAT_STEPS * width);
+    r = maniFbxStep(&c->work, (uint64_t)n * c->sampleCount);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     for (uint32_t s = 0; s < c->sampleCount; ++s)
     {
         double v[3] = {rest[0], rest[1], rest[2]};
-        (void)maniFbxAnimateChannels(&c->animation, fbx, matched, n, maniFbxClipStackTime(c, s), v);
+        (void)maniFbxAnimateChannels(&c->animation, matched, n, property, length,
+                                     maniFbxClipStackTime(c, s), v);
         for (uint32_t k = 0; k < width; ++k)
         {
             values[(size_t)k * c->sampleCount + s] = (float)v[k];
@@ -215,24 +237,32 @@ static char* ShapeName(maniFbxClipState* c, uint32_t mesh, uint32_t channel, uin
     return name;
 }
 
-// Whether a mesh model belongs to the skeleton: a bone of it, or carrying
-// a skin within it.
-MANI_NODISCARD static bool MeshInSkeleton(const maniFbxClipState* c, uint32_t model)
+// The mesh models of the skeleton found, once for all blend shapes.
+static maniImportResult FindMeshes(maniFbxClipState* c)
 {
-    size_t length = 0;
-    const char* name = maniFbxModelName(c->fbx, model, &length);
-    if (maniSkeleton_FindBone(c->skeleton, name, length) != MANI_NO_BONE)
+    const maniFbx* fbx = c->fbx;
+    c->meshes = maniArenaTake(&c->arena, (size_t)fbx->modelCount + 1, 1);
+    if (c->meshes == NULL)
     {
-        return true;
+        return Capacity();
     }
-    for (uint32_t s = 0; s < c->fbx->skinCount; ++s)
+    for (uint32_t m = 0; m < fbx->modelCount; ++m)
     {
-        if (maniFbx_GetSkinModel(c->fbx, s) == model && maniFbxSkinWithin(c->fbx, s, c->skeleton))
+        size_t length = 0;
+        const char* name = maniFbxModelName(fbx, m, &length);
+        c->meshes[m] = maniSkeleton_FindBone(c->skeleton, name, length) != MANI_NO_BONE ? 1 : 0;
+    }
+    maniImportResult r = maniFbxStep(&c->work, 1);
+    for (uint32_t s = 0; r.result == mani_success && s < fbx->skinCount; ++s)
+    {
+        uint32_t m = maniFbxDeformerModel(fbx, fbx->skins[s], &c->work);
+        if (m != MANI_FBX_NONE && c->meshes[m] == 0)
         {
-            return true;
+            c->meshes[m] = maniFbxSkinWithin(fbx, s, &c->work, c->skeleton) ? 1 : 0;
         }
+        r = maniFbxStep(&c->work, 1);
     }
-    return false;
+    return r;
 }
 
 // Each shape's effective weight over the samples.
@@ -262,15 +292,27 @@ static maniImportResult ShapeWeights(maniFbxClipState* c, uint32_t channel,
 // The tracks of a blend shape channel whose mesh is the skeleton's.
 static maniImportResult ChannelTracks(maniFbxClipState* c, uint32_t channel)
 {
-    uint32_t mesh = maniFbxBlendChannelModel(c->fbx, channel);
-    if (mesh == MANI_FBX_NONE || !MeshInSkeleton(c, mesh))
+    uint32_t mesh = maniFbxBlendChannelModel(c->fbx, channel, &c->work);
+    if (mesh == MANI_FBX_NONE || c->meshes[mesh] == 0)
     {
         return maniFbxSuccess();
     }
     uint32_t first = 0;
-    c->blendBound += maniFbxAnimatedRun(&c->animation, channel, &first);
+    uint32_t run = maniFbxAnimatedRun(&c->animation, channel, &first);
+    c->blendBound += run;
     uint32_t count = 0;
-    (void)maniFbxReadBlendShapes(c->fbx, channel, NULL, &count);
+    maniImportResult r = maniFbxReadBlendShapes(c->fbx, channel, &c->work, NULL, &count);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
+    maniFbxAllowStored(c, (uint64_t)MANI_FBX_FLOAT_STEPS * count);
+    r = maniFbxStep(&c->work,
+                    maniFbxPropertySteps(c->fbx, channel) + (uint64_t)run * c->sampleCount);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     maniFbxBlendShape* shapes = maniArenaTake(&c->arena, count, sizeof(maniFbxBlendShape));
     size_t floats = 0;
     float* values = !ckd_mul(&floats, (size_t)count, (size_t)c->sampleCount)
@@ -280,7 +322,7 @@ static maniImportResult ChannelTracks(maniFbxClipState* c, uint32_t channel)
     {
         return Capacity();
     }
-    maniImportResult r = maniFbxReadBlendShapes(c->fbx, channel, shapes, &count);
+    r = maniFbxReadBlendShapes(c->fbx, channel, &c->work, shapes, &count);
     r = r.result == mani_success ? ShapeWeights(c, channel, shapes, count, values) : r;
     for (uint32_t k = 0; r.result == mani_success && k < count; ++k)
     {
@@ -308,23 +350,6 @@ MANI_NODISCARD static bool DrivesWeight(const maniFbxClipState* c, uint32_t firs
     return false;
 }
 
-// The run's channel on an owner's property of a name: the attribute's
-// for a 6.x model, the object's own for a 7.x geometry; NULL for none.
-static const maniFbxChannel* OwnerChannel(const maniFbxClipState* c, uint32_t first, uint32_t count,
-                                          const char* name, size_t length)
-{
-    bool legacy = c->fbx->version < 7000;
-    for (uint32_t i = first; i < first + count; ++i)
-    {
-        const maniFbxChannel* channel = &c->animation.channels[i];
-        if (channel->attribute == legacy && maniFbxChannelNameIs(c->fbx, channel, name, length))
-        {
-            return channel;
-        }
-    }
-    return NULL;
-}
-
 // A Shape child's track: its weight (the owner's property of its name /
 // 100) at every sample, when that property is a number (before 6.0, any
 // name) the stack drives.
@@ -339,6 +364,11 @@ static maniImportResult OwnerShape(maniFbxClipState* c, uint32_t owner, uint32_t
     {
         return maniFbxFail(maniImportReasonProperty, fbx->nodes[shape].nameOffset, owner);
     }
+    maniImportResult r = SearchSteps(c, owner, property, count);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     size_t decoded = maniFbxStringDecode(fbx, property, NULL, 0);
     char* name = maniArenaTake(&c->arena, decoded + 1, 1);
     if (name == NULL)
@@ -351,10 +381,28 @@ static maniImportResult OwnerShape(maniFbxClipState* c, uint32_t owner, uint32_t
     bool weighted =
         fbx->version < 6000 || (entry != MANI_FBX_NONE && maniFbxEntryNumeric(fbx, entry));
     if (maniFbxFindChild(fbx, shape, "Indexes", 7) == MANI_FBX_NONE ||
-        maniFbxFindChild(fbx, shape, "Vertices", 8) == MANI_FBX_NONE || !weighted ||
-        OwnerChannel(c, first, count, name, length) == NULL)
+        maniFbxFindChild(fbx, shape, "Vertices", 8) == MANI_FBX_NONE || !weighted)
     {
         return maniFbxSuccess();
+    }
+    // The attribute's property for a 6.x model, the object's own for a 7.x
+    // geometry.
+    uint32_t* matched = maniArenaTake(&c->arena, (size_t)count + 1, sizeof(uint32_t));
+    if (matched == NULL)
+    {
+        return Capacity();
+    }
+    uint32_t driving = maniFbxMatchChannels(&c->animation, fbx, first, count, fbx->version < 7000,
+                                            name, length, matched);
+    if (driving == 0)
+    {
+        return maniFbxSuccess();
+    }
+    maniFbxAllowStored(c, MANI_FBX_FLOAT_STEPS);
+    r = maniFbxStep(&c->work, (uint64_t)driving * c->sampleCount);
+    if (r.result != mani_success)
+    {
+        return r;
     }
     double rest = 0.0;
     (void)maniFbxNumber(fbx, maniFbxPropertyValue(fbx, entry, 0), &rest);
@@ -373,9 +421,7 @@ static maniImportResult OwnerShape(maniFbxClipState* c, uint32_t owner, uint32_t
     {
         double v[3] = {rest, 0.0, 0.0};
         double t = maniFbxClipStackTime(c, s);
-        (void)(fbx->version < 7000
-                   ? maniFbxAnimateAttribute(&c->animation, fbx, owner, name, length, t, v)
-                   : maniFbxAnimateProperty(&c->animation, fbx, owner, name, length, t, 0, v));
+        (void)maniFbxAnimateChannels(&c->animation, matched, driving, name, length, t, v);
         double effective = 0.0;
         maniFbxBlendWeights(&kWhole, 1, v[0] / 100.0, &effective);
         values[s] = (float)effective;
@@ -399,8 +445,8 @@ static maniImportResult OwnerTracks(maniFbxClipState* c, uint32_t owner, uint32_
                                     uint32_t count, bool counting, size_t* shapesOut)
 {
     const maniFbx* fbx = c->fbx;
-    uint32_t mesh = maniFbxShapeOwnerModel(fbx, owner);
-    bool kept = mesh != MANI_FBX_NONE && MeshInSkeleton(c, mesh);
+    uint32_t mesh = maniFbxShapeOwnerModel(fbx, owner, &c->work);
+    bool kept = mesh != MANI_FBX_NONE && !counting && c->meshes[mesh] != 0;
     maniImportResult r = maniFbxSuccess();
     uint32_t node = fbx->objects[owner].node;
     for (uint32_t k = fbx->nodes[node].firstChild; r.result == mani_success && k != MANI_FBX_NONE;
@@ -411,7 +457,7 @@ static maniImportResult OwnerTracks(maniFbxClipState* c, uint32_t owner, uint32_
             continue;
         }
         *shapesOut += 1;
-        r = counting || !kept ? r : OwnerShape(c, owner, mesh, k, first, count);
+        r = !kept ? r : OwnerShape(c, owner, mesh, k, first, count);
     }
     return r;
 }
@@ -425,20 +471,31 @@ maniImportResult maniFbxBlendTracks(maniFbxClipState* c, bool count, size_t* sha
         uint32_t first = 0;
         uint32_t target = channels[i].target;
         uint32_t n = maniFbxAnimatedRun(&c->animation, target, &first);
-        if (maniFbxIsBlendChannel(c->fbx, target) && DrivesWeight(c, first, n))
+        bool channel = maniFbxIsBlendChannel(c->fbx, target) && DrivesWeight(c, first, n);
+        bool owner = !channel && maniFbxIsShapeOwner(c->fbx, target);
+        if ((channel || owner) && !count && c->meshes == NULL)
+        {
+            r = FindMeshes(c);
+        }
+        if (r.result != mani_success)
+        {
+            break;
+        }
+        if (channel)
         {
             uint32_t shapes = 0;
-            (void)maniFbxReadBlendShapes(c->fbx, target, NULL, &shapes);
+            r = maniFbxReadBlendShapes(c->fbx, target, &c->work, NULL, &shapes);
             *shapesOut += shapes;
-            r = count ? r : ChannelTracks(c, target);
+            r = count || r.result != mani_success ? r : ChannelTracks(c, target);
         }
-        else if (maniFbxIsShapeOwner(c->fbx, target))
+        else if (owner)
         {
             r = OwnerTracks(c, target, first, n, count, shapesOut);
         }
         i = first + n;
     }
-    return r;
+    // Refused too where a search for a mesh took the last step.
+    return r.result == mani_success ? maniFbxStep(&c->work, 1) : r;
 }
 
 maniImportResult maniFbxBoneFloatTracks(maniFbxClipState* c, uint32_t b)
@@ -450,7 +507,12 @@ maniImportResult maniFbxBoneFloatTracks(maniFbxClipState* c, uint32_t b)
     {
         const maniFbxChannel* channel = &c->animation.channels[i];
         // A 6.x attribute's properties are no bone's.
-        if (!channel->attribute && !InChain(c->fbx, channel) && !Seen(c, first, i))
+        if (channel->attribute || InChain(c->fbx, channel))
+        {
+            continue;
+        }
+        r = maniFbxStep(&c->work, 1 + (uint64_t)(i - first));
+        if (r.result == mani_success && !Seen(c, first, i))
         {
             r = PropertyTracks(c, b, channel);
         }

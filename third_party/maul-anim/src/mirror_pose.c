@@ -173,6 +173,19 @@ static MANI_NOINLINE maniRootMove MirrorRootMotionWork(const maniMirrorMap* map,
     return (maniRootMove){Reflect(move.translation, map->axis), Mirror(move.rotation, map->axis)};
 }
 
+// With R a bone's reference model rotation, R' its partner's and M the
+// reflection, the partner of a bone turned to Q is drawn at
+// M(Q) M(R)^-1 R'. So Q = M(G) M(R')^-1 R for a partner drawn at G, which
+// is M(G) B with the bone's own B.
+maniQuat maniMirrorTurnBack(const maniMirrorMap* m, uint32_t bone, maniQuat rotation)
+{
+    if (!maniMirrorMapValid(m) || bone >= m->boneCount)
+    {
+        return rotation;
+    }
+    return maniQuatMul(Mirror(rotation, m->axis), LoadQuat(maniMirrorBone(m, bone) + 24));
+}
+
 maniRootMove maniMirrorMap_MirrorRootMotion(const maniMirrorMap* map, maniRootMove move)
 {
     uint64_t env = maniFloatEnvEnter();

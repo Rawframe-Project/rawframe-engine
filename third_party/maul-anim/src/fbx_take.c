@@ -24,6 +24,7 @@
 #include "fbx_keys.h"
 #include "fbx_object.h"
 #include "fbx_value.h"
+#include "fbx_work.h"
 
 #include <string.h>
 
@@ -42,6 +43,7 @@ static maniImportResult Refuse(const maniFbx* fbx, uint32_t node, uint32_t item)
 typedef struct Reader
 {
     const maniFbx* fbx;
+    maniFbxWork* work;
     maniFbxChannel* out;
     uint64_t capacity;
     uint64_t count;
@@ -121,13 +123,13 @@ MANI_NODISCARD static bool OnAttribute(const maniFbx* fbx, const maniFbxChannel*
 // A channel's components: each Default its static value, each Key list
 // its curve.
 static maniImportResult ReadComponents(const maniFbx* fbx, const uint32_t* components, uint32_t n,
-                                       maniFbxChannel* channel)
+                                       maniFbxWork* work, maniFbxChannel* channel)
 {
     maniImportResult r = maniFbxSuccess();
     for (uint32_t k = 0; r.result == mani_success && k < n; ++k)
     {
         channel->values[k] = maniFbxChannelDefault(fbx, components[k]);
-        r = maniFbxReadKeys(fbx, components[k], channel->target, &channel->curves[k]);
+        r = maniFbxReadKeys(fbx, components[k], channel->target, work, &channel->curves[k]);
     }
     return r;
 }
@@ -181,8 +183,13 @@ static maniImportResult Property(Reader* r, uint32_t node, uint32_t target, uint
                                          : maniFbxStringHash(r->fbx, name);
         c->item = target;
         c->source = node;
-        c->attribute = OnAttribute(r->fbx, c);
-        result = ReadComponents(r->fbx, components, n, c);
+        result = maniFbxStep(r->work, maniFbxPropertySteps(r->fbx, target) +
+                                          maniFbxChildSteps(r->fbx, r->fbx->objects[target].node));
+        if (result.result == mani_success)
+        {
+            c->attribute = OnAttribute(r->fbx, c);
+            result = ReadComponents(r->fbx, components, n, r->work, c);
+        }
     }
     ++r->count;
     return result;
@@ -261,7 +268,8 @@ static maniImportResult EachModel(Reader* r, uint32_t take)
 }
 
 // A take, or (source 0, in files before 6.0) the top-level models' own channels.
-static maniImportResult ReadTake(const maniFbx* fbx, uint32_t take, maniFbxAnimation* out)
+static maniImportResult ReadTake(const maniFbx* fbx, uint32_t take, maniFbxWork* work,
+                                 maniFbxAnimation* out)
 {
     memset(out, 0, sizeof *out);
     if (take != 0 && !Named(fbx, take))
@@ -274,8 +282,9 @@ static maniImportResult ReadTake(const maniFbx* fbx, uint32_t take, maniFbxAnima
         return Capacity();
     }
     out->layerCount = 1;
-    out->layers[0] = (maniFbxLayer){MANI_FBX_NONE, maniFbxBlendAdditive, 1.0, true, true};
-    Reader counter = {fbx, NULL, 0, 0, NULL, 0, 0};
+    out->layers[0] =
+        (maniFbxLayer){MANI_FBX_NONE, maniFbxBlendAdditive, 1.0, true, true, MANI_FBX_NONE};
+    Reader counter = {fbx, work, NULL, 0, 0, NULL, 0, 0};
     maniImportResult r = EachModel(&counter, take);
     r = r.result == mani_success && counter.count >= UINT32_MAX ? Capacity() : r;
     if (r.result == mani_success)
@@ -295,10 +304,10 @@ static maniImportResult ReadTake(const maniFbx* fbx, uint32_t take, maniFbxAnima
         // Zeroed, so a refusal partway releases only what was read.
         memset(out->channels, 0, ((size_t)counter.count + 1) * sizeof(maniFbxChannel));
         out->channelCount = (uint32_t)counter.count;
-        Reader reader = {fbx, out->channels, counter.count, 0, out->names, out->namesSize, 0};
+        Reader reader = {fbx, work, out->channels, counter.count, 0, out->names, out->namesSize, 0};
         r = EachModel(&reader, take);
     }
-    r = r.result == mani_success ? maniFbxSortChannels(fbx, out) : r;
+    r = r.result == mani_success ? maniFbxSortChannels(fbx, work, out) : r;
     if (r.result != mani_success)
     {
         maniFbxReleaseAnimation(fbx, out);
@@ -312,7 +321,8 @@ static maniImportResult ReadTake(const maniFbx* fbx, uint32_t take, maniFbxAnima
     return r;
 }
 
-maniImportResult maniFbxReadStack(const maniFbx* fbx, uint32_t k, maniFbxAnimation* out)
+maniImportResult maniFbxReadStack(const maniFbx* fbx, uint32_t k, maniFbxWork* work,
+                                  maniFbxAnimation* out)
 {
     uint32_t source = maniFbxStackSource(fbx, k);
     if (source == MANI_FBX_NONE)
@@ -320,17 +330,17 @@ maniImportResult maniFbxReadStack(const maniFbx* fbx, uint32_t k, maniFbxAnimati
         memset(out, 0, sizeof *out);
         return (maniImportResult){mani_errorInvalid, maniImportReasonNone, 0, 0};
     }
-    return fbx->version >= 7000 ? maniFbxReadAnimation(fbx, source, out)
-                                : ReadTake(fbx, source, out);
+    return fbx->version >= 7000 ? maniFbxReadAnimation(fbx, source, work, out)
+                                : ReadTake(fbx, source, work, out);
 }
 
 maniImportResult maniFbxReadStackOf(const maniFbx* fbx, uint32_t k, const char* name, size_t length,
-                                    maniFbxAnimation* out)
+                                    maniFbxWork* work, maniFbxAnimation* out)
 {
     uint32_t source = maniFbxStackSource(fbx, k);
     if (source == MANI_FBX_NONE || fbx->version < 7000)
     {
-        return maniFbxReadStack(fbx, k, out);
+        return maniFbxReadStack(fbx, k, work, out);
     }
-    return maniFbxReadAnimationOf(fbx, source, name, length, out);
+    return maniFbxReadAnimationOf(fbx, source, name, length, work, out);
 }

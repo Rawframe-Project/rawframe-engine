@@ -6,6 +6,7 @@
 #include "rawframe/world/entity.h"
 #include "rawframe/world_animation/figures.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -25,8 +26,9 @@ struct PosedFor {
 /// Makes poses from instances, for one thread.
 class Poser {
 public:
-    /// The pose `instance` stands in, in model space, without the root's motion where
-    /// the entity takes it (`rooted`); how many stages turned bones of it.
+    /// The pose `instance` stands in, without the root's motion where
+    /// the entity takes it (`rooted`); how many stages turned bones of it. It is left not to
+    /// stand, since most are drawn on the way to the next.
     std::size_t pose(const animation::GraphInstance& instance, PosedFor to, bool rooted, animation::Pose& into);
     /// The fields the instance's clips animate.
     void properties(const animation::GraphInstance& instance, std::vector<std::optional<double>>& values) {
@@ -35,7 +37,6 @@ public:
 
 private:
     animation::PoseEvaluator evaluator_;
-    animation::Pose local_;
 };
 
 struct FiguresState {
@@ -98,6 +99,7 @@ struct FiguresState {
     std::uint64_t made = 0;
     std::vector<animation::GraphEvent> unheard;
     std::vector<double> goals;
+    std::array<std::vector<std::array<float, 12>>, 3> stands;
     Poser poser;
 
     const animation::Pose& posed(const Figure& figure, At& at) {

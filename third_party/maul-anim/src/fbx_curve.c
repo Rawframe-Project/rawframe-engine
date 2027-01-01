@@ -117,7 +117,8 @@ static maniImportResult WithItem(maniImportResult r, uint32_t object)
     return r;
 }
 
-static maniImportResult ReadArrays(const maniFbx* fbx, uint32_t object, Arrays* a)
+static maniImportResult ReadArrays(const maniFbx* fbx, uint32_t object, maniFbxWork* work,
+                                   Arrays* a)
 {
     uint32_t node = fbx->objects[object].node;
     uint32_t p[5];
@@ -137,6 +138,12 @@ static maniImportResult ReadArrays(const maniFbx* fbx, uint32_t object, Arrays* 
     {
         return maniFbxFail(maniImportReasonProperty, at, object);
     }
+    // An array may be a thousand times its bytes in the file.
+    maniImportResult r = maniFbxStep(work, (uint64_t)n[0] + n[4]);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     a->keyCount = n[0];
     a->runCount = n[4];
     a->attributeCount = n[3];
@@ -150,7 +157,7 @@ static maniImportResult ReadArrays(const maniFbx* fbx, uint32_t object, Arrays* 
     {
         return Capacity();
     }
-    maniImportResult r = maniFbxReadIntegers(fbx, p[0], a->ticks);
+    r = maniFbxReadIntegers(fbx, p[0], a->ticks);
     r = r.result == mani_success ? maniFbxReadDoubles(fbx, p[1], a->values) : r;
     r = r.result == mani_success ? maniFbxReadIntegers(fbx, p[2], a->flags) : r;
     r = r.result == mani_success ? maniFbxReadFloatBits(fbx, p[3], a->attributes) : r;
@@ -437,14 +444,20 @@ maniFbxExtrapolation maniFbxReadExtrapolation(const maniFbx* fbx, uint32_t node,
     return e;
 }
 
-maniImportResult maniFbxReadCurve(const maniFbx* fbx, uint32_t object, maniFbxCurve* out)
+maniImportResult maniFbxReadCurve(const maniFbx* fbx, uint32_t object, maniFbxWork* work,
+                                  maniFbxCurve* out)
 {
     *out = (maniFbxCurve){NULL, 0, 0, {0, -1}, {0, -1}, (double)fbx->settings.ticksPerSecond, 0, 0};
     uint32_t node = fbx->objects[object].node;
+    maniImportResult r = maniFbxStep(work, maniFbxChildSteps(fbx, node));
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     out->pre = maniFbxReadExtrapolation(fbx, node, "Pre-Extrapolation");
     out->post = maniFbxReadExtrapolation(fbx, node, "Post-Extrapolation");
     Arrays a = {0};
-    maniImportResult r = ReadArrays(fbx, object, &a);
+    r = ReadArrays(fbx, object, work, &a);
     r = r.result == mani_success ? Check(fbx, object, &a) : r;
     if (r.result == mani_success)
     {

@@ -236,10 +236,12 @@ uint32_t maniFbxModelOf(const maniFbx* fbx, uint32_t object)
 
 // The first model among an object's parents through `OO` connections,
 // looking one geometry up on request.
-static uint32_t DeformerParent(const maniFbx* fbx, uint32_t object, bool throughGeometry)
+static uint32_t DeformerParent(const maniFbx* fbx, uint32_t object, bool throughGeometry,
+                               maniFbxWork* work)
 {
     const uint32_t* list = NULL;
     uint32_t n = maniFbxParentConnections(fbx, object, &list);
+    n = maniFbxSpend(work, n) ? n : 0;
     for (uint32_t k = 0; k < n; ++k)
     {
         const maniFbxConnection* c = &fbx->connections[list[k]];
@@ -252,7 +254,7 @@ static uint32_t DeformerParent(const maniFbx* fbx, uint32_t object, bool through
         if (model == MANI_FBX_NONE && throughGeometry &&
             maniFbxObjectKindIs(fbx, c->parent, "Geometry", 8))
         {
-            model = DeformerParent(fbx, c->parent, false);
+            model = DeformerParent(fbx, c->parent, false, work);
         }
         if (model != MANI_FBX_NONE)
         {
@@ -262,9 +264,9 @@ static uint32_t DeformerParent(const maniFbx* fbx, uint32_t object, bool through
     return MANI_FBX_NONE;
 }
 
-uint32_t maniFbxDeformerModel(const maniFbx* fbx, uint32_t object)
+uint32_t maniFbxDeformerModel(const maniFbx* fbx, uint32_t object, maniFbxWork* work)
 {
-    return DeformerParent(fbx, object, true);
+    return DeformerParent(fbx, object, true, work);
 }
 
 uint32_t maniFbxModelChildren(const maniFbx* fbx, uint32_t model, const uint32_t** out)

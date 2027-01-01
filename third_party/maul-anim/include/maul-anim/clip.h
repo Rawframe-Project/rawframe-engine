@@ -268,7 +268,10 @@ extern "C"
     // A cursor for playing clips forward: caller memory caching
     // the decoded samples a time falls between, so a time moving by
     // less than a sample decodes nothing and one moving by one sample
-    // decodes one. Poses and values are the same bits as without it.
+    // decodes one. While each pose passes two samples or more, as a clip of
+    // 120 samples a second played 60 times a second does, a cursor costs
+    // what random access costs and saves nothing. Poses and values are the
+    // same bits as without it.
     typedef struct maniClipCursor maniClipCursor;
 
 #define MANI_CLIP_CURSOR_ALIGNMENT 8u

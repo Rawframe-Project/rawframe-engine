@@ -17,7 +17,10 @@
 // (where drag grows with the speed, what this adds to now and the air's
 // way is divided by 1 + growth * the tail's way against the air,
 // physics-seam.md), then the bone's length, the limit, and for each collider a push and
-// the length and limit again. The joints below a turned joint turn with
+// the length and limit again. A set that steps at another rate than its
+// values were tuned at takes other shares of each part (spring_rate.h),
+// and of the way its head went, so that it swings as at the first. The
+// joints below a turned joint turn with
 // it: a rigid motion, carried down the chain, maps the pose's model
 // space to the turned one. Tails keep in the simulation's space: the
 // center's, or model space as the last step placed it, carried into the
@@ -35,8 +38,10 @@
 // Their license is in LICENSES/MIT-univrm.txt.
 
 #include "bytes.h"
+#include "fpenv.h"
 #include "pose_memory.h"
 #include "spring_file.h"
+#include "spring_rate.h"
 #include "spring_shape.h"
 #include "spring_state.h"
 #include "spring_view.h"
@@ -133,7 +138,19 @@ typedef struct Step
     maniVec3 air;
     bool blows;
     maniVec3 mirror;
+    // A step in steps of the reference rate.
+    double ratio;
 } Step;
+
+// A joint's tail, and where its forces had it hang at the last step and the
+// one before (in a set that converts), in model space at the step.
+typedef struct Went
+{
+    maniVec3 now;
+    maniVec3 before;
+    maniVec3 hung;
+    maniVec3 hungBefore;
+} Went;
 
 static maniVec3 PosePosition(const maniPose* pose, uint32_t bone)
 {
@@ -238,10 +255,74 @@ static maniSpringShape ShapeAt(const Step* s, uint32_t collider)
                              maniSpringWord(s->work, at + 6), s->work[at + 7], s->work[at + 8]};
 }
 
+// A tail's next place at another step rate than the reference's, before
+// its bone's length: pull is the pose's direction, push what the forces
+// move it by in a step of the reference rate. Gives where they have it hang. Out
+// of line, so that the reference's step keeps its size.
+static MANI_NOINLINE maniVec3 NextAtRate(const Step* s, const uint8_t* joint, const Went* t,
+                                         maniVec3 head, maniVec3 pull, float length, maniVec3 push,
+                                         maniVec3* hangsOut)
+{
+    float ratio = (float)s->ratio;
+    maniVec3 way = maniVec3Sub(t->now, t->before);
+    maniVec3 air = maniVec3Scale(s->air, 1.0f / ratio);
+    maniVec3 against = maniVec3Sub(maniVec3Scale(way, 1.0f / ratio), air);
+    float growth = maniSpringFileFloat(joint + maniSpringJointGrowth);
+    float keeps = 1.0f - maniSpringFileFloat(joint + maniSpringJointDrag);
+    // Where a tail at rest would hang: its own speed has no say in it.
+    float still = 1.0f / (1.0f + growth * maniVec3Length(air));
+    maniVec3 hangs =
+        maniVec3Add(maniVec3Scale(push, still), maniVec3Scale(air, 1.0f - still * keeps));
+    hangs = maniVec3Add(head, maniVec3Scale(maniVec3Normalize(hangs, pull), length));
+    float thin = 1.0f / (1.0f + growth * maniVec3Length(against));
+    float kept = thin * keeps;
+    push = maniVec3Add(maniVec3Scale(push, thin), maniVec3Scale(air, 1.0f - kept));
+    maniVec3 along = maniVec3Normalize(maniVec3Sub(t->now, head), pull);
+    float stretch = length > 0.0f ? maniVec3Dot(push, along) / length : 0.0f;
+    maniSpringShares shares =
+        maniSpringSharesAt((double)kept, isfinite(stretch) ? (double)stretch : 0.0, s->ratio);
+    maniVec3 went = maniVec3Sub(hangs, t->hung);
+    maniVec3 wentBefore = maniVec3Sub(t->hung, t->hungBefore);
+    *hangsOut = hangs;
+    maniVec3 next = maniVec3Add(t->now, maniVec3Scale(way, shares.way));
+    next = maniVec3Add(next, maniVec3Scale(push, shares.push));
+    next = maniVec3Add(next, maniVec3Scale(maniVec3Add(went, wentBefore), 0.5f * shares.head));
+    return maniVec3Add(next, maniVec3Scale(maniVec3Sub(went, wentBefore), shares.turn));
+}
+
+// The same at the reference rate: VRM's step, where the air is still and
+// the drag does not grow. Stiffness and gravity come apart, as their order
+// is part of the result.
+static maniVec3 NextTail(const Step* s, const uint8_t* joint, const Went* t, maniVec3 stiff,
+                         maniVec3 gravity)
+{
+    float drag = maniSpringFileFloat(joint + maniSpringJointDrag);
+    float growth = maniSpringFileFloat(joint + maniSpringJointGrowth);
+    maniVec3 now = t->now;
+    maniVec3 way = maniVec3Sub(now, t->before);
+    maniVec3 next = maniVec3Add(now, maniVec3Scale(way, 1.0f - drag));
+    if (s->blows)
+    {
+        next = maniVec3Add(next, maniVec3Scale(s->air, drag));
+    }
+    next = maniVec3Add(next, stiff);
+    next = maniVec3Add(next, gravity);
+    if (growth > 0.0f)
+    {
+        // The forces are divided as the speed is, so that no speed
+        // overshoots.
+        maniVec3 adrift = maniVec3Add(now, s->air);
+        float against = maniVec3Length(maniVec3Sub(way, s->air));
+        next = maniVec3Add(
+            adrift, maniVec3Scale(maniVec3Sub(next, adrift), 1.0f / (1.0f + growth * against)));
+    }
+    return next;
+}
+
 // Joint j of a spring whose colliders begin at link: its tail moved from
-// now and before (model space at the step), the chain's motion so far.
+// where it was, the chain's motion so far.
 static maniVec3 MoveTail(const Step* s, uint32_t joint, const uint8_t* spring, const Rigid* chain,
-                         maniVec3 now, maniVec3 before, maniVec3* pullOut, maniVec3* headOut)
+                         Went* t, maniVec3* pullOut, maniVec3* headOut)
 {
     const uint8_t* e = maniSpringJoint(s->set, joint);
     Head h = HeadAt(s, joint);
@@ -259,25 +340,13 @@ static maniVec3 MoveTail(const Step* s, uint32_t joint, const uint8_t* spring, c
     maniVec3 world =
         maniVec3Add(fall, maniVec3Scale(s->force, maniSpringFileFloat(e + maniSpringJointForcing)));
     maniVec3 gravity = maniQuatRotate(maniQuatConjugate(s->place.rotation), world);
-    float drag = maniSpringFileFloat(e + maniSpringJointDrag);
     float stiffness = maniSpringFileFloat(e + maniSpringJointStiffness);
-    float growth = maniSpringFileFloat(e + maniSpringJointGrowth);
-    maniVec3 next = maniVec3Add(now, maniVec3Scale(maniVec3Sub(now, before), 1.0f - drag));
-    if (s->blows)
-    {
-        next = maniVec3Add(next, maniVec3Scale(s->air, drag));
-    }
-    next = maniVec3Add(next, maniVec3Scale(pull, stiffness * h.scale));
-    next = maniVec3Add(next, maniVec3Scale(gravity, h.scale));
-    if (growth > 0.0f)
-    {
-        // The forces are divided as the speed is, so that a steady tail
-        // hangs alike at any step rate, and no speed overshoots.
-        maniVec3 adrift = maniVec3Add(now, s->air);
-        float way = maniVec3Length(maniVec3Sub(maniVec3Sub(now, before), s->air));
-        next = maniVec3Add(adrift,
-                           maniVec3Scale(maniVec3Sub(next, adrift), 1.0f / (1.0f + growth * way)));
-    }
+    maniVec3 stiff = maniVec3Scale(pull, stiffness * h.scale);
+    gravity = maniVec3Scale(gravity, h.scale);
+    maniVec3 hangs = head;
+    maniVec3 next = maniSpringConverts(s->set) ? NextAtRate(s, e, t, head, pull, length,
+                                                            maniVec3Add(stiff, gravity), &hangs)
+                                               : NextTail(s, e, t, stiff, gravity);
     next = maniSpringKeep(&reach, next);
     float radius = maniSpringFileFloat(e + maniSpringJointHitRadius) * h.scale;
     uint32_t first = 0;
@@ -299,6 +368,8 @@ static maniVec3 MoveTail(const Step* s, uint32_t joint, const uint8_t* spring, c
             next = maniSpringKeep(&reach, next);
         }
     }
+    t->hungBefore = t->hung;
+    t->hung = hangs;
     *pullOut = pull;
     *headOut = head;
     return next;
@@ -320,12 +391,28 @@ MANI_NODISCARD static bool CenterOf(const Step* s, uint32_t spring, maniAffine* 
     return true;
 }
 
+// A point the block keeps, in model space at the step: from the center's
+// space, or from model space as the last step placed it.
+static maniVec3 Brought(const Step* s, const maniAffine* center, uint64_t at)
+{
+    maniVec3 v = maniSpringVec(s->block, at);
+    return center != NULL ? maniAffineTransformPoint(center, v) : Carry(s->last, s->place, v);
+}
+
+static void Put(const Step* s, const maniAffine* inverse, uint64_t at, maniVec3 v)
+{
+    maniSpringSetVec(s->block, at, inverse != NULL ? maniAffineTransformPoint(inverse, v) : v);
+}
+
 static void StepSpring(const Step* s, uint32_t spring)
 {
     const uint8_t* e = maniSpringRecord(s->set, spring);
     maniAffine center;
     maniAffine inverse;
     bool centered = CenterOf(s, spring, &center) && maniAffineInverse(&center, &inverse);
+    // Into model space at the step, and out to where the block keeps points.
+    const maniAffine* in = centered ? &center : NULL;
+    const maniAffine* out = centered ? &inverse : NULL;
     Rigid chain = {maniQuatIdentity(), maniVec3Make(0.0f, 0.0f, 0.0f)};
     uint32_t first = 0;
     uint32_t end = 0;
@@ -333,20 +420,26 @@ static void StepSpring(const Step* s, uint32_t spring)
     for (uint32_t j = first; j < end; ++j)
     {
         uint64_t at = maniSpringJointAt(j);
-        maniVec3 now = maniSpringVec(s->block, at + maniSpringTailNow);
-        maniVec3 before = maniSpringVec(s->block, at + maniSpringTailBefore);
-        now = centered ? maniAffineTransformPoint(&center, now) : Carry(s->last, s->place, now);
-        before =
-            centered ? maniAffineTransformPoint(&center, before) : Carry(s->last, s->place, before);
+        Went t = {.now = Brought(s, in, at + maniSpringTailNow),
+                  .before = Brought(s, in, at + maniSpringTailBefore)};
+        uint64_t went = maniSpringWentAt(s->set, j);
+        if (maniSpringConverts(s->set))
+        {
+            t.hung = Brought(s, in, went);
+            t.hungBefore = Brought(s, in, went + 3);
+        }
         maniVec3 pull;
         maniVec3 head;
-        maniVec3 next = MoveTail(s, j, e, &chain, now, before, &pull, &head);
+        maniVec3 next = MoveTail(s, j, e, &chain, &t, &pull, &head);
         maniVec3 turned = maniVec3Normalize(maniVec3Sub(next, head), pull);
         chain = TurnAbout(&chain, maniQuatBetween(pull, turned), head);
-        maniSpringSetVec(s->block, at + maniSpringTailBefore,
-                         centered ? maniAffineTransformPoint(&inverse, now) : now);
-        maniSpringSetVec(s->block, at + maniSpringTailNow,
-                         centered ? maniAffineTransformPoint(&inverse, next) : next);
+        Put(s, out, at + maniSpringTailBefore, t.now);
+        Put(s, out, at + maniSpringTailNow, next);
+        if (maniSpringConverts(s->set))
+        {
+            Put(s, out, went, t.hung);
+            Put(s, out, went + 3, t.hungBefore);
+        }
     }
 }
 
@@ -402,6 +495,11 @@ static void Begin(const maniSpringSet* set, uint32_t* block, const uint32_t* wor
             tail = maniAffineTransformPoint(&inverse, tail);
             maniSpringSetVec(block, maniSpringJointAt(j) + maniSpringTailNow, tail);
             maniSpringSetVec(block, maniSpringJointAt(j) + maniSpringTailBefore, tail);
+            if (maniSpringConverts(set))
+            {
+                maniSpringSetVec(block, maniSpringWentAt(set, j), tail);
+                maniSpringSetVec(block, maniSpringWentAt(set, j) + 3, tail);
+            }
         }
     }
     block[maniSpringHas] = 1;
@@ -443,7 +541,8 @@ void maniSpringStepBlock(const maniSpringSet* set, uint32_t* block, uint32_t* wo
                   Lerp(maniSpringVec(block, maniSpringForce), wind.force, f),
                   Lerp(maniSpringVec(block, maniSpringAir), wind.air, f),
                   false,
-                  wind.gravity};
+                  wind.gravity,
+                  (double)set->referenceRate / (double)set->stepRate};
         s.air = maniQuatRotate(maniQuatConjugate(s.place.rotation),
                                maniVec3Scale(s.air, (float)seconds));
         s.blows = s.air.x != 0.0f || s.air.y != 0.0f || s.air.z != 0.0f;

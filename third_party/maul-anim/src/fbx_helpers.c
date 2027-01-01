@@ -24,10 +24,30 @@
 #include "fbx_sample.h"
 #include "fbx_take.h"
 #include "fbx_transform.h"
+#include "fbx_work.h"
 #include "fbx_world.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <string.h>
+
+// The look at the stacks: the models needed and their worlds, the children
+// that are exact at rest, the models with a helper, room for a mark a model
+// and a child each, the steps of beginning on a stack, and those left for
+// the whole document.
+typedef struct Look
+{
+    const maniFbx* fbx;
+    const uint8_t* needed;
+    maniFbxWorld* worlds;
+    const uint32_t* children;
+    uint32_t count;
+    uint8_t* helper;
+    uint8_t* mark;
+    uint32_t* risky;
+    uint64_t begin;
+    maniFbxWork work;
+} Look;
 
 bool maniFbxCompensate(const maniFbxWorld* worlds, uint32_t child, uint32_t parent,
                        maniTransform* out)
@@ -125,25 +145,26 @@ MANI_NODISCARD static bool MayScale(const maniFbx* fbx, const maniFbxAnimation* 
 
 // The children still exact that a stack could make otherwise (a model
 // up to the root that may scale unevenly), into risky; their count.
-static uint32_t Risky(const maniFbx* fbx, const maniFbxAnimation* animation,
-                      const maniFbxSampler* sampler, const uint32_t* children, uint32_t count,
-                      const uint8_t* helper, uint8_t* mark, uint32_t* risky)
+static uint32_t Risky(const Look* look, const maniFbxAnimation* animation,
+                      const maniFbxSampler* sampler)
 {
+    const maniFbx* fbx = look->fbx;
     // Parents come first, so a model's mark follows its parent's.
     for (uint32_t i = 0; i < sampler->count; ++i)
     {
         uint32_t v = sampler->order[i];
         uint32_t p = fbx->modelParents[v];
-        bool above = p != MANI_FBX_NONE && mark[p] != 0;
-        mark[v] = above || MayScale(fbx, animation, fbx->models[v], &sampler->rest[i]) ? 1 : 0;
+        bool above = p != MANI_FBX_NONE && look->mark[p] != 0;
+        bool scales = above || MayScale(fbx, animation, fbx->models[v], &sampler->rest[i]);
+        look->mark[v] = scales ? 1 : 0;
     }
     uint32_t n = 0;
-    for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t i = 0; i < look->count; ++i)
     {
-        uint32_t c = children[i];
-        if (helper[fbx->modelParents[c]] == 0 && mark[c] != 0)
+        uint32_t c = look->children[i];
+        if (look->helper[fbx->modelParents[c]] == 0 && look->mark[c] != 0)
         {
-            risky[n++] = c;
+            look->risky[n++] = c;
         }
     }
     return n;
@@ -154,69 +175,95 @@ static uint32_t Risky(const maniFbx* fbx, const maniFbxAnimation* animation,
 // holds (a refusal anywhere in it would skip it), so the whole stack is
 // read only when there are some. Capacity when the allocator fails,
 // else success.
-static maniImportResult AnyRisky(const maniFbx* fbx, uint32_t k, const uint8_t* needed,
-                                 const uint32_t* children, uint32_t count, const uint8_t* helper,
-                                 uint8_t* mark, uint32_t* risky, uint32_t* left)
+static maniImportResult AnyRisky(Look* look, uint32_t k, uint32_t* left)
 {
     *left = 0;
     maniFbxAnimation scales;
-    maniImportResult r = maniFbxReadStackOf(fbx, k, "Lcl Scaling", 11, &scales);
+    maniImportResult r = maniFbxReadStackOf(look->fbx, k, "Lcl Scaling", 11, &look->work, &scales);
     if (r.result != mani_success)
     {
         return r.result == mani_errorCapacity ? r : maniFbxSuccess();
     }
     maniFbxSampler sampler;
-    r = maniFbxStartSampler(fbx, &scales, needed, &sampler);
-    *left = r.result == mani_success
-                ? Risky(fbx, &scales, &sampler, children, count, helper, mark, risky)
-                : 0;
+    r = maniFbxStartSampler(look->fbx, &scales, look->needed, &sampler);
+    if (r.result == mani_success && maniFbxSpend(&look->work, look->begin))
+    {
+        *left = Risky(look, &scales, &sampler);
+    }
     maniFbxReleaseSampler(&sampler);
-    maniFbxReleaseAnimation(fbx, &scales);
+    maniFbxReleaseAnimation(look->fbx, &scales);
     return r.result == mani_errorCapacity ? r : maniFbxSuccess();
+}
+
+// The grid of a stack that is read; refused as its sampler is.
+static maniImportResult CheckGrid(Look* look, const maniFbxAnimation* animation,
+                                  maniFbxSampler* sampler)
+{
+    const maniFbx* fbx = look->fbx;
+    maniImportResult r = maniFbxStartSampler(fbx, animation, look->needed, sampler);
+    if (r.result != mani_success || !maniFbxSpend(&look->work, look->begin))
+    {
+        return r;
+    }
+    uint32_t left = Risky(look, animation, sampler);
+    double rate = maniFbxDefaultRate(fbx);
+    double tps = (double)fbx->settings.ticksPerSecond;
+    double span = (double)animation->stop - (double)animation->start;
+    uint32_t samples = 0;
+    if (left == 0 ||
+        !maniClipSampleCountFor(span > 0.0 ? (float)(span / tps) : 0.0f, (float)rate, &samples) ||
+        !maniFbxSpend(&look->work, maniFbxSamplerWork(sampler) * samples))
+    {
+        return r;
+    }
+    for (uint32_t s = 0; r.result == mani_success && left > 0 && s < samples; ++s)
+    {
+        double time = maniFbxGridTime(fbx, animation, rate, samples, s);
+        r = maniFbxSampleWorlds(sampler, time, look->worlds);
+        bool go =
+            r.result == mani_success && CheckAt(fbx, look->worlds, look->risky, left, look->helper);
+        left = go ? left : 0;
+    }
+    return r;
+}
+
+// The steps of beginning on a stack: every model walked, and those needed
+// read at rest, which costs each as much as some samples do.
+static uint64_t Begin(const maniFbx* fbx, const uint8_t* needed)
+{
+    static const uint64_t kModel = 16;
+    uint64_t steps = fbx->modelCount;
+    for (uint32_t m = 0; m < fbx->modelCount; ++m)
+    {
+        uint32_t properties = fbx->objects[fbx->models[m]].properties;
+        steps += needed[m] != 0 ? kModel + maniFbxChildSteps(fbx, properties) : 0;
+    }
+    return steps;
 }
 
 // One stack's grid; Capacity when the allocator fails, else success
 // (a refusal skips the stack).
-static maniImportResult CheckStack(const maniFbx* fbx, uint32_t k, const uint8_t* needed,
-                                   maniFbxWorld* worlds, const uint32_t* children, uint32_t count,
-                                   uint8_t* helper, uint8_t* mark, uint32_t* risky)
+static maniImportResult CheckStack(Look* look, uint32_t k)
 {
     // A 6.x take has no scale channels to read alone: it is read whole
     // once.
     uint32_t left = 1;
-    maniImportResult r = fbx->version >= 7000
-                             ? AnyRisky(fbx, k, needed, children, count, helper, mark, risky, &left)
-                             : maniFbxSuccess();
+    maniImportResult r = look->fbx->version >= 7000 ? AnyRisky(look, k, &left) : maniFbxSuccess();
     if (r.result != mani_success || left == 0)
     {
         return r;
     }
     maniFbxAnimation animation;
-    r = maniFbxReadStack(fbx, k, &animation);
+    r = maniFbxReadStack(look->fbx, k, &look->work, &animation);
     if (r.result != mani_success)
     {
         return r.result == mani_errorCapacity ? r : maniFbxSuccess();
     }
     maniFbxSampler sampler;
-    r = maniFbxStartSampler(fbx, &animation, needed, &sampler);
-    left = r.result == mani_success
-               ? Risky(fbx, &animation, &sampler, children, count, helper, mark, risky)
-               : 0;
-    double rate = maniFbxDefaultRate(fbx);
-    double tps = (double)fbx->settings.ticksPerSecond;
-    double span = (double)animation.stop - (double)animation.start;
-    uint32_t samples = 0;
-    bool timed =
-        maniClipSampleCountFor(span > 0.0 ? (float)(span / tps) : 0.0f, (float)rate, &samples);
-    for (uint32_t s = 0; r.result == mani_success && timed && left > 0 && s < samples; ++s)
-    {
-        double time = maniFbxGridTime(fbx, &animation, rate, samples, s);
-        r = maniFbxSampleWorlds(&sampler, time, worlds);
-        left = r.result == mani_success && CheckAt(fbx, worlds, risky, left, helper) ? left : 0;
-    }
+    r = CheckGrid(look, &animation, &sampler);
     // Safe after a refused start too: it released itself.
     maniFbxReleaseSampler(&sampler);
-    maniFbxReleaseAnimation(fbx, &animation);
+    maniFbxReleaseAnimation(look->fbx, &animation);
     return r.result == mani_errorCapacity ? r : maniFbxSuccess();
 }
 
@@ -234,9 +281,17 @@ maniImportResult maniFbxAnimatedHelpers(const maniFbx* fbx, const uint8_t* neede
     maniImportResult r = worlds != NULL && mark != NULL && risky != NULL
                              ? maniFbxSuccess()
                              : (maniImportResult){mani_errorCapacity, maniImportReasonNone, 0, 0};
-    for (uint32_t k = 0; r.result == mani_success && k < fbx->stackCount; ++k)
+    Look look = {fbx,    needed, worlds, children,           count,
+                 helper, mark,   risky,  Begin(fbx, needed), maniFbxWorkOf(fbx)};
+    for (uint32_t k = 0; r.result == mani_success && look.work.left > 0 && k < fbx->stackCount; ++k)
     {
-        r = CheckStack(fbx, k, needed, worlds, children, count, helper, mark, risky);
+        r = CheckStack(&look, k);
+    }
+    // Where the look ends early the children left get their helpers unseen:
+    // one is right wherever it stands, if not needed.
+    for (uint32_t i = 0; r.result == mani_success && look.work.left == 0 && i < count; ++i)
+    {
+        helper[fbx->modelParents[children[i]]] = 1;
     }
     maniRelease(&fbx->allocator, risky, count, sizeof(uint32_t), 4);
     maniRelease(&fbx->allocator, mark, n, 1, 1);

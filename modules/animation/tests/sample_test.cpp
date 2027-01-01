@@ -128,9 +128,11 @@ RAWFRAME_TEST(ADriftCarriesTheWrapOnward) {
     // Only the root drifts.
     Clip reaching = strolling;
     reaching.tracks[0].bone = kArm;
-    RAWFRAME_EXPECT(refusedWith(BoundClip::bind(std::make_shared<const Clip>(reaching), rig(), kSkeletonId),
-                                AnimationError::BindingInvalid));
-    RAWFRAME_EXPECT(BoundClip::bind(std::make_shared<const Clip>(strolling), rig(), kSkeletonId).has_value());
+    RAWFRAME_EXPECT(
+        refusedWith(BoundClip::bind(std::make_shared<const Clip>(reaching), rig(), kSkeletonId, *bindPose(rig())),
+                    AnimationError::BindingInvalid));
+    RAWFRAME_EXPECT(
+        BoundClip::bind(std::make_shared<const Clip>(strolling), rig(), kSkeletonId, *bindPose(rig())).has_value());
 }
 
 RAWFRAME_TEST(RotationsTurnBySlerpAlongTheShorterArc) {
@@ -174,13 +176,13 @@ RAWFRAME_TEST(EvaluationIsTheSameBitsEverywhere) {
                .keys = {Key{.time = 0.25, .value = {0, 0, 0, 1}},
                         Key{.time = 1.0, .value = {kHalf, 0, 0, kHalf}},
                         Key{.time = 1.5, .value = {0, 0.6, 0, 0.8}}}}});
-    const auto kBound = BoundClip::bind(std::make_shared<const Clip>(kClip), rig(), kSkeletonId);
+    const auto kBound = BoundClip::bind(std::make_shared<const Clip>(kClip), rig(), kSkeletonId, *bindPose(rig()));
     RAWFRAME_EXPECT(kBound.has_value());
     if (!kBound.has_value()) {
         return;
     }
     base::Sha256 digest;
-    Pose pose = bindPose(rig());
+    Pose pose = *bindPose(rig());
     for (int step = 0; step < 240; ++step) {
         kBound->sample(step / 60.0, pose);
         for (std::size_t bone = 0; bone < pose.size(); ++bone) {
@@ -201,11 +203,71 @@ RAWFRAME_TEST(EvaluationIsTheSameBitsEverywhere) {
         hex.push_back("0123456789abcdef"[std::to_integer<std::size_t>(kByte) >> 4U]);
         hex.push_back("0123456789abcdef"[std::to_integer<std::size_t>(kByte) & 0xFU]);
     }
-    constexpr std::string_view kPinned = "2dffea7f3323c2cccb2a2dc11bd27577e4bfa4992da8e85a4aff7f6016471360";
+    constexpr std::string_view kPinned = "b0a81b481b7f8523af4e80ac9551e4a89ac77452e92f8391e778466fa733e5de";
     if (hex != kPinned) {
         std::fprintf(stderr, "pose digest %s\n", hex.c_str());
     }
     RAWFRAME_EXPECT(hex == kPinned);
+}
+
+RAWFRAME_TEST(ABoneThatStepsIsNeverOnTheWay) {
+    // A hand that flips, and comes back at the wrap, at no even rate's time.
+    constexpr double kPi = 3.14159265358979323846;
+    Clip clip = clipOf(Loop::Loop,
+                       {Track{.bone = kArm,
+                              .channel = Channel::Rotation,
+                              .keys = {Key{.time = 0.0, .value = aboutZ(0), .interpolation = Interpolation::Step},
+                                       Key{.time = 0.503, .value = aboutZ(kPi), .interpolation = Interpolation::Step}}},
+                        Track{.bone = kArm,
+                              .channel = Channel::Translation,
+                              .keys = {Key{.time = 0.0, .value = {1, 0, 0, 0}},
+                                       Key{.time = 1.0, .value = {1, 1, 0, 0}},
+                                       Key{.time = 2.0, .value = {1, 0, 0, 0}}}}});
+    const auto kHas = [&clip](double time, double angle, std::span<const std::uint32_t> only = {}) {
+        const auto kBound = BoundClip::bind(std::make_shared<const Clip>(clip), rig(), kSkeletonId, *bindPose(rig()));
+        Pose pose = *bindPose(rig());
+        kBound->sample(time, pose, only);
+        const Transform kSeen = pose.bone(1);
+        return near(kSeen.rotation[2], aboutZ(angle)[2], 1e-6) && near(kSeen.rotation[3], aboutZ(angle)[3], 1e-6) &&
+               (!only.empty() || near(kSeen.translation[1], 1 - std::abs(1 - std::fmod(time, 2.0)), 1e-3));
+    };
+    RAWFRAME_EXPECT(kHas(0.5029, 0) && kHas(0.503, kPi) && kHas(1.9999, kPi) && kHas(2.0, 0));
+    constexpr std::array<std::uint32_t, 1> kOnlyRoot{0};
+    constexpr std::array<std::uint32_t, 1> kOnlyArm{1};
+    RAWFRAME_EXPECT(kHas(1.0, kPi, kOnlyArm) && kHas(1.0, 0, kOnlyRoot));
+    // Of an additive clip, as a difference.
+    clip.additive = AdditiveBasis::Bind;
+    RAWFRAME_EXPECT(kHas(0.5029, 0) && kHas(0.503, kPi));
+}
+
+RAWFRAME_TEST(AClipPastSinglePrecisionDoesNotBind) {
+    // Whether it has samples or is played from its keys, which step.
+    for (const Interpolation kKind : {Interpolation::Linear, Interpolation::Step, Interpolation::Cubic}) {
+        for (const Channel kChannel : {Channel::Translation, Channel::Scale}) {
+            const auto kBinds = [&](double far, double steep) {
+                const Clip kClip = clipOf(
+                    Loop::Loop,
+                    {Track{.bone = kArm,
+                           .channel = kChannel,
+                           .keys = {Key{.time = 0.0, .value = {1, 1, 1, 0}, .interpolation = Interpolation::Step},
+                                    Key{.time = 0.5, .value = {far, 1, 1, 0}, .interpolation = kKind, .out = {steep}},
+                                    Key{.time = 1.0, .value = {2, 1, 1, 0}, .interpolation = kKind}}}});
+                return BoundClip::bind(std::make_shared<const Clip>(kClip), rig(), kSkeletonId, *bindPose(rig()));
+            };
+            RAWFRAME_EXPECT(kBinds(3, 0).has_value());
+            RAWFRAME_EXPECT(refusedWith(kBinds(1e39, 0), AnimationError::BindingInvalid));
+            RAWFRAME_EXPECT(kKind != Interpolation::Cubic ||
+                            refusedWith(kBinds(3, 1e41), AnimationError::BindingInvalid));
+        }
+    }
+    const Clip kSampled =
+        clipOf(Loop::Loop,
+               {Track{.bone = kArm,
+                      .channel = Channel::Translation,
+                      .keys = {Key{.time = 0.0, .value = {1, 1, 1, 0}}, Key{.time = 0.5, .value = {1e39, 1, 1, 0}}}}});
+    RAWFRAME_EXPECT(
+        refusedWith(BoundClip::bind(std::make_shared<const Clip>(kSampled), rig(), kSkeletonId, *bindPose(rig())),
+                    AnimationError::BindingInvalid));
 }
 
 RAWFRAME_TEST(AClipBindsOnlyToItsSkeleton) {
@@ -213,21 +275,23 @@ RAWFRAME_TEST(AClipBindsOnlyToItsSkeleton) {
         clipOf(Loop::Clamp,
                {Track{.bone = kArm, .channel = Channel::Scale, .keys = {Key{.time = 0.0, .value = {2, 2, 2, 0}}}}});
     const auto kClipped = std::make_shared<const Clip>(kClip);
-    RAWFRAME_EXPECT(refusedWith(BoundClip::bind(kClipped, rig(), base::Bits128{7, 8}), AnimationError::BindingInvalid));
+    RAWFRAME_EXPECT(refusedWith(BoundClip::bind(kClipped, rig(), base::Bits128{7, 8}, *bindPose(rig())),
+                                AnimationError::BindingInvalid));
     Skeleton armless = rig();
     armless.bones.pop_back();
-    RAWFRAME_EXPECT(refusedWith(BoundClip::bind(kClipped, armless, kSkeletonId), AnimationError::BindingInvalid));
-    const auto kBound = BoundClip::bind(kClipped, rig(), kSkeletonId);
+    RAWFRAME_EXPECT(refusedWith(BoundClip::bind(kClipped, armless, kSkeletonId, *bindPose(armless)),
+                                AnimationError::BindingInvalid));
+    const auto kBound = BoundClip::bind(kClipped, rig(), kSkeletonId, *bindPose(rig()));
     RAWFRAME_EXPECT(kBound.has_value());
     if (!kBound.has_value()) {
         return;
     }
     // Only what the clip animates changes.
-    Pose pose = bindPose(rig());
+    Pose pose = *bindPose(rig());
     kBound->sample(0.5, pose);
     RAWFRAME_EXPECT(pose.bone(1).scale == (std::array<double, 3>{2, 2, 2}));
-    RAWFRAME_EXPECT(pose.bone(1).translation == rig().bones[1].bind.translation);
-    RAWFRAME_EXPECT(pose.bone(0) == rig().bones[0].bind);
+    RAWFRAME_EXPECT(pose.bone(1).translation == bindPose(rig())->bone(1).translation);
+    RAWFRAME_EXPECT(pose.bone(0) == bindPose(rig())->bone(0));
 }
 
 RAWFRAME_TEST(EventsFireOncePerCrossing) {
@@ -273,9 +337,9 @@ RAWFRAME_TEST(EventsFireOncePerCrossing) {
     RAWFRAME_EXPECT((kCrossed(kLooped, 0.25, std::nan("")) == std::tuple{0.25, Events{}, false}));
 }
 
-RAWFRAME_TEST(AClipSamplesItsTracksAsEachAlone) {
-    // Bones keyed alike, then more and less often: what a clip knows of one track, or once for
-    // all times, never shows in another.
+RAWFRAME_TEST(AClipLiesOnItsCurvesBetweenItsSamples) {
+    // Bones keyed at times of their own, up to 143 degrees apart: a fixed rate, or one that
+    // misses a key, leaves the curve by degrees.
     const auto kTurning = [](base::Bits128 bone, std::size_t keys, double until) {
         Track made{.bone = bone, .channel = Channel::Rotation};
         for (std::size_t key = 0; key < keys; ++key) {
@@ -291,16 +355,45 @@ RAWFRAME_TEST(AClipSamplesItsTracksAsEachAlone) {
     for (const Loop kLoop : {Loop::Loop, Loop::Clamp}) {
         const auto kClip =
             std::make_shared<const Clip>(clipOf(kLoop, {kTurning(kRoot, 7, 1.75), kTurning(kArm, 3, 1.0), kSlides}));
-        const BoundClip kBound = *BoundClip::bind(kClip, rig(), kSkeletonId);
-        Pose pose = bindPose(rig());
+        const BoundClip kBound = *BoundClip::bind(kClip, rig(), kSkeletonId, *bindPose(rig()));
+        Pose pose = *bindPose(rig());
         for (int at = -9; at <= 40; ++at) {
             const double kTime = at / 16.0;
             kBound.sample(kTime, pose);
             const auto kAlone = [&](std::size_t track) {
                 return sampleTrack(*kClip, kClip->tracks[track], kTime);
             };
-            RAWFRAME_EXPECT(pose.bone(0).rotation == kAlone(0) && pose.bone(1).rotation == kAlone(1) &&
-                            pose.bone(1).translation[0] == kAlone(2)[0]);
+            // A half turn's two signs are one.
+            const auto kOff = [&](std::size_t bone) {
+                const std::array<double, 4> kIs = pose.bone(bone).rotation;
+                const std::array<double, 4> kWanted = kAlone(bone);
+                double plus = 0;
+                double less = 0;
+                for (std::size_t each = 0; each < 4; ++each) {
+                    plus += (kIs[each] + kWanted[each]) * (kIs[each] + kWanted[each]);
+                    less += (kIs[each] - kWanted[each]) * (kIs[each] - kWanted[each]);
+                }
+                return 2 * std::sqrt(std::min(plus, less));
+            };
+            RAWFRAME_EXPECT(kOff(0) < 1e-4 && kOff(1) < 1e-4 &&
+                            std::abs(pose.bone(1).translation[0] - kAlone(2)[0]) < 1e-4);
         }
+    }
+}
+
+RAWFRAME_TEST(AClipOfAYearHasSamplesItCanHold) {
+    Clip year = clipOf(Loop::Clamp,
+                       {Track{.bone = kArm,
+                              .channel = Channel::Translation,
+                              .keys = {Key{.time = 0.0, .value = {0, 0, 0}},
+                                       Key{.time = 0.123456789, .value = {1, 0, 0}},
+                                       Key{.time = 31536000.0, .value = {3, 0, 0}}}}});
+    year.duration = 31536000.0;
+    const auto kBound = BoundClip::bind(std::make_shared<const Clip>(year), rig(), kSkeletonId, *bindPose(rig()));
+    RAWFRAME_EXPECT(kBound.has_value());
+    if (kBound.has_value()) {
+        Pose pose = *bindPose(rig());
+        kBound->sample(15768000.0, pose);
+        RAWFRAME_EXPECT(std::abs(pose.bone(1).translation[0] - 2.0) < 1e-3);
     }
 }

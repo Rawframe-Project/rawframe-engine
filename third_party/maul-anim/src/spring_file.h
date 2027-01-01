@@ -6,14 +6,14 @@
 // little-endian. A spring's joints are its segments, each a head bone
 // and the bone of the joint after it (its tail), so a chain of n joints
 // has n - 1; each spring lists the colliders of its groups in group
-// order without repeats. Values are per step of the step rate.
+// order without repeats. Values are per step of the reference rate.
 
 #ifndef MAUL_ANIM_SRC_SPRING_FILE_H
 #define MAUL_ANIM_SRC_SPRING_FILE_H
 
 #include <stdint.h>
 
-#define MANI_SPRING_FORMAT_VERSION 4u
+#define MANI_SPRING_FORMAT_VERSION 5u
 #define MANI_SPRING_SECTIONS       6u
 
 enum

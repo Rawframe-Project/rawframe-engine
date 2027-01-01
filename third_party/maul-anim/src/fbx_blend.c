@@ -37,10 +37,11 @@ bool maniFbxIsBlendChannel(const maniFbx* fbx, uint32_t object)
 }
 
 // The BlendShape a channel hangs from (OO), or MANI_FBX_NONE.
-static uint32_t BlendShape(const maniFbx* fbx, uint32_t channel)
+static uint32_t BlendShape(const maniFbx* fbx, uint32_t channel, maniFbxWork* work)
 {
     const uint32_t* list = NULL;
     uint32_t n = maniFbxParentConnections(fbx, channel, &list);
+    n = maniFbxSpend(work, n) ? n : 0;
     for (uint32_t k = 0; k < n; ++k)
     {
         const maniFbxConnection* c = &fbx->connections[list[k]];
@@ -53,10 +54,10 @@ static uint32_t BlendShape(const maniFbx* fbx, uint32_t channel)
     return MANI_FBX_NONE;
 }
 
-uint32_t maniFbxBlendChannelModel(const maniFbx* fbx, uint32_t channel)
+uint32_t maniFbxBlendChannelModel(const maniFbx* fbx, uint32_t channel, maniFbxWork* work)
 {
-    uint32_t shape = BlendShape(fbx, channel);
-    return shape != MANI_FBX_NONE ? maniFbxDeformerModel(fbx, shape) : MANI_FBX_NONE;
+    uint32_t shape = BlendShape(fbx, channel, work);
+    return shape != MANI_FBX_NONE ? maniFbxDeformerModel(fbx, shape, work) : MANI_FBX_NONE;
 }
 
 // One character of ufbx's version-string match: a space skips blanks,
@@ -130,6 +131,7 @@ bool maniFbxFromBlender(const maniFbx* fbx)
 // The shapes of a channel: counted (out NULL) or listed.
 typedef struct Shapes
 {
+    maniFbxWork* work;
     maniFbxBlendShape* out;
     uint32_t count;
 } Shapes;
@@ -142,6 +144,7 @@ static void VisitShape(const maniFbx* fbx, uint32_t child, void* context)
     uint32_t node = child < fbx->objectCount ? fbx->objects[child].node : MANI_FBX_NONE;
     if (node != MANI_FBX_NONE && maniFbxObjectKindIs(fbx, child, "Geometry", 8) &&
         maniFbxObjectSubclassIs(fbx, child, "Shape", 5) &&
+        maniFbxSpend(s->work, maniFbxChildSteps(fbx, node)) &&
         maniFbxFindChild(fbx, node, "Vertices", 8) != MANI_FBX_NONE &&
         maniFbxFindChild(fbx, node, "Indexes", 7) != MANI_FBX_NONE)
     {
@@ -154,8 +157,8 @@ static void VisitShape(const maniFbx* fbx, uint32_t child, void* context)
 }
 
 // FullWeights' values divided by 100 into the shapes' targets.
-static maniImportResult Targets(const maniFbx* fbx, uint32_t channel, maniFbxBlendShape* shapes,
-                                uint32_t count)
+static maniImportResult Targets(const maniFbx* fbx, uint32_t channel, maniFbxWork* work,
+                                maniFbxBlendShape* shapes, uint32_t count)
 {
     uint32_t node = maniFbxFindChild(fbx, fbx->objects[channel].node, "FullWeights", 11);
     uint32_t property = node != MANI_FBX_NONE ? maniFbxNodeProperty(fbx, node, 0) : MANI_FBX_NONE;
@@ -164,12 +167,17 @@ static maniImportResult Targets(const maniFbx* fbx, uint32_t channel, maniFbxBle
     {
         return maniFbxSuccess();
     }
+    maniImportResult r = maniFbxStep(work, n);
+    if (r.result != mani_success)
+    {
+        return r;
+    }
     double* weights = maniAllocate(&fbx->allocator, (size_t)n + 1, sizeof(double), 8);
     if (weights == NULL)
     {
         return Capacity();
     }
-    maniImportResult r = maniFbxReadDoubles(fbx, property, weights);
+    r = maniFbxReadDoubles(fbx, property, weights);
     for (uint32_t i = 0; r.result == mani_success && i < count && i < n; ++i)
     {
         shapes[i].target = weights[i] / 100.0;
@@ -215,17 +223,26 @@ static maniImportResult SortShapes(const maniFbx* fbx, maniFbxBlendShape* shapes
     return fine ? maniFbxSuccess() : Capacity();
 }
 
-maniImportResult maniFbxReadBlendShapes(const maniFbx* fbx, uint32_t channel,
+maniImportResult maniFbxReadBlendShapes(const maniFbx* fbx, uint32_t channel, maniFbxWork* work,
                                         maniFbxBlendShape* shapes, uint32_t* countOut)
 {
-    Shapes s = {shapes, 0};
+    const uint32_t* connections = NULL;
+    maniImportResult r = maniFbxStep(work, maniFbxChildConnections(fbx, channel, &connections));
+    *countOut = 0;
+    if (r.result != mani_success)
+    {
+        return r;
+    }
+    Shapes s = {work, shapes, 0};
     maniFbxEachChild(fbx, channel, VisitShape, &s);
     *countOut = s.count;
-    if (shapes == NULL)
+    // Refused too where a shape's search took the last step.
+    r = maniFbxStep(work, 1);
+    if (shapes == NULL || r.result != mani_success)
     {
-        return maniFbxSuccess();
+        return r;
     }
-    maniImportResult r = Targets(fbx, channel, shapes, s.count);
+    r = Targets(fbx, channel, work, shapes, s.count);
     return r.result == mani_success ? SortShapes(fbx, shapes, s.count) : r;
 }
 
@@ -322,7 +339,8 @@ bool maniFbxIsShapeOwner(const maniFbx* fbx, uint32_t object)
     return maniFbxModelIsMesh(fbx, object);
 }
 
-uint32_t maniFbxShapeOwnerModel(const maniFbx* fbx, uint32_t owner)
+uint32_t maniFbxShapeOwnerModel(const maniFbx* fbx, uint32_t owner, maniFbxWork* work)
 {
-    return fbx->version < 7000 ? maniFbxModelOf(fbx, owner) : maniFbxDeformerModel(fbx, owner);
+    return fbx->version < 7000 ? maniFbxModelOf(fbx, owner)
+                               : maniFbxDeformerModel(fbx, owner, work);
 }

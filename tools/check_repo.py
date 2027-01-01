@@ -139,9 +139,9 @@ PROVIDER_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](miniaudio\.h|opus\.h|opus
 # Maul RHI is declared by the rendering cluster alone, Maul Window by the
 # window module alone, Maul UI by the UI module, Maul Nav by the
 # navigation module, Maul Audio by the audio module, and Maul Anim by the
-# springs module:
+# animation module, and by the springs module for its springs:
 # anywhere else, including one is refused.
-CLUSTERS = {"maul-rhi/": {"render", "render_canvas", "render_canvas_gpu", "render_scene", "render_scene_gpu", "particles_gpu", "cover_gpu"}, "maul-window/": {"window"}, "maul-ui/": {"ui"}, "maul-nav/": {"navigation"}, "maul-audio/": {"audio"}, "maul-vfx/": {"particles"}, "maul-anim/": {"springs"}}
+CLUSTERS = {"maul-rhi/": {"render", "render_canvas", "render_canvas_gpu", "render_scene", "render_scene_gpu", "particles_gpu", "cover_gpu"}, "maul-window/": {"window"}, "maul-ui/": {"ui"}, "maul-nav/": {"navigation"}, "maul-audio/": {"audio"}, "maul-vfx/": {"particles"}, "maul-anim/": {"animation", "springs"}}
 CLUSTER_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](maul-rhi/|maul-window/|maul-ui/|maul-nav/|maul-audio/|maul-vfx/|maul-anim/)', re.MULTILINE)
 SERVER = "dedicated_server"
 NOT_IN_SERVER = {

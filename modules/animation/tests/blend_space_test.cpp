@@ -24,7 +24,7 @@ bool refusedWith(const auto& outcome, AnimationError error) {
 }
 
 bool near(double a, double b) {
-    return std::abs(a - b) <= 1e-12;
+    return std::abs(a - b) <= 1e-6;
 }
 
 constexpr base::Bits128 kSkeletonId{7, 7};

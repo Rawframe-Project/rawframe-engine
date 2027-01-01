@@ -6,7 +6,10 @@
 // random access's bits. Bound to a clip by identity and address, as ACL's
 // context binds by a hash. On a vector backend, in memory large enough,
 // the bones' samples are held in the pose's groups instead, and a pose is
-// one interpolation a group (clip_lanes.h).
+// one interpolation a group (clip_lanes.h). While each pose passes both
+// samples of the last, as a clip of 120 samples a second played 60 times a
+// second does, holding them costs more than it saves, and the cursor samples
+// as random access does.
 
 #include "clip_lanes.h"
 #include "clip_view.h"
@@ -16,6 +19,7 @@
 #include "maul-anim/clip.h"
 #include "maul-anim/pose.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,6 +42,9 @@ struct maniClipCursor
     uint32_t samples[2];
     // The clip's animated float tracks, after which the groups begin.
     uint32_t floatTracks;
+    // The first sample of the last pose's pair where that pose found neither
+    // of its samples held, else NO_SAMPLE.
+    uint32_t missed;
     // Not 0 once a slot's groups hold the clip's rests and constants.
     uint16_t laid[2];
     float values[];
@@ -131,6 +138,7 @@ MANI_NODISCARD static bool Bind(maniClipCursor* cursor, const maniClip* clip)
     cursor->floatTracks = clip->animatedFloats;
     cursor->samples[0] = NO_SAMPLE;
     cursor->samples[1] = NO_SAMPLE;
+    cursor->missed = NO_SAMPLE;
     cursor->laid[0] = 0;
     cursor->laid[1] = 0;
     return true;
@@ -175,29 +183,19 @@ static void Decode(maniClipCursor* cursor, const maniClip* clip, uint32_t sample
 static void Load(maniClipCursor* cursor, const maniClip* clip, maniClipPair* pair,
                  uint32_t slots[2])
 {
-    slots[0] = 0;
-    slots[1] = 0;
-    if (!clip->compressed)
+    const uint32_t samples[2] = {pair->first, pair->second};
+    for (uint32_t k = 0; k < 2; ++k)
     {
-        return;
-    }
-    uint32_t a = SlotOf(cursor, pair->first);
-    uint32_t b = SlotOf(cursor, pair->second);
-    if (a == 2)
-    {
-        a = b == 0 ? 1 : 0;
-        Decode(cursor, clip, pair->first, a);
-    }
-    if (b == 2)
-    {
-        b = pair->second == pair->first ? a : 1 - a;
-        if (b != a)
+        slots[k] = SlotOf(cursor, samples[k]);
+        if (slots[k] == 2)
         {
-            Decode(cursor, clip, pair->second, b);
+            // Not over the pair's other sample.
+            slots[k] = cursor->samples[0] == samples[1 - k] ? 1 : 0;
+            Decode(cursor, clip, samples[k], slots[k]);
         }
     }
-    slots[0] = a;
-    slots[1] = b;
+    uint32_t a = slots[0];
+    uint32_t b = slots[1];
     if (GroupsOf(cursor, clip, 0) != NULL)
     {
         pair->floatsA = cursor->values + (size_t)a * clip->animatedFloats;
@@ -214,6 +212,38 @@ static void Load(maniClipCursor* cursor, const maniClip* clip, maniClipPair* pai
 MANI_NODISCARD static bool Valid(const maniClipCursor* cursor)
 {
     return cursor != NULL && cursor->tag == CURSOR_TAG;
+}
+
+// The pair of a time, and its samples loaded from the cursor bound to the
+// clip, or not (*heldOut) where a pose passes the cursor by: it holds neither
+// sample, the pose before found neither held either, and the two are not
+// beside each other, where the next pose would find one. A single jump, as
+// play that passes two samples now and then makes, is decoded and held. The
+// floats at the time of a pose that passed the cursor by pass it too.
+static MANI_NOINLINE maniResult Hold(maniClipCursor* cursor, const maniClip* clip, float time,
+                                     bool posing, maniClipPair* pair, uint32_t slots[2],
+                                     bool* heldOut)
+{
+    if (!Bind(cursor, clip))
+    {
+        return mani_errorCapacity;
+    }
+    *pair = maniClipLocate(clip, time);
+    bool missed = SlotOf(cursor, pair->first) + SlotOf(cursor, pair->second) == 4;
+    uint32_t last = cursor->missed;
+    // At most one apart, either way, is 0 to 2 from one below.
+    bool passes =
+        missed && last != NO_SAMPLE && (posing ? pair->first - last + 1 > 2 : pair->first == last);
+    if (posing)
+    {
+        cursor->missed = missed ? pair->first : NO_SAMPLE;
+    }
+    *heldOut = clip->compressed && !passes;
+    if (*heldOut)
+    {
+        Load(cursor, clip, pair, slots);
+    }
+    return mani_success;
 }
 
 #if defined(MANI_CLIP_LANES)
@@ -256,17 +286,17 @@ MANI_NOINLINE maniResult maniSampleClipCursorEntered(maniClipCursor* cursor, con
     {
         return mani_errorInvalid;
     }
-    if (!Bind(cursor, clip))
+    maniClipPair pair;
+    uint32_t slots[2];
+    bool held = false;
+    if (Hold(cursor, clip, time, true, &pair, slots, &held) != mani_success)
     {
         return mani_errorCapacity;
     }
-    maniClipPair pair = maniClipLocate(clip, time);
-    uint32_t slots[2];
-    Load(cursor, clip, &pair, slots);
 #if defined(MANI_CLIP_LANES)
     // The groups when the memory holds them for this clip,
     // else the decoded samples alone, walked: the same bits either way.
-    if (clip->compressed && GroupsOf(cursor, clip, 0) != NULL)
+    if (held && GroupsOf(cursor, clip, 0) != NULL)
     {
         Lanes(cursor, clip, skeleton, slots, pair.alpha, pose);
         return mani_success;
@@ -298,13 +328,14 @@ static MANI_NOINLINE maniResult SampleClipFloatsCursorWork(maniClipCursor* curso
     {
         *countOut = clip->floatTrackCount;
     }
-    if (capacity < clip->floatTrackCount || !Bind(cursor, clip))
+    maniClipPair pair;
+    uint32_t slots[2];
+    bool held = false;
+    if (capacity < clip->floatTrackCount ||
+        Hold(cursor, clip, time, false, &pair, slots, &held) != mani_success)
     {
         return mani_errorCapacity;
     }
-    maniClipPair pair = maniClipLocate(clip, time);
-    uint32_t slots[2];
-    Load(cursor, clip, &pair, slots);
     maniSampleClipPairFloats(clip, &pair, values);
     return mani_success;
 }

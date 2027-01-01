@@ -12,12 +12,14 @@
 #include "fbx_anim.h"
 #include "fbx_document.h"
 #include "fbx_sample.h"
+#include "fbx_work.h"
 #include "fbx_world.h"
 
 #include "maul-anim/build.h"
 #include "maul-anim/import.h"
 #include "maul-anim/skeleton.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct maniFbxClipState
@@ -53,6 +55,11 @@ typedef struct maniFbxClipState
     uint32_t* floatModel;
     // The weight bindings of the blend shape channels kept.
     uint32_t blendBound;
+    // Per model, whether it is a mesh of the skeleton: a bone of it, or
+    // carrying a skin within it. NULL until a blend shape asks.
+    uint8_t* meshes;
+    // The steps the build may still take.
+    maniFbxWork work;
 } maniFbxClipState;
 
 // Sample k's time in the stack, in seconds: k frames of the exact rate
@@ -63,6 +70,14 @@ double maniFbxClipStackTime(const maniFbxClipState* c, uint32_t k);
 // The same for any grid: count samples over a stack's range at a rate.
 double maniFbxGridTime(const maniFbx* fbx, const maniFbxAnimation* animation, double exactRate,
                        uint32_t count, uint32_t k);
+
+// More steps for what a clip stores at every sample: for each bone as many as
+// its three channels on five layers take, and for each float track as many as
+// the same on four. What is stored costs the host's memory, so a file cannot
+// ask for it for nothing.
+#define MANI_FBX_BONE_STEPS  16u
+#define MANI_FBX_FLOAT_STEPS 4u
+void maniFbxAllowStored(maniFbxClipState* c, uint64_t stepsASample);
 
 // The rate of a clip built with sampleRate 0: the scene's when it is at
 // most 120 a second, else 30.

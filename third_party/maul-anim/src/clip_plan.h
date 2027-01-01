@@ -115,6 +115,10 @@ void maniPlanSegmentRange(const maniCompressPlan* p, const maniSubTrack* t, uint
 void maniPlanSetChannel(const maniCompressPlan* p, const maniSubTrack* t, uint32_t sample,
                         uint32_t rate, const uint8_t* range, maniTransform* local);
 
+// Once every form is decided: the animated sub-tracks numbered, bone
+// channels first, and the constants counted.
+void maniPlanNumber(maniCompressPlan* p);
+
 // Float tracks: constant when every sample is within the precision of
 // the first; then per segment the fewest bits within it.
 void maniPlanFoldFloat(const maniCompressPlan* p, maniSubTrack* t);

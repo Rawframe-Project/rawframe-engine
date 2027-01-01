@@ -378,9 +378,10 @@ extern "C"
 
     // An inertialize node: one input, whose discontinuities it eases out
     // by its method. Requests come from the inertial transitions of the
-    // machines beneath it (the nearest such node above on their first
-    // parents' path takes them) and from its trigger (MANI_NO_PARAMETER
-    // for none), for duration seconds (not negative); the least of one
+    // machines beneath it (the nearest such node above takes them, on the
+    // path of the parents that give the most weight; a machine without
+    // weight asks for none) and from its trigger (MANI_NO_PARAMETER for none),
+    // for duration seconds (not negative); the least of one
     // update's requests is taken, by the next evaluation. An update that
     // gives the node no weight clears it: a request, an easing under way
     // and the outputs it starts from. Dead blending's speed on each axis
@@ -535,7 +536,8 @@ extern "C"
     // parameter holds as the host last set it (the skeleton's rest until
     // set). Blended over the animation by a blend or mask node, it lays a
     // ragdoll over the whole body or part of it; an inertialize node
-    // above eases the way back.
+    // above eases the way back. Beneath a mirror node the parameter holds
+    // the pose that is drawn, and the node gives it mirrored back.
     typedef struct maniGraphPoseNodeSource
     {
         uint32_t parameter;
@@ -550,6 +552,13 @@ extern "C"
     // (finite), soften and weight (in [0, 1]) numbers or float parameters,
     // a parameter's soften and weight clamped to [0, 1]. A weight of 0
     // passes the input.
+    //
+    // Beneath a mirror node this and every other IK, full-body and foot
+    // placement node takes its goals, grounds, normals and poles in the
+    // model space of the pose that is drawn, mirrored back, each for the
+    // bone that is drawn in the named one's place: the node's left foot
+    // takes the ground and the normal under the right foot that is drawn.
+    // A rotation goal is that bone's too.
     typedef struct maniGraphTwoBoneNodeSource
     {
         uint32_t start;
@@ -759,7 +768,8 @@ extern "C"
     // fading is held where the fade had it. The reset trigger
     // (MANI_NO_PARAMETER for none), a seek above the node and an update
     // that does not reach it drop every hold. Beneath a mirror node the
-    // placement is mirrored back, so the feet hold as they are drawn.
+    // placement and the poles are mirrored back, so the feet hold as they
+    // are drawn.
     typedef struct maniGraphFootLockNodeSource
     {
         const maniGraphLockedFootSource* feet;

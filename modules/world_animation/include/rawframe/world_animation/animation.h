@@ -124,13 +124,17 @@ struct MachineView {
 /// A figure's pose as a frame shows it: the last step's, or `share` of the way
 /// to it from the step's before. Good until the next step.
 struct ShownPose {
+    /// It may not stand yet: `into` and `standing` see to that.
     const animation::Pose* last = nullptr;
     /// None for a figure shown as the last step left it.
     const animation::Pose* before = nullptr;
     double share = 1;
 
-    /// A bone of it, one the skeleton has.
-    [[nodiscard]] animation::Transform bone(std::size_t at) const noexcept;
+    /// The pose, into one of its own; it stands.
+    void into(animation::Pose& shown) const;
+    /// Where one bone of it stands in the model, one the skeleton has. All of a figure
+    /// between two steps is worked out for it.
+    [[nodiscard]] animation::Transform standing(std::size_t at) const;
 };
 
 /// How near its pose a small figure is drawn (`ShownPoses::nearly`), in the units of
@@ -165,8 +169,7 @@ public:
     ShownPoses& operator=(const ShownPoses&) = delete;
     virtual ~ShownPoses() = default;
 
-    /// The entity's pose in model space (each bone relative to the entity), in its
-    /// skeleton's order, as the frame being shown has it, which may lie between two
+    /// The entity's pose, as the frame being shown has it, which may lie between two
     /// steps; no pose for an entity not played here.
     [[nodiscard]] virtual ShownPose shown(world::EntityHandle entity) const noexcept = 0;
     /// The same of a figure so small that it may lie between two poses some ticks
@@ -205,9 +208,8 @@ struct FiguresState;
 /// `Figures`.
 class AnimationQueries : public ShownPoses {
 public:
-    /// The entity's pose in model space (each bone relative to the entity),
-    /// in its skeleton's order, or null for an entity not played here. Made here
-    /// if nothing asked before, which writes.
+    /// The entity's pose, which stands, in its skeleton's order, or null for an
+    /// entity not played here. Made here if nothing asked before, which writes.
     [[nodiscard]] virtual const animation::Pose* pose(world::EntityHandle entity) const noexcept = 0;
     /// Made as `pose` makes it.
     [[nodiscard]] ShownPose shown(world::EntityHandle entity) const noexcept override = 0;

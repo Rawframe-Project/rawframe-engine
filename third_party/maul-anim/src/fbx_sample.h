@@ -49,6 +49,9 @@ typedef struct maniFbxSampler
 maniImportResult maniFbxStartSampler(const maniFbx* fbx, const maniFbxAnimation* animation,
                                      const uint8_t* needed, maniFbxSampler* out);
 
+// What a sample evaluates: the needed models and the channels on them.
+uint64_t maniFbxSamplerWork(const maniFbxSampler* sampler);
+
 void maniFbxReleaseSampler(maniFbxSampler* sampler);
 
 // The needed models' worlds at a time in seconds, into worlds (one per

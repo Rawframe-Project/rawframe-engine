@@ -52,7 +52,7 @@ std::array<double, 3> rotated(const std::array<double, 4>& rotation, const std::
     return made;
 }
 
-Arc arcOf(const std::array<double, 4>& from, const std::array<double, 4>& to) noexcept {
+std::array<double, 4> slerp(const std::array<double, 4>& from, const std::array<double, 4>& to, double at) noexcept {
     // The shorter arc: q and -q are one rotation.
     const double kDot = (from[0] * to[0]) + (from[1] * to[1]) + (from[2] * to[2]) + (from[3] * to[3]);
     const double kSign = kDot < 0.0 ? -1.0 : 1.0;
@@ -65,26 +65,18 @@ Arc arcOf(const std::array<double, 4>& from, const std::array<double, 4>& to) no
     // The angle between them from half-chords, |a-b|/|a+b| = tan(angle/2),
     // which stays exact where the arc cosine of a dot product does not.
     const double kAngle = 2.0 * base::atan(lengthOf(apart) / lengthOf(together));
-    return Arc{.angle = kAngle, .sine = kAngle > kStraight ? base::sin(kAngle) : 0.0, .sign = kSign};
-}
-
-std::array<double, 4>
-slerp(const std::array<double, 4>& from, const std::array<double, 4>& to, double at, const Arc& arc) noexcept {
     double fromWeight = 1.0 - at;
     double toWeight = at;
-    if (arc.angle > kStraight) {
-        fromWeight = base::sin((1.0 - at) * arc.angle) / arc.sine;
-        toWeight = base::sin(at * arc.angle) / arc.sine;
+    if (kAngle > kStraight) {
+        const double kSine = base::sin(kAngle);
+        fromWeight = base::sin((1.0 - at) * kAngle) / kSine;
+        toWeight = base::sin(at * kAngle) / kSine;
     }
     std::array<double, 4> made{};
     for (std::size_t each = 0; each < 4; ++each) {
-        made[each] = (fromWeight * from[each]) + (toWeight * arc.sign * to[each]);
+        made[each] = (fromWeight * from[each]) + (toWeight * kSign * to[each]);
     }
     return normalized(made);
-}
-
-std::array<double, 4> slerp(const std::array<double, 4>& from, const std::array<double, 4>& to, double at) noexcept {
-    return slerp(from, to, at, arcOf(from, to));
 }
 
 } // namespace rawframe::animation

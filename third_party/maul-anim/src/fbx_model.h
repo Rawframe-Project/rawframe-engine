@@ -9,6 +9,7 @@
 #define MAUL_ANIM_SRC_FBX_MODEL_H
 
 #include "fbx_document.h"
+#include "fbx_work.h"
 
 #include "maul-anim/import.h"
 
@@ -24,8 +25,9 @@ void maniFbxReleaseModels(maniFbx* fbx);
 uint32_t maniFbxModelOf(const maniFbx* fbx, uint32_t object);
 
 // A deformer's mesh model: its parent model (6.x) or its geometry's
-// (7.x), the first through `OO` connections; MANI_FBX_NONE for none.
-uint32_t maniFbxDeformerModel(const maniFbx* fbx, uint32_t object);
+// (7.x), the first through `OO` connections; MANI_FBX_NONE for none, and
+// where the work runs out.
+uint32_t maniFbxDeformerModel(const maniFbx* fbx, uint32_t object, maniFbxWork* work);
 
 // A model's children in connection order (the root's for
 // fbx->modelCount: models with no parent model), as a run of model

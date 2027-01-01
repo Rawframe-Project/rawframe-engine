@@ -1,8 +1,10 @@
 #include "rawframe/animation/instance.h"
 #include "rawframe/base/assert.h"
+#include "rig.h"
 #include "root_motion.h"
 #include "rotation.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -15,138 +17,148 @@ namespace rawframe::animation {
 
 namespace {
 
-/// A layer of differences added onto `pose` by `weight`, times the bone's in
-/// `mask` where it has one: each offset scaled, each turn slerped from none and
-/// turned on after the pose's own, each factor eased from one.
-void addLayer(const Pose& layer,
-              double whole,
-              Pose& pose,
-              std::span<const std::uint8_t> only,
-              const std::vector<double>* mask = nullptr) {
-    constexpr std::array<double, 4> kNone{0.0, 0.0, 0.0, 1.0};
-    for (std::size_t bone = 0; bone < pose.size(); ++bone) {
-        if (!only.empty() && only[bone] == 0) {
-            continue;
-        }
-        const double weight = mask != nullptr ? whole * (*mask)[bone] : whole;
-        const Transform difference = layer.bone(bone);
-        Transform made = pose.bone(bone);
-        for (std::size_t each = 0; each < 3; ++each) {
-            made.translation[each] += weight * difference.translation[each];
-            made.scale[each] *= 1.0 + (weight * (difference.scale[each] - 1.0));
-        }
-        made.rotation = normalized(multiplied(made.rotation, slerp(kNone, difference.rotation, weight)));
-        pose.set(bone, made);
-    }
+maniBlendLayer layerOf(const Pose& pose, double weight, const CompiledGraph::Shared<float>& bones = nullptr) {
+    return {.pose = Posing::theirs(pose),
+            .weight = weightOf(weight),
+            .boneWeights = bones != nullptr ? bones->data() : nullptr};
 }
 
 } // namespace
 
 void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::span<const std::uint8_t> only) {
     const CompiledGraph& graph = instance.graph();
-    RAWFRAME_CHECK(only.empty() || only.size() == graph.bindPose().size(), "a subset of the graph's skeleton");
+    const Pose& bind = graph.bindPose();
+    RAWFRAME_CHECK(only.empty() || only.size() == bind.size(), "a subset of the graph's skeleton");
+    if (bind.size() == 0) {
+        pose = bind;
+        return;
+    }
+    only_.clear();
+    for (std::uint32_t bone = 0; bone < only.size(); ++bone) {
+        if (only[bone] != 0) {
+            only_.push_back(Posing::rig(bind)->places[bone]);
+        }
+    }
+    if (!only.empty() && only_.empty()) {
+        pose = bind;
+        return;
+    }
+    std::ranges::sort(only_);
+    const maniSkeleton* const kSkeleton = &Posing::rig(bind)->skeleton;
     const std::span<const CompiledGraph::Step> kSteps = graph.steps();
-    poses_.resize(kSteps.size());
+    poses_.resize(std::max(poses_.size(), kSteps.size()));
+    seen_.assign(kSteps.size(), nullptr);
+    std::vector<maniBlendLayer> layers;
     for (std::size_t at = 0; at < kSteps.size(); ++at) {
         const CompiledGraph::Step& step = kSteps[at];
-        Pose& made = poses_[at];
-        made = step.delta ? graph.unchangedPose() : graph.bindPose();
         if (instance.weights_[at] == 0.0) {
             continue;
         }
+        Pose& made = at + 1 == kSteps.size() ? pose : poses_[at];
+        const auto kMade = [&]() -> maniPose* {
+            Posing::as(made, bind);
+            seen_[at] = &made;
+            return Posing::theirs(made);
+        };
         if (step.clip.has_value()) {
-            step.clip->sample(instance.playheads_[at], made, only);
+            static_cast<void>(kMade());
+            step.clip->sample(instance.playheads_[at], made, only_);
             continue;
         }
+        layers.clear();
         if (step.additive) {
-            made = poses_[step.inputs.front()];
             for (std::size_t input = 1; input < step.inputs.size(); ++input) {
-                const double kWeight = instance.shares_[at][input];
-                if (kWeight > 0.0) {
-                    addLayer(poses_[step.inputs[input]], kWeight, made, only);
+                const Pose* const kLayer = seen_[step.inputs[input]];
+                if (kLayer != nullptr && instance.shares_[at][input] > 0.0) {
+                    layers.push_back(layerOf(*kLayer, instance.shares_[at][input]));
                 }
             }
-            continue;
-        }
-        taken_.clear();
-        for (const std::size_t kInput : step.inputs) {
-            taken_.push_back(&poses_[kInput]);
-        }
-        GraphInstance::Overlay overlay;
-        if (step.oneShot.has_value()) {
-            overlay = instance.overlayOf(at);
-            const GraphInstance::ShotState& state = instance.shots_[at];
-            if (!state.playing.has_value()) {
-                made = *taken_.front();
+            const Pose* const kBase = seen_[step.inputs.front()];
+            if (layers.empty()) {
+                seen_[at] = kBase;
                 continue;
             }
-            const bool kAdded = step.oneShot->added;
-            taken_ = {taken_.front(), taken_[*state.playing]};
+            maniPose* const kPose = kMade();
+            made = kBase != nullptr ? *kBase : bind;
+            must(maniPose_AddLayers(kPose, kSkeleton, layers.data(), static_cast<std::uint32_t>(layers.size())));
+            continue;
+        }
+        if (step.oneShot.has_value()) {
+            // Nothing of it where a shot hides all of it.
+            const Pose& base = seen_[step.inputs.front()] != nullptr ? *seen_[step.inputs.front()] : bind;
+            const GraphInstance::ShotState& state = instance.shots_[at];
+            if (!state.playing.has_value()) {
+                seen_[at] = &base;
+                continue;
+            }
+            GraphInstance::Overlay overlay = instance.overlayOf(at);
             if (state.over.has_value()) {
-                over_ = kAdded ? graph.unchangedPose() : graph.bindPose();
-                kSteps[state.over->first].clip->sample(state.over->second, over_, only);
-                taken_.push_back(&over_);
+                Posing::as(over_, bind);
+                kSteps[state.over->first].clip->sample(state.over->second, over_, only_);
             } else {
                 overlay.over = 0.0;
             }
-            if (kAdded) {
-                made = *taken_.front();
-                for (std::size_t each = 1; each < taken_.size(); ++each) {
-                    addLayer(*taken_[each], each == 1 ? overlay.shot : overlay.over, made, only, step.mask.get());
+            const auto kShots = [&] {
+                const Pose* const kShot = seen_[step.inputs[*state.playing]];
+                if (kShot != nullptr && overlay.shot > 0.0) {
+                    layers.push_back(layerOf(*kShot, overlay.shot, step.mask));
                 }
+                if (overlay.over > 0.0) {
+                    layers.push_back(layerOf(over_, overlay.over, step.mask));
+                }
+            };
+            if (step.oneShot->added) {
+                maniPose* const kPose = kMade();
+                made = base;
+                kShots();
+                must(maniPose_AddLayers(kPose, kSkeleton, layers.data(), static_cast<std::uint32_t>(layers.size())));
+                continue;
+            }
+            // The base whole outside the mask, and within it by what the shots leave.
+            const double kLeft = 1.0 - overlay.shot - overlay.over;
+            if (step.mask != nullptr) {
+                layers.push_back(layerOf(base, 1.0, step.unmasked));
+            }
+            if (kLeft > 0.0) {
+                layers.push_back(layerOf(base, kLeft, step.mask));
+            }
+            kShots();
+        } else if (step.mask != nullptr) {
+            for (std::size_t side = 0; side < 2; ++side) {
+                if (const Pose* const kSide = seen_[step.inputs[side]]; kSide != nullptr) {
+                    layers.push_back(layerOf(*kSide, 1.0, side == 0 ? step.mask : step.unmasked));
+                }
+            }
+        } else {
+            const Pose* whole = nullptr;
+            const bool kMoves = step.machine.has_value() && instance.machines_[at].move.has_value();
+            for (std::size_t each = 0; each < step.inputs.size(); ++each) {
+                double share = instance.shares_[at][each];
+                if (kMoves && instance.machines_[at].held[each].share > 0.0) {
+                    // Of what it was before it began anew, what was seen then.
+                    const auto& held = instance.machines_[at].held[each];
+                    const double kHeld = held.share * instance.machines_[at].left;
+                    layers.push_back(layerOf(*held.pose, kHeld));
+                    share = std::max(0.0, share - kHeld);
+                }
+                const Pose* const kSeen = seen_[step.inputs[each]];
+                if (kSeen != nullptr && share > 0.0) {
+                    layers.push_back(layerOf(*kSeen, share));
+                    whole = kSeen;
+                }
+            }
+            if (layers.size() == 1 && whole != nullptr) {
+                // All of one, as a machine stands most of the time.
+                seen_[at] = whole;
                 continue;
             }
         }
-        // Weighted sums; each rotation first turned into the hemisphere of
-        // the first, as q and -q are one rotation, then made unit. A mask
-        // shares each bone by its weight instead.
-        std::vector<double> shares = instance.shares_[at];
-        for (std::size_t each = 0; step.machine.has_value() && each < step.inputs.size(); ++each) {
-            const GraphInstance::MachineState& state = instance.machines_[at];
-            if (state.move.has_value() && state.held[each].share > 0.0) {
-                // Of what it was before it began anew, what was seen then.
-                taken_.push_back(state.held[each].pose.get());
-                shares.push_back(state.held[each].share * state.left);
-                shares[each] = std::max(0.0, shares[each] - shares.back());
-            }
-        }
-        for (std::size_t bone = 0; bone < made.size(); ++bone) {
-            if (!only.empty() && only[bone] == 0) {
-                continue;
-            }
-            if (step.oneShot.has_value()) {
-                const double kShown = step.mask != nullptr ? (*step.mask)[bone] : 1.0;
-                shares = {1.0 - ((overlay.shot + overlay.over) * kShown), overlay.shot * kShown, overlay.over * kShown};
-            } else if (step.mask != nullptr) {
-                shares = {(*step.mask)[bone], 1.0 - (*step.mask)[bone]};
-            }
-            Transform sum{.translation = {}, .rotation = {0.0, 0.0, 0.0, 0.0}, .scale = {0.0, 0.0, 0.0}};
-            std::optional<std::array<double, 4>> first;
-            for (std::size_t input = 0; input < taken_.size(); ++input) {
-                const double kShare = shares[input];
-                if (kShare == 0.0) {
-                    continue;
-                }
-                const Transform from = taken_[input]->bone(bone);
-                if (!first.has_value()) {
-                    first = from.rotation;
-                }
-                const double kDot = (from.rotation[0] * (*first)[0]) + (from.rotation[1] * (*first)[1]) +
-                                    (from.rotation[2] * (*first)[2]) + (from.rotation[3] * (*first)[3]);
-                const double kSign = kDot < 0.0 ? -kShare : kShare;
-                for (std::size_t each = 0; each < 3; ++each) {
-                    sum.translation[each] += kShare * from.translation[each];
-                    sum.scale[each] += kShare * from.scale[each];
-                }
-                for (std::size_t each = 0; each < 4; ++each) {
-                    sum.rotation[each] += kSign * from.rotation[each];
-                }
-            }
-            sum.rotation = normalized(sum.rotation);
-            made.set(bone, sum);
-        }
+        must(maniSkeleton_BlendPoses(
+            kSkeleton, layers.data(), static_cast<std::uint32_t>(layers.size()), MANI_BLEND_THRESHOLD, kMade()));
     }
-    pose = poses_.back();
+    if (seen_.back() != &pose) {
+        pose = seen_.back() != nullptr ? *seen_.back() : bind;
+    }
 }
 
 void removeRootMotion(const CompiledGraph& graph, Pose& local) {

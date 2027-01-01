@@ -152,39 +152,22 @@ private:
 
 } // namespace
 
-animation::Transform ShownPose::bone(std::size_t at) const noexcept {
-    const animation::Transform kTo = last->bone(at);
+void ShownPose::into(animation::Pose& shown) const {
     if (before == nullptr) {
-        return kTo;
+        shown = *last;
+        shown.stand();
+    } else {
+        shown.between(*before, *last, share);
     }
-    // Along the way and by the shorter turn. Two steps lie so near each other
-    // that the straight way between two turns is as good as the round one.
-    const animation::Transform kFrom = before->bone(at);
-    double along = 0;
-    for (std::size_t each = 0; each < 4; ++each) {
-        along += kFrom.rotation.at(each) * kTo.rotation.at(each);
+}
+
+animation::Transform ShownPose::standing(std::size_t at) const {
+    if (before == nullptr && last->stands()) {
+        return last->standing(at);
     }
-    // Not `std::lerp`, whose care for what is not finite costs more than all
-    // else here: a hundred figures of sixty bones are blended each frame.
-    const auto kBetween = [this](double from, double to) {
-        return from + ((to - from) * share);
-    };
-    animation::Transform made;
-    double square = 0;
-    for (std::size_t each = 0; each < 4; ++each) {
-        const double kTurn = kFrom.rotation.at(each);
-        made.rotation.at(each) = kBetween(along < 0 ? -kTurn : kTurn, kTo.rotation.at(each));
-        square += made.rotation.at(each) * made.rotation.at(each);
-    }
-    const double kUnit = 1 / std::sqrt(square);
-    for (double& each : made.rotation) {
-        each *= kUnit;
-    }
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        made.translation.at(axis) = kBetween(kFrom.translation.at(axis), kTo.translation.at(axis));
-        made.scale.at(axis) = kBetween(kFrom.scale.at(axis), kTo.scale.at(axis));
-    }
-    return made;
+    animation::Pose shown;
+    into(shown);
+    return shown.standing(at);
 }
 
 struct WorldAnimation::State {
@@ -350,7 +333,7 @@ struct WorldAnimation::State {
         }
     }
 
-    /// The pose `instance` stands in, in model space, without the root's motion
+    /// The pose `instance` stands in, without the root's motion
     /// where the entity takes it.
     void pose(const Playing& played, const animation::GraphInstance& instance, bool rooted, animation::Pose& into) {
         const std::vector<std::uint8_t>& subset = settings.animators[played.settings].subset;
@@ -698,7 +681,12 @@ std::uint64_t WorldAnimation::digest() const noexcept {
 
 const animation::Pose* WorldAnimation::pose(world::EntityHandle entity) const noexcept {
     State::Playing* const kPlayed = state_->askedAbout(entity);
-    return kPlayed != nullptr ? &state_->posed(*kPlayed) : nullptr;
+    if (kPlayed == nullptr) {
+        return nullptr;
+    }
+    static_cast<void>(state_->posed(*kPlayed));
+    kPlayed->pose.stand();
+    return &kPlayed->pose;
 }
 
 ShownPose WorldAnimation::shown(world::EntityHandle entity) const noexcept {

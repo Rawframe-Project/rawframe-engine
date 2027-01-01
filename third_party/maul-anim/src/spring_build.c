@@ -5,12 +5,9 @@
 // VRMC_springBone 1.0 and its extended collider and limit extensions
 // require (bones, shapes, chains each joint above the next, no joint in
 // two chains, centers on or above their chain's first joint and off
-// every other chain, every value in its range), each joint's drag,
-// stiffness and gravity converted from a frame of the reference rate to
-// a step of the step rate: with h the step's seconds and
-// f0 the reference rate, the drag dh = 1 - (1 - d)^(h f0), stiffness and
-// gravity times h dh / d (h² f0 when d = 0), the drag's growth times
-// dh / (d h) (f0 when d = 0). Each spring lists the colliders of its
+// every other chain, every value in its range), each joint's drag
+// as it is, its stiffness and gravity over the reference rate f0, and its
+// drag's growth times f0: what a step of that rate takes. Each spring lists the colliders of its
 // groups in order without repeats.
 
 #include "allocator.h"
@@ -320,34 +317,19 @@ static maniQuat LimitFrame(maniVec3 axis, maniQuat rotation)
     return maniQuatMul(maniSpringTurnFromY(axis), maniQuatNormalize(rotation));
 }
 
-// The step's share of the reference's motion: the drag and the factor on
-// stiffness and gravity.
-static void Convert(double drag, double h, double f0, double* dragOut, double* forcing)
-{
-    double x = h * f0;
-    double dh = drag >= 1.0 ? 1.0 : 1.0 - maniPowDouble(1.0 - drag, x);
-    *dragOut = dh;
-    *forcing = h * (drag > 0.0 ? dh / drag : x);
-}
-
 static void LayJoint(const maniSpringSetSource* s, const maniSpringJointSource* j, uint32_t tail,
                      uint8_t* e)
 {
-    double h =
-        1.0 / (double)(s->stepRate == 0.0f ? (s->referenceRate == 0.0f ? 60.0f : s->referenceRate)
-                                           : s->stepRate);
-    double f0 = (double)(s->referenceRate == 0.0f ? 60.0f : s->referenceRate);
-    double drag = 0.0;
-    double forcing = 0.0;
-    Convert((double)j->drag, h, f0, &drag, &forcing);
+    // A step of the reference rate: what a force moves a tail by in it.
+    double forcing = 1.0 / (double)(s->referenceRate == 0.0f ? 60.0f : s->referenceRate);
     maniStoreU32(e + maniSpringJointHead, j->bone);
     maniStoreU32(e + maniSpringJointTail, tail);
     maniStoreU32(e + maniSpringJointLimit, j->limit);
     StoreF32(e + maniSpringJointForcing, (float)forcing);
     StoreF32(e + maniSpringJointHitRadius, j->hitRadius);
-    StoreF32(e + maniSpringJointDrag, (float)drag);
+    StoreF32(e + maniSpringJointDrag, j->drag);
     StoreF32(e + maniSpringJointStiffness, (float)((double)j->stiffness * forcing));
-    double growth = (double)j->dragGrowth * forcing / (h * h);
+    double growth = (double)j->dragGrowth / forcing;
     StoreF32(e + maniSpringJointGrowth, growth < (double)FLT_MAX ? (float)growth : FLT_MAX);
     float g = (float)((double)j->gravityPower * forcing);
     StoreVec(e + maniSpringJointGravity, maniVec3Scale(j->gravityDirection, g));

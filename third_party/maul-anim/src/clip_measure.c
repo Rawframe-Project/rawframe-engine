@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // How far a clip plays from its source: the clip sampled
-// through its own functions at every sample time and halfway between,
-// against the source evaluated in binary64, and how late each step key
-// plays once moved onto the grid.
+// through its own functions at every sample time and at a quarter, a half
+// and three quarters of the way to the next, against the source evaluated in binary64, and how late
+// each step key plays once moved onto the grid.
 
 #include "allocator.h"
 #include "builder.h"
@@ -53,7 +53,7 @@ static double Distance3(const float* played, const double* source)
 }
 
 // The angle between two rotations: twice the angle between the unit
-// quaternions on one side, as 2 atan2(|a - b|, |a + b|), exact near 0.
+// quaternions on one side, which is 2 atan2(|a - b|, |a + b|), exact near 0.
 static double Angle(const float* played, const double* source)
 {
     double dot = 0.0;
@@ -71,7 +71,7 @@ static double Angle(const float* played, const double* source)
         minus += (a - b) * (a - b);
         plus += (a + b) * (a + b);
     }
-    return 2.0 * maniAtan2Double(sqrt(minus), sqrt(plus));
+    return 4.0 * maniAtan2Double(sqrt(minus), sqrt(plus));
 }
 
 MANI_NODISCARD static bool Has(const maniChannelSource* c)
@@ -79,8 +79,8 @@ MANI_NODISCARD static bool Has(const maniChannelSource* c)
     return c->keyCount > 0;
 }
 
-// One bone track's channels at one time; step channels left out halfway
-// between samples.
+// One bone track's channels at one time; step channels left out between
+// samples.
 static void MeasureBone(Measure* m, const maniBoneTrackSource* t, double sourceTime, float time,
                         bool midpoint)
 {
@@ -177,10 +177,15 @@ static maniResult Run(Measure* m)
         if (k + 1 < g->sampleCount)
         {
             double next = maniClipSampleTime(k + 1, g->sampleCount, g->rate, g->duration);
-            float mid = (float)(0.5 * (t + next));
-            if (MeasureAt(m, (double)mid, mid, true) != mani_success)
+            // Halfway the straight way meets the arc of an even turn; it
+            // is farthest from it about a fifth of the way from either end.
+            for (int j = 1; j < 4; ++j)
             {
-                return mani_errorInvalid;
+                float mid = (float)(t + 0.25 * j * (next - t));
+                if (MeasureAt(m, (double)mid, mid, true) != mani_success)
+                {
+                    return mani_errorInvalid;
+                }
             }
         }
     }
