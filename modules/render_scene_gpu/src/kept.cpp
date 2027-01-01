@@ -1,6 +1,7 @@
 #include "kept.h"
 
 #include "pipelines.h"
+#include "rawframe/base/laps.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -77,6 +78,7 @@ void KeptSquares::destroy() noexcept {
 void KeptSquares::plan(const render_scene::SceneLightShadows& shadows,
                        const std::map<std::uint64_t, const HeldMesh*>& usable,
                        std::span<const std::uint64_t> looks) {
+    base::Lap lap;
     if (side_ != shadows.side) {
         held_.clear();
     }
@@ -109,6 +111,7 @@ void KeptSquares::plan(const render_scene::SceneLightShadows& shadows,
         begun_.push_back(kSame && !kHad->moved && !now.moved ? 0 : 1);
         coming_.push_back(now);
     }
+    lap.to("kept: squares planned", static_cast<double>(shadows.slots.size()));
 }
 
 void KeptSquares::drop() noexcept {

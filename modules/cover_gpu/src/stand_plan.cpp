@@ -1,5 +1,7 @@
 #include "rawframe/cover_gpu/stand_plan.h"
 
+#include "rawframe/base/laps.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -173,10 +175,13 @@ struct Planner {
     }
 
     void view(std::uint32_t at, const StandView& given, std::uint32_t mostInstances) {
+        base::Lap lap;
         writeKinds(at, given, largerOf(given));
+        lap.to("stand: kinds written", static_cast<double>(stands.size()));
         // Where an outline's flat side looks: about the vertical, from +Z to +X.
         const float kTurn = std::atan2(given.toLight[0], given.toLight[2]);
         measureFrom(given.view.eye);
+        lap.to("stand: measured", static_cast<double>(about.size()));
         std::vector<std::vector<std::uint32_t>> listed(stands.size());
         bool full = false;
         seen.clear();
@@ -185,10 +190,12 @@ struct Planner {
                 seen.push_back(&near);
             }
         }
+        lap.to("stand: in view", static_cast<double>(seen.size()));
         // Sorted once the most are out: one in ten of those in reach is seen.
         std::ranges::stable_sort(seen, {}, [](const Near* near) {
             return near->from;
         });
+        lap.to("stand: sorted");
         for (const Near* const kSeen : seen) {
             const Near& near = *kSeen;
             const stand::Packed& packed = *stands[near.stand].stand;
@@ -237,6 +244,7 @@ struct Planner {
                 listed[near.stand].end(),
                 {wordOf(kFromEye(0)), wordOf(kFromEye(1)), wordOf(kFromEye(2)), wordOf(chunk.step), kFirst, kPlants});
         }
+        lap.to("stand: listed");
         constexpr std::uint32_t kChunkWords = 6;
         for (std::uint32_t stand = 0; stand < stands.size(); ++stand) {
             if (listed[stand].empty()) {

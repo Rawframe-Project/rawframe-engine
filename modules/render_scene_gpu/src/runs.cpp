@@ -1,5 +1,6 @@
 #include "runs.h"
 
+#include "rawframe/base/laps.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -213,6 +214,7 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
                   std::uint64_t& modelsLeftOut,
                   std::span<const std::uint8_t> anew,
                   std::span<const std::uint8_t> overSmoke) {
+    base::Lap lap;
     Placed placed;
     std::vector<Look> looks;
     looks.reserve(scene.materials.size());
@@ -225,6 +227,7 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
     const std::span<const render_scene::SceneDraw> kSunCasters = scene.shadows.casters;
     const std::span<const render_scene::SceneDraw> kCasters = scene.lightShadows.casters;
     placed.instances.reserve((kDraws.size() + kSunCasters.size() + kCasters.size()) * kInstance);
+    lap.to(" placed: looks", static_cast<double>(scene.materials.size()));
     for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
                                        std::pair{Kind::Cut, &placed.maskedRuns},
                                        std::pair{Kind::Water, &placed.waterRuns},
@@ -236,10 +239,12 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
         modelsLeftOut += append(placing, kDraws, bitOf(Kind::Glass), placed.overSmokeRuns);
         placing.over = false;
     }
+    lap.to(" placed: draws", static_cast<double>(kDraws.size()));
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
         appendCasters(placing, kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount), placed.cascadeRuns[at]);
     }
+    lap.to(" placed: sun's casters", static_cast<double>(kSunCasters.size()));
     for (std::size_t at = 0; at < scene.lightShadows.slots.size(); ++at) {
         const render_scene::ShadowSlot& kSlot = scene.lightShadows.slots[at];
         const auto kAll = kCasters.subspan(kSlot.firstCaster, kSlot.casterCount);
@@ -249,6 +254,7 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
             appendCasters(placing, kAll.first(kSlot.stillCount), still);
         }
     }
+    lap.to(" placed: lamps' casters", static_cast<double>(kCasters.size()));
     return placed;
 }
 

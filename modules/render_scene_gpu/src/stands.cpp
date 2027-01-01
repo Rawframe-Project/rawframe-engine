@@ -2,6 +2,7 @@
 
 #include "clumps.h"
 #include "environment.h"
+#include "rawframe/base/laps.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -56,6 +57,7 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
         views.push_back({.view = coverViewOf(kShown), .larger = kLarger(kShown) * frame.mirror->resolution});
         kCast(kShown);
     }
+    base::Lap lap;
     plan_ = cover_gpu::standsPlanned(
         stands,
         views,
@@ -64,6 +66,7 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
             return kPlace == places.end() ? 0U : kPlace->second;
         },
         mostPlants);
+    lap.to("stand: PLANNED all", static_cast<double>(views.size()));
     // A headset's eyes share their cascades, and so may a mirror and its view;
     // the depth of several samples has one of them alone.
     askable_ = !frame.headset && frame.samples == 1 &&

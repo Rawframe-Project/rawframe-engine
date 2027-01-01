@@ -10,6 +10,7 @@
 #include "mirror.h"
 #include "pieces.h"
 #include "probes.h"
+#include "rawframe/base/laps.h"
 #include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
@@ -275,6 +276,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     auto lastMesh = meshes.end();
     auto lastMaterial = materials.end();
     Skyline skyline{frame.skyline, camera.eye, behind.has_value() ? std::span<const ProbeInstance>{} : probes};
+    base::Lap walk;
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
         // A view to come wants what casts into it, though it is not in it.
@@ -649,12 +651,16 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
     }
+    walk.to(" queue: walk", static_cast<double>(order.size()));
     // Not before the last is there, or they would have moved.
     for (std::size_t at = 0; at < candidates.size(); ++at) {
         candidates[at].draw = &candidateDraws[at];
     }
+    base::Lap lap;
     skyline.land(frame.grounds);
+    lap.to(" queue: skyline land");
     skyline.wood(frame.stands);
+    lap.to(" queue: skyline wood", static_cast<double>(frame.stands.size()));
     frame.translucent = drawOrder.sort(frame.draws);
     temporal(camera, kSees);
     frame.cut = !continuous;
@@ -704,10 +710,12 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   settings.limits,
                   named);
     packClusters(frame, named, settings.limits);
+    base::Lap lamps;
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
     std::ranges::for_each(frame.lightShadows.casters, [this](SceneDraw& caster) {
         poseDraw(caster);
     });
+    lamps.to(" queue: lamps' casters", static_cast<double>(frame.lightShadows.casters.size()));
     if (kBeside) {
         beside->finishBeside();
     } else {
@@ -1352,9 +1360,14 @@ void Scene::rested() noexcept {
 }
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
+    base::Lap lap;
     const SceneFrame& kFrame = state_->queue(camera);
+    lap.to("QUEUE view");
     state_->reflect(camera);
+    lap.to("QUEUE mirror");
     state_->castIntoCascades(camera);
+    lap.to("QUEUE cascades");
+    base::laps().picture();
     return kFrame;
 }
 

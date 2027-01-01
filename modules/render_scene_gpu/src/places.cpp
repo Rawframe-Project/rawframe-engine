@@ -1,6 +1,7 @@
 #include "places.h"
 
 #include "rawframe/base/half.h"
+#include "rawframe/base/laps.h"
 #include "rawframe/light_volume/sharing.h"
 #include "tables.h"
 #include "windows.h"
@@ -225,6 +226,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                                                          std::span<const std::array<Vector3, 3>> axes,
                                                          std::size_t at,
                                                          Turns& turns) const {
+    base::Lap lap;
     const std::size_t kAll = blocks.size();
     const auto kPlacesOf = [&](std::size_t room) {
         const auto kHeld = held_.find(frame.probes[room].places.get());
@@ -256,9 +258,11 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
             boxes.push_back(kBoxOf(room));
         }
     }
+    lap.to(" around: rooms chosen", static_cast<double>(rooms.size()));
     const std::size_t kRooms = rooms.size();
     const std::size_t kPoints = pointsOf(*frame.probes[at].places);
     const light_volume::Sharing kSharing{kThing, boxes, kPoints};
+    lap.to(" around: Sharing", static_cast<double>(kPoints));
     const Vector3& kHalf = frame.probes[at].places->half;
     const std::size_t kLong = longestOf(kHalf);
     std::vector<std::size_t> turnOf(kRooms, 0);
@@ -298,6 +302,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
             }
         }
     }
+    lap.to(" around: turns and shows", static_cast<double>(turns.each.size()));
     std::vector<Around> around(kPoints);
     std::vector<Around> comes(kRooms);
     for (std::size_t point = 0; point < kPoints; ++point) {
@@ -368,6 +373,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
             },
             kSharing.open(point));
     }
+    lap.to(" around: points", static_cast<double>(kPoints));
     return around;
 }
 
@@ -377,6 +383,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                                      std::span<ProbeBlock> blocks,
                                      std::uint64_t before,
                                      std::vector<mrhiAccess>& writes) {
+    base::Lap lap;
     rooms_.clear();
     placings_.clear();
     around_.clear();
@@ -407,6 +414,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
         axes.push_back(render_scene::axesOf(kProbe));
     }
+    lap.to("places: which, unit, axes", static_cast<double>(frame.probes.size()));
     Turns turns;
     std::uint64_t first = before / 16;
     std::size_t places = 0;
@@ -433,7 +441,9 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         for (std::size_t way = 0; way < kWays; ++way) {
             placing.shares[way / 4][way % 4] = light_volume::ways()[way].share;
         }
+        lap.to("places: placing", static_cast<double>(kVolume.seen.size()));
         const std::vector<Around> kAround = aroundOf(frame, blocks, axes, kAt, turns);
+        lap.to("places: AROUND all");
         placing.round = {static_cast<std::uint32_t>(around_.size() / 2),
                          static_cast<std::uint32_t>(kAround.size()),
                          static_cast<std::uint32_t>(longestOf(kVolume.half)),
@@ -443,6 +453,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                 around_.push_back({halves(kComes[0] / unit, kComes[1] / unit), halves(kComes[2] / unit, kComes[3])});
             }
         }
+        lap.to("places: halves", static_cast<double>(kAround.size()));
         if (kProbe.environment == 0) {
             // What such a room gives the air and what drifts in it: its light
             // on the mean. A surface asks the places, mirrored light too.
@@ -475,6 +486,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             room.light = {1, 0, 0, room.light[3]};
             room.extent[3] = 1;
         }
+        lap.to("places: mean of one without a picture");
         room.within = {kVolume.half[0], kVolume.half[1], kVolume.half[2], unit};
         room.places = {kVolume.count[0], kVolume.count[1], kVolume.count[2], static_cast<std::uint32_t>(first)};
         first += kVolume.seen.size() * kLitBytes / 16;
@@ -482,6 +494,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         placings_.resize(rooms_.size() * kStride);
         std::memcpy(placings_.data() + ((rooms_.size() - 1) * kStride), &placing, sizeof(placing));
     }
+    lap.to("places: words", static_cast<double>(asked.size()));
     lit_ = places * kLitBytes;
     for (auto& [source, each] : held_) {
         const bool kRead = std::ranges::contains(rooms_, source, &Room::volume);

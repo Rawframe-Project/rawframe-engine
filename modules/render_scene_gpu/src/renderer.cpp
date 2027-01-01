@@ -26,6 +26,7 @@
 #include "places.h"
 #include "post.h"
 #include "probes.h"
+#include "rawframe/base/laps.h"
 #include "rawframe/cover_gpu/covers.h"
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
@@ -244,8 +245,11 @@ struct SceneRenderer::State {
         needed = 0;
         if (frame != nullptr) {
             clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
+            base::Lap lap;
             stood->plan(*frame, limits.maximumPlants);
+            lap.to("plan: stands");
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
+            lap.to("plan: writtenBytesOf");
             uploads.asks(particles_gpu::uploadBytesOf(frame->particles, std::numeric_limits<std::uint64_t>::max()));
         }
         supply.plan(frame, height);
@@ -317,11 +321,15 @@ struct SceneRenderer::State {
         render::UploadShare& share = *together->share;
         // The rooms first: they are small, and one that comes into view at a
         // cut is then lit by place from its first frame.
+        base::Lap lap;
         RAWFRAME_TRY(places->hold(*frame, share));
         unfinished = unfinished || places->waits();
         RAWFRAME_TRY(stood->hold(*frame, share));
+        lap.to("draw: places and stands held");
         const std::map<std::uint64_t, const HeldMesh*> kUsable = supply.meshesOf(share);
+        lap.to("draw: meshesOf", static_cast<double>(kUsable.size()));
         supply.texturesOf(*frame, share);
+        lap.to("draw: texturesOf");
         // The lamps' squares stay while what stands still in them does.
         RAWFRAME_TRY_ASSIGN(const bool kKeeping, made(!frame->lightShadows.slots.empty(), Effect::KeptShadows));
         shadows->plan(*frame,
@@ -329,6 +337,7 @@ struct SceneRenderer::State {
                       kKeeping ? looksOf(*frame, *textures, *pipelines, statistics.frames)
                                : std::vector<std::uint64_t>{},
                       kKeeping);
+        lap.to("draw: LOOKS and squares planned");
         statistics.lightSquares += frame->lightShadows.slots.size();
         statistics.lightSquaresAnew += kKeeping ? static_cast<std::uint64_t>(std::ranges::count(shadows->anew(), 1))
                                                 : frame->lightShadows.slots.size();
@@ -339,9 +348,12 @@ struct SceneRenderer::State {
                  statistics.modelsLeftOut,
                  shadows->anew(),
                  frame->samples <= 1 ? &panes : nullptr);
+        lap.to("draw: TAKEN (placeDraws)");
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
+        lap.to("draw: clumps declared");
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.block, open.width, open.height, now.placed));
+        lap.to("draw: stands declared");
         unfinished = unfinished || stood->waits();
         // Everything this frame uses: the meshes it draws, imported; its
         // placements and view; and its targets.
