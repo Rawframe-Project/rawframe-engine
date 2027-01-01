@@ -9,6 +9,7 @@ Every program logs one JSON record a line on standard output, and stops with a r
 - **A door is refused.** The program asks for a door its machine does not offer: a component's lookup a system did not declare with `lookup`, a stream not declared with `random`, or, for a mod, a door not marked safe for untrusted code. The record names the door.
 - **A setting is refused.** A configuration line is malformed, repeated, or out of range; the server stops before it starts and says which.
 - **No catalog.** The game's string tables and translations do not make a catalog: a translation of a key the table lacks, or a message reading an argument its source does not.
+- **The processor is too old.** The error says that this processor cannot run the physics. On x86-64 a game with physics needs AVX2 and FMA, which in November 2026 95 of 100 players on Steam had. Nothing in the game or its settings changes that.
 - **Content does not verify.** A Build, library or record failed its signature or digest. The installation is untouched; reinstall or update from the origin.
 
 ## Players cannot connect

@@ -861,7 +861,7 @@ result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSett
     if (!m2IsCpuBackendSupported()) {
         return refuse(result::ErrorClass::Unsupported,
                       Physics2DError::Unsupported,
-                      "this processor cannot run the physics build's kernels");
+                      "this processor cannot run the physics: on x86-64 it needs AVX2 and FMA");
     }
     auto state = std::make_unique<State>();
     state->settings = settings;

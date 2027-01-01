@@ -914,7 +914,7 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     if (!m3IsCpuBackendSupported()) {
         return refuse(result::ErrorClass::Unsupported,
                       Physics3DError::Unsupported,
-                      "this processor cannot run the physics build's kernels");
+                      "this processor cannot run the physics: on x86-64 it needs AVX2 and FMA");
     }
     auto state = std::make_unique<State>();
     state->settings = settings;
